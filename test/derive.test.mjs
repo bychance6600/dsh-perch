@@ -140,6 +140,24 @@ test('他主动给的名字、她自己改口的叫法都算称呼', () => {
   assert.equal(pickName('我想叫他“老总”。'), '老总')
 })
 
+test('转述的称呼不算数，也不盖掉她自己说定的（0.5.0 M5c）', () => {
+  // 真机上撞到的那类：她复述别人的叫法，不是她拍板。
+  assert.equal(pickName('你说你朋友都叫你阿泽。'), null)
+  assert.equal(pickName('你同事都叫你老陈。'), null)
+  assert.equal(pickName('他们一直叫你小北。'), null)
+  // 同一句里先转述、后面她自己拍板，按后面那句来
+  assert.equal(pickName('你朋友都叫你阿泽，我还是叫你阿岚吧。'), '阿岚')
+  // 主人当面给的名字照收，别误伤
+  assert.equal(pickName('他给了自己的名字：时梦尘。'), '时梦尘')
+  assert.equal(pickName('以后叫你阿岚。'), '阿岚')
+
+  const evs = [
+    ev('ev_seed', 'seed', 1, '种', { source: 'system' }),
+    ev('ev_a', 'utterance', 2, '好，我以后叫你阿岚。'),
+    ev('ev_b', 'utterance', 3, '你说你朋友都叫你阿泽。'),
+  ]
+  assert.equal(deriveSelf(evs, { now: T0 + 3 * DAY_MS }).name, '阿岚', '转述不覆盖')
+})
 test('needs 只有三个键，且绝不出现好感度类字段', () => {
   const evs = [ev('ev_seed', 'seed', 1, '种', { source: 'system' }), ev('ev_a', 'utterance', 2, '我不喜欢被催。')]
   const m = deriveSelf(evs, { now: T0 + 2 * DAY_MS })

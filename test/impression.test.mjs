@@ -13,7 +13,7 @@ import path from 'node:path'
 
 import {
   pickSnippet, mergeParts, composeImpression, shouldRewrite, rememberImpression,
-  dayKey, TURNS_PER_IMPRESSION, SAID_MAX,
+  dayKey, TURNS_PER_IMPRESSION, SAID_MAX, SNIPPET_MAX,
 } from '../lib/impression.js'
 import { createPeople, IMPRESSION_MAX } from '../lib/people.js'
 import { matchPeople, renderPeople, tokensOf } from '../lib/recall.js'
@@ -34,10 +34,18 @@ test('pickSnippet 只抽「关于他自己」的那一句', () => {
   assert.equal(pickSnippet('我在做一个播客，下周要录第二期。'), '我在做一个播客，下周要录第二期')
   assert.equal(pickSnippet('你觉得呢？今天天气不错。'), '', '不是关于他的，不抽')
   const q = pickSnippet('我是做后端的，最近在学做饭。')
-  assert.ok(q.length <= 28, '引句有上限')
+  assert.ok(q.length <= SNIPPET_MAX, '引句有上限')
 })
 
-test('composeImpression：四段都在，且 ≤150 字', () => {
+test('pickSnippet 收「偏好/约定」：我以后只喝冰美式（0.5.0 M5c）', () => {
+  // 验收原句：旧 CUE 没有「我以后 / 不喝」，这句一条都抽不到。
+  assert.equal(pickSnippet('我以后只喝冰美式，别的咖啡不喝。'), '我以后只喝冰美式，别的咖啡不喝')
+  assert.equal(pickSnippet('我们说好了，周末一起去那家店。'), '我们说好了，周末一起去那家店')
+  assert.equal(pickSnippet('我答应你，明天早点睡。'), '我答应你，明天早点睡')
+  assert.equal(pickSnippet('我不吃香菜，以后别放。'), '我不吃香菜，以后别放')
+})
+
+test('composeImpression：四段都在，且 ≤220 字', () => {
   const parts = {
     call: '阿泽',
     met: '在 QQ 群「产品群」认识的（11 月 2 日）',
@@ -119,7 +127,7 @@ test('rememberImpression：没这个人就不写（只给说过话的人建）',
   }
 })
 
-test('said 最多三条，重复的不再记', async () => {
+test('said 最多五条，重复的不再记', async () => {
   const root = await tmpRoot()
   try {
     const people = createPeople(root)
@@ -141,6 +149,41 @@ test('said 最多三条，重复的不再记', async () => {
   }
 })
 
+test('said 满了先丢闲聊，说定的留下（0.5.0 M5c）', () => {
+  const now = new Date(2026, 10, 2, 21, 0).getTime()
+  let parts = { call: '阿泽', met: '在 QQ 群「产品群」认识的（11 月 2 日）', said: [], last: '' }
+  const lines = [
+    '我以后只喝冰美式，别的咖啡不喝。',
+    '我是做后端的。',
+    '我在学做饭。',
+    '我养了一只猫。',
+    '我下周要去出差。',
+    '我最近在跑步。',
+    '我上班挺远的。',
+  ]
+  for (const text of lines) parts = mergeParts(parts, msg({ text }), now)
+  assert.equal(parts.said.length, SAID_MAX)
+  assert.ok(parts.said.some((x) => x.includes('冰美式')), '说定的那句不能被闲聊顶掉')
+  assert.ok(!parts.said.some((x) => x.includes('做后端')), '最旧的闲聊先走')
+})
+
+test('composeImpression 超长时也先丢闲聊（0.5.0 M5c）', () => {
+  const parts = {
+    call: '阿泽',
+    met: '在 QQ 群「产品群」认识的（11 月 2 日）',
+    said: [
+      '我以后只喝冰美式，别的咖啡不喝',
+      '我是做后端的，最近在学做饭，周末还去爬山，日子过得挺满的',
+      '我养了一只猫叫豆子，它每天早上都来踩我的脸，特别准时也特别烦人',
+      '我下周要去出差，去三天，回来还得补一堆会，烦得不想说话',
+      '我最近在跑步，每天晚上绕小区跑三圈，膝盖有点疼但不想停下来',
+    ],
+    last: '11 月 7 日他说过话',
+  }
+  const text = composeImpression(parts)
+  assert.ok(text.length <= IMPRESSION_MAX, '印象超了：' + text.length)
+  assert.match(text, /冰美式/, '说定的那句不能被闲聊挤掉')
+})
 test('her_recall 的人那一段：按名字或内容命中，且不给没说过话的人', () => {
   const list = [
     { name: '阿泽', impression: '叫他阿泽。在 QQ 群「产品群」认识的。他说过：我在做一个播客。' },
