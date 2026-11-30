@@ -29,7 +29,7 @@ async function tmpRoot() {
  * 假宿主：`prompt()` 之后同一拍里回一条 assistant/message 和 turn/end。
  * 真机是分开到的（几秒），这里合成一拍是为了测，不是为了模仿延时。
  */
-function fakeHost(reply, { onPrompt } = {}) {
+function fakeHost(reply, { onPrompt, tools = [] } = {}) {
   const handlers = []
   const calls = []
   const sc = {
@@ -47,6 +47,8 @@ function fakeHost(reply, { onPrompt } = {}) {
         for (const h of handlers) {
           if (h.name !== 'session/event') continue
           const session = { header: { id: req.sessionId } }
+          // 这一轮她调了哪些工具（0.5.0 M2：调没调 her_recall 决定拦不拦）。
+          for (const name of tools) h.fn(session, { type: 'tool/call', data: { name } })
           list.forEach((t, i) => {
             h.fn(session, {
               type: 'assistant/message',
@@ -93,12 +95,12 @@ function fakeAdapter(statusOverride = {}) {
   }
 }
 
-async function harness({ reply = '嗯。', stage = 3, config = {}, root, ownerIds = {}, extraAdapters = [], status = {}, now = null, onPrompt } = {}) {
+async function harness({ reply = '嗯。', stage = 3, config = {}, root, ownerIds = {}, extraAdapters = [], status = {}, now = null, onPrompt, tools = [] } = {}) {
   const r = root ?? (await tmpRoot())
   const journal = createJournal(r)
   const people = createPeople(r)
   const adapter = fakeAdapter(status)
-  const { ctx, calls } = fakeHost(reply, { onPrompt })
+  const { ctx, calls } = fakeHost(reply, { onPrompt, tools })
   const router = createRouter({
     ctx,
     root: r,
@@ -1017,3 +1019,22 @@ test('router：askHer 抛错时也不动调度唤醒留下的处境段', async (
   }
 })
 
+
+test('router：没有凭据的过去断言，出门前降一档（M2）', async () => {
+  const h = await harness({ reply: '我没去过那家店。', config: baseConfig })
+  const r = await h.router.handle(groupMsg({ text: '你以前是不是去过那家店？' }))
+  assert.equal(r.sent, true)
+  assert.ok(!r.text.includes('没去过'), `不能下「没有」的结论：${r.text}`)
+  assert.match(r.text, /记不太清|想不起来/)
+  // 发出去的就是降级后的那句；账本记的也是它（改写不回写账本，但发出去的确实是这句）
+  assert.equal(h.adapter.sent[0].text, r.text)
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('router：这一轮真翻过账本，就不动她的话（M2）', async () => {
+  const h = await harness({ reply: '我没去过那家店。', config: baseConfig, tools: ['her_recall'] })
+  const r = await h.router.handle(groupMsg({ text: '你以前是不是去过那家店？' }))
+  assert.equal(r.sent, true)
+  assert.equal(r.text, '我没去过那家店。')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
