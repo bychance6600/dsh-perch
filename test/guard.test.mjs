@@ -230,6 +230,17 @@ test('stripScaffold：界面状态行不是她的话', () => {
   assert.equal(stripScaffold('思考：'), '')
 })
 
+test('stripScaffold：模型复述系统的「重来」提示也不出门（2026-12-01 真机）', () => {
+  // 真机：工具调用没闭合，DSH 让重来，她把「这段话没有正确结束，请重新开始。」说给了 QQ
+  assert.equal(stripScaffold('这段话没有正确结束，请重新开始。'), '')
+  assert.equal(stripScaffold('这句话没说完，请重新开始'), '')
+  assert.equal(stripScaffold('上面那段没写完，重来'), '')
+  assert.equal(stripScaffold('已完成\n已完成，用时 1秒\n这段话没有正确结束，请重新开始。'), '')
+  // 她自己的话里带「没说完」是正常词，不能误删
+  assert.equal(stripScaffold('话没说完，但那半句挺好。'), '话没说完，但那半句挺好。')
+  assert.equal(stripScaffold('「所以」后面你还没说完，说吧。'), '「所以」后面你还没说完，说吧。')
+})
+
 test('stripScaffold：真有话时保留，只去掉混进来的标记和状态行', () => {
   assert.equal(stripScaffold('那句我不接。\n</｜｜DSML｜｜ calls>'), '那句我不接。')
   assert.equal(stripScaffold('已完成\n我在想你说的那件事。'), '我在想你说的那件事。')
