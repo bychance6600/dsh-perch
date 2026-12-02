@@ -510,7 +510,12 @@ test('唤醒消息只剩一句触发语，处境走 system prompt 段不进对�
     assert.ok(wake.length < 1200, `处境段过长：${wake.length} 字`)
     // 2026-10-27 用户反馈：她第一次醒来时自己猜「大概不是我的时段」，还以为是权限问题。
     // 手动叫醒必须把「现在几点、是谁让醒的」说清楚，不让她猜。
-    assert.match(wake, /现在是 \d{2}:\d{2}/, '唤醒段要给出当前时间')
+    // #11（2026-12-02）：从只有 HH:MM 改成完整日期时刻，隔夜醒来也分得清哪天。
+    assert.match(
+      wake,
+      /现在是 \d{4}年\d{1,2}月\d{1,2}日，周[日一二三四五六]，\d{2}:\d{2}/,
+      '唤醒段要给出当前日期时刻',
+    )
     assert.match(wake, /有人刚按了叫醒/, '手动唤醒要说清是谁让醒的')
 
     // 身份必须还在落盘副本里（真通道是 systemPrompt 段，见 test/identity.test.mjs）
@@ -801,6 +806,40 @@ test('叫醒的时间行：手动的说清谁按的，定时的说清是她自�
     wakeTimeLine(at(20, 43), { manual: false }),
     '现在是 20:43，这一次是你自己醒的。',
   )
+})
+
+// #11（2026-12-02）：wake 段已经把完整日期时刻放在最前面，缘由行不该再报一次钟。
+test('wakeTimeLine 可以只留缘由，不重复时钟', () => {
+  const at = new Date(2026, 11, 2, 21, 5)
+  assert.equal(
+    wakeTimeLine(at, { manual: true, insideWindow: true, withTime: false }),
+    '有人刚按了叫醒，要你现在醒。',
+  )
+  assert.equal(wakeTimeLine(at, { manual: false, withTime: false }), '这一次是你自己醒的。')
+  assert.equal(
+    wakeTimeLine(at, { manual: true, insideWindow: false, withTime: false }),
+    '有人刚按了叫醒——这个点不在你平时的时段，是有人要你现在醒。',
+  )
+  // 默认行为不变：其余调用点仍拿得到带钟的那句。
+  assert.match(wakeTimeLine(at, { manual: false }), /^现在是 21:05，/)
+})
+
+// #11：唤醒正文最前面是完整日期时刻（nowLine 口径），且整段只报一次时间。
+test('唤醒正文先给日期时刻再给缘由，时间只出现一次', async () => {
+  await withRoot(async (root) => {
+    await writeConfig(normalizeConfig({ browse: { enabled: false } }), root)
+    const { ctx } = fakeCtx()
+    clearWakeSection()
+    const r = await wakeNow(ctx, { root })
+    assert.equal(r.ok, true, JSON.stringify(r))
+    const wake = getWakeSection()
+    // wake 段最前还有一句「括号里那句不是用户说的」的例行说明；时刻在它之后、缘由之前。
+    const clockAt = wake.search(/现在是 \d{4}年\d{1,2}月\d{1,2}日，周[日一二三四五六]，\d{2}:\d{2}。/)
+    assert.ok(clockAt >= 0, '唤醒段要给出完整日期时刻')
+    assert.ok(wake.indexOf('有人刚按了叫醒') > clockAt, '先给时刻，再给这一次为什么醒')
+    assert.match(wake, /有人刚按了叫醒/)
+    assert.equal((wake.match(/现在是 /g) || []).length, 1, '同一时刻只说一遍，不刷屏')
+  })
 })
 
 // 回归（2026-10-28 用户发来的运行日志）：22:15→23:00 每分钟一条

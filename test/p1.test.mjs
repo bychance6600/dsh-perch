@@ -114,6 +114,23 @@ test('日记写进 diary/，不进事件流（否则会绕过可见性设置）'
   })
 })
 
+// #11（2026-12-02）：写日记是关键节点，回报里要带当前日期时刻；
+// 而且得进 render，否则她看到的还是只有日期键，等于没给。
+test('写日记的回报带当前时刻（返回值与给她看的那段都要有）', async () => {
+  await withRoot(async (root) => {
+    await writeConfig(normalizeConfig({}), root)
+    const ctx = fakeCtx()
+    registerWriteDiary(ctx, { root })
+    const tool = ctx.regs.get('write_diary')
+    const out = await tool.execute({ text: '今天有太阳。' })
+    assert.equal(out.ok, true)
+    const clock = /现在是 \d{4}年\d{1,2}月\d{1,2}日，周[日一二三四五六]，\d{2}:\d{2}。/
+    assert.match(out.note, clock, '返回值要带时刻')
+    const shown = tool.output.render({ text: '今天有太阳。' }, out)[0].text
+    assert.match(shown, clock, '她看到的结果里要有时刻')
+  })
+})
+
 test('日记返回值不暴露写给谁看 / 写在哪', async () => {
   await withRoot(async (root) => {
     await writeConfig(normalizeConfig({}), root)
