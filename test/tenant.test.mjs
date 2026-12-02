@@ -1,4 +1,4 @@
-﻿/**
+/**
  * tenant.test.mjs —— 「谁在写、写给哪个家」（2026-10-28 m01319 三条规矩）
  *
  * 房客把插件文件夹搬过一次，结果两个工作区、两份她、共用一条事件流。
@@ -23,6 +23,7 @@ import {
   releaseRoot,
   isInside,
   normPath,
+  pidAlive,
   withFileLock,
   TENANT_FILE,
   CLAIM_TTL_MS,
@@ -82,12 +83,19 @@ test('checkCaller：cwd 在 root 里放行；在外面拒绝并说清楚', () =>
   assert.equal(sys.sessionId, '')
 })
 
-test('claimRoot：先来的占住，后来的认出「这个家已经有人住」且不抢', async () => {
+test('claimRoot：先来的占住，后来的认出「这个家已经有人住」且不抢', async (t) => {
   const root = await tmpRoot()
-  const first = await claimRoot(root, { version: '0.6.6', instanceId: 'A' })
+  const first = await claimRoot(root, { version: '0.6.6', instanceId: 'A', pid: process.pid, host: 'testhost' })
   assert.equal(first.ok, true)
 
-  const second = await claimRoot(root, { version: '0.6.6', instanceId: 'B' })
+  // 另一个活进程：父进程（它 fork 了本进程且还在等它结束）。同 pid 会被当成「自己重载」放行，
+  // 所以必须用不同 pid 才测得出「两份实例同时开着」。
+  const otherPid = process.ppid
+  if (!pidAlive(otherPid) || otherPid === process.pid) {
+    t.skip('父进程不可用作「另一个活进程」的 pid')
+    return
+  }
+  const second = await claimRoot(root, { version: '0.6.6', instanceId: 'B', pid: otherPid, host: 'testhost' })
   assert.equal(second.ok, false)
   assert.equal(second.owner.instanceId, 'A')
   assert.match(second.why, /另一个插件实例|已经被/)
@@ -108,12 +116,14 @@ test('claimRoot：同机重启时旧 pid 已死 → 心跳再新也能立刻接�
   assert.equal(raw.host, 'testhost')
 })
 
-test('claimRoot：同机 pid 还活着 → 心跳新鲜时仍然拒绝（两份她同时开着）', async () => {
+test('claimRoot：同进程重载（pid 不变、instanceId 变了）→ 允许接管自己的旧声明', async () => {
   const root = await tmpRoot()
   const now = 1_800_000_000_000
   await claimRoot(root, { instanceId: 'A', now, pid: process.pid, host: 'testhost' })
-  const other = await claimRoot(root, { instanceId: 'B', now: now + 1000, pid: process.pid, host: 'testhost' })
-  assert.equal(other.ok, false)
+  const reloaded = await claimRoot(root, { instanceId: 'B', now: now + 1000, pid: process.pid, host: 'testhost' })
+  assert.equal(reloaded.ok, true, '同 pid 重载不该被自己挡在门外')
+  const raw = JSON.parse(await fs.readFile(join(root, TENANT_FILE), 'utf8'))
+  assert.equal(raw.instanceId, 'B', '接管后文件该写成新的 instanceId')
 })
 
 test('claimRoot：旧声明过期（心跳断了）可以被接管；release 之后也能立刻接管', async () => {
