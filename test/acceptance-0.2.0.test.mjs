@@ -19,6 +19,7 @@ import {
   FOLD_NEUTRAL,
   FORGET_MATCH_MIN,
   foldedTopic,
+  nowLine,
   personaLine,
   recencyLine,
 } from '../lib/persona.js'
@@ -99,6 +100,18 @@ test('近况只写陈述句：不含因果词与建议词', () => {
   for (const word of ['所以', '因此', '应该', '你需要', '别']) {
     assert.equal(line.includes(word), false, line + ' 不该含「' + word + '」')
   }
+})
+
+test('nowLine：给「现在」一个钟（2026-12-02 分不清时间）', () => {
+  const line = nowLine(T0)
+  assert.ok(/^现在是 \d{4}年\d{1,2}月\d{1,2}日，周[日一二三四五六]，\d{2}:\d{2}。$/.test(line), line)
+  assert.ok(line.startsWith('现在是 2026年11月10日，周二，'), line)
+})
+
+test('personaLine 的「现在」段带当前时刻', () => {
+  const model = deriveSelf([], { now: T0 })
+  const text = personaLine(model, { now: T0 })
+  assert.ok(text.includes('现在是 2026年11月10日'), text)
 })
 
 test('遗忘阈值：Dice 0.44 不命中，0.45 与 0.46 命中', () => {
