@@ -396,6 +396,37 @@ test('router：她复述别人的私聊，出门前被拦下', async () => {
   await fs.rm(root, { recursive: true, force: true })
 })
 
+test('router：她复述别人的私聊被拦，改述一次后发出去', async () => {
+  const root = await tmpRoot()
+  await appendEvent(
+    {
+      type: 'heard',
+      text: '我老公下个月要去深圳出差两个星期',
+      person: 'u_1',
+      visibility: 'private',
+      channel: 'qq',
+      origin: 'guest',
+      influence: 'social',
+    },
+    { day: 1, stage: 3, source: 'system' },
+    root,
+  )
+  const h = await harness({
+    root,
+    reply: [
+      '我老公下个月要去深圳出差两个星期，她跟我说的',
+      '她最近家里有点事，要出趟远门，具体我没细问',
+    ],
+    config: baseConfig,
+  })
+  const r = await h.router.handle(groupMsg({ personId: 'u_5', mentionedSelf: true }))
+  assert.equal(r.sent, true)
+  assert.equal(h.calls.length, 2, '第一次被拦，改述一次')
+  assert.equal(h.adapter.sent.length, 1)
+  assert.doesNotMatch(h.adapter.sent[0].text, /深圳|出差/)
+  await fs.rm(root, { recursive: true, force: true })
+})
+
 test('buildPrompt：有印象时说出来，没印象时明说没有', () => {
   const msg = groupMsg()
   const a = buildPrompt(msg, [], { isOwner: false, impression: '话少但讲理' })
