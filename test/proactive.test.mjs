@@ -250,6 +250,27 @@ test('her_say 的显示结果是 ContentBlock 数组，不是字符串（0.8.2 �
   assert.match(spec.output.render({}, { ok: false, note: '这条没记下。' }).at(0).text, /没记下/)
 })
 
+test('her_say：投递失败时要说没送到，不能让她把「记下了」当「发出去了」', () => withRoot(async (root) => {
+  line(root, ev({ id: 'ev_mat', text: '一件真实发生过的事' }))
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '3774660329' } } }))
+  const registered = []
+  registerProactive({ tools: { register: (t) => registered.push(t) } }, {
+    root,
+    tenant: { root, herDir: '', tenant: { ok: true, instanceId: '', why: '' } },
+    log: () => {},
+    channels: { adapters: new Map([['qq', { async send() { return { ok: false, why: 'bad_target' } } }]]) },
+  })
+  const tool = registered[0]
+  const out = await tool.execute(
+    { text: '这句没送出去', refs: ['ev_mat'], deliver: 'sister' },
+    { session: { header: { id: 'session-26cbdc5e', cwd: join(root, 'home') } } },
+  )
+  assert.equal(out.ok, true)
+  assert.match(out.note, /没送到/)
+  assert.doesNotMatch(out.note, /发给你姐妹了/)
+  assert.match(tool.output.render({}, out)[0].text, /没送到/)
+}))
+
 test('turnsToday / lastTurnAt 只认当日与最近一次，不把别人的 meta 算进来', () => {
   const now = Date.now()
   const dk = dateKey(new Date(now))
@@ -513,6 +534,7 @@ test('姐妹冷却：刚找过她，10 分钟内不再发', () => withRoot(async
   assert.equal(r.ok, false)
   assert.match(r.note, /刚找过她/)
   assert.match(r.note, /7 分钟/)
+  assert.match(r.note, /不是今天的次数用完了/, '冷却不是每日次数用完，别让她这么转告')
   const later = await writeSay(root, { text: '过十分钟了。', refs: ['ev_say'], target: 'sister', now: at + 7 * 60_000 })
   assert.equal(later.ok, true, '满 10 分钟就该放行')
 }))
