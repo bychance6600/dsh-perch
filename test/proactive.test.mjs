@@ -1,18 +1,18 @@
 /**
- * proactive.test.mjs —— 她主动开口（0.8.1 本机实验，用户 m04610，只在 .dev 下启用）
+ * proactive.test.mjs —— 她主动开口（2026-10-30 m04610；0.5.3 起公开版）
  *
  * 为什么单独测：这一层最容易长成「系统命令她说话」。
  * 这里钉住四条边界：
  *   - 触发只是开门，不是任务（prompt 里可以什么都不做，不含「你应该」）；
  *   - 她说的话必须指回真实事件（refs 1–6 条，且得是她自己的话/听见的话）；
  *   - 频率是上限（一天最多几次、冷却几小时），不是每天必须说；
- *   - 工具默认不在白名单里，只有 .dev + 开关打开才会出现。
+ *   - 工具默认就在白名单里（0.5.3 团队 #12），公开版与开发版同一套。
  */
 import { test } from 'node:test'
 import os from 'node:os'
 import path from 'node:path'
 import fsx from 'node:fs'
-import { deliverToOwner } from '../lib/proactive.js'
+import { deliverToOwner, deliverToSister } from '../lib/proactive.js'
 import { saveChannelOwner } from '../lib/owner.js'
 import assert from 'node:assert/strict'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -215,11 +215,12 @@ test('her_say 的每日上限真拦，元话语不算一次开口，坐标用 de
   assert.ok(said.day > 1, '不能写死成第 1 天')
 }))
 
-test('默认白名单里没有 her_say；只有 .dev 下注册了才看得见', () => {
-  assert.equal(HER_TOOLS.includes('her_say'), false, '公开版不能有这个工具')
+test('0.5.3 起 her_say 默认就在白名单里，公开版也注册', () => {
+  assert.equal(HER_TOOLS.includes('her_say'), true, '公开版也要能主动开口')
   const src = readFileSync(new URL('../lib/proactive.js', import.meta.url), 'utf8')
   assert.match(src, /name: 'her_say'/)
-  assert.match(src, /devModeSync/, '注册要跟提示词、界面共用同一个 .dev 判据')
+  assert.doesNotMatch(src, /devModeSync\s*\(/, '公开版不再靠 .dev 判据')
+  assert.match(src, /sisterMaxPerDay/, '姐妹有独立上限')
 
   const registered = []
   const ctx = { tools: { register: (t) => registered.push(t) } }
@@ -449,3 +450,66 @@ test('deliverToOwner：QQ 关着、或者没有适配器，就当没这回事，
   fsx.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, ownerId: '10002' } } }))
   assert.equal(await deliverToOwner(root, '在。', { channels: { adapters: new Map() } }), false)
 })
+
+test('deliverToSister：配了姐妹号送到她私聊；没配就什么都不发', () => withRoot(async (root) => {
+  const sent = []
+  const ch = { adapters: new Map([['qq', { async send(x) { sent.push(x); return { ok: true } } }]]) }
+  const cfg = (qq) => writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq } }))
+  cfg({ enabled: true, sisterId: '3774660329' })
+  assert.equal(await deliverToSister(root, '我换杯子了。', { channels: ch }), true)
+  assert.equal(sent[0].conversation.id, '3774660329')
+  const { events } = await readEvents(root)
+  assert.ok(events.some((e) => e.type === 'meta' && String(e.text ?? '').startsWith('proactive-sister-dm:')))
+  cfg({ enabled: true })
+  assert.equal(await deliverToSister(root, '在。', { channels: ch }), false)
+  assert.equal(sent.length, 1)
+}))
+
+test('writeSay：对姐妹说的话记成 social，前缀跟对主人分开', () => withRoot(async (root) => {
+  const now = new Date()
+  now.setHours(10, 0, 0, 0)
+  const at = now.getTime()
+  line(root, { id: 'ev_say', type: 'utterance', text: '今天想喝冰美式。', ts: new Date(at - 3_600_000).toISOString(), day: dateKey(new Date(at)) })
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '3774660329' } } }))
+  const r = await writeSay(root, { text: '我换了杯子。', refs: ['ev_say'], target: 'sister', now: at })
+  assert.equal(r.ok, true)
+  const { events } = await readEvents(root)
+  const said = events.find((e) => e.id === r.id)
+  assert.match(said.text, /^（她主动对姐妹说）/)
+  assert.deepEqual(
+    [said.influence, said.origin, said.channel, said.visibility, said.person],
+    ['social', 'self', 'qq', 'private', 'u_3774660329'],
+  )
+  assert.ok(events.some((e) => e.type === 'meta' && String(e.text ?? '').startsWith(`proactive-sister:${dateKey(new Date(at))}:`)))
+}))
+
+test('姐妹上限：一天 8 次，第 9 次拒；不占对主人的 2 次', () => withRoot(async (root) => {
+  const now = new Date()
+  now.setHours(9, 0, 0, 0)
+  const base = now.getTime()
+  line(root, { id: 'ev_say', type: 'utterance', text: '今天想喝冰美式。', ts: new Date(base - 3_600_000).toISOString(), day: dateKey(new Date(base)) })
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '3774660329' } } }))
+  for (let i = 0; i < 8; i += 1) {
+    const r = await writeSay(root, { text: `第 ${i + 1} 句。`, refs: ['ev_say'], target: 'sister', now: base + i * 31 * 60_000 })
+    assert.equal(r.ok, true, `第 ${i + 1} 句应该能写`)
+  }
+  const ninth = await writeSay(root, { text: '第 9 句。', refs: ['ev_say'], target: 'sister', now: base + 8 * 31 * 60_000 })
+  assert.equal(ninth.ok, false)
+  assert.match(ninth.note, /够多了/)
+  const owner = await writeSay(root, { text: '想问你一件事。', refs: ['ev_say'], now: base + 9 * 31 * 60_000 })
+  assert.equal(owner.ok, true, '姐妹的次数不该挤掉对主人的')
+}))
+
+test('姐妹冷却：刚找过她，30 分钟内不再发', () => withRoot(async (root) => {
+  const now = new Date()
+  now.setHours(10, 0, 0, 0)
+  const at = now.getTime()
+  const ago = new Date(at - 10 * 60_000)
+  line(root, { id: 'ev_say', type: 'utterance', text: '今天想喝冰美式。', ts: new Date(at - 3_600_000).toISOString(), day: dateKey(new Date(at)) })
+  line(root, { id: 'ev_sister_dm', type: 'meta', text: `proactive-sister-dm:${ago.toISOString()}`, ts: ago.toISOString(), day: dateKey(now) })
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '3774660329' } } }))
+  const r = await writeSay(root, { text: '又想到一件事。', refs: ['ev_say'], target: 'sister', now: at })
+  assert.equal(r.ok, false)
+  assert.match(r.note, /刚找过她/)
+  assert.match(r.note, /20 分钟/)
+}))

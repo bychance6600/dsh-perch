@@ -211,6 +211,26 @@ test('router：填了主人的账号，同一个人在私信里就是「他」�
   await fs.rm(h2.root, { recursive: true, force: true })
 })
 
+test('router：姐妹私聊标记成「你姐妹」，听见的话仍算外面的人', async () => {
+  const cfg = { channels: { qq: { enabled: true, sisterId: '3774660329' } } }
+  const h = await harness({ stage: 3, config: cfg })
+  const r = await h.router.handle(groupMsg({
+    kind: 'dm',
+    conversationId: '3774660329',
+    personId: 'u_3774660329',
+    personName: '云湄',
+    text: '我今天把杯子换了。',
+  }))
+  assert.equal(r.sent, true)
+  const prompt = h.calls[0].content[0].text
+  assert.match(prompt, /你姐妹\s*云湄/)
+  const { events } = await readEvents(h.root)
+  const heard = events.find((e) => e.type === 'heard')
+  assert.equal(heard.origin, 'guest', '姐妹也是外面的人，不是主人')
+  assert.equal(heard.influence, 'social')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
 test('router：回复里只剩脚手架时，不发也不记（2026-11-05 真机：空的工具块发到了 QQ）', async () => {
   const cfg = { channels: { qq: { enabled: true, ownerId: '10086' } } }
   const h = await harness({
