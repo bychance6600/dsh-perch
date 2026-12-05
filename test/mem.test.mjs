@@ -127,13 +127,13 @@ test('空的话不记（避免一堆空行占名额）', () => withRoot(async (r
   assert.equal((await recentExchanges(root)).length, 0)
 }))
 
-function fakeCtx({ createId = 'sess-new' } = {}) {
-  const calls = { create: [], rename: [], get: [] }
+function fakeCtx({ createId = 'sess-new', archive } = {}) {
+  const calls = { create: [], rename: [], get: [], archive: [], seq: [] }
   return {
     calls,
     sessionController: {
-      async create(args) { calls.create.push(args); return { sessionId: createId } },
-      async rename(args) { calls.rename.push(args); return {} },
+      async create(args) { calls.create.push(args); calls.seq.push(`create:${createId}`); return { sessionId: createId } },
+      async rename(args) { calls.rename.push(args); calls.seq.push(`rename:${args.sessionId}`); return {} },
     },
     get(name) {
       calls.get.push(name)
@@ -142,6 +142,14 @@ function fakeCtx({ createId = 'sess-new' } = {}) {
           get: () => ({ id: 'ws-1', sessionIds: ['sess-old'], path: '/x' }),
           archivedSessionIds: [],
           list: () => [{ id: 'ws-1', path: '/x', title: '她的家' }],
+          // 宿主的 archiveSession 是异步的、会查活动（#23）；这里记下调用与顺序，
+          // 想让它抛错（收不动）就传 archive。
+          async archiveSession(sid, opts) {
+            calls.archive.push({ sid, opts })
+            calls.seq.push(`archive:${sid}`)
+            if (archive) return archive(sid, opts)
+            return {}
+          },
         }
       }
       return null
@@ -172,6 +180,71 @@ test('轮换：旧会话改名留档、新会话接管、原话搬过去', () =>
   assert.equal(st.turns, 0)
   const carry = await activeCarry(root)
   assert.match(carry, /你还记得那天吗/)
+}))
+
+// 2026-12-05（#23）：轮换只改名不归档，侧栏会随轮换一直堆——同一天换两次还会
+// 撞出两条一模一样的「2026-12-03 之前」。这两件事一起钉：旧会话收起来、标题带时分。
+test('轮换后旧会话归档：带 stopActivity，且发生在新会话建好之后（#23）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+
+  const ctx = fakeCtx()
+  const r = await rotateTalkSession(ctx, { root })
+  assert.equal(r.ok, true)
+
+  assert.equal(ctx.calls.archive.length, 1)
+  assert.equal(ctx.calls.archive[0].sid, 'sess-old')
+  // 不带 stopActivity 宿主会抛 WorkspaceActiveSessionError，旧会话根本收不动
+  assert.equal(ctx.calls.archive[0].opts?.stopActivity, true)
+  // 顺序：先改名留档、先建好新会话，再收旧的——收的时候出错也不会把屋子指向空的
+  assert.ok(ctx.calls.seq.includes('rename:sess-old'))
+  assert.ok(ctx.calls.seq.indexOf('rename:sess-old') < ctx.calls.seq.indexOf('archive:sess-old'))
+  assert.ok(ctx.calls.seq.indexOf('create:sess-new') < ctx.calls.seq.indexOf('archive:sess-old'))
+}))
+
+test('归档失败不挡轮换：只记一行，会话照换（#23）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+
+  const logs = []
+  const ctx = fakeCtx({ archive: () => { throw new Error('WorkspaceActiveSessionError: busy') } })
+  const r = await rotateTalkSession(ctx, { root, log: (m) => logs.push(String(m)) })
+  assert.equal(r.ok, true)
+  assert.equal(r.sessionId, 'sess-new')
+  assert.ok(logs.some((l) => l.includes('归档')), logs.join(' | '))
+  assert.equal((await homeStatus(root)).sessionId, 'sess-new')
+}))
+
+test('留档标题带时分：同一天换两次也不重名（#23）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+
+  const a = fakeCtx({ createId: 'sess-a' })
+  assert.equal((await rotateTalkSession(a, { root, stamp: '2026-12-03 14:20' })).ok, true)
+  const b = fakeCtx({ createId: 'sess-b' })
+  assert.equal((await rotateTalkSession(b, { root, stamp: '2026-12-03 15:05' })).ok, true)
+
+  const t1 = a.calls.rename[0].title
+  const t2 = b.calls.rename[0].title
+  assert.match(t1, /·2026-12-03 14:20 之前$/)
+  assert.match(t2, /·2026-12-03 15:05 之前$/)
+  assert.notEqual(t1, t2, '同一天两段必须能分开')
+}))
+
+test('不给 stamp 时标题里也带时分，且回给调用方（#23）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+
+  const ctx = fakeCtx()
+  const r = await rotateTalkSession(ctx, { root })
+  assert.equal(r.ok, true)
+  assert.match(ctx.calls.rename[0].title, /·\d{4}-\d{2}-\d{2} \d{2}:\d{2} 之前$/)
+  assert.equal(r.when, ctx.calls.rename[0].title.split('·')[1].replace(/ 之前$/, ''))
+  assert.match(r.title || '', /\S/)
 }))
 
 test('换会话只换该换的：preset / hearAt / title 这些还不能丢（issue #14 第二报）', () => withRoot(async (root) => {
