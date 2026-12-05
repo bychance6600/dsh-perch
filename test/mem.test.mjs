@@ -287,6 +287,84 @@ test('超时轮换：stopActivity 原样传给宿主，不硬关旧会话的活�
   assert.equal(ctx.calls.archive[0].opts?.stopActivity, false)
 }))
 
+// 2026-12-05（#23 复审）：秒也挡不住连点两次——同一秒换两次会撞出同一个留档名。
+test('同一秒换两次也不重名：撞上就加序号（#23 复审）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+
+  const a = fakeCtx({ createId: 'sess-a' })
+  const ra = await rotateTalkSession(a, { root, stamp: '2026-12-03 14:20:31' })
+  const b = fakeCtx({ createId: 'sess-b' })
+  const rb = await rotateTalkSession(b, { root, stamp: '2026-12-03 14:20:31' })
+
+  assert.equal(ra.when, '2026-12-03 14:20:31')
+  assert.match(a.calls.rename[0].title, /·2026-12-03 14:20:31 之前$/)
+  assert.equal(rb.when, '2026-12-03 14:20:31-2')
+  assert.match(b.calls.rename[0].title, /·2026-12-03 14:20:31-2 之前$/)
+  assert.notEqual(a.calls.rename[0].title, b.calls.rename[0].title, '同一秒的两段也必须能分开')
+}))
+
+test('等的那条和屋里的不是同一条时不关旧会话的活动（#23 复审）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+
+  // 中途换过绑：调用方等的不是屋里的 old，这时不能拿 stopActivity 去关别人的回合
+  const ctx = fakeCtx()
+  const r = await rotateTalkSession(ctx, { root, expectedSessionId: 'sess-elsewhere' })
+  assert.equal(r.ok, true)
+  assert.equal(ctx.calls.archive.length, 1)
+  assert.equal(ctx.calls.archive[0].opts.stopActivity, false)
+
+  // 对得上时才允许停活动
+  const ctx2 = fakeCtx({ createId: 'sess-new2' })
+  const r2 = await rotateTalkSession(ctx2, { root, expectedSessionId: 'sess-new' })
+  assert.equal(r2.ok, true)
+  assert.equal(ctx2.calls.archive[0].opts.stopActivity, true)
+}))
+
+test('超时留下的旧会话下次轮换补收：pendingArchive 记在 home.json（#23 复审）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+
+  // 第一次超时轮换：旧会话还在跑，归档被宿主拒绝
+  const failCtx = fakeCtx({ archive: () => { throw new Error('WorkspaceActiveSessionError: busy') } })
+  const r1 = await rotateTalkSession(failCtx, { root, stopActivity: false })
+  assert.equal(r1.archived, false)
+  const after1 = JSON.parse(await readFile(homeFile, 'utf8'))
+  assert.equal(after1.pendingArchive?.sessionId, 'sess-old', '收不动的旧会话要记下来')
+  assert.ok(after1.pendingArchive?.when)
+
+  // 第二次正常轮换：开头先把 sess-old 补收掉（只带 stopActivity:false），成功就清账
+  const ctx2 = fakeCtx({ createId: 'sess-new2' })
+  const r2 = await rotateTalkSession(ctx2, { root })
+  assert.equal(r2.ok, true)
+  assert.equal(ctx2.calls.archive[0].sid, 'sess-old')
+  assert.equal(ctx2.calls.archive[0].opts.stopActivity, false, '补收不能再硬关一次活动')
+  assert.equal(ctx2.calls.archive[1].sid, 'sess-new')
+  const after2 = JSON.parse(await readFile(homeFile, 'utf8'))
+  assert.equal(after2.pendingArchive, undefined, '收好了就该把账划掉')
+}))
+
+test('宿主没有 rename：照常轮换，但不报一个没改成的标题（#23 复审）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+
+  const ctx = fakeCtx()
+  delete ctx.sessionController.rename
+  const logs = []
+  const r = await rotateTalkSession(ctx, { root, log: (m) => logs.push(String(m)) })
+  assert.equal(r.ok, true)
+  assert.equal(r.sessionId, 'sess-new')
+  assert.equal(r.title, '', '名字没改成就不回标题')
+  assert.ok(logs.some((l) => l.includes('rename')), logs.join(' | '))
+  const note = rotateNote('', 40, r)
+  assert.ok(!note.includes('叫「'), '没名字就不念「叫「…之前」」')
+}))
+
 test('轮换回执：归档成功说「收起来了」，失败说「还在侧栏里」（#23）', () => {
   const when = '2026-12-03 14:20:31'
   const okText = rotateNote('', 40, { title: '跟她说话', when, archived: true })
