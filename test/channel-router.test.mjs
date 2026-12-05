@@ -11,7 +11,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { createRouter, buildPrompt } from '../lib/channels/router.js'
+import { createRouter, buildPrompt, HEARD_DEDUPE_MS } from '../lib/channels/router.js'
 import { createJournal } from '../lib/journal.js'
 import { createPeople } from '../lib/people.js'
 import { appendEvent, readEvents } from '../lib/store.js'
@@ -1087,5 +1087,30 @@ test('router：这一轮真翻过账本，就不动她的话（M2）', async () 
   const r = await h.router.handle(groupMsg({ text: '你以前是不是去过那家店？' }))
   assert.equal(r.sent, true)
   assert.equal(r.text, '我没去过那家店。')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('router：2 分钟内同一个人同一句只落一条 heard（空白归一，重启双进程）', async () => {
+  const h = await harness({ reply: '嗯。', config: baseConfig })
+  const msg = groupMsg({ text: '今天 风大' })
+  await h.router.handle(msg)
+  await h.router.handle({ ...msg, text: '今天   风大' })
+  const { events } = await readEvents(h.root)
+  const heard = events.filter((e) => e.type === 'heard')
+  assert.equal(heard.length, 1, '同一条消息被两个进程各收一遍，只该记一次')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('router：隔久了、换了人，同样的话照记（去重不误杀）', async () => {
+  let clock = Date.now()
+  const h = await harness({ reply: '嗯。', config: baseConfig, now: () => clock })
+  const msg = groupMsg({ text: '今天风大' })
+  await h.router.handle(msg)
+  clock += HEARD_DEDUPE_MS + 1000
+  await h.router.handle(msg)
+  await h.router.handle(groupMsg({ text: '今天风大', personId: 'u_6', personName: '阿元' }))
+  const { events } = await readEvents(h.root)
+  const heard = events.filter((e) => e.type === 'heard')
+  assert.equal(heard.length, 3, '超过窗口的同一句、以及不同人说的同一句，都不能被吞')
   await fs.rm(h.root, { recursive: true, force: true })
 })
