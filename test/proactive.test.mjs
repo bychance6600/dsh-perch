@@ -271,6 +271,15 @@ test('her_say：投递失败时要说没送到，不能让她把「记下了」�
   assert.match(tool.output.render({}, out)[0].text, /没送到/)
 }))
 
+test('0.5.3 删了总开关：老 config 残留 proactive.enabled:false 也不卡她主动开口', () => withRoot(async (root) => {
+  line(root, ev({ id: 'ev_mat', text: '一件真实发生过的事' }))
+  // 老实例升级过来的配置：总开关还是 false。0.5.3 起这个开关已从设置页删掉，不该再卡。
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ proactive: { enabled: false }, channels: { qq: { enabled: true } } }))
+  const r = await writeSay(root, { text: '我想开口了。', refs: ['ev_mat'], now: Date.now() })
+  assert.equal(r.ok, true)
+  assert.doesNotMatch(r.note ?? '', /关着的/)
+}))
+
 test('turnsToday / lastTurnAt 只认当日与最近一次，不把别人的 meta 算进来', () => {
   const now = Date.now()
   const dk = dateKey(new Date(now))
