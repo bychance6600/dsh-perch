@@ -51,12 +51,19 @@ test('pickHerName 不认指代、不认对他的称呼、不认她说要改自�
   assert.equal(pickHerName('他给我起了名字：小满'), null, '「给我起的」是他在说自己')
   assert.equal(pickHerName('我以后称呼你叫阿岸，行吗'), null, '阿岸是她对他的称呼')
   assert.equal(pickHerName('你叫我去买菜'), null)
+  // 2026-12-05 云雀实例：「我把湄湄给你叫过来？」被抽成名字「过来」，
+  // 工作区变成「过来的家」、会话变成「跟过来说话」。
+  assert.equal(pickHerName('煎饼：你怎么自己在哪坐着 我把湄湄给你叫过来？'), null)
+  assert.equal(pickHerName('你叫过来'), null)
 })
 
 test('nameGivingEvent：主人在私聊/宿主里说的才算，群里别人的玩笑不算', () => {
   assert.equal(nameGivingEvent(ev()), true)
   assert.equal(nameGivingEvent(ev({ channel: 'dsh', visibility: '' })), true)
   assert.equal(nameGivingEvent(ev({ visibility: 'public' })), false, '群里说的是群友的名字')
+  // 2026-12-05 云雀实例：云湄一条私聊「我叫云湄，你叫老大」被认成给她起名，
+  // 标题变成「跟老大说话」。别人（guest / social）的私聊不能给她起名。
+  assert.equal(nameGivingEvent(ev({ origin: 'guest', influence: 'social' })), false, '客人的私聊不算')
   assert.equal(nameGivingEvent(ev({ type: 'utterance', text: '我有名字了：小满' })), true)
   assert.equal(nameGivingEvent(ev({ type: 'utterance', text: '你叫小满，我得先认出这是叫我' })), false)
   assert.equal(nameGivingEvent(ev({ type: 'revise', text: '小满这半句站得住' })), false)
@@ -105,4 +112,19 @@ test('亲属称谓和「让你叫」不是给她起名（2026-11-24 真机：标
   // 真的起名还是认
   assert.equal(pickHerName('云雀是你的名字'), '云雀')
   assert.equal(pickHerName('以后你就叫云雀'), '云雀')
+})
+
+test('herName 不被「叫你+动作」和别人私聊带偏（2026-12-05 云雀实例真机）', async () => {
+  const root = await tmpRoot()
+  const rows = [
+    ev({ id: 'ev_01J000000000000000000000A', text: '是的 云雀是你的名字' }),
+    // 云湄一条私聊里说「我叫云湄，你叫老大」——那是她对他的称呼，不是给云雀起名。
+    ev({ id: 'ev_01J000000000000000000000B', ts: '2026-12-05T10:00:00.000Z', text: '云湄：我叫云湄，你叫老大。', origin: 'guest', influence: 'social' }),
+    // 主人私聊「我把湄湄给你叫过来？」——「叫你+动作」，不是名字。
+    ev({ id: 'ev_01J000000000000000000000C', ts: '2026-12-05T11:00:00.000Z', text: '煎饼：你怎么自己在哪坐着 我把湄湄给你叫过来？' }),
+  ]
+  await fs.writeFile(path.join(root, 'events.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+  assert.equal(await herName(root), '云雀')
+  assert.equal(workspaceTitle(await herName(root)), '云雀的家')
+  assert.equal(sessionTitle(await herName(root)), '跟云雀说话')
 })
