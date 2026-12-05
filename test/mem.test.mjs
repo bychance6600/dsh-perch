@@ -10,17 +10,19 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { personaLine, personaBudget, assemble, foldOlderBeliefs, HARD_BANS, sleepPrompt } from '../lib/persona.js'
 import { renderSelfDoc, writeSelfDoc } from '../lib/selfdoc.js'
-import { writeConfig, appendEvent } from '../lib/store.js'
+import { writeConfig, appendEvent, writeAtomic } from '../lib/store.js'
 import { addExchange, recentExchanges, renderCarry, TALK_KEEP } from '../lib/talkmem.js'
 import { bumpTurns, rotateTalkSession, activeCarry, homeStatus, CARRY_TURNS } from '../lib/home.js'
 import { searchEvents, tokensOf, renderRecall, RECALL_LIMIT } from '../lib/recall.js'
+import { rotateNote } from '../lib/say.js'
 import { normalizeConfig, DEFAULTS } from '../lib/settings.js'
+import { fakeHost, seedHome, readHome, homePath } from './helpers/rotate-host.mjs'
 
 const DAY = 86_400_000
 
@@ -127,81 +129,116 @@ test('空的话不记（避免一堆空行占名额）', () => withRoot(async (r
   assert.equal((await recentExchanges(root)).length, 0)
 }))
 
-function fakeCtx({ createId = 'sess-new' } = {}) {
-  const calls = { create: [], rename: [], get: [] }
-  return {
-    calls,
-    sessionController: {
-      async create(args) { calls.create.push(args); return { sessionId: createId } },
-      async rename(args) { calls.rename.push(args); return {} },
-    },
-    get(name) {
-      calls.get.push(name)
-      if (name === 'workspaceRegistry') {
-        return {
-          get: () => ({ id: 'ws-1', sessionIds: ['sess-old'], path: '/x' }),
-          archivedSessionIds: [],
-          list: () => [{ id: 'ws-1', path: '/x', title: '她的家' }],
-        }
-      }
-      return null
-    },
-  }
-}
-
-test('轮换：旧会话改名留档、新会话接管、原话搬过去', () => withRoot(async (root) => {
-  const { writeAtomic, paths } = await import('../lib/store.js')
-  const homeFile = join(paths(root).root, 'home.json')
-  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+// 下面钉住「旧会话收起来」「留档名带时分秒」「收不动就记账」。
+test('轮换：改名留档、新会话接管、原话搬过去，旧会话收起来（#23）', () => withRoot(async (root) => {
+  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
   await addExchange(root, { me: '你还记得那天吗', her: '记得。' })
-
-  const ctx = fakeCtx()
+  const ctx = fakeHost({ ids: ['sess-new'] })
   const r = await rotateTalkSession(ctx, { root })
-  assert.equal(r.ok, true)
-  assert.equal(r.sessionId, 'sess-new')
-  assert.equal(r.old, 'sess-old')
-
-  // 旧会话必须被改名而不是删除
-  assert.equal(ctx.calls.rename[0].sessionId, 'sess-old')
-  assert.match(ctx.calls.rename[0].title, /之前/)
-  // 新会话用默认标题
-  assert.equal(ctx.calls.rename[1].title, '跟她说话')
-
-  const st = await homeStatus(root)
-  assert.equal(st.sessionId, 'sess-new')
-  assert.equal(st.turns, 0)
-  const carry = await activeCarry(root)
-  assert.match(carry, /你还记得那天吗/)
+  assert.deepEqual([r.ok, r.sessionId, r.old, r.archived], [true, 'sess-new', 'sess-old', true])
+  assert.match(ctx.calls.rename[0].title, /·\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 之前$/)
+  assert.match(await activeCarry(root), /你还记得那天吗/)
+  assert.equal((await homeStatus(root)).sessionId, 'sess-new')
+  assert.deepEqual(ctx.calls.archive.map((c) => [c.sid, c.opts.stopActivity]), [['sess-old', false]], '归档一律不关旧会话的活动')
+  assert.ok(ctx.calls.seq.indexOf('create:sess-new') < ctx.calls.seq.indexOf('archive:sess-old'))
+  assert.equal((await readHome(root)).pendingArchives, undefined, '收成了就把账划掉')
+  assert.match(rotateNote('', 40, r), /上一段收起来了/)
+}))
+test('归档失败不挡轮换：只记一行、账上留一条，回执说「还在侧栏里」（#23）', () => withRoot(async (root) => {
+  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
+  const logs = []
+  const ctx = fakeHost({ ids: ['sess-new'], archive: () => { throw new Error('WorkspaceActiveSessionError: busy') } })
+  const r = await rotateTalkSession(ctx, { root, log: (m) => logs.push(String(m)) })
+  assert.deepEqual([r.ok, r.archived], [true, false])
+  assert.ok(logs.some((l) => l.startsWith('archive:')), logs.join(' | '))
+  assert.deepEqual((await readHome(root)).pendingArchives, ['sess-old'])
+  assert.match(rotateNote('', 40, r), /上一段还在侧栏里/)
+}))
+test('留档名：按天序号，同一天多换、时间回拨都不重名，不给 stamp 也带时分秒（#23）', () => withRoot(async (root) => {
+  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
+  const c1 = fakeHost({ ids: ['sess-a'] })
+  await rotateTalkSession(c1, { root, stamp: '2026-12-03 14:20:31' })
+  const c2 = fakeHost({ ids: ['sess-b'] })
+  const w2 = (await rotateTalkSession(c2, { root, stamp: '2026-12-03 14:20:58' })).when
+  assert.equal(w2, '2026-12-03 14:20:58-2', '同一天第二段带序号')
+  assert.match(c1.calls.rename[0].title, /·2026-12-03 14:20:31 之前$/)
+  assert.equal((await rotateTalkSession(fakeHost({ ids: ['sess-c'] }), { root, stamp: '2026-12-03 14:20:31' })).when, '2026-12-03 14:20:31-3', '时间回拨也不许撞名')
+  const many = fakeHost()
+  const names = []
+  for (let i = 0; i < 21; i += 1) names.push((await rotateTalkSession(many, { root, stamp: '2026-12-05 10:00:00' })).when)
+  names.push((await rotateTalkSession(many, { root, stamp: '2026-12-05 09:00:00' })).when)
+  assert.equal(new Set(names).size, names.length, '换二十多次再回拨也不重')
+}))
+test('home.json 没写进去就不归档，连欠着的也不收（#23 复审）', () => withRoot(async (root) => {
+  await seedHome(root, { sessionId: 'sess-old', turns: 40, pendingArchives: [{ sessionId: 'sess-stale', when: '2026-12-01 09:00:00' }] })
+  const ctx = fakeHost({ ids: ['sess-new'] })
+  const base = ctx.sessionController.create
+  ctx.sessionController.create = async (o) => {
+    const out = await base(o)
+    await rm(homePath(root), { force: true })
+    await mkdir(homePath(root)) // 换成目录：第 3 步一定写不进去
+    return out
+  }
+  const r = await rotateTalkSession(ctx, { root })
+  assert.deepEqual([r.ok, r.archived, ctx.calls.archive.length], [true, false, 0], '屋子还没接管，一条都不能收')
+}))
+test('锁内绑定被改过：不覆盖、刚建的会话收掉，不丢在侧栏（#23 复审）', () => withRoot(async (root) => {
+  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
+  const ctx = fakeHost({ ids: ['sess-new'] })
+  const base = ctx.sessionController.create
+  ctx.sessionController.create = async (o) => { const out = await base(o); await seedHome(root, { sessionId: 's-other' }); return out }
+  const r = await rotateTalkSession(ctx, { root })
+  assert.deepEqual([r.ok, r.sessionId], [false, ''])
+  assert.equal((await readHome(root)).sessionId, 's-other')
+  assert.deepEqual(ctx.calls.archive.map((c) => c.sid), ['sess-new'])
+}))
+test('收不动的旧会话攒成列表，下次逐条补收并清空；旧单条也能迁（#23 复审）', () => withRoot(async (root) => {
+  await seedHome(root, { sessionId: 's-old-1', turns: 40, pendingArchive: { sessionId: 's-legacy', when: '2026-12-04 09:00:00' } })
+  let fail = true
+  const ctx = fakeHost({ ids: ['s-new-1', 's-new-2', 's-new-3'], archive: () => { if (fail) throw new Error('WorkspaceActiveSessionError: busy') } })
+  await rotateTalkSession(ctx, { root, stamp: '2026-12-05 10:00:00' })
+  await rotateTalkSession(ctx, { root, stamp: '2026-12-05 10:05:00' })
+  assert.deepEqual((await readHome(root)).pendingArchives.sort(), ['s-legacy', 's-new-1', 's-old-1'])
+  fail = false
+  ctx.calls.archive.length = 0
+  await rotateTalkSession(ctx, { root, stamp: '2026-12-05 10:10:00' })
+  assert.deepEqual(ctx.calls.archive.map((c) => c.sid).sort(), ['s-legacy', 's-new-1', 's-new-2', 's-old-1'])
+  assert.deepEqual(ctx.calls.archive.filter((c) => c.sid !== 's-new-2').map((c) => c.opts.stopActivity), [false, false, false], '补收不许停活动')
+  const st = await readHome(root)
+  assert.equal(st.pendingArchives, undefined)
+  assert.equal(st.pendingArchive, undefined, '迁走之后别留旧字段')
+}))
+test('并发轮换串行跑：两轮不交错，两边没收起来的旧会话都在账上（#23 复审）', () => withRoot(async (root) => {
+  await seedHome(root, { sessionId: 's-old-1', turns: 40 })
+  let release
+  const gate = new Promise((r) => { release = r })
+  const failing = async () => { await gate; throw new Error('WorkspaceActiveSessionError: busy') }
+  const a = fakeHost({ ids: ['s-a'], archive: failing })
+  const pa = rotateTalkSession(a, { root, stamp: '2026-12-05 10:00:00' })
+  while (!a.calls.archive.length) await new Promise((r) => setTimeout(r, 5))
+  const b = fakeHost({ ids: ['s-b'], archive: failing })
+  const pb = rotateTalkSession(b, { root, stamp: '2026-12-05 10:00:01' })
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(b.calls.create.length, 0, '上一轮没走完，这一轮不开始')
+  release()
+  await Promise.all([pa, pb])
+  assert.deepEqual((await readHome(root)).pendingArchives.sort(), ['s-a', 's-old-1'])
 }))
 
 test('换会话只换该换的：preset / hearAt / title 这些还不能丢（issue #14 第二报）', () => withRoot(async (root) => {
-  const { writeAtomic, paths } = await import('../lib/store.js')
-  const homeFile = join(paths(root).root, 'home.json')
-  // 以前这里整份覆盖写，preset/hearAt/title 全被抹掉 —— 换完会话旁听节奏归零、
-  // 她挑的那套预设也丢了，但没有任何日志能看出来。
+  const homeFile = homePath(root)
   await writeAtomic(homeFile, JSON.stringify({
-    wsId: 'ws-1',
-    sessionId: 'sess-old',
-    turns: 40,
-    preset: '那个人挑的那套',
-    hearAt: 7,
-    title: '她自己起的名字',
-    adoptedAt: '2026-10-01T00:00:00.000Z',
+    wsId: 'ws-1', sessionId: 'sess-old', turns: 40, preset: '那个人挑的那套',
+    hearAt: 7, title: '她自己起的名字', adoptedAt: '2026-10-01T00:00:00.000Z',
   }))
-
-  const r = await rotateTalkSession(fakeCtx(), { root })
+  const r = await rotateTalkSession(fakeHost({ ids: ['sess-new'] }), { root })
   assert.equal(r.ok, true)
-
   const raw = JSON.parse(await readFile(homeFile, 'utf8'))
-  assert.equal(raw.sessionId, 'sess-new')
-  assert.equal(raw.turns, 0)
-  assert.equal(raw.preset, '那个人挑的那套')
-  assert.equal(raw.hearAt, 7)
-  assert.equal(raw.title, '她自己起的名字')
-  assert.equal(raw.rotatedFrom, 'sess-old')
-  assert.ok(raw.rotatedAt)
+  assert.deepEqual(
+    [raw.sessionId, raw.turns, raw.preset, raw.hearAt, raw.title, raw.rotatedFrom],
+    ['sess-new', 0, '那个人挑的那套', 7, '她自己起的名字', 'sess-old'],
+  )
 }))
-
 test('搬运最多管 8 轮，之后自己消失（否则她会被一段旧话钉住）', () => withRoot(async (root) => {
   const { writeAtomic, paths } = await import('../lib/store.js')
   const homeFile = join(paths(root).root, 'home.json')
