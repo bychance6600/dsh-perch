@@ -357,7 +357,7 @@ node --test --test-isolation=none  # 沙箱 / 受限环境（跨文件会有假�
 node --test test/<file>.test.mjs   # 单文件
 ```
 
-当前基线（2026-12-05 实测，数字以计划库 `STATE.json` 为准）：正常环境 `node --test` **1704 条 / 1702 过 / 1 红 / 1 skip**；受限环境 `node --test --test-isolation=none` **1704 条 / 1697 过 / 6 红 / 1 skip**（唯一 skip 是 `test/router-forget-cache.test.mjs` 的模块 mock 用例：要带 `--experimental-test-module-mocks` 才跑，全量默认跳过）。红都是已知环境项（坏 JSON、cover、`growth_commit 落库`、ULID、出站软链接——Windows 没有符号链接权限、`withFileLock` 串行；单跑对应文件会绿）。**不许新增红。**
+当前基线（2026-12-05 实测，数字以计划库 `STATE.json` 为准）：正常环境 `node --test` **1704 条 / 1702 过 / 1 红 / 1 skip**；受限环境 `node --test --test-isolation=none` **1704 条 / 1697 过 / 6 红 / 1 skip**（唯一 skip 是 `test/router-forget-cache.test.mjs` 的模块 mock 用例：要同时带 `--experimental-test-module-mocks` 与环境变量 `DSH_ACCEPTANCE_MODULE_MOCKS=1` 才跑，全量默认跳过）。红都是已知环境项（坏 JSON、cover、`growth_commit 落库`、ULID、出站软链接——Windows 没有符号链接权限、`withFileLock` 串行；单跑对应文件会绿）。**不许新增红。**
 
 零依赖是铁律：`dependencies` / `peerDependencies` / `devDependencies` 三个永远 `{}`，测试只用 `node:test`。
 
