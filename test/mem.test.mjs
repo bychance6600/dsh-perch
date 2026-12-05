@@ -10,7 +10,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -20,6 +20,7 @@ import { writeConfig, appendEvent } from '../lib/store.js'
 import { addExchange, recentExchanges, renderCarry, TALK_KEEP } from '../lib/talkmem.js'
 import { bumpTurns, rotateTalkSession, activeCarry, homeStatus, CARRY_TURNS } from '../lib/home.js'
 import { searchEvents, tokensOf, renderRecall, RECALL_LIMIT } from '../lib/recall.js'
+import { rotateNote } from '../lib/say.js'
 import { normalizeConfig, DEFAULTS } from '../lib/settings.js'
 
 const DAY = 86_400_000
@@ -194,6 +195,7 @@ test('轮换后旧会话归档：带 stopActivity，且发生在新会话建好�
   assert.equal(r.ok, true)
 
   assert.equal(ctx.calls.archive.length, 1)
+  assert.equal(r.archived, true)
   assert.equal(ctx.calls.archive[0].sid, 'sess-old')
   // 不带 stopActivity 宿主会抛 WorkspaceActiveSessionError，旧会话根本收不动
   assert.equal(ctx.calls.archive[0].opts?.stopActivity, true)
@@ -213,25 +215,28 @@ test('归档失败不挡轮换：只记一行，会话照换（#23）', () => wi
   const r = await rotateTalkSession(ctx, { root, log: (m) => logs.push(String(m)) })
   assert.equal(r.ok, true)
   assert.equal(r.sessionId, 'sess-new')
+  // 没真收起来：回给调用方的 archived 必须是 false，文案才说「还在侧栏里」
+  assert.equal(r.archived, false)
   assert.ok(logs.some((l) => l.includes('归档')), logs.join(' | '))
   assert.equal((await homeStatus(root)).sessionId, 'sess-new')
 }))
 
-test('留档标题带时分：同一天换两次也不重名（#23）', () => withRoot(async (root) => {
+test('留档标题带时分秒：同一分钟换两次也不重名（#23）', () => withRoot(async (root) => {
   const { writeAtomic, paths } = await import('../lib/store.js')
   const homeFile = join(paths(root).root, 'home.json')
   await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
 
+  // 同一分钟里的两次轮换：只到分还是会撞，必须带上秒
   const a = fakeCtx({ createId: 'sess-a' })
-  assert.equal((await rotateTalkSession(a, { root, stamp: '2026-12-03 14:20' })).ok, true)
+  assert.equal((await rotateTalkSession(a, { root, stamp: '2026-12-03 14:20:31' })).ok, true)
   const b = fakeCtx({ createId: 'sess-b' })
-  assert.equal((await rotateTalkSession(b, { root, stamp: '2026-12-03 15:05' })).ok, true)
+  assert.equal((await rotateTalkSession(b, { root, stamp: '2026-12-03 14:20:58' })).ok, true)
 
   const t1 = a.calls.rename[0].title
   const t2 = b.calls.rename[0].title
-  assert.match(t1, /·2026-12-03 14:20 之前$/)
-  assert.match(t2, /·2026-12-03 15:05 之前$/)
-  assert.notEqual(t1, t2, '同一天两段必须能分开')
+  assert.match(t1, /·2026-12-03 14:20:31 之前$/)
+  assert.match(t2, /·2026-12-03 14:20:58 之前$/)
+  assert.notEqual(t1, t2, '同一分钟的两段也必须能分开')
 }))
 
 test('不给 stamp 时标题里也带时分，且回给调用方（#23）', () => withRoot(async (root) => {
@@ -242,10 +247,59 @@ test('不给 stamp 时标题里也带时分，且回给调用方（#23）', () =
   const ctx = fakeCtx()
   const r = await rotateTalkSession(ctx, { root })
   assert.equal(r.ok, true)
-  assert.match(ctx.calls.rename[0].title, /·\d{4}-\d{2}-\d{2} \d{2}:\d{2} 之前$/)
+  assert.match(ctx.calls.rename[0].title, /·\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 之前$/)
   assert.equal(r.when, ctx.calls.rename[0].title.split('·')[1].replace(/ 之前$/, ''))
   assert.match(r.title || '', /\S/)
 }))
+
+test('home.json 没写进去就不归档：新会话还没接管，旧会话不能收（#23）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+
+  // 建新会话时把 home.json 换成目录：函数开头那份 saved 已经读到；
+  // 第 3 步写盘必定失败（EISDIR/EPERM），homeSaved 立不起来。
+  const ctx = fakeCtx()
+  const orig = ctx.sessionController.create
+  ctx.sessionController.create = async (args) => {
+    const out = await orig(args)
+    await rm(homeFile, { force: true })
+    await mkdir(homeFile)
+    return out
+  }
+
+  const r = await rotateTalkSession(ctx, { root })
+  assert.equal(r.ok, true, '落盘失败不影响这次轮换本身')
+  assert.equal(r.archived, false)
+  assert.equal(ctx.calls.archive.length, 0, '屋子还没接管，不能把旧会话收掉')
+}))
+
+test('超时轮换：stopActivity 原样传给宿主，不硬关旧会话的活动（#23）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 'sess-old', turns: 40 }))
+
+  const ctx = fakeCtx()
+  const r = await rotateTalkSession(ctx, { root, stopActivity: false })
+  assert.equal(r.ok, true)
+  assert.equal(r.archived, true)
+  assert.equal(ctx.calls.archive.length, 1)
+  assert.equal(ctx.calls.archive[0].opts?.stopActivity, false)
+}))
+
+test('轮换回执：归档成功说「收起来了」，失败说「还在侧栏里」（#23）', () => {
+  const when = '2026-12-03 14:20:31'
+  const okText = rotateNote('', 40, { title: '跟她说话', when, archived: true })
+  assert.match(okText, /聊满 40 轮/)
+  assert.match(okText, /上一段收起来了/)
+  assert.ok(!okText.includes('还在侧栏里'))
+  assert.ok(okText.includes(`「跟她说话·${when} 之前」`))
+
+  const failText = rotateNote('她这次没说话。', 40, { title: '跟她说话', when, archived: false })
+  assert.ok(failText.startsWith('她这次没说话。 '), '原来的话要留在前面')
+  assert.match(failText, /上一段还在侧栏里/)
+  assert.ok(!failText.includes('收起来了'))
+})
 
 test('换会话只换该换的：preset / hearAt / title 这些还不能丢（issue #14 第二报）', () => withRoot(async (root) => {
   const { writeAtomic, paths } = await import('../lib/store.js')
