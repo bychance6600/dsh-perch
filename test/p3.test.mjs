@@ -1,4 +1,4 @@
-﻿/**
+/**
  * p3.test.mjs —— 信箱与对话入口（P3-1 / P3-2）
  *
  * 这一组测试守的是"两个方向真的通了"，而不是"代码看起来对"：
@@ -412,18 +412,26 @@ test('轮换：waitTurnEnd 超时时用 stopActivity:false 归档，失败后回
 
     const ctx = rotatingCtx()
     // 有事件总线但这一轮永远不结束：waitTurnEnd 走 timeoutMs 分支（500ms），返回 false。
-    ctx.on = () => () => {}
-    ctx.sessionController.prompt = async () => { await her(root, 'utterance', '还在说……') }
+    // 有总线时 waitTurnEnd 会给自己的超时定时器 unref（真机上还有别的活干）；测试里
+    // 没有别的句柄，事件循环会先空掉，Node 会判「Promise 永远悬着」并取消用例
+    // （CI 的 ubuntu 22 / Windows 两轮就这样红过）。撑一根不 unref 的定时器到超时之后。
+    const keepAlive = setTimeout(() => {}, 1_500)
+    try {
+      ctx.on = () => () => {}
+      ctx.sessionController.prompt = async () => { await her(root, 'utterance', '还在说……') }
 
-    const r = await sayToHer(ctx, '在吗', { root, waitMs: 500 })
+      const r = await sayToHer(ctx, '在吗', { root, waitMs: 500 })
 
-    assert.equal(r.ok, true, '轮换归档失败不算这句话失败')
-    assert.equal(r.rotated, 's-house', '会话本身照样换成功了')
-    assert.equal(ctx.archiveAttempts.length, 1)
-    assert.equal(ctx.archiveAttempts[0].sid, 's-house')
-    assert.equal(ctx.archiveAttempts[0].opts.stopActivity, false, '超时了就不能硬关旧会话的活动')
-    assert.deepEqual(ctx.archived, [], '宿主拒绝归档时旧会话必须还在侧栏')
-    assert.match(r.note, /上一段还在侧栏里/, '没归档成不能报「收起来了」')
-    assert.match(r.note, /\d{2}:\d{2}:\d{2}/)
+      assert.equal(r.ok, true, '轮换归档失败不算这句话失败')
+      assert.equal(r.rotated, 's-house', '会话本身照样换成功了')
+      assert.equal(ctx.archiveAttempts.length, 1)
+      assert.equal(ctx.archiveAttempts[0].sid, 's-house')
+      assert.equal(ctx.archiveAttempts[0].opts.stopActivity, false, '超时了就不能硬关旧会话的活动')
+      assert.deepEqual(ctx.archived, [], '宿主拒绝归档时旧会话必须还在侧栏')
+      assert.match(r.note, /上一段还在侧栏里/, '没归档成不能报「收起来了」')
+      assert.match(r.note, /\d{2}:\d{2}:\d{2}/)
+    } finally {
+      clearTimeout(keepAlive)
+    }
   } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
 })
