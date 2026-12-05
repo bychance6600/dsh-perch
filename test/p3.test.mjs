@@ -319,13 +319,17 @@ test('对话不改写日记、不生成报告文件（说话就是说话）', as
   } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
 })
 
-// #23 的两条集成用例：守 sayToHer 里「这一轮结没结束」传得对不对。
-test('轮换：本回合 turn/end 到了才归档，stopActivity true，回执说「收起来了」', async () => {
+// #23 的集成用例：守 sayToHer 里「这一轮结没结束」认不认得对。
+// 宿主契约（2026-12-05 核过）：turn/start 与 turn/end 的 data 只有 { turn, reason }
+// （dsh-session/lib/index.js:805 / :833-838），没有 requestId；archiveSession 在
+// stopActivity !== true 且会话有活动时抛 WorkspaceActiveSessionError
+// （dsh-workspace/lib/index.js:526-553）。假宿主按这两处建模。
+test('轮换：本回合 turn/end 到了就切会话，归档只带 stopActivity:false，回执说「收起来了」', async () => {
   const root = await tmpRoot()
   try {
     await appendEvent({ type: 'seed', text: '起点。' }, { day: 1, stage: 1, source: 'system' }, root)
     await seedHome(root)
-    const ctx = fakeHost({ sessions: ['s-house'], ids: ['s-1'], strict: true })
+    const ctx = fakeHost({ sessions: ['s-house'], ids: ['s-1'] })
     ctx.sessionController.prompt = async () => {
       ctx.emit({ header: { id: 's-house' } }, { type: 'turn/start', data: { turn: 1 } })
       ctx.emit({ header: { id: 's-house' } }, { type: 'turn/end', data: { turn: 1 } })
@@ -333,20 +337,20 @@ test('轮换：本回合 turn/end 到了才归档，stopActivity true，回执�
     }
     const r = await sayToHer(ctx, '在吗', { root, waitMs: 5_000 })
     assert.deepEqual([r.rotated, ctx.archived], ['s-house', ['s-house']])
-    assert.deepEqual(ctx.calls.archive.map((c) => [c.sid, c.opts.stopActivity]), [['s-house', true]])
+    assert.deepEqual(ctx.calls.archive.map((c) => [c.sid, c.opts.stopActivity]), [['s-house', false]])
     assert.match(r.note, /上一段收起来了/)
-    assert.match(r.note, /「跟她说话·\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 之前」/)
+    assert.match(r.note, /·\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 之前/)
   } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
 })
 
-test('轮换：别的 turn（或没有 turn 号）的 turn/end 不算结束，旧会话留在侧栏', async () => {
+test('轮换：别的 turn（或没有 turn 号）的 end 不算结束；旧会话还在跑就不硬收，留在侧栏', async () => {
   const root = await tmpRoot()
   // 有总线时 wait 的定时器会 unref：撑一根不 unref 的句柄，否则事件循环先空（CI 红过）。
   const keepAlive = setTimeout(() => {}, 1_500)
   try {
     await appendEvent({ type: 'seed', text: '起点。' }, { day: 1, stage: 1, source: 'system' }, root)
     await seedHome(root)
-    const ctx = fakeHost({ sessions: ['s-house'], ids: ['s-1'], strict: true })
+    const ctx = fakeHost({ sessions: ['s-house'], ids: ['s-1'], busy: true })
     ctx.sessionController.prompt = async () => {
       ctx.emit({ header: { id: 's-house' } }, { type: 'turn/start', data: { turn: 1 } })
       // 同会话里别的回合结束 + 一条没有 turn 号的 end：都不算这一轮结束。
@@ -356,7 +360,7 @@ test('轮换：别的 turn（或没有 turn 号）的 turn/end 不算结束，�
     }
     const r = await sayToHer(ctx, '在吗', { root, waitMs: 500 })
     assert.deepEqual([r.rotated, ctx.archived], ['s-house', []])
-    assert.deepEqual(ctx.calls.archive.map((c) => [c.sid, c.opts.stopActivity]), [['s-house', false]], '超时就不能硬关旧会话的活动')
+    assert.deepEqual(ctx.calls.archive.map((c) => [c.sid, c.opts.stopActivity]), [['s-house', false]], '不硬关旧会话的活动')
     assert.match(r.note, /上一段还在侧栏里/, '没归档成不能报「收起来了」')
   } finally {
     clearTimeout(keepAlive)

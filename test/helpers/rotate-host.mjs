@@ -16,9 +16,9 @@ export async function seedHome(root, extra = {}) {
 export async function readHome(root) {
   return JSON.parse(await readFile(homePath(root), 'utf8'))
 }
-// 假宿主：strict 照真宿主，活动没停就抛 WorkspaceActiveSessionError；archive 回调可自己接管。
+// 假宿主：busy 照真宿主（这一轮还在跑），stopActivity 不为 true 就抛 WorkspaceActiveSessionError。
 
-export function fakeHost({ sessions = [], ids = [], strict = false, archive } = {}) {
+export function fakeHost({ sessions = [], ids = [], busy = false, archive } = {}) {
   const calls = { create: [], rename: [], archive: [], seq: [] }
   const ws = { id: 'ws-house', path: '/x', title: '她的家', sessionIds: [...sessions], archivedSessionIds: [] }
   let n = 0
@@ -46,7 +46,7 @@ export function fakeHost({ sessions = [], ids = [], strict = false, archive } = 
       async archiveSession(sid, opts = {}) {
         calls.archive.push({ sid, opts })
         calls.seq.push(`archive:${sid}`)
-        if (strict && opts.stopActivity !== true) throw new Error('WorkspaceActiveSessionError: 旧会话这一轮还没跑完')
+        if (busy && opts.stopActivity !== true) throw new Error('WorkspaceActiveSessionError: 旧会话这一轮还没跑完')
         if (archive) return archive(sid, opts)
         ws.sessionIds = ws.sessionIds.filter((x) => x !== sid)
         ws.archivedSessionIds.push(sid)

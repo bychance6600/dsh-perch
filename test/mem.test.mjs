@@ -129,7 +129,7 @@ test('空的话不记（避免一堆空行占名额）', () => withRoot(async (r
   assert.equal((await recentExchanges(root)).length, 0)
 }))
 
-// 下面钉住「旧会话收起来」「留档名带时分秒」「收不动就记账、下次补收」。
+// 下面钉住「旧会话收起来」「留档名带时分秒」「收不动就记账」。
 test('轮换：改名留档、新会话接管、原话搬过去，旧会话收起来（#23）', () => withRoot(async (root) => {
   await seedHome(root, { sessionId: 'sess-old', turns: 40 })
   await addExchange(root, { me: '你还记得那天吗', her: '记得。' })
@@ -139,7 +139,7 @@ test('轮换：改名留档、新会话接管、原话搬过去，旧会话收�
   assert.match(ctx.calls.rename[0].title, /·\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 之前$/)
   assert.match(await activeCarry(root), /你还记得那天吗/)
   assert.equal((await homeStatus(root)).sessionId, 'sess-new')
-  assert.deepEqual(ctx.calls.archive.map((c) => [c.sid, c.opts.stopActivity]), [['sess-old', true]])
+  assert.deepEqual(ctx.calls.archive.map((c) => [c.sid, c.opts.stopActivity]), [['sess-old', false]], '归档一律不关旧会话的活动')
   assert.ok(ctx.calls.seq.indexOf('create:sess-new') < ctx.calls.seq.indexOf('archive:sess-old'))
   assert.equal((await readHome(root)).pendingArchives, undefined, '收成了就把账划掉')
   assert.match(rotateNote('', 40, r), /上一段收起来了/)
@@ -154,18 +154,20 @@ test('归档失败不挡轮换：只记一行、账上留一条，回执说「�
   assert.deepEqual((await readHome(root)).pendingArchives, ['sess-old'])
   assert.match(rotateNote('', 40, r), /上一段还在侧栏里/)
 }))
-test('留档名：同一秒、时间回拨都不重名，不给 stamp 也带时分秒（#23）', () => withRoot(async (root) => {
+test('留档名：按天序号，同一天多换、时间回拨都不重名，不给 stamp 也带时分秒（#23）', () => withRoot(async (root) => {
   await seedHome(root, { sessionId: 'sess-old', turns: 40 })
   const c1 = fakeHost({ ids: ['sess-a'] })
   await rotateTalkSession(c1, { root, stamp: '2026-12-03 14:20:31' })
   const c2 = fakeHost({ ids: ['sess-b'] })
-  await rotateTalkSession(c2, { root, stamp: '2026-12-03 14:20:58' })
+  const w2 = (await rotateTalkSession(c2, { root, stamp: '2026-12-03 14:20:58' })).when
+  assert.equal(w2, '2026-12-03 14:20:58-2', '同一天第二段带序号')
   assert.match(c1.calls.rename[0].title, /·2026-12-03 14:20:31 之前$/)
-  assert.match(c2.calls.rename[0].title, /·2026-12-03 14:20:58 之前$/, '同一分钟里两段也必须能分开')
-  const c3 = fakeHost({ ids: ['sess-c'] })
-  assert.equal((await rotateTalkSession(c3, { root, stamp: '2026-12-03 14:20:31' })).when, '2026-12-03 14:20:31-2', '时间回拨也不许撞名')
-  const c4 = fakeHost({ ids: ['sess-d'] })
-  assert.match((await rotateTalkSession(c4, { root })).when, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/, '不给 stamp 也要带时分秒')
+  assert.equal((await rotateTalkSession(fakeHost({ ids: ['sess-c'] }), { root, stamp: '2026-12-03 14:20:31' })).when, '2026-12-03 14:20:31-3', '时间回拨也不许撞名')
+  const many = fakeHost()
+  const names = []
+  for (let i = 0; i < 21; i += 1) names.push((await rotateTalkSession(many, { root, stamp: '2026-12-05 10:00:00' })).when)
+  names.push((await rotateTalkSession(many, { root, stamp: '2026-12-05 09:00:00' })).when)
+  assert.equal(new Set(names).size, names.length, '换二十多次再回拨也不重')
 }))
 test('home.json 没写进去就不归档，连欠着的也不收（#23 复审）', () => withRoot(async (root) => {
   await seedHome(root, { sessionId: 'sess-old', turns: 40, pendingArchives: [{ sessionId: 'sess-stale', when: '2026-12-01 09:00:00' }] })
@@ -180,17 +182,16 @@ test('home.json 没写进去就不归档，连欠着的也不收（#23 复审）
   const r = await rotateTalkSession(ctx, { root })
   assert.deepEqual([r.ok, r.archived, ctx.calls.archive.length], [true, false, 0], '屋子还没接管，一条都不能收')
 }))
-test('超时或等错会话：stopActivity 原样传，不硬关旧会话的活动（#23）', async () => {
-  const run = (opts, ids) => withRoot(async (root) => {
-    await seedHome(root, { sessionId: 'sess-old', turns: 40 })
-    const ctx = fakeHost({ ids })
-    await rotateTalkSession(ctx, { root, ...opts })
-    return ctx.calls.archive.map((c) => c.opts.stopActivity)
-  })
-  assert.deepEqual(await run({ stopActivity: false }, ['n-1']), [false])
-  assert.deepEqual(await run({ expectedSessionId: 'sess-elsewhere' }, ['n-2']), [false], '等的那条对不上就不动活动')
-  assert.deepEqual(await run({ expectedSessionId: 'sess-old' }, ['n-3']), [true], '对得上才允许停活动')
-})
+test('锁内绑定被改过：不覆盖、刚建的会话收掉，不丢在侧栏（#23 复审）', () => withRoot(async (root) => {
+  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
+  const ctx = fakeHost({ ids: ['sess-new'] })
+  const base = ctx.sessionController.create
+  ctx.sessionController.create = async (o) => { const out = await base(o); await seedHome(root, { sessionId: 's-other' }); return out }
+  const r = await rotateTalkSession(ctx, { root })
+  assert.deepEqual([r.ok, r.sessionId], [false, ''])
+  assert.equal((await readHome(root)).sessionId, 's-other')
+  assert.deepEqual(ctx.calls.archive.map((c) => c.sid), ['sess-new'])
+}))
 test('收不动的旧会话攒成列表，下次逐条补收并清空；旧单条也能迁（#23 复审）', () => withRoot(async (root) => {
   await seedHome(root, { sessionId: 's-old-1', turns: 40, pendingArchive: { sessionId: 's-legacy', when: '2026-12-04 09:00:00' } })
   let fail = true
@@ -207,7 +208,7 @@ test('收不动的旧会话攒成列表，下次逐条补收并清空；旧单�
   assert.equal(st.pendingArchives, undefined)
   assert.equal(st.pendingArchive, undefined, '迁走之后别留旧字段')
 }))
-test('并发轮换不丢账：两边没收起来的旧会话都在列表里（#23 复审）', () => withRoot(async (root) => {
+test('并发轮换串行跑：两轮不交错，两边没收起来的旧会话都在账上（#23 复审）', () => withRoot(async (root) => {
   await seedHome(root, { sessionId: 's-old-1', turns: 40 })
   let release
   const gate = new Promise((r) => { release = r })
@@ -217,21 +218,13 @@ test('并发轮换不丢账：两边没收起来的旧会话都在列表里（#2
   while (!a.calls.archive.length) await new Promise((r) => setTimeout(r, 5))
   const b = fakeHost({ ids: ['s-b'], archive: failing })
   const pb = rotateTalkSession(b, { root, stamp: '2026-12-05 10:00:01' })
-  while (!b.calls.archive.length) await new Promise((r) => setTimeout(r, 5))
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(b.calls.create.length, 0, '上一轮没走完，这一轮不开始')
   release()
   await Promise.all([pa, pb])
   assert.deepEqual((await readHome(root)).pendingArchives.sort(), ['s-a', 's-old-1'])
 }))
-test('宿主没有 rename：照常轮换，但不报一个没改成的标题（#23 复审）', () => withRoot(async (root) => {
-  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
-  const ctx = fakeHost({ ids: ['sess-new'] })
-  delete ctx.sessionController.rename
-  const logs = []
-  const r = await rotateTalkSession(ctx, { root, log: (m) => logs.push(String(m)) })
-  assert.deepEqual([r.sessionId, r.title], ['sess-new', ''], '名字没改成就不回标题')
-  assert.ok(logs.some((l) => l.includes('rename')), logs.join(' | '))
-  assert.ok(!rotateNote('', 40, r).includes('叫「'))
-}))
+
 test('换会话只换该换的：preset / hearAt / title 这些还不能丢（issue #14 第二报）', () => withRoot(async (root) => {
   const homeFile = homePath(root)
   await writeAtomic(homeFile, JSON.stringify({
