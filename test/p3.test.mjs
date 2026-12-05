@@ -1,4 +1,4 @@
-/**
+﻿/**
  * p3.test.mjs —— 信箱与对话入口（P3-1 / P3-2）
  *
  * 这一组测试守的是"两个方向真的通了"，而不是"代码看起来对"：
@@ -22,6 +22,7 @@ import { buildInbox, readInbox, markRead, writeInboxFile, newHerEventsSince } fr
 import { sayToHer } from '../lib/say.js'
 import { leaveLetter } from '../lib/letter.js'
 import { enterWake, leaveWake } from '../lib/wakewin.js'
+import { fakeHost, seedHome } from './helpers/rotate-host.mjs'
 
 async function tmpRoot() {
   return mkdtemp(join(tmpdir(), 'fish-p3-'))
@@ -73,53 +74,6 @@ function fakeCtx({ house = true } = {}) {
   // 只挂属性不给 get 的话插件会以为「宿主没有这个服务」。
   const get = (k) => (k === 'workspaceRegistry' ? workspaceRegistry : undefined)
   return { calls, sessionController: sc, workspaceRegistry, get }
-}
-
-/**
- * 轮换用的假宿主（#23 超时例外）：
- *   - create 每次给递增的新 id（固定 id 会让 old === sessionId，归档分支根本不进）；
- *   - archiveSession 在 stopActivity 不为 true 时按真宿主抛 WorkspaceActiveSessionError
- *     （活动没停就收不动）——超时那条分支靠它验「旧会话留在侧栏」。
- */
-function rotatingCtx() {
-  const ctx = fakeCtx()
-  const archived = []
-  const attempts = []
-  let n = 0
-  const ws = () => ctx.workspaceRegistry.get('ws-house')
-
-  ctx.sessionController.create = async (o = {}) => {
-    ctx.calls.push({ op: 'create', ...o })
-    if (!o.workspaceId) return {} // 按 sessionId 复用已有会话，宿主会抛
-    n += 1
-    const sessionId = `s-${n}`
-    ws().sessionIds.unshift(sessionId)
-    return { sessionId }
-  }
-  ctx.workspaceRegistry.archiveSession = async (sid, opts = {}) => {
-    attempts.push({ sid, opts })
-    if (opts.stopActivity !== true) throw new Error('WorkspaceActiveSessionError: 旧会话这一轮还没跑完')
-    archived.push(sid)
-    const w = ws()
-    w.sessionIds = w.sessionIds.filter((x) => x !== sid)
-    w.archivedSessionIds.push(sid)
-  }
-  // 事件总线：先订阅再投递要靠它验早到的 turn/end，也要能伪造「别的回合」的事件。
-  const listeners = []
-  ctx.on = (name, fn) => {
-    if (name !== 'session/event') return () => {}
-    listeners.push(fn)
-    return () => {
-      const i = listeners.indexOf(fn)
-      if (i >= 0) listeners.splice(i, 1)
-    }
-  }
-  ctx.emit = (session, event) => {
-    for (const fn of [...listeners]) fn(session, event)
-  }
-  ctx.archived = archived
-  ctx.archiveAttempts = attempts
-  return ctx
 }
 
 test('信箱只挑她的话，不把记账与系统事件算进去', async () => {
@@ -365,141 +319,47 @@ test('对话不改写日记、不生成报告文件（说话就是说话）', as
   } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
 })
 
-/**
- * #23「超时轮换例外」的两条集成用例。
- *
- * 这两条守的不是 rotateTalkSession 本身（test/mem.test.mjs 已经覆盖它的参数与归档），
- * 而是 sayToHer 这条真实链路上「等没等到 turn/end」到底有没有传对：
- *   ① 等到了 → 归档可以停活动（stopActivity:true）→ 回执说「收起来了」；
- *   ② 超时了 → 旧会话里那轮可能还在跑 → stopActivity:false → 宿主拒绝归档 →
- *      旧会话留在侧栏，回执必须说「还在侧栏里」，不能报成功。
- * 宿主行为按真机来：活动没停时 archiveSession 抛 WorkspaceActiveSessionError。
- */
-async function seedRotationHome(root) {
-  // turns 39 + 默认 rotateAfter 40：这一轮说完就该换。preset 与 settings 的
-  // 默认值一致，ensureTalkSession 才会复用 s-house 而不是另建一条。
-  return writeAtomic(
-    join(paths(root).root, 'home.json'),
-    JSON.stringify({ wsId: 'ws-house', sessionId: 's-house', title: '跟她说话', preset: 'standard', turns: 39 }, null, 2),
-  )
-}
-
-test('轮换：等到 turn/end 才归档，stopActivity 为 true，回执说「收起来了」', async () => {
+// #23 的两条集成用例：守 sayToHer 里「这一轮结没结束」传得对不对。
+test('轮换：本回合 turn/end 到了才归档，stopActivity true，回执说「收起来了」', async () => {
   const root = await tmpRoot()
   try {
     await appendEvent({ type: 'seed', text: '起点。' }, { day: 1, stage: 1, source: 'system' }, root)
-    await seedRotationHome(root)
-
-    const ctx = rotatingCtx()
-    // 等 sayToHer 订上 session/event 之后再发 turn/end：从 prompt 里同步发会早于订阅，
-    // 测试就会假走到超时分支。
-    ctx.on = (name, fn) => {
-      if (name !== 'session/event') return () => {}
-      const t = setTimeout(() => fn({ header: { id: 's-house' } }, { type: 'turn/end' }), 10)
-      return () => clearTimeout(t)
-    }
-    ctx.sessionController.prompt = async (req, signal) => {
-      ctx.calls.push({ op: 'prompt', req, signal })
+    await seedHome(root)
+    const ctx = fakeHost({ sessions: ['s-house'], ids: ['s-1'], strict: true })
+    ctx.sessionController.prompt = async () => {
+      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/start', data: { turn: 1 } })
+      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/end', data: { turn: 1 } })
       await her(root, 'utterance', '说完了。')
     }
-
     const r = await sayToHer(ctx, '在吗', { root, waitMs: 5_000 })
-
-    assert.equal(r.ok, true)
-    assert.equal(r.said.length, 1)
-    assert.equal(r.rotated, 's-house', '旧会话被换下来了')
-    assert.equal(ctx.archiveAttempts.length, 1, '只归档旧的那条')
-    assert.equal(ctx.archiveAttempts[0].sid, 's-house')
-    assert.equal(ctx.archiveAttempts[0].opts.stopActivity, true, '等到 turn/end 才可以停旧会话的活动')
-    assert.deepEqual(ctx.archived, ['s-house'])
+    assert.deepEqual([r.rotated, ctx.archived], ['s-house', ['s-house']])
+    assert.deepEqual(ctx.calls.archive.map((c) => [c.sid, c.opts.stopActivity]), [['s-house', true]])
     assert.match(r.note, /上一段收起来了/)
-    assert.match(r.note, /「跟她说话·\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 之前」/, '标题带时分秒且用的是实际改出来的名字')
+    assert.match(r.note, /「跟她说话·\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 之前」/)
   } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
 })
 
-test('轮换：waitTurnEnd 超时时用 stopActivity:false 归档，失败后回执说「还在侧栏里」', async () => {
+test('轮换：别的 turn（或没有 turn 号）的 turn/end 不算结束，旧会话留在侧栏', async () => {
   const root = await tmpRoot()
+  // 有总线时 wait 的定时器会 unref：撑一根不 unref 的句柄，否则事件循环先空（CI 红过）。
+  const keepAlive = setTimeout(() => {}, 1_500)
   try {
     await appendEvent({ type: 'seed', text: '起点。' }, { day: 1, stage: 1, source: 'system' }, root)
-    await seedRotationHome(root)
-
-    const ctx = rotatingCtx()
-    // 有事件总线但这一轮永远不结束：waitTurnEnd 走 timeoutMs 分支（500ms），返回 false。
-    // 有总线时 waitTurnEnd 会给自己的超时定时器 unref（真机上还有别的活干）；测试里
-    // 没有别的句柄，事件循环会先空掉，Node 会判「Promise 永远悬着」并取消用例
-    // （CI 的 ubuntu 22 / Windows 两轮就这样红过）。撑一根不 unref 的定时器到超时之后。
-    const keepAlive = setTimeout(() => {}, 1_500)
-    try {
-      ctx.on = () => () => {}
-      ctx.sessionController.prompt = async () => { await her(root, 'utterance', '还在说……') }
-
-      const r = await sayToHer(ctx, '在吗', { root, waitMs: 500 })
-
-      assert.equal(r.ok, true, '轮换归档失败不算这句话失败')
-      assert.equal(r.rotated, 's-house', '会话本身照样换成功了')
-      assert.equal(ctx.archiveAttempts.length, 1)
-      assert.equal(ctx.archiveAttempts[0].sid, 's-house')
-      assert.equal(ctx.archiveAttempts[0].opts.stopActivity, false, '超时了就不能硬关旧会话的活动')
-      assert.deepEqual(ctx.archived, [], '宿主拒绝归档时旧会话必须还在侧栏')
-      assert.match(r.note, /上一段还在侧栏里/, '没归档成不能报「收起来了」')
-      assert.match(r.note, /\d{2}:\d{2}:\d{2}/)
-    } finally {
-      clearTimeout(keepAlive)
+    await seedHome(root)
+    const ctx = fakeHost({ sessions: ['s-house'], ids: ['s-1'], strict: true })
+    ctx.sessionController.prompt = async () => {
+      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/start', data: { turn: 1 } })
+      // 同会话里别的回合结束 + 一条没有 turn 号的 end：都不算这一轮结束。
+      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/end', data: { turn: 2 } })
+      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/end' })
+      await her(root, 'utterance', '还在说……')
     }
-  } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
-})
-
-test('轮换：prompt 里同步发出的 turn/end 也算数（先订阅再投递，#23 复审）', async () => {
-  const root = await tmpRoot()
-  try {
-    await appendEvent({ type: 'seed', text: '起点。' }, { day: 1, stage: 1, source: 'system' }, root)
-    await seedRotationHome(root)
-
-    const ctx = rotatingCtx()
-    ctx.sessionController.prompt = async (req) => {
-      ctx.calls.push({ op: 'prompt', req })
-      // 投递同步就把这一轮跑完：turn/end 会在 sayToHer 走到 wait() 之前发出来。
-      // 订阅要是晚于投递，这里就只能等超时、误判成「还在跑」。
-      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/end', requestId: req.requestId })
-      await her(root, 'utterance', '说完了。')
-    }
-
-    const r = await sayToHer(ctx, '在吗', { root, waitMs: 5_000 })
-
-    assert.equal(r.ok, true)
-    assert.equal(ctx.archiveAttempts.length, 1)
-    assert.equal(ctx.archiveAttempts[0].opts.stopActivity, true, '早到的 turn/end 不能被漏成超时')
-    assert.deepEqual(ctx.archived, ['s-house'])
-    assert.match(r.note, /上一段收起来了/)
-  } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
-})
-
-test('轮换：同一会话里别的 requestId 的 turn/end 不算这一轮结束（#23 复审）', async () => {
-  const root = await tmpRoot()
-  try {
-    await appendEvent({ type: 'seed', text: '起点。' }, { day: 1, stage: 1, source: 'system' }, root)
-    await seedRotationHome(root)
-
-    // 等超时（500ms）的等待里有总线，wait 的定时器会 unref；撑一根不 unref 的句柄。
-    const keepAlive = setTimeout(() => {}, 1_500)
-    try {
-      const ctx = rotatingCtx()
-      ctx.sessionController.prompt = async (req) => {
-        ctx.calls.push({ op: 'prompt', req })
-        // 另一个回合结束了：会话对、requestId 不对，不能当成自己这一轮结束。
-        ctx.emit({ header: { id: 's-house' } }, { type: 'turn/end', requestId: 'say-other' })
-        await her(root, 'utterance', '还在说……')
-      }
-
-      const r = await sayToHer(ctx, '在吗', { root, waitMs: 500 })
-
-      assert.equal(r.ok, true)
-      assert.equal(ctx.archiveAttempts.length, 1)
-      assert.equal(ctx.archiveAttempts[0].opts.stopActivity, false, '别的回合结束不代表这一轮结束')
-      assert.deepEqual(ctx.archived, [], '不许硬关还在跑的那一轮')
-      assert.match(r.note, /上一段还在侧栏里/)
-    } finally {
-      clearTimeout(keepAlive)
-    }
-  } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
+    const r = await sayToHer(ctx, '在吗', { root, waitMs: 500 })
+    assert.deepEqual([r.rotated, ctx.archived], ['s-house', []])
+    assert.deepEqual(ctx.calls.archive.map((c) => [c.sid, c.opts.stopActivity]), [['s-house', false]], '超时就不能硬关旧会话的活动')
+    assert.match(r.note, /上一段还在侧栏里/, '没归档成不能报「收起来了」')
+  } finally {
+    clearTimeout(keepAlive)
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
 })
