@@ -128,12 +128,17 @@ test('空的话不记（避免一堆空行占名额）', () => withRoot(async (r
   assert.equal((await recentExchanges(root)).length, 0)
 }))
 
-function fakeCtx({ createId = 'sess-new', archive } = {}) {
+function fakeCtx({ createId = 'sess-new', createIds, archive } = {}) {
   const calls = { create: [], rename: [], get: [], archive: [], seq: [] }
   return {
     calls,
     sessionController: {
-      async create(args) { calls.create.push(args); calls.seq.push(`create:${createId}`); return { sessionId: createId } },
+      async create(args) {
+        const id = createIds?.length ? createIds.shift() : createId
+        calls.create.push(args)
+        calls.seq.push(`create:${id}`)
+        return { sessionId: id }
+      },
       async rename(args) { calls.rename.push(args); calls.seq.push(`rename:${args.sessionId}`); return {} },
     },
     get(name) {
@@ -334,8 +339,9 @@ test('超时留下的旧会话下次轮换补收：pendingArchive 记在 home.js
   const r1 = await rotateTalkSession(failCtx, { root, stopActivity: false })
   assert.equal(r1.archived, false)
   const after1 = JSON.parse(await readFile(homeFile, 'utf8'))
-  assert.equal(after1.pendingArchive?.sessionId, 'sess-old', '收不动的旧会话要记下来')
-  assert.ok(after1.pendingArchive?.when)
+  assert.deepEqual(after1.pendingArchives?.map((p) => p.sessionId), ['sess-old'], '收不动的旧会话要记下来')
+  assert.ok(after1.pendingArchives?.[0]?.when)
+  assert.equal(after1.pendingArchive, undefined, '旧的单条字段迁到列表后不再留')
 
   // 第二次正常轮换：开头先把 sess-old 补收掉（只带 stopActivity:false），成功就清账
   const ctx2 = fakeCtx({ createId: 'sess-new2' })
@@ -345,7 +351,66 @@ test('超时留下的旧会话下次轮换补收：pendingArchive 记在 home.js
   assert.equal(ctx2.calls.archive[0].opts.stopActivity, false, '补收不能再硬关一次活动')
   assert.equal(ctx2.calls.archive[1].sid, 'sess-new')
   const after2 = JSON.parse(await readFile(homeFile, 'utf8'))
-  assert.equal(after2.pendingArchive, undefined, '收好了就该把账划掉')
+  assert.equal(after2.pendingArchives, undefined, '收好了就该把账划掉')
+}))
+
+test('补收账是列表：连两条收不动就攒两条，下次轮换逐条补回并清空（#23 复审）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({ wsId: 'ws-1', sessionId: 's-old-1', turns: 40 }))
+
+  let fail = true
+  const ctx = fakeCtx({
+    createIds: ['s-new-1', 's-new-2', 's-new-3'],
+    archive: () => { if (fail) throw new Error('WorkspaceActiveSessionError: busy'); return {} },
+  })
+
+  // 第一次收不动：账上一条
+  const r1 = await rotateTalkSession(ctx, { root, stamp: '2026-12-05 10:00:00' })
+  assert.equal(r1.ok, true)
+  assert.equal(r1.archived, false)
+  let st = JSON.parse(await readFile(homeFile, 'utf8'))
+  assert.deepEqual(st.pendingArchives.map((p) => p.sessionId), ['s-old-1'])
+  assert.equal(r1.pendingArchives.length, 1)
+
+  // 第二次也收不动：开头补收 s-old-1 失败留着，结尾 s-new-1 再添一条
+  const r2 = await rotateTalkSession(ctx, { root, stamp: '2026-12-05 10:05:00' })
+  assert.equal(r2.archived, false)
+  st = JSON.parse(await readFile(homeFile, 'utf8'))
+  assert.deepEqual(st.pendingArchives.map((p) => p.sessionId), ['s-old-1', 's-new-1'], '两条都要留着')
+  assert.equal(st.pendingArchives[0].when.length > 0, true)
+  assert.equal(st.pendingArchives[1].when.length > 0, true)
+
+  // 宿主松口：下次轮换先把两条补收掉，再收当前的 s-new-2，账清空
+  fail = false
+  ctx.calls.archive.length = 0
+  const r3 = await rotateTalkSession(ctx, { root, stamp: '2026-12-05 10:10:00' })
+  assert.equal(r3.ok, true)
+  assert.equal(r3.archived, true)
+  assert.deepEqual(ctx.calls.archive.map((c) => c.sid), ['s-old-1', 's-new-1', 's-new-2'])
+  assert.deepEqual(ctx.calls.archive.slice(0, 2).map((c) => c.opts.stopActivity), [false, false], '补收不许停活动')
+  assert.equal(ctx.calls.archive[2].opts.stopActivity, true)
+  st = JSON.parse(await readFile(homeFile, 'utf8'))
+  assert.equal(st.pendingArchives, undefined, '都收好了就该把账清空')
+  assert.equal(st.sessionId, 's-new-3')
+}))
+
+test('旧的单条 pendingArchive 也能读：下次轮换照样补收并迁成列表（#23 复审）', () => withRoot(async (root) => {
+  const { writeAtomic, paths } = await import('../lib/store.js')
+  const homeFile = join(paths(root).root, 'home.json')
+  await writeAtomic(homeFile, JSON.stringify({
+    wsId: 'ws-1', sessionId: 'sess-cur', turns: 40,
+    pendingArchive: { sessionId: 'sess-old', when: '2026-12-04 09:00:00' },
+  }))
+
+  const ctx = fakeCtx({ createId: 'sess-new' })
+  const r = await rotateTalkSession(ctx, { root })
+  assert.equal(r.ok, true)
+  assert.deepEqual(ctx.calls.archive.map((c) => c.sid), ['sess-old', 'sess-cur'])
+  assert.equal(ctx.calls.archive[0].opts.stopActivity, false)
+  const st = JSON.parse(await readFile(homeFile, 'utf8'))
+  assert.equal(st.pendingArchives, undefined)
+  assert.equal(st.pendingArchive, undefined, '迁走之后别留旧字段')
 }))
 
 test('宿主没有 rename：照常轮换，但不报一个没改成的标题（#23 复审）', () => withRoot(async (root) => {
