@@ -55,11 +55,12 @@ test('prefetch：#28 问过去能触发；日常动作词、纯未来安排不�
   assert.ok(prefetchTriggers('咋俩那会不是做了色色的事情吗。。').includes('past'))
   assert.ok(prefetchTriggers('就咋俩做了的事，你为什么会忘记').includes('past'))
   assert.ok(prefetchTriggers('那天晚上我们做过一次，你记不记得').includes('past'))
+  assert.ok(prefetchTriggers('那会我们做过一次，你还记得吧').includes('past'))
   assert.ok(prefetchTriggers('我想不起来咱俩做过什么').includes('past'))
   // 只靠句尾语气词 + 标点触发（没有强回指也要命中）
   assert.ok(prefetchTriggers('你还记得上次那件事吗。').includes('past'))
   // 日常反例：动作词 / 发生 / 忘了 / 未来安排都不该去翻旧账
-  for (const text of ['刚做了个测试', '会发生什么？', '我忘了保存文件', '你不记得吗？', '你为什么会这样', '我们定在那天交稿']) {
+  for (const text of ['刚做了个测试', '会发生什么？', '我忘了保存文件', '你不记得吗？', '你为什么会这样', '为什么会这样？', '那会发生什么', '我们定在那天交稿']) {
     assert.deepEqual(prefetchTriggers(text), [])
   }
 })
@@ -305,6 +306,17 @@ test('组装层预取：#28 把宿主消息 id 作为 eventId 递给检索', asy
   await assembleOnce(hooks, agent)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].opts?.eventId, 'msg-42', '宿主 message id 要作为 eventId 透传')
+})
+
+test('组装层预取：#28 没有消息 id 的连续两轮也不共用上一轮线索', async () => {
+  const { agent, hooks } = fakeAgent()
+  const { prefetch, calls } = spyPrefetch(HIT)
+  attachAssembleFix(agent, { root: '/root', prefetch })
+  claimInto(hooks, agent, { text: '你还记得上次那件事吗', id: '' })
+  await assembleOnce(hooks, agent)
+  claimInto(hooks, agent, { text: '那上周说的那件事呢', id: '' })
+  await assembleOnce(hooks, agent)
+  assert.deepEqual(calls.map((c) => c.heard), ['你还记得上次那件事吗', '那上周说的那件事呢'], '第二轮要重新检索')
 })
 
 test('组装层预取：没线索就不插段（查过，但段不许空挂着）', async () => {
