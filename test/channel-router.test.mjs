@@ -95,7 +95,10 @@ function fakeAdapter(statusOverride = {}) {
   }
 }
 
-async function harness({ reply = '嗯。', stage = 3, config = {}, root, ownerIds = {}, extraAdapters = [], status = {}, now = null, onPrompt, tools = [] } = {}) {
+async function harness({
+  reply = '嗯。', stage = 3, config = {}, root, ownerIds = {}, extraAdapters = [], status = {},
+  now = null, onPrompt, tools = [], getConfig = null, leaseOk = null, tenancy = null,
+} = {}) {
   const r = root ?? (await tmpRoot())
   const journal = createJournal(r)
   const people = createPeople(r)
@@ -108,9 +111,11 @@ async function harness({ reply = '嗯。', stage = 3, config = {}, root, ownerId
     people,
     ownerIds,
     adapters: new Map([['qq', adapter], ...(extraAdapters ?? [])]),
-    getConfig: async () => config,
+    getConfig: getConfig ?? (async () => config),
     getState: async () => ({ sessionId: 's1', stage }),
     ...(typeof now === 'function' ? { now } : {}),
+    ...(typeof leaseOk === 'function' ? { leaseOk } : {}),
+    ...(tenancy ? { tenancy } : {}),
   })
   await router.start()
   return { router, adapter, journal, people, calls, root: r }
@@ -1087,5 +1092,82 @@ test('router：这一轮真翻过账本，就不动她的话（M2）', async () 
   const r = await h.router.handle(groupMsg({ text: '你以前是不是去过那家店？' }))
   assert.equal(r.sent, true)
   assert.equal(r.text, '我没去过那家店。')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('router：同一条 message_id 并发投递只落一次 heard、只起一轮', async () => {
+  const root = await tmpRoot()
+  const h1 = await harness({ reply: '嗯。', config: baseConfig, root })
+  const h2 = await harness({ reply: '嗯。', config: baseConfig, root })
+  const msg = groupMsg({ text: '今天 风大', messageId: 'qq-msg-1', accountId: 'bot-1' })
+  const [a, b] = await Promise.all([h1.router.handle(msg), h2.router.handle(msg)])
+  const { events } = await readEvents(root)
+  const heard = events.filter((e) => e.type === 'heard')
+  assert.equal(heard.length, 1, '两个实例读到的是同一条，只该落一账')
+  assert.equal(heard[0].refs.length, 1)
+  assert.match(heard[0].refs[0], /^inbound:bot-1\|qq\|group\|111\|qq-msg-1$/)
+  assert.equal(h1.calls.length + h2.calls.length, 1, '只该起一轮')
+  assert.equal(h1.adapter.sent.length + h2.adapter.sent.length, 1, '只该发一遍')
+  assert.deepEqual([a.why, b.why].sort(), ['', 'duplicate'])
+  await fs.rm(root, { recursive: true, force: true })
+})
+
+test('router：同一个人同一句话、不同 message_id，两条都记', async () => {
+  const h = await harness({ reply: '嗯。', config: baseConfig })
+  const msg = groupMsg({ text: '今天风大' })
+  await h.router.handle({ ...msg, messageId: 'qq-msg-a', accountId: 'bot-1' })
+  await h.router.handle({ ...msg, messageId: 'qq-msg-b', accountId: 'bot-1' })
+  const { events } = await readEvents(h.root)
+  const heard = events.filter((e) => e.type === 'heard')
+  assert.equal(heard.length, 2, '同一句话可以是有意说两遍，不能按文本吞掉')
+  assert.equal(h.calls.length, 2)
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('router：缺 message_id 时同文照记，只留诊断不判重', async () => {
+  const h = await harness({ reply: '嗯。', config: baseConfig })
+  await h.router.handle(groupMsg({ text: '今天 风大' }))
+  await h.router.handle(groupMsg({ text: '今天   风大' }))
+  const { events } = await readEvents(h.root)
+  const heard = events.filter((e) => e.type === 'heard')
+  assert.equal(heard.length, 2, '没有 message_id 就不能判重，宁可重复也不能吞经历')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('router：失权时已进入路由的旧任务在边界停住，不再落账/起轮/出站', async () => {
+  let release
+  let entered = 0
+  const gate = new Promise((resolve) => { release = resolve })
+  const h = await harness({
+    reply: '嗯。',
+    config: baseConfig,
+    getConfig: async () => {
+      entered++
+      await gate
+      return baseConfig
+    },
+  })
+  const p = h.router.handle(groupMsg({ text: '还在吗', messageId: 'qq-msg-stop' }))
+  for (let i = 0; i < 50 && !entered; i++) await new Promise((r) => setImmediate(r))
+  assert.equal(entered, 1, '这条消息已经进了路由，正停在配置读取之后')
+  await h.router.stop()
+  release()
+  const r = await p
+  assert.equal(r.sent, false)
+  assert.equal(r.why, 'lease-lost')
+  const { events } = await readEvents(h.root)
+  assert.equal(events.filter((e) => e.type === 'heard').length, 0)
+  assert.equal(h.calls.length, 0, '失权后不该再提交 prompt')
+  assert.equal(h.adapter.sent.length, 0, '失权后不该再发出去')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('router：租约已丢时直接不接新消息', async () => {
+  const h = await harness({ reply: '嗯。', config: baseConfig, leaseOk: () => false })
+  const r = await h.router.handle(groupMsg({ text: '在吗', messageId: 'qq-msg-x' }))
+  assert.equal(r.sent, false)
+  assert.equal(r.why, 'lease-lost')
+  const { events } = await readEvents(h.root)
+  assert.equal(events.filter((e) => e.type === 'heard').length, 0)
   await fs.rm(h.root, { recursive: true, force: true })
 })
