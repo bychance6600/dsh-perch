@@ -146,6 +146,19 @@ test('screenOutgoing：命中就不发，没命中原样出门', () => {
   assert.equal(good.text, '我不太确定。')
 })
 
+test('出站图片标记里的长文件名不算凭据（2026-12-05 真机：画画没发出去）', () => {
+  // comfy 的图存成 comfy_<时间戳>_<十六进制>.png，文件名一长串无分隔字符，
+  // 被「长随机串 = 凭据」误判，整条回复（连图带字）被拦在门口，QQ 上只回一句
+  // 「这条没从QQ发送」。screenOutgoing 扫之前先把「像路径」的 [图片] 标记行剔出去。
+  const marker = '[图片]media/qq/comfy/comfy_1796482338016_813e76fe_1962193464.png'
+  assert.equal(looksLikeSecret(marker).hit, true, '裸扫仍会被当长随机串（所以必须剔标记行）')
+  assert.equal(screenOutgoing(marker).ok, true)
+  assert.equal(screenOutgoing('画好了。窗外面是夜。\n\n' + marker).ok, true)
+  // 不是路径的 `[图片]…` 仍按正文扫，别让 `[图片]token` 绕过凭据闸。
+  assert.equal(screenOutgoing('[图片]SESSDATA=abc').ok, false)
+  assert.equal(screenOutgoing('[图片]sk-abcdefghijklmnopqrstuvwx').ok, false)
+})
+
 test('网址不是盘符路径：她带链接的回复能出门（2026-11-13 真机被吞）', () => {
   // 17:27 与 17:41 两次「拦下一条出门的话（leak：/[A-Za-z]:[\\/]/）」都是这个原因：
   // https:// 里的「s://」长得像 C:\ 盘符路径，于是带链接的正常回复被当成泄露。
