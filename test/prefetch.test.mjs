@@ -36,8 +36,8 @@ async function tmpRoot() {
   return fs.mkdtemp(path.join(os.tmpdir(), 'fish-prefetch-'))
 }
 
-async function seed(root, type, text) {
-  return appendEvent({ type, text }, { day: 1, stage: 1, source: 'tool' }, root)
+async function seed(root, type, text, extra = {}, meta = { day: 1, stage: 1, source: 'tool' }) {
+  return appendEvent({ type, text, ...extra }, meta, root)
 }
 
 test('prefetch：四种触发各认各的，无关的一轮不触发', () => {
@@ -46,6 +46,40 @@ test('prefetch：四种触发各认各的，无关的一轮不触发', () => {
   assert.deepEqual(prefetchTriggers('你不是认姐姐了吗，还叫过'), ['correction'])
   assert.deepEqual(prefetchTriggers('那你愿意叫姐姐吗'), ['growth'])
   for (const text of ['今天天气不错', '在吗', '']) assert.deepEqual(prefetchTriggers(text), [])
+})
+
+// ---- 团队卡 #28：问过去的事不预取，她忘了刚发生的事 ----
+
+test('prefetch：#28 问句带一串标点、强回指都算触发；日常动作词单独不算', () => {
+  // 12-05 夜里原话与相近正例
+  assert.ok(prefetchTriggers('咋俩那会不是做了色色的事情吗。。').includes('past'))
+  assert.ok(prefetchTriggers('就咋俩做了的事，你为什么会忘记').includes('past'))
+  assert.ok(prefetchTriggers('那天晚上我们做过一次，你记不记得').includes('past'))
+  assert.ok(prefetchTriggers('我想不起来咱俩做过什么').includes('past'))
+  // 日常反例：做了 / 发生 / 忘了 / 为什么 单独出现时不该去翻旧账
+  for (const text of ['刚做了个测试', '会发生什么', '我忘了保存文件', '你为什么会这样']) {
+    assert.deepEqual(prefetchTriggers(text), [])
+  }
+})
+
+test('prefetch：#28 排除当前这句（ID/refs 优先、同句兜底），翻到真正的旧事', async () => {
+  const root = await tmpRoot()
+  try {
+    const hostId = 'msg-abc'
+    const old = await seed(root, 'utterance', '那天晚上咱俩做了那件事，我记着呢。')
+    const sys = { day: 1, stage: 1, source: 'system' }
+    const same = await seed(root, 'heard', '主人：咋俩那会不是做了色色的事情吗。', {}, sys)
+    const viaRef = await seed(root, 'heard', '主人：咱俩是不是做过什么？', { refs: [hostId] }, sys)
+    const hit = await prefetchFor(root, '咋俩那会不是做了色色的事情吗。。', { now: NOW, names: [], eventId: hostId })
+    assert.ok(hit, '要能翻到旧事')
+    assert.equal(hit.source, 'ledger')
+    const ids = hit.items.map((i) => i.id)
+    assert.ok(ids.includes(old.id), '真正的旧事要摆到她眼前')
+    assert.ok(!ids.includes(same.id), '历史里同一句问话不能当旧事')
+    assert.ok(!ids.includes(viaRef.id), '当前 heard 的 refs 命中的那条也要排除')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
 })
 
 test('prefetch：跟过去无关的一轮不查账本', async () => {
