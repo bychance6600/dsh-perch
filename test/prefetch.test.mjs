@@ -36,8 +36,8 @@ async function tmpRoot() {
   return fs.mkdtemp(path.join(os.tmpdir(), 'fish-prefetch-'))
 }
 
-async function seed(root, type, text) {
-  return appendEvent({ type, text }, { day: 1, stage: 1, source: 'tool' }, root)
+async function seed(root, type, text, extra = {}, meta = { day: 1, stage: 1, source: 'tool' }) {
+  return appendEvent({ type, text, ...extra }, meta, root)
 }
 
 test('prefetch：四种触发各认各的，无关的一轮不触发', () => {
@@ -46,6 +46,63 @@ test('prefetch：四种触发各认各的，无关的一轮不触发', () => {
   assert.deepEqual(prefetchTriggers('你不是认姐姐了吗，还叫过'), ['correction'])
   assert.deepEqual(prefetchTriggers('那你愿意叫姐姐吗'), ['growth'])
   for (const text of ['今天天气不错', '在吗', '']) assert.deepEqual(prefetchTriggers(text), [])
+})
+
+// ---- 团队卡 #28：问过去的事不预取，她忘了刚发生的事 ----
+
+test('prefetch：#28 问过去能触发；日常动作词、纯未来安排不触发', () => {
+  // 12-05 夜里原话与相近正例
+  assert.ok(prefetchTriggers('咋俩那会不是做了色色的事情吗。。').includes('past'))
+  assert.ok(prefetchTriggers('就咋俩做了的事，你为什么会忘记').includes('past'))
+  assert.ok(prefetchTriggers('那天晚上我们做过一次，你记不记得').includes('past'))
+  assert.ok(prefetchTriggers('那会我们做过一次，你还记得吧').includes('past'))
+  assert.ok(prefetchTriggers('我想不起来咱俩做过什么').includes('past'))
+  // 只靠句尾语气词 + 标点触发（没有强回指也要命中）
+  assert.ok(prefetchTriggers('你还记得上次那件事吗。').includes('past'))
+  // 日常反例：动作词 / 发生 / 忘了 / 未来安排都不该去翻旧账
+  for (const text of ['刚做了个测试', '会发生什么？', '我忘了保存文件', '你不记得吗？', '你为什么会这样', '为什么会这样？', '那会发生什么', '我们定在那天交稿']) {
+    assert.deepEqual(prefetchTriggers(text), [])
+  }
+})
+
+test('prefetch：#28 当前 heard 按 ID/refs 排除；排除前它本来会入选', async () => {
+  const root = await tmpRoot()
+  try {
+    const hostId = 'msg-abc'
+    const sys = { day: 1, stage: 1, source: 'system' }
+    const q = '咋俩那会不是做了色色的事情吗。。'
+    const old = await seed(root, 'utterance', '那天晚上咋俩做了那件事，我一直记得。')
+    const viaRef = await seed(root, 'heard', '主人：咋俩那会做了色色的事情，你别装没发生？', { refs: [hostId] }, sys)
+    const before = await prefetchFor(root, q, { now: NOW, names: [] })
+    assert.ok(before.items.some((i) => i.id === viaRef.id), '不加 eventId 时它本来会入选')
+    const after = await prefetchFor(root, q, { now: NOW, names: [], eventId: hostId })
+    assert.ok(after, '要能翻到旧事')
+    assert.equal(after.source, 'ledger')
+    const ids = after.items.map((i) => i.id)
+    assert.ok(ids.includes(old.id), '真正的旧事要摆到她眼前')
+    assert.ok(!ids.includes(viaRef.id), 'refs 命中当前 heard 的那条要排除')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('prefetch：#28 排除先于候选截断：同句占满 9 条候选，仍能找回旧事件 ID', async () => {
+  const root = await tmpRoot()
+  try {
+    const sys = { day: 1, stage: 1, source: 'system' }
+    const q = '咋俩那会不是做了色色的事情吗。。'
+    const dups = []
+    for (let i = 0; i < 12; i += 1) dups.push(await seed(root, 'heard', `主人：${q}`, {}, sys))
+    const old = await seed(root, 'utterance', '那天晚上咋俩做了那件事，我一直记得。')
+    const hit = await prefetchFor(root, q, { now: NOW, names: [] })
+    assert.ok(hit)
+    const ids = hit.items.map((i) => i.id)
+    assert.ok(ids.includes(old.id), '同句占满候选也要翻到真正的旧事')
+    const dupIds = new Set(dups.map((d) => d.id))
+    assert.ok(!ids.some((id) => dupIds.has(id)), '同一句问话一条都不能当旧事')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
 })
 
 test('prefetch：跟过去无关的一轮不查账本', async () => {
@@ -206,8 +263,8 @@ async function assembleOnce(hooks, agent, { tools = true, identity = true } = {}
 /** 假预取：记下每次问到的「话」，按次序返回预先排好的结果（用完停在最后一条）。 */
 function spyPrefetch(...hits) {
   const calls = []
-  const prefetch = async (root, heard) => {
-    calls.push({ root, heard })
+  const prefetch = async (root, heard, opts) => {
+    calls.push({ root, heard, opts })
     const h = hits[Math.min(calls.length - 1, hits.length - 1)]
     return h ?? null
   }
@@ -239,6 +296,27 @@ test('组装层预取：用本轮 inbox 那句查（assemble 时 session 里还�
   assert.deepEqual(prefetchLogs(logs), [`prefetch n=1 chars=${HIT.text.length} source=dsh`])
   off()
   assert.equal(hooks.length, 0, '拆卸时两条钩子一起摘')
+})
+
+test('组装层预取：#28 把宿主消息 id 作为 eventId 递给检索', async () => {
+  const { agent, hooks } = fakeAgent()
+  const { prefetch, calls } = spyPrefetch(HIT)
+  attachAssembleFix(agent, { root: '/root', prefetch })
+  claimInto(hooks, agent, { text: '你还记得上次在群里叫我姐姐吗', id: 'msg-42' })
+  await assembleOnce(hooks, agent)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].opts?.eventId, 'msg-42', '宿主 message id 要作为 eventId 透传')
+})
+
+test('组装层预取：#28 没有消息 id 的连续两轮也不共用上一轮线索', async () => {
+  const { agent, hooks } = fakeAgent()
+  const { prefetch, calls } = spyPrefetch(HIT)
+  attachAssembleFix(agent, { root: '/root', prefetch })
+  claimInto(hooks, agent, { text: '你还记得上次那件事吗', id: '' })
+  await assembleOnce(hooks, agent)
+  claimInto(hooks, agent, { text: '那上周说的那件事呢', id: '' })
+  await assembleOnce(hooks, agent)
+  assert.deepEqual(calls.map((c) => c.heard), ['你还记得上次那件事吗', '那上周说的那件事呢'], '第二轮要重新检索')
 })
 
 test('组装层预取：没线索就不插段（查过，但段不许空挂着）', async () => {
@@ -326,6 +404,7 @@ test('组装层预取：拿不到 inbox 事件时退回 session 里最后一条 
   attachAssembleFix(agent, { root: '/root', prefetch })
   const out = await assembleOnce(hooks, agent) // 没有 claim：老宿主那条路
   assert.deepEqual(calls.map((c) => c.heard), ['小满昨天说的那件事'])
+  assert.equal(calls[0].opts?.eventId, '', '兜底路径没有宿主消息 id，eventId 为空')
   assert.ok(sectionNames(out).includes(PREFETCH_SECTION))
 })
 
@@ -448,6 +527,7 @@ test('组装层预取：渠道轮用 router 递来的原话检索，不拿 build
     _resetExternalTurn()
   }
   assert.deepEqual(calls.map((c) => c.heard), [raw], '查的是原话，不是整段稿纸')
+  assert.equal(calls[0].opts?.eventId, '', '渠道轮没有宿主消息 id，eventId 为空（靠 sameLine 兜底）')
   assert.deepEqual(prefetchLogs(logs), [`prefetch n=1 chars=${HIT.text.length} source=channel`])
 })
 
