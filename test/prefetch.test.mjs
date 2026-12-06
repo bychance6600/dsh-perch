@@ -59,6 +59,8 @@ test('prefetch：#28 问过去能触发；日常动作词、纯未来安排不�
   assert.ok(prefetchTriggers('我想不起来咱俩做过什么').includes('past'))
   // 只靠句尾语气词 + 标点触发（没有强回指也要命中）
   assert.ok(prefetchTriggers('你还记得上次那件事吗。').includes('past'))
+  // 以「什么」结尾的过去问句也要算（#28 第 5 轮）
+  assert.ok(prefetchTriggers('你还记得什么').includes('past'))
   // 日常反例：动作词 / 发生 / 忘了 / 未来安排都不该去翻旧账
   for (const text of ['刚做了个测试', '会发生什么？', '我忘了保存文件', '你不记得吗？', '你为什么会这样', '为什么会这样？', '那会发生什么', '我们定在那天交稿']) {
     assert.deepEqual(prefetchTriggers(text), [])
@@ -100,6 +102,19 @@ test('prefetch：#28 排除先于候选截断：同句占满 9 条候选，仍�
     assert.ok(ids.includes(old.id), '同句占满候选也要翻到真正的旧事')
     const dupIds = new Set(dups.map((d) => d.id))
     assert.ok(!ids.some((id) => dupIds.has(id)), '同一句问话一条都不能当旧事')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('prefetch：#28「你还记得什么」触发并翻到旧事（第 5 轮）', async () => {
+  const root = await tmpRoot()
+  try {
+    const old = await seed(root, 'utterance', '他问我记得什么，我说记得那天晚上我们一起做的事。')
+    const hit = await prefetchFor(root, '你还记得什么', { now: NOW, names: [] })
+    assert.ok(hit, '这类问句也要预取')
+    assert.equal(hit.source, 'ledger')
+    assert.ok(hit.items.some((i) => i.id === old.id), '要翻到旧事件')
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
