@@ -57,8 +57,15 @@ function fakeCtx(createIds = []) {
     async rename() {},
     async prompt(req) {
       const text = String(req?.content?.[0]?.text ?? '')
-      if (!text.includes('在吗')) return
       const sid = String(req.sessionId ?? '')
+      if (!text.includes('在吗')) {
+        // 唤醒 prompt（团队 #34）：真宿主的唤醒轮会跑完并发 turn/end，这里补一个
+        // turn/end，好让换房唤醒开的窗口能关上；不吐 assistant 正文，免得被当成回复。
+        setImmediate(() => {
+          for (const fn of bus) fn({ header: { id: sid } }, { type: 'turn/end' })
+        })
+        return
+      }
       attempts.push(sid)
       // 轮换交界：真投递之前旧会话可能刚好被归档（Codex 第 3 轮第 2 条）。
       if (typeof hooks.beforeDeliver === 'function') await hooks.beforeDeliver(sid)
