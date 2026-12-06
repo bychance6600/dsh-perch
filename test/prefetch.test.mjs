@@ -56,13 +56,15 @@ test('prefetch：#28 问过去能触发；日常动作词、纯未来安排不�
   assert.ok(prefetchTriggers('就咋俩做了的事，你为什么会忘记').includes('past'))
   assert.ok(prefetchTriggers('那天晚上我们做过一次，你记不记得').includes('past'))
   assert.ok(prefetchTriggers('那会我们做过一次，你还记得吧').includes('past'))
+  // 「那会的事」这类事件回指也算（#28 第 6 轮）
+  assert.ok(prefetchTriggers('那会的事你不记得吗？').includes('past'))
   assert.ok(prefetchTriggers('我想不起来咱俩做过什么').includes('past'))
   // 只靠句尾语气词 + 标点触发（没有强回指也要命中）
   assert.ok(prefetchTriggers('你还记得上次那件事吗。').includes('past'))
   // 以「什么」结尾的过去问句也要算（#28 第 5 轮）
   assert.ok(prefetchTriggers('你还记得什么').includes('past'))
   // 日常反例：动作词 / 发生 / 忘了 / 未来安排都不该去翻旧账
-  for (const text of ['刚做了个测试', '会发生什么？', '我忘了保存文件', '你不记得吗？', '你为什么会这样', '为什么会这样？', '那会发生什么', '我们定在那天交稿']) {
+  for (const text of ['刚做了个测试', '会发生什么？', '我忘了保存文件', '你不记得吗？', '你为什么会这样', '为什么会这样？', '那会发生什么', '我们定在那天交稿', '我忘了为什么要保存文件', '我们定在那天晚上交稿']) {
     assert.deepEqual(prefetchTriggers(text), [])
   }
 })
@@ -115,6 +117,37 @@ test('prefetch：#28「你还记得什么」触发并翻到旧事（第 5 轮）
     assert.ok(hit, '这类问句也要预取')
     assert.equal(hit.source, 'ledger')
     assert.ok(hit.items.some((i) => i.id === old.id), '要翻到旧事件')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('prefetch：#28 同文的旧 utterance 不会被当作本轮 heard 剔掉（第 6 轮）', async () => {
+  const root = await tmpRoot()
+  try {
+    const q = '你还记得上次那件事吗。'
+    const old = await seed(root, 'utterance', q)
+    const hit = await prefetchFor(root, q, { now: NOW, names: [] })
+    assert.ok(hit && hit.items.some((i) => i.id === old.id), '不同 id 的旧发言要留着')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('prefetch：#28 按 router 落账格式回放：heard 带 refs 收据，按 ID 排除当前条', async () => {
+  const root = await tmpRoot()
+  try {
+    const sys = { day: 1, stage: 1, source: 'system' }
+    // heard 的写入格式见 lib/channels/router.js：text 带「名字：」前缀，refs 是 inbound: 收据。
+    const ref = 'inbound:10000|qq|group|9001|m-7'
+    const cur = await seed(root, 'heard', '云雀：上周那件事你忘了吗，咱俩做过的。', { refs: [ref] }, sys)
+    const old = await seed(root, 'utterance', '上周那件事我一直记着。')
+    const q = '你还记得上周那件事吗。'
+    const before = await prefetchFor(root, q, { now: NOW, names: [] })
+    assert.ok(before.items.some((i) => i.id === cur.id), '不加 eventId 时它本来会入选')
+    const after = await prefetchFor(root, q, { now: NOW, names: [], eventId: ref })
+    assert.ok(!after.items.some((i) => i.id === cur.id), 'refs 收据命中当前条要排除')
+    assert.ok(after.items.some((i) => i.id === old.id), '真正的旧事要留着')
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
