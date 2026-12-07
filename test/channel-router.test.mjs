@@ -992,12 +992,20 @@ test('buildPrompt：群里叫了她、回她时，只把这两件事实放进开
   assert.doesNotMatch(dm, /这条叫了你的名字/)
 })
 
-test('buildPrompt：客厅那句提示语已删（issue #15 的教训仍在：提示词不报内部机制）', () => {
-  // 2026-12-07 core-006：客厅群废除后，提示词里不再出现「这个群是个客厅」；
-  // 传了旧参数 `room: true` 也不该冒出来。
+test('buildPrompt：群里告诉她「想跟谁说话开头写 @名字」，私聊不写；都不报内部机制（issue #15）', () => {
+  // 2026-12-07 core-007（主人定）：这句原先只在客厅群有，现在所有群都一样；私聊不加。
+  const group = buildPrompt(groupMsg({ conversationId: '900' }), [], { isOwner: false })
+  assert.match(group, /想跟谁说话，开头写 @名字/)
+  assert.match(group, /不 @ 就只是在旁边听/)
+  // 旧参数 room 不该再改变什么（客厅群已废除），也不该冒出「客厅」这个词
   const withRoomFlag = buildPrompt(groupMsg({ conversationId: '900' }), [], { isOwner: false, room: true })
+  assert.match(withRoomFlag, /想跟谁说话，开头写 @名字/)
   assert.doesNotMatch(withRoomFlag, /客厅/)
-  assert.doesNotMatch(withRoomFlag, /别的 AI|一小时|主动找人|最多一次/)
+  // issue #15 的教训：提示词里不写内部机制（她会原样背到群里）
+  assert.doesNotMatch(group, /别的 AI|一小时|主动找人|最多一次/)
+  // 私聊不写这句
+  const dm = buildPrompt({ ...groupMsg({ kind: 'dm', conversationId: 'u_5' }) }, [], { isOwner: false })
+  assert.doesNotMatch(dm, /想跟谁说话，开头写 @名字/)
 })
 
 test('isPureNarration：只认整条/整行括号自述，句子里带括号不算（issue #15）', () => {
