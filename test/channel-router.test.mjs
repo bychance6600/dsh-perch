@@ -917,22 +917,18 @@ test('连着两次同一个开头：把事实摆给她，不要求她改', async
   assert.equal(repeatedOpeningOf([mk('我在。')]), '') // 不够两次不下结论
 })
 
-test('客厅群：阶段 2 的陌生人 @ 她也回；别的群照旧挡', async () => {
+test('群里阶段 2 的陌生人 @ 也不回（客厅群特例废除后没有例外群）', async () => {
+  // 2026-12-07 core-006：客厅群（`rooms`）已废除。以前这里写「客厅群里阶段 2 的陌生人 @ 也回」，
+  // 现在那个例外没了——同一个群不管怎么配，阶段不够就是 stage-too-early。
   const cfg = {
     channels: { qq: { enabled: true, replyInGroup: true, groups: ['900', '901'], mentionOnly: true, rooms: ['900'] } },
   }
   const h = await harness({ stage: 2, config: cfg })
-  // 普通群 901：@ 她也不回（阶段不够）
   const r1 = await h.router.handle(groupMsg({ conversationId: '901', mentionedSelf: true }))
   assert.equal(r1.why, 'stage-too-early')
-  // 客厅群 900：@ 她就回
+  // 旧配置里残留的 rooms 群：一样被阶段闸挡住
   const r2 = await h.router.handle(groupMsg({ conversationId: '900', mentionedSelf: true }))
-  assert.equal(r2.sent, true)
-  // 客厅群没 @：照旧不开口
-  const r3 = await h.router.handle(groupMsg({ conversationId: '900', mentionedSelf: false }))
-  assert.equal(r3.sent, false)
-  // 没 @ 就是「只留背景」，不是被规则拒——她听见了，只是没开口
-  assert.equal(r3.why, 'background')
+  assert.equal(r2.why, 'stage-too-early')
   await fs.rm(h.root, { recursive: true, force: true })
 })
 
@@ -996,14 +992,12 @@ test('buildPrompt：群里叫了她、回她时，只把这两件事实放进开
   assert.doesNotMatch(dm, /这条叫了你的名字/)
 })
 
-test('buildPrompt：客厅只描述房间怎么找人，不再写「别的 AI」和主动限额（issue #15）', () => {
-  const withRoom = buildPrompt(groupMsg({ conversationId: '900' }), [], { isOwner: false, room: true })
-  assert.match(withRoom, /客厅/)
-  assert.match(withRoom, /@名字/, '投递提示要留着')
-  assert.match(withRoom, /不 @/, '投递提示要留着')
-  assert.doesNotMatch(withRoom, /别的 AI|一小时|主动找人|最多一次/)
-  const noRoom = buildPrompt(groupMsg(), [], { isOwner: false })
-  assert.doesNotMatch(noRoom, /客厅/)
+test('buildPrompt：客厅那句提示语已删（issue #15 的教训仍在：提示词不报内部机制）', () => {
+  // 2026-12-07 core-006：客厅群废除后，提示词里不再出现「这个群是个客厅」；
+  // 传了旧参数 `room: true` 也不该冒出来。
+  const withRoomFlag = buildPrompt(groupMsg({ conversationId: '900' }), [], { isOwner: false, room: true })
+  assert.doesNotMatch(withRoomFlag, /客厅/)
+  assert.doesNotMatch(withRoomFlag, /别的 AI|一小时|主动找人|最多一次/)
 })
 
 test('isPureNarration：只认整条/整行括号自述，句子里带括号不算（issue #15）', () => {

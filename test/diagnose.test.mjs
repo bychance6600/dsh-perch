@@ -59,7 +59,6 @@ test('配置只出开关与数量，不出凭证/群号/人名', async () => {
       qq: {
         enabled: true,
         groups: ['111111', '222222'],
-        rooms: ['333333'],
         mentionOnly: true,
         ownerId: 'SECRET-OWNER-ID',
         token: 'SECRET-BRIDGE-TOKEN',
@@ -74,7 +73,7 @@ test('配置只出开关与数量，不出凭证/群号/人名', async () => {
   const lines = configSummary(cfg)
   const all = lines.join('\n')
   assert.ok(all.includes('群 2 个'))
-  assert.ok(all.includes('客厅 1 个'))
+  assert.ok(!all.includes('客厅'), '客厅群已废除，诊断包里不该再报这个数')
   assert.ok(all.includes('白名单 2 个'))
   assert.ok(all.includes('抖音: 关'))
   assert.ok(!all.includes('111111'), '群号不能出现')
