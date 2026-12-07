@@ -375,6 +375,22 @@ test('lookOnce：home 能拿到素材', async () => {
   })
 })
 
+test('lookOnce：有封面文件时 text 附 markdown 图（read_image 能看）', async () => {
+  await withRoot(async (root) => {
+    const cfg = normalizeConfig({ browse: { topN: 2 } })
+    const { coverDir } = await import('../lib/cover.js')
+    const { mkdir, writeFile } = await import('node:fs/promises')
+    // 用合法 BV 号（isBvid 要 10 位），预写一张封面：coverLines 只认已落盘的封面，测试不联网。
+    const bvid = 'BV1xx411c7mD'
+    const c = fakeClient({ popular: async () => ({ ok: true, data: [v({ bvid, pic: 'https://i0.hdslb.com/x.jpg' })] }) })
+    await mkdir(coverDir(root), { recursive: true })
+    await writeFile(join(coverDir(root), `${bvid}.jpg`), Buffer.from('fake-jpeg'))
+    const r = await lookOnce({ what: 'home', cfg, root, client: c, events: [] })
+    assert.equal(r.ok, true)
+    assert.match(r.text, /!\[/, '有封面时 text 带 markdown 图，她能 read_image')
+  })
+})
+
 test('lookOnce：search 缺关键词 / related BV 号非法 → 明确拒绝且不抛出', async () => {
   await withRoot(async (root) => {
     const cfg = normalizeConfig({})
