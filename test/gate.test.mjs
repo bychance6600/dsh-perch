@@ -167,12 +167,8 @@ test('gate：一个群一天 20 条封顶，别的群不受影响', () => {
   assert.equal(other.ok, true)
 })
 
-test('gate：客厅群不按每天条数计数；别的群按配置的 groupDailyMax', () => {
+test('gate：每群每天按 groupDailyMax 计数（0 = 不限）', () => {
   const many = Array.from({ length: 40 }, (_, i) => ({ at: NOW - i * 60_000, kind: 'group', conversationId: '999' }))
-  // 客厅群：40 条也不封顶
-  const roomCfg = { channels: { qq: { enabled: true, replyInGroup: true, groups: [], rooms: ['999'], mentionOnly: true } } }
-  const room = canReply({ ...base, config: roomCfg, kind: 'group', conversationId: '999', isOwner: false, mentioned: true, recentReplies: many })
-  assert.equal(room.ok, true)
   // 普通群：配置成 5 条就 5 条封顶
   const many777 = many.map((r) => ({ ...r, conversationId: '777' }))
   const smallCfg = { channels: { qq: { enabled: true, replyInGroup: true, groups: ['777'], mentionOnly: true, groupDailyMax: 5 } } }
@@ -182,6 +178,10 @@ test('gate：客厅群不按每天条数计数；别的群按配置的 groupDail
   const zeroCfg = { channels: { qq: { enabled: true, replyInGroup: true, groups: ['777'], mentionOnly: true, groupDailyMax: 0 } } }
   const zero = canReply({ ...base, config: zeroCfg, kind: 'group', conversationId: '777', isOwner: false, mentioned: true, recentReplies: many777 })
   assert.equal(zero.ok, true)
+  // 2026-12-07 core-006：客厅群特例已废除——同一个群现在照样受每天上限约束
+  const roomCfg = { channels: { qq: { enabled: true, replyInGroup: true, groups: ['999'], mentionOnly: true, groupDailyMax: 5 } } }
+  const room = canReply({ ...base, config: roomCfg, kind: 'group', conversationId: '999', isOwner: false, mentioned: true, recentReplies: many })
+  assert.equal(room.why, 'daily-limit')
 })
 
 test('gate：被回复也算点名（回复她那条 = 在跟她说话）', () => {
@@ -200,7 +200,9 @@ test('gate：群冷却常量是 120s', () => {
   assert.equal(GROUP_COOLDOWN_MS, 120_000)
 })
 
-test('客厅群自动算白名单：填了 rooms 就不用再填 groups', () => {
+test('客厅群特例已废除：旧配置残留 rooms 不再让那个群生效', () => {
+  // 2026-12-07 core-006：`channels.qq.rooms` 删了。旧配置里残留这个键时，
+  // 行为必须回到「普通群」：不在 groups 里就 group-not-allowed，不再有例外。
   const config = {
     channels: { qq: { enabled: true, replyInGroup: true, groups: [], mentionOnly: true, rooms: ['620545052'] } },
   }
@@ -208,11 +210,6 @@ test('客厅群自动算白名单：填了 rooms 就不用再填 groups', () => 
     channel: 'qq', kind: 'group', conversationId: '620545052',
     isOwner: false, stage: 1, config, mentioned: true,
   })
-  assert.equal(r.ok, true, '客厅里被 @，即使没进 groups 也要回')
-  const other = canReply({
-    channel: 'qq', kind: 'group', conversationId: '999999',
-    isOwner: false, stage: 1, config, mentioned: true,
-  })
-  assert.equal(other.ok, false)
-  assert.equal(other.why, 'group-not-allowed')
+  assert.equal(r.ok, false, '残留 rooms 不能让这个群继续「谁 @ 都回」')
+  assert.equal(r.why, 'group-not-allowed')
 })
