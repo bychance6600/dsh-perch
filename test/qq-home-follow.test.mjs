@@ -4,6 +4,8 @@
  * 从 startChannels 走到 askHer，用真实 rotateTalkSession 换房，假宿主拒收已归档会话。
  * 第 4 轮（Codex 3 条）：启动入口判旧调用 / 交界交错重读 / turnOver 自动换房两次。
  * core-002：补问与隐私改述是固定指令，只发原会话，撞轮换不跨房重投。
+ * core-003：假宿主对「会话不存在」抛真宿主的形状（ApiSessionNotFound /
+ * session/not-found），会话是否归档只看 workspaceRegistry.archivedSessionIds。
  */
 
 import { test } from 'node:test'
@@ -13,6 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { startChannels } from '../lib/channels/host.js'
+import { isSessionGoneError } from '../lib/channels/router.js'
 import { rotateTalkSession } from '../lib/home.js'
 import { appendEvent, paths, writeAtomic, writeConfig, writeOwner } from '../lib/store.js'
 
@@ -50,10 +53,12 @@ async function withRoot(name, fn) {
 }
 
 /** 假宿主：记下每条人话投给哪条会话，下一拍发 assistant/message + turn/end；
- *  照真宿主向已归档会话 prompt 抛 WorkspaceActiveSessionError；唤醒 prompt（`wake-…`）不算。
+ *  照真宿主对已归档会话的投递拒收（`ApiSessionNotFound` / `session/not-found`，
+ *  消息形如 `session "<id>" not found`）；唤醒 prompt（`wake-…`）不算。
  *  `reply` 可给字符串、数组（第 N 次投递用第 N 条，用完停在最后一条）或函数——
- *  用来演「第一次只吐脚手架」「她复述了别人的私聊」这些该补问/改述的回合。 */
-function fakeCtx(createIds = [], { reply = '嗯。' } = {}) {
+ *  用来演「第一次只吐脚手架」「她复述了别人的私聊」这些该补问/改述的回合。
+ *  `failPrompt` 可给函数：返回一个错误就让这次投递照它失败（core-003 用来演 busy 与裸错误）。 */
+function fakeCtx(createIds = [], { reply = '嗯。', failPrompt = null } = {}) {
   const bus = []
   const prompts = []
   const attempts = []
@@ -84,7 +89,18 @@ function fakeCtx(createIds = [], { reply = '嗯。' } = {}) {
       attempts.push(sid)
       // 轮换交界：真投递之前旧会话可能刚好被归档（Codex 第 3 轮第 2 条）。
       if (typeof hooks.beforeDeliver === 'function') await hooks.beforeDeliver(sid, text)
-      if (workspace.archivedSessionIds.includes(sid)) throw new Error('WorkspaceActiveSessionError: 已归档')
+      if (typeof failPrompt === 'function') {
+        const err = failPrompt({ sid, text, n: attempts.length })
+        if (err) throw err
+      }
+      if (workspace.archivedSessionIds.includes(sid)) {
+        // 真宿主对「会话不存在」抛的是 ApiSessionNotFound，网关侧映射成
+        // RemoteError('session/not-found')；消息形如 session "<id>" not found。
+        const err = new Error(`session "${sid}" not found`)
+        err.code = 'session/not-found'
+        err.name = 'ApiSessionNotFound'
+        throw err
+      }
       prompts.push(sid)
       const raw = Array.isArray(reply) ? reply[Math.min(prompts.length - 1, reply.length - 1)] : reply
       const said = typeof raw === 'function' ? raw({ text, sid, n: prompts.length }) : raw
@@ -102,6 +118,8 @@ function fakeCtx(createIds = [], { reply = '嗯。' } = {}) {
   const registry = {
     get: (id) => (id === 'ws-1' ? workspace : null),
     list: () => [workspace],
+    // 真宿主的会话归档集合是 registry 上公开的字段，router 只读这里。
+    get archivedSessionIds() { return workspace.archivedSessionIds },
     async archiveSession(sid) {
       workspace.sessionIds = workspace.sessionIds.filter((x) => x !== sid)
       workspace.archivedSessionIds.push(sid)
@@ -436,6 +454,129 @@ test('host：core-002 首轮正常 prompt 撞轮换仍然换房重投一次（#2
     assert.deepEqual(attempts, ['sess-A', 'sess-B'], '先试旧会话，失败后换新会话再投一次')
     assert.deepEqual(prompts, ['sess-B'], '真正投进去的是新会话')
     assert.equal(JSON.parse(await fs.readFile(homeFile(root), 'utf8')).sessionId, 'sess-B')
+    await waitWoke(root, 'sess-B')
+    await h.dispose()
+  })
+})
+
+// ---- core-003：会话是不是「没了」只看宿主结构化事实，不再猜错误文本 ----
+
+/** 真宿主的 busy：意思是「会话还活着，所以不让归档」，不是「会话没了」。 */
+function busyError() {
+  const e = new Error('cannot archive session "sess-A": the session is active (turn)')
+  e.name = 'WorkspaceActiveSessionError'
+  return e
+}
+
+test('router：core-003 判定不靠文本猜——structured 认「没了」，busy / 裸错误不认', () => {
+  // 宿主自己给的字段：session/not-found 与 ApiSessionNotFound 才是「会话不存在」。
+  assert.equal(isSessionGoneError(Object.assign(new Error('session "sess-A" not found'), {
+    name: 'ApiSessionNotFound',
+  })), true)
+  assert.equal(isSessionGoneError(Object.assign(new Error('nope'), { code: 'session/not-found' })), true)
+  // busy 语义相反：会话还活着，只是不让归档。旧实现会被名字里的 WorkspaceActiveSession 骗到。
+  assert.equal(isSessionGoneError(busyError()), false)
+  assert.equal(isSessionGoneError(new Error('boom')), false)
+  // 「归档」这个动作词不再参与判定：文本里出现也不等于会话没了。
+  assert.equal(isSessionGoneError(new Error('WorkspaceActiveSessionError: 已归档')), false)
+  assert.equal(isSessionGoneError(new Error('still archived')), false)
+  assert.equal(isSessionGoneError(null), false)
+})
+
+test('router：core-003 结构化命中已归档 → 首轮换房重投一次（#29 不退化）', async () => {
+  await withRoot('fish-003-structured-', async (root) => {
+    await setup(root)
+    await seedHome(root, 'sess-A', 40)
+    const { ctx, prompts, attempts, hooks } = fakeCtx(['sess-B'])
+    const sent = []
+    const h = await bootHost(root, ctx, { sent })
+    // 夹在「读到旧 id」与「真投递」之间完成轮换：A 进入 archivedSessionIds，
+    // 投递时假宿主按真宿主形状抛 ApiSessionNotFound / session/not-found。
+    let rotated = false
+    hooks.beforeDeliver = async (sid) => {
+      if (rotated || sid !== 'sess-A') return
+      rotated = true
+      await rotateTalkSession(ctx, { root, wsId: 'ws-1' })
+    }
+    const r = await h.inject(ownerDm('m-c003-structured'))
+    hooks.beforeDeliver = null
+    assert.equal(rotated, true, '交界确实发生了')
+    assert.equal(r.sent, true, '结构化命中已归档之后，换房重投仍要回')
+    assert.equal(r.text, '嗯。')
+    assert.deepEqual(attempts, ['sess-A', 'sess-B'], '先试旧会话，失败后换新会话再投一次')
+    assert.deepEqual(prompts, ['sess-B'], '真正投进去的是新会话')
+    await waitWoke(root, 'sess-B')
+    await h.dispose()
+  })
+})
+
+test('router：core-003 busy 不判成已归档，绑定换了也不换房重投', async () => {
+  await withRoot('fish-003-busy-', async (root) => {
+    await setup(root)
+    await seedHome(root, 'sess-A', 40)
+    const { ctx, prompts, attempts, hooks } = fakeCtx(['sess-B'], { failPrompt: () => busyError() })
+    const sent = []
+    const h = await bootHost(root, ctx, { sent })
+    // 绑定已经挪到 B，但 A 没进归档集合（轮换的「先发布新绑定、后收旧会话」之间）。
+    // 如果 busy 被误判成「会话没了」，这里就会多投一次 B。
+    hooks.beforeDeliver = async (sid) => {
+      if (sid === 'sess-A') await seedHome(root, 'sess-B')
+    }
+    const r = await h.inject(ownerDm('m-c003-busy'))
+    hooks.beforeDeliver = null
+    assert.equal(r.sent, false, '没投出去就不能假装回了')
+    assert.equal(r.why, 'prompt-failed')
+    assert.deepEqual(attempts, ['sess-A'], 'busy 不是「会话没了」，不许换房重投')
+    assert.deepEqual(prompts, [], '没有任何内容真正递进新会话')
+    assert.equal(sent.length, 0, 'QQ 用户收不到任何东西')
+    await h.dispose()
+  })
+})
+
+test('router：core-003 裸 Error 没有「找不到」线索，绑定换了也不重投', async () => {
+  await withRoot('fish-003-bare-', async (root) => {
+    await setup(root)
+    await seedHome(root, 'sess-A', 40)
+    const { ctx, prompts, attempts, hooks } = fakeCtx(['sess-B'], { failPrompt: () => new Error('boom') })
+    const sent = []
+    const h = await bootHost(root, ctx, { sent })
+    hooks.beforeDeliver = async (sid) => {
+      if (sid === 'sess-A') await seedHome(root, 'sess-B')
+    }
+    const r = await h.inject(ownerDm('m-c003-bare'))
+    hooks.beforeDeliver = null
+    assert.equal(r.sent, false)
+    assert.equal(r.why, 'prompt-failed')
+    assert.deepEqual(attempts, ['sess-A'], '无结构化线索不猜，不许换房重投')
+    assert.deepEqual(prompts, [])
+    assert.equal(sent.length, 0)
+    await h.dispose()
+  })
+})
+
+test('router：core-003 宿主说已归档就算归档——错误文本没线索也换房重投', async () => {
+  await withRoot('fish-003-registry-', async (root) => {
+    await setup(root)
+    await seedHome(root, 'sess-A', 40)
+    // 只让 A 抛裸错：换房重投若能发生，只可能是 archivedSessionIds 命中了。
+    const { ctx, prompts, attempts, hooks } = fakeCtx(['sess-B'], {
+      failPrompt: ({ sid }) => (sid === 'sess-A' ? new Error('boom') : null),
+    })
+    const sent = []
+    const h = await bootHost(root, ctx, { sent })
+    let rotated = false
+    hooks.beforeDeliver = async (sid) => {
+      if (rotated || sid !== 'sess-A') return
+      rotated = true
+      await rotateTalkSession(ctx, { root, wsId: 'ws-1' })
+    }
+    const r = await h.inject(ownerDm('m-c003-registry'))
+    hooks.beforeDeliver = null
+    assert.equal(rotated, true, '交界确实发生了')
+    assert.equal(r.sent, true, '宿主的结构化归档事实命中，换房重投要回')
+    assert.equal(r.text, '嗯。')
+    assert.deepEqual(attempts, ['sess-A', 'sess-B'], '结构化命中后换新会话再投一次')
+    assert.deepEqual(prompts, ['sess-B'])
     await waitWoke(root, 'sess-B')
     await h.dispose()
   })
