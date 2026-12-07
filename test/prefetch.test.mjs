@@ -136,6 +136,26 @@ test('prefetch：#30 带空格的昵称前缀也能剥掉，本轮刚听到的�
   }
 })
 
+test('prefetch：#30 有 eventId 时，同文的旧 heard 不再被同文兜底误剔', async () => {
+  const root = await tmpRoot()
+  try {
+    const sys = { day: 1, stage: 1, source: 'system' }
+    const hostId = 'msg-new'
+    const q = '咋俩那会不是做了色色的事情吗。。'
+    // 旧 heard：同文、不同 id、refs 不含 hostId → 是独立旧事，不该被同文兜底误剔。
+    const oldHeard = await seed(root, 'heard', `主人：${q}`, {}, sys)
+    // 本轮刚记的 heard：refs 指向 hostId → 该剔。
+    const viaRef = await seed(root, 'heard', `主人：${q}`, { refs: [hostId] }, sys)
+    const hit = await prefetchFor(root, q, { now: NOW, names: [], eventId: hostId })
+    assert.ok(hit, '能翻到旧事')
+    const ids = hit.items.map((i) => i.id)
+    assert.ok(!ids.includes(viaRef.id), 'refs 命中当前这条要剔')
+    assert.ok(ids.includes(oldHeard.id), '同文的旧 heard 不该被同文兜底误剔')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 test('prefetch：#28「你还记得什么」触发并翻到旧事（第 5 轮）', async () => {
   const root = await tmpRoot()
   try {
