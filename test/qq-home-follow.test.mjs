@@ -607,6 +607,33 @@ test('router：core-009 纯文本 not found 不算「会话没了」，绑定换
   })
 })
 
+test('host：#33 轮换中间态：绑定发布后、归档前，旧消息投一次、新消息走新绑定', async () => {
+  // rotateInner 的实际顺序（已核 lib/home.js）：①旧会话改名留档 → ②建新会话 →
+  // ③写 home.json（发布新绑定）→ ④tryArchiveSession（归档旧会话）。即「先发布、后归档」。
+  // 中间态 = ③ 之后、④ 之前：home.json 已指向 sess-B，sess-A 还没进 archivedSessionIds。
+  await withRoot('fish-33-mid-', async (root) => {
+    await setup(root)
+    await seedHome(root, 'sess-A', 40)
+    const { ctx, prompts, attempts, hooks } = fakeCtx(['sess-B'])
+    const sent = []
+    const h = await bootHost(root, ctx, { sent })
+    // 中间态：消息已按 sess-A 准备好，此刻「发布绑定」完成（home.json → sess-B），但 sess-A 未归档。
+    hooks.beforeDeliver = async (sid) => {
+      if (sid === 'sess-A') await seedHome(root, 'sess-B', 0)
+    }
+    const r1 = await h.inject(ownerDm('m-33-mid-1'))
+    hooks.beforeDeliver = null
+    assert.equal(r1.sent, true, 'sess-A 还没归档，投递应成功')
+    assert.deepEqual(attempts, ['sess-A'], '旧消息只投一次，不重复')
+    assert.deepEqual(prompts, ['sess-A'], '旧消息仍落在它读到的那条会话')
+    // 归档前的下一条：herSession 现读新绑定 → 投 sess-B。
+    const r2 = await h.inject(ownerDm('m-33-mid-2'))
+    assert.equal(r2.sent, true)
+    assert.deepEqual(prompts, ['sess-A', 'sess-B'], '新消息走新绑定 sess-B')
+    await h.dispose()
+  })
+})
+
 test('router：core-003 宿主说已归档就算归档——错误文本没线索也换房重投', async () => {
   await withRoot('fish-003-registry-', async (root) => {
     await setup(root)
