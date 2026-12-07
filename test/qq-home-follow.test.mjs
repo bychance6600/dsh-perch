@@ -299,6 +299,30 @@ test('host：#29 根本没有 home.json（旧调用）时才退回启动快照',
   })
 })
 
+test('host：#33 旧调用启动、后来建立了绑定、绑定又被移走——不再回退启动快照', async () => {
+  await withRoot('fish-33-legacy-life-', async (root) => {
+    await setup(root) // 不 seedHome：启动时没有 home.json → legacy
+    const { ctx, prompts } = fakeCtx()
+    const h = await bootHost(root, ctx, { tenancy: { home: { sessionId: 'sess-legacy' } } })
+    // 第一条：启动快照回退仍然成立（旧行为）
+    const r1 = await h.inject(ownerDm('m-33-1'))
+    assert.equal(r1.sent, true)
+    assert.deepEqual(prompts, ['sess-legacy'], '启动时确实没有 home.json，回退启动快照')
+    // 中途建立了真绑定
+    await seedHome(root, 'sess-A', 0)
+    const r2 = await h.inject(ownerDm('m-33-2'))
+    assert.equal(r2.sent, true)
+    assert.deepEqual(prompts, ['sess-legacy', 'sess-A'], '绑定出现后投真会话')
+    // 绑定又被移走（改名隔离 / 归档搬走）——此刻不能再回退到启动快照的 sess-legacy
+    await fs.rm(homeFile(root), { force: true })
+    const r3 = await h.inject(ownerDm('m-33-3'))
+    assert.equal(r3.sent, false)
+    assert.equal(r3.why, 'no-session')
+    assert.deepEqual(prompts, ['sess-legacy', 'sess-A'], '不再投启动快照里的旧会话')
+    await h.dispose()
+  })
+})
+
 test('host：#29 读完旧 id、投递前旧会话被归档：重读绑定换新会话再问一次', async () => {
   await withRoot('fish-29-mid-', async (root) => {
     await setup(root)
