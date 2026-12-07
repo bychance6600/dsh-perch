@@ -447,7 +447,7 @@ test('host：core-002 隐私改述只发原会话；旧会话已归档就终止�
     hooks.beforeDeliver = null
     assert.equal(rotated, true, '交界确实发生了')
     assert.equal(r.sent, false, '改述没投出去就不发')
-    assert.equal(r.why, 'private-leak', '第二次仍按隐私闸拦下')
+    assert.equal(r.why, 'rewrite-undelivered', '改述没送出去，不是隐私闸二次拦下')
     assert.deepEqual(attempts, ['sess-A', 'sess-A'], '改述只投原会话，绝不出现对新会话的投递')
     assert.deepEqual(prompts, ['sess-A'], '固定改述一条都没真正递进新会话')
     assert.equal(sent.length, 0, '没把无关内容发给 QQ 用户')
