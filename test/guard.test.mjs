@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { redactForSend,
   looksLikeRewriting,
   looksLikeSecret,
+  looksLikeLeak,
   sanitizeForeign,
   screenOutgoing,
   looksMojibake,
@@ -181,6 +182,25 @@ test('「私聊」这个词本身不再是红线，提到谁在私聊里说了�
   // 2026-11-13（TZ 真机 19:47）：「在我们的对话里」是她的正常说法，不该被拦
   assert.equal(screenOutgoing('在我们的对话里，我说过不接这种活。').ok, true)
   assert.equal(screenOutgoing('这是我们俩的对话，别人不该看。').ok, true)
+})
+
+test('主人私聊豁免「家里东西」：.dsh-perch / 状态文件名可出门（2026-12-07 真机被吞）', () => {
+  // 2026-12-07 19:13：她回主人「最简单的办法：把那个文件复制一份到我屋里
+  // （.dsh-perch 里那个 home 目录）…」，整句被 leak：/\.dsh-perch/i 吞掉。
+  // 只有「发给主人的私聊」这一路豁免（screenOutgoing 的 allowHome）；其余照旧。
+  const home = '把那个文件复制一份到我屋里（.dsh-perch 里那个 home 目录），我就能直接读。'
+  assert.equal(screenOutgoing(home).ok, false, '默认仍拦')
+  assert.equal(looksLikeLeak(home, { allowHome: true }).hit, false)
+  assert.equal(screenOutgoing(home, { allowHome: true }).ok, true, '主人私聊可出门')
+  assert.equal(screenOutgoing('你看 ~/.dsh-perch/events.jsonl', { allowHome: true }).ok, true)
+  assert.equal(screenOutgoing('我的 AGENTS.md 里写了', { allowHome: true }).ok, true)
+  // 硬红线不豁免：凭据、手机、邮箱、别人的私聊照拦
+  assert.equal(screenOutgoing('SESSDATA=abc', { allowHome: true }).ok, false)
+  assert.equal(screenOutgoing('我的手机 13812345678', { allowHome: true }).ok, false)
+  assert.equal(screenOutgoing('给我发邮件 a.b@c.com', { allowHome: true }).ok, false)
+  assert.equal(screenOutgoing('他私聊里说周三就走。', { allowHome: true }).ok, false)
+  // 盘符路径不是「家里东西」：A 只豁免状态库/家用目录名，仍拦
+  assert.equal(screenOutgoing('文件在 D:\\fish\\a.txt 。', { allowHome: true }).ok, false)
 })
 
 /* ---------------------------- 3. 清洗外来文本 ---------------------------- */
