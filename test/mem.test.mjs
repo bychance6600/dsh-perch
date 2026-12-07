@@ -22,6 +22,7 @@ import { bumpTurns, rotateTalkSession, activeCarry, homeStatus, CARRY_TURNS } fr
 import { searchEvents, tokensOf, renderRecall, RECALL_LIMIT } from '../lib/recall.js'
 import { rotateNote } from '../lib/say.js'
 import { normalizeConfig, DEFAULTS } from '../lib/settings.js'
+import { inWake } from '../lib/wakewin.js'
 import { fakeHost, seedHome, readHome, homePath } from './helpers/rotate-host.mjs'
 
 const DAY = 86_400_000
@@ -130,8 +131,7 @@ test('空的话不记（避免一堆空行占名额）', () => withRoot(async (r
 }))
 
 // 下面钉住「旧会话收起来」「留档名带时分秒」「收不动就记账」。
-test('轮换：改名留档、新会话接管、原话搬过去，旧会话收起来（#23）', () => withRoot(async (root) => {
-  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
+test('轮换：改名留档、新会话接管、原话搬过去，旧会话收起来（#23）', () => withRoot(async (root) => {  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
   await addExchange(root, { me: '你还记得那天吗', her: '记得。' })
   const ctx = fakeHost({ ids: ['sess-new'] })
   const r = await rotateTalkSession(ctx, { root })
@@ -143,6 +143,22 @@ test('轮换：改名留档、新会话接管、原话搬过去，旧会话收�
   assert.ok(ctx.calls.seq.indexOf('create:sess-new') < ctx.calls.seq.indexOf('archive:sess-old'))
   assert.equal((await readHome(root)).pendingArchives, undefined, '收成了就把账划掉')
   assert.match(rotateNote('', 40, r), /上一段收起来了/)
+}))
+
+test('假宿主换房之后唤醒窗口必须关上（core-008：不然它会漏进同进程的下一个文件）', () => withRoot(async (root) => {
+  // 真宿主收下 prompt 之后一定会跑出一轮、最后发 turn/end；替身以前只 resolve、不发事件，
+  // 于是 wakeIfBlank() 开的唤醒窗口永远不关。正常模式每个文件独立进程看不出问题；
+  // 隔离模式（全文件同进程）下，后面任何走 router.handle 的用例都会卡满
+  // WAKE_BUSY_WAIT_MS=60s、等 turn/end 的那条会卡满 TURN_TIMEOUT_MS=120s。
+  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
+  const ctx = fakeHost({ ids: ['sess-new'] })
+  assert.equal(inWake(), false, '换房前不该有窗口')
+  const r = await rotateTalkSession(ctx, { root })
+  assert.equal(r.ok, true)
+  // turn/end 是下一拍发的，等两拍让它落地
+  await new Promise((res) => setImmediate(res))
+  await new Promise((res) => setImmediate(res))
+  assert.equal(inWake(), false, '换房唤醒的窗口必须关掉，否则会污染同进程的后续测试')
 }))
 test('归档失败不挡轮换：只记一行、账上留一条，回执说「还在侧栏里」（#23）', () => withRoot(async (root) => {
   await seedHome(root, { sessionId: 'sess-old', turns: 40 })
