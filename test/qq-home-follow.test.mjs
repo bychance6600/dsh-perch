@@ -3,6 +3,7 @@
  * 12-06 真机：换到新会话 B 后 QQ 不回——渠道仍投启动快照里的旧会话 A，而 A 已归档。
  * 从 startChannels 走到 askHer，用真实 rotateTalkSession 换房，假宿主拒收已归档会话。
  * 第 4 轮（Codex 3 条）：启动入口判旧调用 / 交界交错重读 / turnOver 自动换房两次。
+ * core-002：补问与隐私改述是固定指令，只发原会话，撞轮换不跨房重投。
  */
 
 import { test } from 'node:test'
@@ -13,13 +14,24 @@ import path from 'node:path'
 
 import { startChannels } from '../lib/channels/host.js'
 import { rotateTalkSession } from '../lib/home.js'
-import { paths, writeAtomic, writeConfig, writeOwner } from '../lib/store.js'
+import { appendEvent, paths, writeAtomic, writeConfig, writeOwner } from '../lib/store.js'
 
 const OWNER = '10000'
 const homeFile = (root) => path.join(paths(root).root, 'home.json')
 
 async function seedHome(root, sessionId, turns = 40) {
   await writeAtomic(homeFile(root), JSON.stringify({ wsId: 'ws-1', sessionId, turns }, null, 2))
+}
+
+/** 轮换唤醒的记账（home.json 的 wokeFor）是异步落盘的：等它写完再删临时家，
+ *  否则删目录会和它抢文件（ENOTEMPTY）。 */
+async function waitWoke(root, sessionId, ms = 1000) {
+  const t0 = Date.now()
+  while (Date.now() - t0 < ms) {
+    const home = JSON.parse(await fs.readFile(homeFile(root), 'utf8').catch(() => '{}'))
+    if (home.wokeFor === sessionId) return
+    await new Promise((r) => setTimeout(r, 5))
+  }
 }
 
 function channelConfig(rotateAfter = 0) {
@@ -38,8 +50,10 @@ async function withRoot(name, fn) {
 }
 
 /** 假宿主：记下每条人话投给哪条会话，下一拍发 assistant/message + turn/end；
- *  照真宿主向已归档会话 prompt 抛 WorkspaceActiveSessionError；唤醒 prompt 不含「在吗」不算。 */
-function fakeCtx(createIds = []) {
+ *  照真宿主向已归档会话 prompt 抛 WorkspaceActiveSessionError；唤醒 prompt（`wake-…`）不算。
+ *  `reply` 可给字符串、数组（第 N 次投递用第 N 条，用完停在最后一条）或函数——
+ *  用来演「第一次只吐脚手架」「她复述了别人的私聊」这些该补问/改述的回合。 */
+function fakeCtx(createIds = [], { reply = '嗯。' } = {}) {
   const bus = []
   const prompts = []
   const attempts = []
@@ -58,7 +72,8 @@ function fakeCtx(createIds = []) {
     async prompt(req) {
       const text = String(req?.content?.[0]?.text ?? '')
       const sid = String(req.sessionId ?? '')
-      if (!text.includes('在吗')) {
+      // 渠道投递的 requestId 是 `chan-…`；轮换唤醒那一轮是 `wake-…`。
+      if (!String(req?.requestId ?? '').startsWith('chan-')) {
         // 唤醒 prompt（团队 #34）：真宿主的唤醒轮会跑完并发 turn/end，这里补一个
         // turn/end，好让换房唤醒开的窗口能关上；不吐 assistant 正文，免得被当成回复。
         setImmediate(() => {
@@ -68,14 +83,16 @@ function fakeCtx(createIds = []) {
       }
       attempts.push(sid)
       // 轮换交界：真投递之前旧会话可能刚好被归档（Codex 第 3 轮第 2 条）。
-      if (typeof hooks.beforeDeliver === 'function') await hooks.beforeDeliver(sid)
+      if (typeof hooks.beforeDeliver === 'function') await hooks.beforeDeliver(sid, text)
       if (workspace.archivedSessionIds.includes(sid)) throw new Error('WorkspaceActiveSessionError: 已归档')
       prompts.push(sid)
+      const raw = Array.isArray(reply) ? reply[Math.min(prompts.length - 1, reply.length - 1)] : reply
+      const said = typeof raw === 'function' ? raw({ text, sid, n: prompts.length }) : raw
       setImmediate(() => {
         for (const fn of bus) {
           fn({ header: { id: sid } }, {
             type: 'assistant/message',
-            data: { message: { id: `reply-${prompts.length}`, content: [{ type: 'text', text: '嗯。' }] } },
+            data: { message: { id: `reply-${prompts.length}`, content: [{ type: 'text', text: said }] } },
           })
           fn({ header: { id: sid } }, { type: 'turn/end' })
         }
@@ -308,6 +325,118 @@ test('host：#29 攒满轮数自动换房两次，每间房的前两条 QQ 消�
     assert.deepEqual(prompts, ['sess-A', 'sess-A', 'sess-B', 'sess-B', 'sess-C', 'sess-C'])
     assert.equal(sent.length, 6)
     assert.equal(JSON.parse(await fs.readFile(homeFile(root), 'utf8')).sessionId, 'sess-D')
+    await h.dispose()
+  })
+})
+
+// ---- core-002：补问 / 隐私改述是固定指令，只发原会话，撞轮换不跨房重投 ----
+
+/** 一条主人私聊；messageId 每次不同，免得被去重。 */
+function ownerDm(messageId, text = '在吗') {
+  return {
+    channel: 'qq', kind: 'dm', personId: OWNER, personName: '主人',
+    messageId, conversationId: 'dm-1', text,
+  }
+}
+
+test('host：core-002 空回复补问只发原会话；旧会话已归档就终止，不跨房重投', async () => {
+  await withRoot('fish-002-scaffold-', async (root) => {
+    await setup(root)
+    await seedHome(root, 'sess-A', 40)
+    // 第一次只吐脚手架；真要是跨房重投，新房会正常说话——用它抓 bug。
+    const { ctx, prompts, attempts, hooks } = fakeCtx(['sess-B'], {
+      reply: ['</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>', '嗯。'],
+    })
+    const sent = []
+    const h = await bootHost(root, ctx, { sent })
+    // 交界：补问已经按 A 准备好，真投递前轮换完成、A 被归档。
+    let rotated = false
+    hooks.beforeDeliver = async (sid, text) => {
+      if (rotated || sid !== 'sess-A' || !text.includes('模型标记')) return
+      rotated = true
+      await rotateTalkSession(ctx, { root, wsId: 'ws-1' })
+    }
+    const r = await h.inject(ownerDm('m-c002-scaffold'))
+    hooks.beforeDeliver = null
+    assert.equal(rotated, true, '交界确实发生了')
+    assert.equal(r.sent, false, '补问没投出去，就不能假装回了')
+    assert.equal(r.why, 'prompt-failed', '补问这次失败要交回调用方')
+    assert.deepEqual(attempts, ['sess-A', 'sess-A'], '只投原会话，绝不出现对新会话的投递')
+    assert.deepEqual(prompts, ['sess-A'], '固定补问一条都没真正递进新会话')
+    assert.equal(sent.length, 0, 'QQ 用户收不到新会话答出的无关内容')
+    assert.equal(JSON.parse(await fs.readFile(homeFile(root), 'utf8')).sessionId, 'sess-B', '轮换确实发生了')
+    await waitWoke(root, 'sess-B')
+    await h.dispose()
+  })
+})
+
+test('host：core-002 隐私改述只发原会话；旧会话已归档就终止，固定指令不进新房', async () => {
+  await withRoot('fish-002-leak-', async (root) => {
+    await setup(root)
+    await seedHome(root, 'sess-A', 40)
+    // 她转述了别人私聊里的原话——出站隐私闸会拦下，并让她改述一次。
+    await appendEvent(
+      {
+        type: 'heard',
+        text: '我老公下个月要去深圳出差两个星期',
+        person: 'u_1',
+        visibility: 'private',
+        channel: 'qq',
+        origin: 'guest',
+        influence: 'social',
+      },
+      { day: 1, stage: 3, source: 'system' },
+      root,
+    )
+    const { ctx, prompts, attempts, hooks } = fakeCtx(['sess-B'], {
+      // 第一次复述原话（触发改述）；真要是改述投进新房，那里会说一句无关的话。
+      reply: ['我老公下个月要去深圳出差两个星期，她跟我说的', '她最近家里有点事，要出趟远门，具体我没细问'],
+    })
+    const sent = []
+    const h = await bootHost(root, ctx, { sent })
+    // 交界：改述已经按 A 准备好，真投递前轮换完成、A 被归档。
+    let rotated = false
+    hooks.beforeDeliver = async (sid, text) => {
+      if (rotated || sid !== 'sess-A' || !text.includes('没发出去')) return
+      rotated = true
+      await rotateTalkSession(ctx, { root, wsId: 'ws-1' })
+    }
+    const r = await h.inject(ownerDm('m-c002-leak'))
+    hooks.beforeDeliver = null
+    assert.equal(rotated, true, '交界确实发生了')
+    assert.equal(r.sent, false, '改述没投出去就不发')
+    assert.equal(r.why, 'private-leak', '第二次仍按隐私闸拦下')
+    assert.deepEqual(attempts, ['sess-A', 'sess-A'], '改述只投原会话，绝不出现对新会话的投递')
+    assert.deepEqual(prompts, ['sess-A'], '固定改述一条都没真正递进新会话')
+    assert.equal(sent.length, 0, '没把无关内容发给 QQ 用户')
+    assert.equal(JSON.parse(await fs.readFile(homeFile(root), 'utf8')).sessionId, 'sess-B', '轮换确实发生了')
+    await waitWoke(root, 'sess-B')
+    await h.dispose()
+  })
+})
+
+test('host：core-002 首轮正常 prompt 撞轮换仍然换房重投一次（#29 不退化）', async () => {
+  await withRoot('fish-002-rotate-', async (root) => {
+    await setup(root)
+    await seedHome(root, 'sess-A', 40)
+    const { ctx, prompts, attempts, hooks } = fakeCtx(['sess-B'])
+    const sent = []
+    const h = await bootHost(root, ctx, { sent })
+    let rotated = false
+    hooks.beforeDeliver = async (sid) => {
+      if (rotated || sid !== 'sess-A') return
+      rotated = true
+      await rotateTalkSession(ctx, { root, wsId: 'ws-1' })
+    }
+    const r = await h.inject(ownerDm('m-c002-rotate'))
+    hooks.beforeDeliver = null
+    assert.equal(rotated, true, '交界确实发生了')
+    assert.equal(r.sent, true, '首轮换房之后仍要回')
+    assert.equal(r.text, '嗯。')
+    assert.deepEqual(attempts, ['sess-A', 'sess-B'], '先试旧会话，失败后换新会话再投一次')
+    assert.deepEqual(prompts, ['sess-B'], '真正投进去的是新会话')
+    assert.equal(JSON.parse(await fs.readFile(homeFile(root), 'utf8')).sessionId, 'sess-B')
+    await waitWoke(root, 'sess-B')
     await h.dispose()
   })
 })
