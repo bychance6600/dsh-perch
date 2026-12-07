@@ -1,4 +1,4 @@
-﻿/**
+/**
  * p3.test.mjs —— 信箱与对话入口（P3-1 / P3-2）
  *
  * 这一组测试守的是"两个方向真的通了"，而不是"代码看起来对"：
@@ -330,9 +330,12 @@ test('轮换：本回合 turn/end 到了就切会话，归档只带 stopActivity
     await appendEvent({ type: 'seed', text: '起点。' }, { day: 1, stage: 1, source: 'system' }, root)
     await seedHome(root)
     const ctx = fakeHost({ sessions: ['s-house'], ids: ['s-1'] })
-    ctx.sessionController.prompt = async () => {
-      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/start', data: { turn: 1 } })
-      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/end', data: { turn: 1 } })
+    ctx.sessionController.prompt = async (req) => {
+      // 真宿主对哪条会话 prompt，就发哪条会话的 turn/end。写死 s-house 的话，
+      // 换房后 wakeIfBlank 对 s-1 开的唤醒窗口会永远等不到 turn/end（core-008 踩过）。
+      const sid = req?.sessionId ?? 's-house'
+      ctx.emit({ header: { id: sid } }, { type: 'turn/start', data: { turn: 1 } })
+      ctx.emit({ header: { id: sid } }, { type: 'turn/end', data: { turn: 1 } })
       await her(root, 'utterance', '说完了。')
     }
     const r = await sayToHer(ctx, '在吗', { root, waitMs: 5_000 })
@@ -351,11 +354,13 @@ test('轮换：别的 turn（或没有 turn 号）的 end 不算结束；旧会�
     await appendEvent({ type: 'seed', text: '起点。' }, { day: 1, stage: 1, source: 'system' }, root)
     await seedHome(root)
     const ctx = fakeHost({ sessions: ['s-house'], ids: ['s-1'], busy: true })
-    ctx.sessionController.prompt = async () => {
-      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/start', data: { turn: 1 } })
+    ctx.sessionController.prompt = async (req) => {
+      // 同下：对哪条会话 prompt 就发哪条的 turn/end；换房后 s-1 的唤醒窗口不能靠 s-house 的 end 去关。
+      const sid = req?.sessionId ?? 's-house'
+      ctx.emit({ header: { id: sid } }, { type: 'turn/start', data: { turn: 1 } })
       // 同会话里别的回合结束 + 一条没有 turn 号的 end：都不算这一轮结束。
-      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/end', data: { turn: 2 } })
-      ctx.emit({ header: { id: 's-house' } }, { type: 'turn/end' })
+      ctx.emit({ header: { id: sid } }, { type: 'turn/end', data: { turn: 2 } })
+      ctx.emit({ header: { id: sid } }, { type: 'turn/end' })
       await her(root, 'utterance', '还在说……')
     }
     const r = await sayToHer(ctx, '在吗', { root, waitMs: 500 })
