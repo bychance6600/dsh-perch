@@ -63,8 +63,17 @@ test('prefetch：#28 问过去能触发；日常动作词、纯未来安排不�
   assert.ok(prefetchTriggers('你还记得上次那件事吗。').includes('past'))
   // 以「什么」结尾的过去问句也要算（#28 第 5 轮）
   assert.ok(prefetchTriggers('你还记得什么').includes('past'))
+  // #30 ③：问那刻发生了什么事，该触发（以前「那会」不在 PAST_RE、STRONG_PAST_RE 也不认「发生了」）
+  assert.ok(prefetchTriggers('那会到底发生了什么？').includes('past'))
+  // 强过去词 + 未来词混在一句：过去问句该触发，未来词不误杀（core-012 r1 C1 反例）
+  assert.ok(prefetchTriggers('你还记得吗，我们明天去吗').includes('past'))
+  assert.ok(prefetchTriggers('你上次说下次一起去，还记得吗').includes('past'))
+  assert.ok(prefetchTriggers('我等你等到半夜，你还记得吗？').includes('past'))
+  // 多义「以后/等我」不该杀强回指（core-012 r2 C2 反例：以后=之后、等我=wait me）
+  assert.ok(prefetchTriggers('那会我们吵了以后你就不理我了').includes('past'))
+  assert.ok(prefetchTriggers('那会你说等我回来').includes('past'))
   // 日常反例：动作词 / 发生 / 忘了 / 未来安排都不该去翻旧账
-  for (const text of ['刚做了个测试', '会发生什么？', '我忘了保存文件', '你不记得吗？', '你为什么会这样', '为什么会这样？', '那会发生什么', '我们定在那天交稿', '我忘了为什么要保存文件', '我们定在那天晚上交稿']) {
+  for (const text of ['刚做了个测试', '会发生什么？', '我忘了保存文件', '你不记得吗？', '你为什么会这样', '为什么会这样？', '那会发生什么', '我们定在那天交稿', '我忘了为什么要保存文件', '我们定在那天晚上交稿', '明天那会我们去交稿', '等你做了测试再发我，好吗？']) {
     assert.deepEqual(prefetchTriggers(text), [])
   }
 })
@@ -104,6 +113,24 @@ test('prefetch：#28 排除先于候选截断：同句占满 9 条候选，仍�
     assert.ok(ids.includes(old.id), '同句占满候选也要翻到真正的旧事')
     const dupIds = new Set(dups.map((d) => d.id))
     assert.ok(!ids.some((id) => dupIds.has(id)), '同一句问话一条都不能当旧事')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('prefetch：#30 带空格的昵称前缀也能剥掉，本轮刚听到的话不当旧事', async () => {
+  const root = await tmpRoot()
+  try {
+    const sys = { day: 1, stage: 1, source: 'system' }
+    const q = '你还记得上次那件事吗'
+    // 落账的 heard 带「王 小明：」这种昵称里有空格的说话人前缀。
+    const current = await seed(root, 'heard', `王 小明：${q}`, {}, sys)
+    const old = await seed(root, 'utterance', '上次那件事我一直记着，是下午三点说的。')
+    const hit = await prefetchFor(root, q, { now: NOW, names: [] })
+    assert.ok(hit, '能翻到真正的旧事')
+    const ids = hit.items.map((i) => i.id)
+    assert.ok(ids.includes(old.id), '真正的旧事要摆到她眼前')
+    assert.ok(!ids.includes(current.id), '带空格昵称前缀的同句不该被当旧事摆回来')
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
