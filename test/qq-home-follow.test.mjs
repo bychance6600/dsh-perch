@@ -505,6 +505,10 @@ test('router：core-003 判定不靠文本猜——structured 认「没了」，
   assert.equal(isSessionGoneError(new Error('WorkspaceActiveSessionError: 已归档')), false)
   assert.equal(isSessionGoneError(new Error('still archived')), false)
   assert.equal(isSessionGoneError(null), false)
+  // core-009：文本兜底也没了——没有 name/code 就不猜，哪怕文本里写着 not found。
+  // 「session not found」这种裸文本不构成「入队前拒收」的结构化保证：宿主其实可能已经把消息收下了。
+  assert.equal(isSessionGoneError(new Error('session "sess-A" not found')), false)
+  assert.equal(isSessionGoneError(new Error('model not found')), false)
 })
 
 test('router：core-003 结构化命中已归档 → 首轮换房重投一次（#29 不退化）', async () => {
@@ -574,6 +578,31 @@ test('router：core-003 裸 Error 没有「找不到」线索，绑定换了也�
     assert.deepEqual(attempts, ['sess-A'], '无结构化线索不猜，不许换房重投')
     assert.deepEqual(prompts, [])
     assert.equal(sent.length, 0)
+    await h.dispose()
+  })
+})
+
+test('router：core-009 纯文本 not found 不算「会话没了」，绑定换了也不重投（防双执行）', async () => {
+  await withRoot('fish-009-text-', async (root) => {
+    await setup(root)
+    await seedHome(root, 'sess-A', 40)
+    // 只给一段「session … not found」的裸文本，不带 name/code：
+    // 旧实现的 /not found/ 兜底会判成「会话没了」→ 换房再投一次；而宿主这时其实已经收下了消息。
+    const { ctx, prompts, attempts, hooks } = fakeCtx(['sess-B'], {
+      failPrompt: () => new Error('session "sess-A" not found'),
+    })
+    const sent = []
+    const h = await bootHost(root, ctx, { sent })
+    hooks.beforeDeliver = async (sid) => {
+      if (sid === 'sess-A') await seedHome(root, 'sess-B')
+    }
+    const r = await h.inject(ownerDm('m-c009-text'))
+    hooks.beforeDeliver = null
+    assert.equal(r.sent, false)
+    assert.equal(r.why, 'prompt-failed')
+    assert.deepEqual(attempts, ['sess-A'], '纯文本 not found 不再触发换房重投，只投一次')
+    assert.deepEqual(prompts, [])
+    assert.equal(sent.length, 0, '用户那边不会收到第二份')
     await h.dispose()
   })
 })
