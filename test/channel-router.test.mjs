@@ -17,7 +17,7 @@ import { createPeople } from '../lib/people.js'
 import { appendEvent, readEvents } from '../lib/store.js'
 import { canReply, channelConfig } from '../lib/channels/gate.js'
 import { isOwnerMessage, ownerIdOf } from '../lib/channels/auth.js'
-import { isPureNarration } from '../lib/guard.js'
+import { isPureNarration, stripNarrationLines } from '../lib/guard.js'
 import { getWakeSection, setWakeSection, clearWakeSection } from '../lib/identity.js'
 import { _resetExternalTurn, getExternalHeard, isExternalTurn } from '../lib/extturn.js'
 
@@ -1030,6 +1030,70 @@ test('出站：旁白和正常句混在一起时只去掉旁白那行', async ()
   assert.equal(h.adapter.sent.length, 1)
   assert.equal(h.adapter.sent[0].text, '好。')
   await fs.rm(h.root, { recursive: true, force: true })
+})
+
+// ---- 2026-12-07 团队卡 core-001：纯括号扮演动作的回复不再被旁白闸拦掉 ----
+// 放宽的只有「纯括号对纯括号」这一个方向；入站不是纯括号时 #15 一条都不改。
+
+test('出站：入站本身就是纯括号扮演动作时，她那句纯括号动作照发（core-001）', async () => {
+  const h = await harness({ config: baseConfig, reply: '（她没有躲开，也没说话）' })
+  const r = await h.router.handle(groupMsg({ text: '（她伸手碰了碰杯子）' }))
+  assert.equal(r.sent, true, String(r.why))
+  assert.equal(h.adapter.sent.length, 1)
+  assert.equal(h.adapter.sent[0].text, '（她没有躲开，也没说话）')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('出站：入站不是纯括号时，整条括号自述仍然拦下（core-001 · #15 不放宽）', async () => {
+  const h = await harness({ config: baseConfig, reply: '（这句不是叫我的，我不插话。）' })
+  const r = await h.router.handle(groupMsg({ text: '今天风大' }))
+  assert.equal(r.sent, false)
+  assert.equal(r.why, 'narration')
+  assert.equal(h.adapter.sent.length, 0)
+  // 判定只认「两边都是纯括号」：一边不是，就照旧剥空。
+  assert.equal(stripNarrationLines('（这句不是叫我的，我不插话。）', { inbound: '今天风大' }), '')
+  assert.equal(stripNarrationLines('（这句不是叫我的，我不插话。）', { inbound: '（她伸手碰了碰杯子）' }), '（这句不是叫我的，我不插话。）')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('出站：纯括号对纯括号也含混合行时，仍只发正文那半（core-001）', async () => {
+  const h = await harness({ config: baseConfig, reply: '（旁白）\n好。' })
+  const r = await h.router.handle(groupMsg({ text: '（她伸手碰了碰杯子）' }))
+  assert.equal(r.sent, true, String(r.why))
+  assert.equal(h.adapter.sent.length, 1)
+  assert.equal(h.adapter.sent[0].text, '好。')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('出站：改述后重投那一路（body2）也认纯括号对纯括号（core-001）', async () => {
+  const root = await tmpRoot()
+  await appendEvent(
+    {
+      type: 'heard',
+      text: '我老公下个月要去深圳出差两个星期',
+      person: 'u_1',
+      visibility: 'private',
+      channel: 'qq',
+      origin: 'guest',
+      influence: 'social',
+    },
+    { day: 1, stage: 3, source: 'system' },
+    root,
+  )
+  const h = await harness({
+    root,
+    reply: [
+      '我老公下个月要去深圳出差两个星期，她跟我说的',
+      '（她把手收回去，没接这一句。）',
+    ],
+    config: baseConfig,
+  })
+  const r = await h.router.handle(groupMsg({ personId: 'u_5', text: '（她把杯子推过来）', mentionedSelf: true }))
+  assert.equal(r.sent, true, String(r.why))
+  assert.equal(h.calls.length, 2, '第一次被私聊闸拦下，改述一次')
+  assert.equal(h.adapter.sent.length, 1)
+  assert.equal(h.adapter.sent[0].text, '（她把手收回去，没接这一句。）')
+  await fs.rm(root, { recursive: true, force: true })
 })
 
 // ---- 2026-11-27 团队卡 #7：渠道层不再自己预取，预取搬到组装层 ----
