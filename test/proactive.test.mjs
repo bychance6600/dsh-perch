@@ -252,7 +252,7 @@ test('her_say 的显示结果是 ContentBlock 数组，不是字符串（0.8.2 �
 
 test('her_say：投递失败时要说没送到，不能让她把「记下了」当「发出去了」', () => withRoot(async (root) => {
   line(root, ev({ id: 'ev_mat', text: '一件真实发生过的事' }))
-  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '3774660329' } } }))
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '10001' } } }))
   const registered = []
   registerProactive({ tools: { register: (t) => registered.push(t) } }, {
     root,
@@ -485,10 +485,10 @@ test('deliverToSister：配了姐妹号送到她私聊；没配就什么都不�
   const sent = []
   const ch = { adapters: new Map([['qq', { async send(x) { sent.push(x); return { ok: true } } }]]) }
   const cfg = (qq) => writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq } }))
-  cfg({ enabled: true, sisterId: '3774660329' })
+  cfg({ enabled: true, sisterId: '10001' })
   assert.equal(await deliverToSister(root, '我换杯子了。', { channels: ch }), true)
   assert.equal(sent[0].conversation.kind, 'dm')
-  assert.equal(sent[0].conversation.id, '3774660329')
+  assert.equal(sent[0].conversation.id, '10001')
   const { events } = await readEvents(root)
   assert.ok(events.some((e) => e.type === 'meta' && String(e.text ?? '').startsWith('proactive-sister-dm:')))
   cfg({ enabled: true })
@@ -501,7 +501,7 @@ test('writeSay：对姐妹说的话记成 social，前缀跟对主人分开', ()
   now.setHours(10, 0, 0, 0)
   const at = now.getTime()
   line(root, { id: 'ev_say', type: 'utterance', text: '今天想喝冰美式。', ts: new Date(at - 3_600_000).toISOString(), day: dateKey(new Date(at)) })
-  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '3774660329' } } }))
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '10001' } } }))
   const r = await writeSay(root, { text: '我换了杯子。', refs: ['ev_say'], target: 'sister', now: at })
   assert.equal(r.ok, true)
   const { events } = await readEvents(root)
@@ -509,7 +509,7 @@ test('writeSay：对姐妹说的话记成 social，前缀跟对主人分开', ()
   assert.match(said.text, /^（她主动对姐妹说）/)
   assert.deepEqual(
     [said.influence, said.origin, said.channel, said.visibility, said.person],
-    ['social', 'self', 'qq', 'private', 'u_3774660329'],
+    ['social', 'self', 'qq', 'private', 'u_10001'],
   )
   assert.ok(events.some((e) => e.type === 'meta' && String(e.text ?? '').startsWith(`proactive-sister:${dateKey(new Date(at))}:`)))
 }))
@@ -519,7 +519,7 @@ test('姐妹上限：一天 8 次，第 9 次拒；不占对主人的 2 次', ()
   now.setHours(9, 0, 0, 0)
   const base = now.getTime()
   line(root, { id: 'ev_say', type: 'utterance', text: '今天想喝冰美式。', ts: new Date(base - 3_600_000).toISOString(), day: dateKey(new Date(base)) })
-  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '3774660329' } } }))
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '10001' } } }))
   for (let i = 0; i < 8; i += 1) {
     const r = await writeSay(root, { text: `第 ${i + 1} 句。`, refs: ['ev_say'], target: 'sister', now: base + i * 31 * 60_000 })
     assert.equal(r.ok, true, `第 ${i + 1} 句应该能写`)
@@ -538,7 +538,7 @@ test('姐妹冷却：刚找过她，10 分钟内不再发', () => withRoot(async
   const ago = new Date(at - 3 * 60_000)
   line(root, { id: 'ev_say', type: 'utterance', text: '今天想喝冰美式。', ts: new Date(at - 3_600_000).toISOString(), day: dateKey(new Date(at)) })
   line(root, { id: 'ev_sister_dm', type: 'meta', text: `proactive-sister-dm:${ago.toISOString()}`, ts: ago.toISOString(), day: dateKey(now) })
-  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '3774660329' } } }))
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ channels: { qq: { enabled: true, sisterId: '10001' } } }))
   const r = await writeSay(root, { text: '又想到一件事。', refs: ['ev_say'], target: 'sister', now: at })
   assert.equal(r.ok, false)
   assert.match(r.note, /刚找过她/)

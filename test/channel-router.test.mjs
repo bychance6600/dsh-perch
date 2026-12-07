@@ -217,12 +217,12 @@ test('router：填了主人的账号，同一个人在私信里就是「他」�
 })
 
 test('router：姐妹私聊标记成「你姐妹」，听见的话仍算外面的人', async () => {
-  const cfg = { channels: { qq: { enabled: true, sisterId: '3774660329' } } }
+  const cfg = { channels: { qq: { enabled: true, sisterId: '10001' } } }
   const h = await harness({ stage: 3, config: cfg })
   const r = await h.router.handle(groupMsg({
     kind: 'dm',
-    conversationId: '3774660329',
-    personId: 'u_3774660329',
+    conversationId: '10001',
+    personId: 'u_10001',
     personName: '云湄',
     text: '我今天把杯子换了。',
   }))
