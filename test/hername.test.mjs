@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
-  pickHerName, nameGivingEvent, herName,
+  pickHerName, pickSelfName, nameGivingEvent, herName,
   workspaceTitle, sessionTitle, navLabel,
 } from '../lib/hername.js'
 
@@ -127,4 +127,50 @@ test('herName 不被「叫你+动作」和别人私聊带偏（2026-12-05 云雀
   assert.equal(await herName(root), '云雀')
   assert.equal(workspaceTitle(await herName(root)), '云雀的家')
   assert.equal(sessionTitle(await herName(root)), '跟云雀说话')
+})
+
+// 2026-12-08 core-018：裸「你叫 X」不再算改名——闲聊里提一句就改名的问题。
+test('pickHerName 不再认裸「你叫 X」，显式命名照认', () => {
+  assert.equal(pickHerName('你叫雀雀'), null)
+  assert.equal(pickHerName('以后你就叫云雀'), '云雀')
+  assert.equal(pickHerName('你以后就叫云雀'), '云雀')
+  assert.equal(pickHerName('从今天起你就叫云雀吧'), '云雀')
+  assert.equal(pickHerName('你就叫云雀'), '云雀')
+})
+
+// 2026-12-08 core-018：句子里先「我叫…」（自我介绍/转述别人），后面的「你叫」不算。
+test('pickHerName 不认别人自我介绍句里的「你叫 X」（云湄 2026-12-05 案例）', () => {
+  assert.equal(pickHerName('我叫云湄，你叫老大'), null)
+  assert.equal(pickHerName('我叫云湄，你以后就叫老大'), null)
+})
+
+// 2026-12-08 core-018：她自己的认知——第一人称绑定才认她自己的名字。
+test('pickSelfName 只认第一人称绑定（我叫/我的名字/我有名字了），第三人称不算', () => {
+  assert.equal(pickSelfName('我叫云雀，你叫我雀雀也行'), '云雀')
+  assert.equal(pickSelfName('我叫云雀，他叫老大'), '云雀')
+  assert.equal(pickSelfName('我有名字了：云雀'), '云雀')
+  assert.equal(pickSelfName('我的名字是云雀'), '云雀')
+  assert.equal(pickSelfName('他叫老大'), null)
+  assert.equal(pickSelfName('你管他叫老大'), null)
+  // 引号台词里的自称不算（角色扮演）
+  assert.equal(pickSelfName('「我叫王二」'), null)
+})
+
+// 2026-12-08 core-018：herName 双源——她自己的认知优先，主人显式命名兜底。
+test('herName：她自己的自称优先于主人的命名；她没认过才用主人的命名', async () => {
+  const root1 = await tmpRoot()
+  const rows1 = [
+    ev({ id: 'ev_01J000000000000000000000A', text: '小满是你的名字' }),
+    ev({ id: 'ev_01J000000000000000000000B', ts: '2026-11-03T10:00:00.000Z', type: 'utterance', source: 'system', text: '我叫云雀，他叫老大。', channel: '', person: '', visibility: '', origin: '' }),
+  ]
+  await fs.writeFile(path.join(root1, 'events.jsonl'), rows1.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+  assert.equal(await herName(root1), '云雀', '她认下的名字优先')
+
+  const root2 = await tmpRoot()
+  const rows2 = [
+    ev({ id: 'ev_01J000000000000000000000A', text: '小满是你的名字' }),
+    ev({ id: 'ev_01J000000000000000000000B', ts: '2026-11-03T10:00:00.000Z', type: 'utterance', source: 'system', text: '他管我叫什么，我还不清楚。', channel: '', person: '', visibility: '', origin: '' }),
+  ]
+  await fs.writeFile(path.join(root2, 'events.jsonl'), rows2.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+  assert.equal(await herName(root2), '小满', '她没认过时用主人的命名兜底')
 })
