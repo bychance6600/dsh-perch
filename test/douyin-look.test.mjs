@@ -269,6 +269,13 @@ test('what=zoom：号不对就说这张不在了，不假装取到', async () =>
   assert.match(r.note, /不在了/)
 })
 
+test('打开一条会带出最糊格的原图路径，且口径还是「那次采样」', async () => {
+  const src = fs.readFileSync(new URL('../lib/douyinlook.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('blurry'))
+  assert.ok(src.includes('原图直接给你'))
+  assert.ok(src.includes('这是那次采样里的原图，不是新看的一段'))
+})
+
 // ── A9 热榜：不登录、每天一次、账与 dyfeed 分开 ──
 
 const HOT_JSON = JSON.stringify({ data: { word_list: [

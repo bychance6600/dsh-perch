@@ -15,6 +15,7 @@ import {
   makeStoryboard,
   pngSize,
   readSample,
+  sharpness,
   timecode,
   zoomSample,
 } from '../packages/dsh-perch-douyin/storyboard.js'
@@ -179,4 +180,47 @@ test('douyin_look 接上了故事板与 zoom：开一条给 sampleId，zoom 不�
   const iZoom = src.indexOf("if (what === 'zoom')")
   const iTransport = src.indexOf('if (!transport) {')
   assert.ok(iZoom > 0 && iZoom < iTransport)
+})
+
+function noisyFrame(w = 160, h = 160) {
+  const data = Buffer.alloc(w * h * 3)
+  for (let i = 0; i < data.length; i += 1) data[i] = (i * 131 + 17) % 256
+  return { width: w, height: h, data }
+}
+
+function flatFrame(w = 160, h = 160) {
+  return { width: w, height: h, data: Buffer.alloc(w * h * 3, 120) }
+}
+
+test('模糊度：噪声帧比平板帧清晰；坏帧不抛、返回 0', () => {
+  assert.ok(sharpness(noisyFrame()) > sharpness(flatFrame()))
+  assert.equal(sharpness({ width: 0, height: 0, data: null }), 0)
+  assert.equal(sharpness(), 0)
+  assert.equal(sharpness({ width: 8, height: 8, data: Buffer.alloc(8 * 8 * 3) }), 0)
+})
+
+test('做故事板时挑出最糊的两格并给原图路径', async () => {
+  const dir = await tmp()
+  let n = 0
+  const extract = async () => {
+    n += 1
+    // 6 帧里第 3 帧是平板（最糊），其余是同一份噪声。
+    return { ok: true, width: 160, height: 160, data: (n === 3 ? flatFrame() : noisyFrame()).data }
+  }
+  const made = await makeStoryboard({
+    bin: 'ffmpeg', input: 'fake.mp4', duration: 12, outDir: dir, id: 'b', count: 6, extract,
+  })
+  assert.equal(made.ok, true)
+  assert.ok(Array.isArray(made.blurry))
+  assert.equal(made.blurry.length, 2)
+  assert.equal(made.blurry[0].cell, 3)          // 唯一平板帧排第一
+  assert.ok(made.blurry[1].cell !== 3)          // 第二格是某帧噪声，稳定序里落在第一格
+  for (const b of made.blurry) {
+    assert.ok(b.timecode)
+    assert.ok(b.src)
+    assert.ok((await fs.stat(b.src)).size > 0)
+  }
+  // 元数据里也落了 blurry，供 zoom/prune 之外的读取方使用。
+  const rec = await readSample(dir, made.sampleId)
+  assert.deepEqual(rec.blurry.map((b) => b.cell), made.blurry.map((b) => b.cell))
 })

@@ -204,6 +204,35 @@ function blitFit(buf, width, height, x, y, cellW, cellH, frame) {
 }
 
 /**
+ * 灰度拉普拉斯方差（4 邻域边缘能量）：越小越糊。
+ * 每 2 个像素取一个样，零依赖纯整数算术；坏帧 / 尺寸不对返回 0，永不抛。
+ * @param {{width:number,height:number,data:Buffer}} frame rgb24 帧
+ */
+export function sharpness({ width, height, data } = {}) {
+  const w = Math.floor(Number(width) || 0)
+  const h = Math.floor(Number(height) || 0)
+  if (w < 3 || h < 3 || !data || data.length < w * h * 3) return 0
+  let sum = 0
+  let sum2 = 0
+  let n = 0
+  for (let y = 1; y < h - 1; y += 2) {
+    const row = y * w
+    for (let x = 1; x < w - 1; x += 2) {
+      const i = row + x
+      const g = (j) => data[j * 3] + data[j * 3 + 1] + data[j * 3 + 2]
+      const lap = 4 * g(i) - g(i - w) - g(i + w) - g(i - 1) - g(i + 1)
+      sum += lap
+      sum2 += lap * lap
+      n += 1
+    }
+  }
+  if (!n) return 0
+  const mean = sum / n
+  const variance = sum2 / n - mean * mean
+  return variance > 0 ? variance : 0
+}
+
+/**
  * 拼一张故事板。frames 是原始 rgb24 帧，顺序即 1..n 格。
  * @returns {{buffer:Buffer,width:number,height:number,cellW:number,cellH:number,cells:object[]}}
  */
@@ -432,8 +461,13 @@ export async function makeStoryboard(o = {}) {
       const f = frames[i]
       const srcPath = path.join(outDir, SOURCE_PREFIX + sampleId + '-' + (i + 1) + '.png')
       await fs.writeFile(srcPath, encodePng(f.width, f.height, f.data))
-      cells.push({ ...board.cells[i], src: srcPath })
+      cells.push({ ...board.cells[i], src: srcPath, score: sharpness(f) })
     }
+    // 最糊的 1–2 格：糊度（拉普拉斯方差）升序取前两个，原图已落盘，直接带出去。
+    const blurry = [...cells]
+      .sort((a, b) => (a.score ?? 0) - (b.score ?? 0))
+      .slice(0, Math.min(2, cells.length))
+      .map(({ cell, time, timecode, src }) => ({ cell, time, timecode, src }))
     const rec = {
       sampleId,
       videoId: String(id ?? ''),
@@ -445,6 +479,7 @@ export async function makeStoryboard(o = {}) {
       height: board.height,
       boardPixels: board.width * board.height,
       cells,
+      blurry,
       zoomCount: 0,
       calls: 0,
       invalidCount: 0,
@@ -457,6 +492,7 @@ export async function makeStoryboard(o = {}) {
       sampleId,
       path: boardPath,
       cells,
+      blurry,
       width: board.width,
       height: board.height,
       boardPixels: board.width * board.height,
