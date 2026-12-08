@@ -144,6 +144,14 @@ test('pickHerName 不认别人自我介绍句里的「你叫 X」（云湄 2026-
   assert.equal(pickHerName('我叫云湄，你以后就叫老大'), null)
 })
 
+// 2026-12-08 core-018 r1 BLOCK-1：无主语的「以后就叫 X」不是命名（闲聊句不能改名）。
+test('pickHerName 不认无主语的「以后就叫 X」', () => {
+  assert.equal(pickHerName('以后就叫外卖吧'), null)
+  assert.equal(pickHerName('从今天起叫外卖'), null)
+  // 有「你」的显式命名照认
+  assert.equal(pickHerName('以后你就叫云雀'), '云雀')
+})
+
 // 2026-12-08 core-018：她自己的认知——第一人称绑定才认她自己的名字。
 test('pickSelfName 只认第一人称绑定（我叫/我的名字/我有名字了），第三人称不算', () => {
   assert.equal(pickSelfName('我叫云雀，你叫我雀雀也行'), '云雀')
@@ -152,8 +160,10 @@ test('pickSelfName 只认第一人称绑定（我叫/我的名字/我有名字�
   assert.equal(pickSelfName('我的名字是云雀'), '云雀')
   assert.equal(pickSelfName('他叫老大'), null)
   assert.equal(pickSelfName('你管他叫老大'), null)
-  // 引号台词里的自称不算（角色扮演）
+  // 引号台词里的自称不算（角色扮演）——「」和 ASCII 单引号都要挡（r1 BLOCK-2）
   assert.equal(pickSelfName('「我叫王二」'), null)
+  const q = String.fromCharCode(39)
+  assert.equal(pickSelfName(q + '我叫王二' + q), null)
 })
 
 // 2026-12-08 core-018：herName 双源——她自己的认知优先，主人显式命名兜底。
