@@ -17,7 +17,7 @@ import { createPeople } from '../lib/people.js'
 import { appendEvent, readEvents } from '../lib/store.js'
 import { canReply, channelConfig } from '../lib/channels/gate.js'
 import { isOwnerMessage, ownerIdOf } from '../lib/channels/auth.js'
-import { isPureNarration, stripNarrationLines } from '../lib/guard.js'
+import { isPureNarration, isInnerMonologue, stripNarrationLines } from '../lib/guard.js'
 import { getWakeSection, setWakeSection, clearWakeSection } from '../lib/identity.js'
 import { _resetExternalTurn, getExternalHeard, isExternalTurn } from '../lib/extturn.js'
 
@@ -1052,9 +1052,9 @@ test('出站：入站不是纯括号时，整条括号自述仍然拦下（core-
   assert.equal(r.sent, false)
   assert.equal(r.why, 'narration')
   assert.equal(h.adapter.sent.length, 0)
-  // 判定只认「两边都是纯括号」：一边不是，就照旧剥空。
+  // core-017：内心判断无论入站都拦；动作/状态无论入站都放。
   assert.equal(stripNarrationLines('（这句不是叫我的，我不插话。）', { inbound: '今天风大' }), '')
-  assert.equal(stripNarrationLines('（这句不是叫我的，我不插话。）', { inbound: '（她伸手碰了碰杯子）' }), '（这句不是叫我的，我不插话。）')
+  assert.equal(stripNarrationLines('（这句不是叫我的，我不插话。）', { inbound: '（她伸手碰了碰杯子）' }), '')
   await fs.rm(h.root, { recursive: true, force: true })
 })
 
@@ -1064,6 +1064,36 @@ test('出站：纯括号对纯括号也含混合行时，仍只发正文那半�
   assert.equal(r.sent, true, String(r.why))
   assert.equal(h.adapter.sent.length, 1)
   assert.equal(h.adapter.sent[0].text, '好。')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+// ---- 2026-12-08 团队卡 core-017：纯括号旁白分「内心判断」与「动作/状态」 ----
+
+test('isInnerMonologue：动作/状态不算内心判断，漏脑才算（core-017）', () => {
+  assert.equal(isInnerMonologue('（没再说话，就那么靠着）'), false)
+  assert.equal(isInnerMonologue('（我笑了笑）'), false)
+  assert.equal(isInnerMonologue('（轻轻点头）'), false)
+  assert.equal(isInnerMonologue('（这句不是叫我的，我不插话。）'), true)
+  assert.equal(isInnerMonologue('（旁白）'), true)
+  assert.equal(isInnerMonologue('（我不知道该不该说）'), true)
+})
+
+test('出站：纯括号动作/状态照发，内心判断仍拦（core-017）', () => {
+  assert.equal(stripNarrationLines('（没再说话，就那么靠着）'), '（没再说话，就那么靠着）')
+  assert.equal(stripNarrationLines('（我笑了笑）'), '（我笑了笑）')
+  assert.equal(stripNarrationLines('（轻轻点头）'), '（轻轻点头）')
+  assert.equal(stripNarrationLines('（这句不是叫我的，我不插话。）'), '')
+  assert.equal(stripNarrationLines('（旁白）'), '')
+  assert.equal(stripNarrationLines('（我不知道该不该说）'), '')
+  assert.equal(stripNarrationLines('（旁白）\n好。'), '好。')
+})
+
+test('出站：她回「（没再说话，就那么靠着）」能发到 QQ（core-017 真机）', async () => {
+  const h = await harness({ config: baseConfig, reply: '（没再说话，就那么靠着）' })
+  const r = await h.router.handle(groupMsg({ text: '嗯嗯', mentionedSelf: true }))
+  assert.equal(r.sent, true, String(r.why))
+  assert.equal(h.adapter.sent.length, 1)
+  assert.equal(h.adapter.sent[0].text, '（没再说话，就那么靠着）')
   await fs.rm(h.root, { recursive: true, force: true })
 })
 
