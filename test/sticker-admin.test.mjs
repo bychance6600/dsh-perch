@@ -62,3 +62,12 @@ test('说明：设置后列表带出来；库外拒', async () => {
   assert.equal((await listForAdmin(root)).items[0].label, '挑眉')
   assert.equal((await setStickerLabel(root, 'media/other/x.png', 'x')).ok, false)
 })
+
+test('labels.json 坏了：当空，不影响列表与收发', async () => {
+  const root = await tmpRoot()
+  await seed(root)
+  await fs.writeFile(path.join(root, 'media', 'stickers', 'labels.json'), '{ 这不是 json')
+  const out = await listForAdmin(root)
+  assert.equal(out.count, 1)
+  assert.equal(out.items[0].label, '')
+})
