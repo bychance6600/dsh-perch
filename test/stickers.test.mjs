@@ -37,6 +37,16 @@ test('同 sha256 重复收：跳过，不重写', async () => {
   assert.equal((await listStickers(root)).length, 1)
 })
 
+test('跨天同 sha256 也算重复（库级去重，审查 r1 BLOCK）', async () => {
+  const root = await tmpRoot()
+  const buf = png(4)
+  const a = await collect({ root, buf, source: 'qq', now: Date.parse('2026-12-01T03:00:00Z') })
+  const b = await collect({ root, buf, source: 'qq', now: Date.parse('2026-12-02T03:00:00Z') })
+  assert.equal(a.ok, true)
+  assert.equal(b.skipped, 'dup')
+  assert.equal((await listStickers(root)).length, 1)
+})
+
 test('allow=false 不收；空文件拒', async () => {
   const root = await tmpRoot()
   assert.equal((await collect({ root, buf: png(3), allow: false })).ok, false)
