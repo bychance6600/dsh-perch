@@ -32,7 +32,10 @@ test('列表：数量 / 上限 / 条目', async () => {
 test('删除：库内可删；库外/不存在拒', async () => {
   const root = await tmpRoot()
   const rel = await seed(root)
-  assert.equal((await deleteSticker(root, 'media/qq/x.png')).ok, false)
+  // 真·库外样本：media/other 下真实存在的文件（不是「不存在」路径）。
+  await fs.mkdir(path.join(root, 'media', 'other'), { recursive: true })
+  await fs.writeFile(path.join(root, 'media', 'other', 'x.png'), PNG)
+  assert.equal((await deleteSticker(root, 'media/other/x.png')).ok, false)
   assert.equal((await deleteSticker(root, '../secret.txt')).ok, false)
   assert.equal((await deleteSticker(root, 'media/stickers/20261209/nope.png')).ok, false)
   assert.equal((await deleteSticker(root, rel)).ok, true)
