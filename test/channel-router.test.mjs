@@ -679,12 +679,16 @@ test('router：10 秒合批——同一个人连着说的合成一条，换人�
   router.accept({ ...base, personId: 'u_5', personName: 'Lily', text: '问个事', mentionedSelf: true })
   router.accept({ ...base, personId: 'u_6', personName: '阿元', text: '我先说', mentionedSelf: false })
   assert.equal(adapter.sent.length, 0, '窗口没到就不该动')
-  await new Promise((resolve) => setTimeout(resolve, 80))
+  // 等水合批真的发出（batchWindowMs=30）。慢机器/CI 上固定等 80ms 会抖，改成轮询到 2s。
+  for (let i = 0; i < 400 && adapter.sent.length === 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
   // 两段：Lily 两句并为一条（其中一句点了名），阿元那句另起——但阿元那段没人点她，只进背景。
   assert.equal(adapter.sent.length, 1)
   assert.equal(adapter.sent[0].text, '嗯。')
   await router.stop()
-  await fs.rm(r, { recursive: true, force: true })
+  // 清理要带退避：合批 flush 之后 journal/状态可能还在落盘，裸 rm 会偶发 ENOTEMPTY。
+  await fs.rm(r, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 })
 })
 
 
