@@ -83,3 +83,16 @@ test('render：发出去时原样给那一行，没发时给原因', async () =>
   const no = await box.spec.execute({ path: 'media/qq/x.png' })
   assert.match(box.spec.output.render({}, no)[0].text, /没发/)
 })
+
+test('带说明发：说明记下，下次挑到带出来（云湄 2026-12-09 的请求）', async () => {
+  const root = await tmpRoot()
+  await seed(root)
+  const { ctx, box } = fakeCtx()
+  registerSendSticker(ctx, { root })
+  const out = await box.spec.execute({ path: 'media/stickers/20261209/0123456789abcdef_qq.png', label: '挑眉' })
+  assert.equal(out.ok, true)
+  assert.equal(out.label, '挑眉')
+  const pick = await box.spec.execute({})
+  assert.equal(pick.label, '挑眉', '下次挑到同一张能带出说明')
+  assert.match(box.spec.output.render({}, pick)[0].text, /挑眉/)
+})
