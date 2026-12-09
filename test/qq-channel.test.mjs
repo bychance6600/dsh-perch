@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { create } from '../lib/channels/qq.js'
+import { listStickers, sha256Of } from '../lib/stickers.js'
 
 const T0 = 1700000000000
 const SELF = 10001
@@ -824,6 +825,33 @@ test('入站图片：下载到 media/qq/<sha1 前 16>.png，heard 文本末尾�
   }
 })
 
+test('入站图片顺手收进她的表情库（同图不重复），不挡消息递送', async () => {
+  const root = tmpRoot()
+  const { adapter, messages, ws } = await started({ root, fetchImpl: async () => imageResponse(PNG_BYTES) })
+  try {
+    const msg = (id) => group({
+      message_id: id,
+      user_id: 20002,
+      message: [
+        { type: 'text', data: { text: '给你看' } },
+        { type: 'image', data: { url: `https://example.com/s${id}.png`, file_size: 16 } },
+      ],
+    })
+    ws.push(msg(9101))
+    await waitFor(() => messages.length === 1, '入站落盘')
+    const first = await listStickers(root)
+    assert.equal(first.length, 1, '入站图应收进表情库一份')
+    assert.equal(first[0].sha256, sha256Of(Buffer.from(PNG_BYTES)).slice(0, 16))
+    // 同一张再发一次：库不增，但消息照常递（收图失败/重复都不能挡消息）。
+    ws.push(msg(9102))
+    await waitFor(() => messages.length === 2, '第二条入站')
+    assert.equal((await listStickers(root)).length, 1, '同 sha256 不重复收')
+  } finally {
+    adapter.stop()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('入站只有图没字：text 就是那一行图片路径，不编一句话出来', async () => {
   const root = tmpRoot()
   const { adapter, messages, ws } = await started({ root, fetchImpl: async () => imageResponse(PNG_BYTES) })
@@ -959,6 +987,28 @@ test('出站独占一行的 [图片] → OneBot image 段；前后文字仍是 t
     assert.deepEqual(f2.params.message, [{ type: 'image', data: { file: `base64://${Buffer.from(PNG_BYTES).toString('base64')}` } }], '走 base64：容器里的桥看不到宿主路径（2026-11-26 实测 ENOENT /C:/…）')
     ws.push({ status: 'ok', retcode: 0, data: { message_id: 802 }, echo: f2.echo })
     assert.deepEqual(await p, { ok: true, id: '802' })
+  } finally {
+    adapter.stop()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('出站独占一行的 [表情] 同样变 OneBot image 段（与 [图片] 同一套校验）', async () => {
+  const root = tmpRoot()
+  const qqDir = join(root, 'media', 'qq')
+  mkdirSync(qqDir, { recursive: true })
+  writeFileSync(join(qqDir, 's.png'), PNG_BYTES)
+  const { adapter, ws } = await started({ root })
+  try {
+    const p = adapter.send({ conversation: { kind: 'dm', id: '20002' }, text: '发你一个表情。\n[表情]media/qq/s.png' })
+    const f1 = ws.lastFrame()
+    assert.deepEqual(f1.params.message, [{ type: 'text', data: { text: '发你一个表情。' } }])
+    ws.push({ status: 'ok', retcode: 0, data: { message_id: 811 }, echo: f1.echo })
+    await flush()
+    const f2 = ws.lastFrame()
+    assert.deepEqual(f2.params.message, [{ type: 'image', data: { file: `base64://${Buffer.from(PNG_BYTES).toString('base64')}` } }], '[表情] 走 [图片] 同一条 base64 出站')
+    ws.push({ status: 'ok', retcode: 0, data: { message_id: 812 }, echo: f2.echo })
+    assert.deepEqual(await p, { ok: true, id: '812' })
   } finally {
     adapter.stop()
     rmSync(root, { recursive: true, force: true })
