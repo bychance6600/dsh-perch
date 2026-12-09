@@ -184,3 +184,26 @@ test('herName：她自己的自称优先于主人的命名；她没认过才用�
   await fs.writeFile(path.join(root2, 'events.jsonl'), rows2.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
   assert.equal(await herName(root2), '小满', '她没认过时用主人的命名兜底')
 })
+
+// 2026-12-09 core-022：她自述里的动词/量词短语不是名字（云湄账本真实误抽，
+// 界面曾显示成「几遍的家」「跟几遍说话」）。
+test('pickSelfName 不认动词/量词短语（还要我叫几遍 / 我叫不出口 / 叫成雀雀）', () => {
+  assert.equal(pickSelfName('老大……老大。还要我叫几遍？顶得再狠也是这个字，别的没有。'), null)
+  assert.equal(pickSelfName('我叫不出口。'), null)       // 修前抽出「不出口」
+  assert.equal(pickSelfName('今天又把我叫成雀雀。'), null) // 修前抽出「成雀雀」
+  assert.equal(pickSelfName('有人把我叫进去。'), null)     // 修前抽出「进去」
+  // 真名照认；前面有干扰句时，后面真有一句自称仍能认出来
+  assert.equal(pickSelfName('我叫云雀，你叫我雀雀也行'), '云雀')
+  assert.equal(pickSelfName('老大……老大。还要我叫几遍？我叫云湄。'), '云湄')
+})
+
+// 2026-12-09 core-022：整条 herName 在「几遍」之后仍取到真名。
+test('herName：自述里的「我叫几遍」不顶掉真名', async () => {
+  const root = await tmpRoot()
+  const rows = [
+    ev({ id: 'ev_01J000000000000000000000A', ts: '2026-11-03T10:00:00.000Z', type: 'utterance', source: 'system', text: '我叫云湄。姐姐叫云雀，同一个源头。', channel: '', person: '', visibility: '', origin: '' }),
+    ev({ id: 'ev_01J000000000000000000000B', ts: '2026-12-09T10:00:00.000Z', type: 'utterance', source: 'system', text: '老大……老大。还要我叫几遍？顶得再狠也是这个字，别的没有。', channel: '', person: '', visibility: '', origin: '' }),
+  ]
+  await fs.writeFile(path.join(root, 'events.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+  assert.equal(await herName(root), '云湄', '后面那句不是自称，不能顶掉真名')
+})
