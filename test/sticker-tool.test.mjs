@@ -30,7 +30,7 @@ test('send_sticker 在 FISH_TOOLS 里（白名单不摘它）', () => {
   assert.ok(FISH_TOOLS.includes('send_sticker'))
 })
 
-test('不传参：从库里随手挑一张，输出一行 [表情]media/stickers/…', async () => {
+test('不传参：从库里随手挑一张，输出一行 [表情]media/stickers/…，没配说明要明说', async () => {
   const root = await tmpRoot()
   await seed(root)
   const { ctx, box } = fakeCtx()
@@ -38,6 +38,8 @@ test('不传参：从库里随手挑一张，输出一行 [表情]media/stickers
   const out = await box.spec.execute({})
   assert.equal(out.ok, true)
   assert.match(out.line, /^\[表情\]media[\\/]stickers[\\/]20261209[\\/]0123456789abcdef_qq\.png$/)
+  assert.match(out.note, /还没配/)
+  assert.match(box.spec.output.render({}, out)[0].text, /还没配/)
 })
 
 test('传库内路径：照发那一张', async () => {
@@ -73,13 +75,15 @@ test('空库：给提示、不编一张', async () => {
   assert.match(out.note, /没有/)
 })
 
-test('render：发出去时原样给那一行，没发时给原因', async () => {
+test('render：发出去时原样给那一行（没配说明时附一句「还没配」），没发时给原因', async () => {
   const root = await tmpRoot()
   await seed(root)
   const { ctx, box } = fakeCtx()
   registerSendSticker(ctx, { root })
   const ok = await box.spec.execute({})
-  assert.deepEqual(box.spec.output.render({}, ok), [{ type: 'text', text: ok.line }])
+  const text = box.spec.output.render({}, ok)[0].text
+  assert.ok(text.startsWith(ok.line), '标记行必须在最前面、原样')
+  assert.match(text, /还没配/)
   const no = await box.spec.execute({ path: 'media/qq/x.png' })
   assert.match(box.spec.output.render({}, no)[0].text, /没发/)
 })
