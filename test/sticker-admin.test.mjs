@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { listForAdmin, deleteSticker, importSticker } from '../lib/stickeradmin.js'
+import { listForAdmin, deleteSticker, importSticker, setStickerLabel } from '../lib/stickeradmin.js'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])
 const NAME = '0123456789abcdef_qq.png'
@@ -52,4 +52,13 @@ test('导入：base64 → 落库；同图去重；坏 base64 拒', async () => {
   assert.equal((await listForAdmin(root)).count, 1)
   assert.equal((await importSticker(root, { data: '!!!' })).ok, false)
   assert.equal((await importSticker(root, {})).ok, false)
+})
+
+test('说明：设置后列表带出来；库外拒', async () => {
+  const root = await tmpRoot()
+  const rel = await seed(root)
+  const r = await setStickerLabel(root, rel, '挑眉')
+  assert.equal(r.ok, true)
+  assert.equal((await listForAdmin(root)).items[0].label, '挑眉')
+  assert.equal((await setStickerLabel(root, 'media/other/x.png', 'x')).ok, false)
 })
