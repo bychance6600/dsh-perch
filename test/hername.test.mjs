@@ -192,8 +192,11 @@ test('pickSelfName 不认动词/量词短语（还要我叫几遍 / 我叫不出
   assert.equal(pickSelfName('我叫不出口。'), null)       // 修前抽出「不出口」
   assert.equal(pickSelfName('今天又把我叫成雀雀。'), null) // 修前抽出「成雀雀」
   assert.equal(pickSelfName('有人把我叫进去。'), null)     // 修前抽出「进去」
-  // 真名照认；前面有干扰句时，后面真有一句自称仍能认出来
+  // 真名照认：句首、省略号后、副词后都算（r1 BLOCK：别把「……我叫云湄」误杀）
   assert.equal(pickSelfName('我叫云雀，你叫我雀雀也行'), '云雀')
+  assert.equal(pickSelfName('……我叫云湄。'), '云湄')
+  assert.equal(pickSelfName('其实我叫云湄。'), '云湄')
+  // 前面有干扰句时，后面真有一句自称仍能认出来
   assert.equal(pickSelfName('老大……老大。还要我叫几遍？我叫云湄。'), '云湄')
 })
 
