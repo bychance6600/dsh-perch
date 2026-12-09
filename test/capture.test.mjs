@@ -47,8 +47,10 @@ test('growth_commit 落库，且返回值不含任何状态数字', async () => 
     assert.equal(out.ok, true)
     assert.match(out.id, /^ev_[0-9A-Z]{26}$/)
 
-    // 回显检查：返回值里不能出现阶段/天数/needs 之类
-    const dumped = JSON.stringify(out).toLowerCase()
+    // 回显检查：只扫 ok / note 这些字段。id 是 ULID，时间戳/随机段可能碰巧拼出 day
+    // （2026-12-09：前缀 01M9DAYKJ0 → 小写含 day），别让用例变成抽签。
+    const { id: _omit, ...rest } = out
+    const dumped = JSON.stringify(rest).toLowerCase()
     for (const leak of ['stage', 'needs', 'autonomy', 'competence', 'relatedness', 'day', 'autonomy']) {
       assert.ok(!dumped.includes(leak), `返回值不应含 ${leak}`)
     }
