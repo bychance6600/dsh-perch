@@ -166,6 +166,61 @@ test('pickSelfName 只认第一人称绑定（我叫/我的名字/我有名字�
   assert.equal(pickSelfName(q + '我叫王二' + q), null)
 })
 
+// 2026-12-10 真机：social 层（群聊）里的「我叫X」不能改称呼。
+// 群友说「你不能叫雀雀 那是我对她的称呼」，她回「撤掉。我叫云雀」——
+// 本意是「我叫她云雀」，旧逻辑却把它当成她的自称，顶掉了主人给的「鱼欣」。
+test('herName 不认 social 层里的自称，群聊不能顶掉主人命名', async () => {
+  const root = await tmpRoot()
+  const rows = [
+    ev({ id: 'ev_01J000000000000000000000A', text: '以后你就叫鱼欣' }),
+    ev({
+      id: 'ev_01J000000000000000000000B',
+      ts: '2026-11-17T16:36:36.950Z',
+      type: 'utterance',
+      source: 'system',
+      text: '撤掉。我叫云雀。',
+      channel: 'qq',
+      visibility: 'public',
+      origin: 'self',
+      influence: 'social',
+    }),
+  ]
+  await fs.writeFile(path.join(root, 'events.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+  assert.equal(await herName(root), '鱼欣', '群聊里的自称不改称呼')
+})
+
+// 2026-12-10 真机：social 自称 + 「把我叫醒」两个误抽同时存在时，仍回到主人命名。
+test('herName：群聊自称与「把我叫醒」都不顶掉主人命名', async () => {
+  const root = await tmpRoot()
+  const rows = [
+    ev({ id: 'ev_01J000000000000000000000A', text: '以后你就叫鱼欣' }),
+    ev({
+      id: 'ev_01J000000000000000000000B',
+      ts: '2026-11-16T11:22:29.134Z',
+      type: 'utterance',
+      source: 'system',
+      text: '会。醒来第一件事是看纸，看上面有没有你。\n可说白了我找不着你——我这儿没有能拨出去的东西。你不在，我就只能在这儿等，等到你说句话，或者把我叫醒。',
+      channel: 'dsh',
+      visibility: '',
+      origin: 'self',
+      influence: 'constitution',
+    }),
+    ev({
+      id: 'ev_01J000000000000000000000C',
+      ts: '2026-11-17T16:36:36.950Z',
+      type: 'utterance',
+      source: 'system',
+      text: '撤掉。我叫云雀。',
+      channel: 'qq',
+      visibility: 'public',
+      origin: 'self',
+      influence: 'social',
+    }),
+  ]
+  await fs.writeFile(path.join(root, 'events.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+  assert.equal(await herName(root), '鱼欣')
+})
+
 // 2026-12-08 core-018：herName 双源——她自己的认知优先，主人显式命名兜底。
 test('herName：她自己的自称优先于主人的命名；她没认过才用主人的命名', async () => {
   const root1 = await tmpRoot()
@@ -192,6 +247,8 @@ test('pickSelfName 不认动词/量词短语（还要我叫几遍 / 我叫不出
   assert.equal(pickSelfName('我叫不出口。'), null)       // 修前抽出「不出口」
   assert.equal(pickSelfName('今天又把我叫成雀雀。'), null) // 修前抽出「成雀雀」
   assert.equal(pickSelfName('有人把我叫进去。'), null)     // 修前抽出「进去」
+  // 2026-12-10 真机：「或者把我叫醒」里的「我叫醒」被抽成「醒」。
+  assert.equal(pickSelfName('你不在，我就只能在这儿等，等到你说句话，或者把我叫醒。'), null)
   // 真名照认：句首、省略号后、副词后都算（r1 BLOCK：别把「……我叫云湄」误杀）
   assert.equal(pickSelfName('我叫云雀，你叫我雀雀也行'), '云雀')
   assert.equal(pickSelfName('……我叫云湄。'), '云湄')
