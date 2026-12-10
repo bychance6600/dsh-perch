@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -223,4 +224,20 @@ test('做故事板时挑出最糊的两格并给原图路径', async () => {
   // 元数据里也落了 blurry，供 zoom/prune 之外的读取方使用。
   const rec = await readSample(dir, made.sampleId)
   assert.deepEqual(rec.blurry.map((b) => b.cell), made.blurry.map((b) => b.cell))
+})
+
+test('拼板与主包 frames.js 等价：同一输入逐字节不变（core-029）', () => {
+  const w = 64
+  const h = 36
+  const mk = (s) => {
+    const data = Buffer.alloc(w * h * 3)
+    for (let i = 0; i < data.length; i += 1) data[i] = (i * 7 + s * 31) % 256
+    return { width: w, height: h, data }
+  }
+  const board = composeBoard({ frames: [0, 1, 2, 3].map(mk), times: [0, 60, 125, 190], budget: 480000 })
+  assert.equal(board.width, 922)
+  assert.equal(board.height, 518)
+  const sha = createHash('sha256').update(board.buffer).digest('hex')
+  assert.equal(sha, '95f9dc6cf3c6f81b4fe1a1739666fbc240e40fd67ce31c37fdfb2d185f3523ba')
+  assert.deepEqual(board.cells.map((c) => c.timecode), ['0:00', '1:00', '2:05', '3:10'])
 })
