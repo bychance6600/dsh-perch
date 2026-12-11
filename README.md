@@ -5,7 +5,7 @@
 ![deps](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![node](https://img.shields.io/badge/node-%E2%89%A522-339933)
 ![dsh](https://img.shields.io/badge/DSH-plugin-6a5acd)
-![tests](https://img.shields.io/badge/tests-1811%20total-blue)
+![tests](https://img.shields.io/badge/tests-1823%20total-blue)
 
 **她住的地方，不是一个助手。**
 
