@@ -12,9 +12,10 @@ import os from 'node:os'
 import path from 'node:path'
 
 import {
-  pickHerName, pickSelfName, nameGivingEvent, herName,
+  pickHerName, pickSelfName, pickNamed, nameGivingEvent, herName,
   workspaceTitle, sessionTitle, navLabel,
 } from '../lib/hername.js'
+import { deriveSelf } from '../lib/derive.js'
 
 async function tmpRoot() {
   return fs.mkdtemp(path.join(os.tmpdir(), 'fish-name-'))
@@ -221,15 +222,16 @@ test('herName：群聊自称与「把我叫醒」都不顶掉主人命名', asyn
   assert.equal(await herName(root), '鱼欣')
 })
 
-// 2026-12-08 core-018：herName 双源——她自己的认知优先，主人显式命名兜底。
-test('herName：她自己的自称优先于主人的命名；她没认过才用主人的命名', async () => {
+// 2026-12-11 core-030：命名取「最后一条有效命名」；口语「我叫X」不算（歧义），
+// 她自己的正式命名（名字定了 / 我有名字了 / 我的名字是）仍算。
+test('herName：主人命名与她自己的正式命名都算，取最后一条', async () => {
   const root1 = await tmpRoot()
   const rows1 = [
     ev({ id: 'ev_01J000000000000000000000A', text: '小满是你的名字' }),
     ev({ id: 'ev_01J000000000000000000000B', ts: '2026-11-03T10:00:00.000Z', type: 'utterance', source: 'system', text: '我叫云雀，他叫老大。', channel: '', person: '', visibility: '', origin: '' }),
   ]
   await fs.writeFile(path.join(root1, 'events.jsonl'), rows1.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
-  assert.equal(await herName(root1), '云雀', '她认下的名字优先')
+  assert.equal(await herName(root1), '小满', '口语「我叫X」不再算命名（中文歧义），主人命名照旧')
 
   const root2 = await tmpRoot()
   const rows2 = [
@@ -238,6 +240,14 @@ test('herName：她自己的自称优先于主人的命名；她没认过才用�
   ]
   await fs.writeFile(path.join(root2, 'events.jsonl'), rows2.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
   assert.equal(await herName(root2), '小满', '她没认过时用主人的命名兜底')
+
+  const root3 = await tmpRoot()
+  const rows3 = [
+    ev({ id: 'ev_01J000000000000000000000A', text: '小满是你的名字' }),
+    ev({ id: 'ev_01J000000000000000000000B', ts: '2026-11-03T10:00:00.000Z', type: 'utterance', source: 'system', text: '名字定了：云雀。', channel: '', person: '', visibility: '', origin: '' }),
+  ]
+  await fs.writeFile(path.join(root3, 'events.jsonl'), rows3.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+  assert.equal(await herName(root3), '云雀', '她自己的正式命名仍算，按最后一条生效')
 })
 
 // 2026-12-09 core-022：她自述里的动词/量词短语不是名字（云湄账本真实误抽，
@@ -261,9 +271,159 @@ test('pickSelfName 不认动词/量词短语（还要我叫几遍 / 我叫不出
 test('herName：自述里的「我叫几遍」不顶掉真名', async () => {
   const root = await tmpRoot()
   const rows = [
-    ev({ id: 'ev_01J000000000000000000000A', ts: '2026-11-03T10:00:00.000Z', type: 'utterance', source: 'system', text: '我叫云湄。姐姐叫云雀，同一个源头。', channel: '', person: '', visibility: '', origin: '' }),
+    ev({ id: 'ev_01J000000000000000000000A', ts: '2026-11-03T10:00:00.000Z', type: 'utterance', source: 'system', text: '名字定了：云湄。姐姐叫云雀，同一个源头。', channel: '', person: '', visibility: '', origin: '' }),
     ev({ id: 'ev_01J000000000000000000000B', ts: '2026-12-09T10:00:00.000Z', type: 'utterance', source: 'system', text: '老大……老大。还要我叫几遍？顶得再狠也是这个字，别的没有。', channel: '', person: '', visibility: '', origin: '' }),
   ]
   await fs.writeFile(path.join(root, 'events.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
   assert.equal(await herName(root), '云湄', '后面那句不是自称，不能顶掉真名')
+})
+
+// ---------------------------------------------------------------- 2026-12-11 core-030：名字机制 v2
+// 名字在命名发生的那一刻写成 named 落定，之后 herName 只读最后一条 named；
+// 判定从「文本搜索」改成「整句结构」，闲话不再参与。
+
+async function writeLedger(root, rows) {
+  await fs.writeFile(path.join(root, 'events.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+}
+
+async function readRows(root) {
+  const raw = await fs.readFile(path.join(root, 'events.jsonl'), 'utf8')
+  return raw.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => JSON.parse(l))
+}
+
+async function countNamed(root) {
+  return (await readRows(root)).filter((r) => r.type === 'named').length
+}
+
+/** 追加一行空行：改 size/mtime，让 herName 的缓存失效——幂等要真的重扫账本才算数。 */
+async function bustCache(root) {
+  await fs.appendFile(path.join(root, 'events.jsonl'), '\n', 'utf8')
+}
+
+test('pickNamed：整句结构判定，闲话反例全灭（core-030）', () => {
+  const cases = [
+    '你问我叫老大',
+    '我叫老大一声',
+    '你叫我老大',
+    '他问我叫老大还是老二',
+    '你叫我去买菜',
+    '你叫外卖吧',
+    '我说我叫云湄',
+    '那是你的名字',
+    '我叫老大', // 2026-12-10 云湄真实原话「在那之前，我叫老大」：我叫（你）老大，不是名字
+    '在那之前，我叫老大。这不是敷衍，是没东西可叫。',
+  ]
+  for (const s of cases) {
+    assert.equal(pickNamed(s, 'owner'), null, `不该认（owner）：${s}`)
+    assert.equal(pickNamed(s, 'self'), null, `不该认（self）：${s}`)
+  }
+})
+
+test('pickNamed：真自述与真命名照认，并带回触发原句（core-030）', () => {
+  assert.equal(pickNamed('名字定了：云湄', 'self').name, '云湄')
+  assert.equal(pickNamed('我有名字了：云湄', 'self').name, '云湄')
+  assert.equal(pickNamed('我的名字是云湄', 'self').name, '云湄')
+  assert.equal(pickNamed('你好呀。我有名字了：云湄。', 'self').name, '云湄')
+  // 2026-12-11 返工：自述通道不再认「我叫 X」（中文歧义「我叫（你）老大」），漏认是安全方向
+  assert.equal(pickNamed('……我叫云湄', 'self'), null)
+  assert.equal(pickNamed('我叫云湄，你叫老大', 'self'), null)
+  assert.equal(pickNamed('云湄是你的名字', 'owner').name, '云湄')
+  assert.equal(pickNamed('小满就是你的名字', 'owner').name, '小满')
+  assert.equal(pickNamed('我给你起了名字：云湄', 'owner').name, '云湄')
+  assert.equal(pickNamed('我给你取名叫鱼欣', 'owner').name, '鱼欣')
+  assert.equal(pickNamed('以后你就叫云湄', 'owner').name, '云湄')
+  assert.equal(pickNamed('你以后就叫云湄', 'owner').name, '云湄')
+  assert.equal(pickNamed('从今天起你就叫鱼欣吧', 'owner').name, '鱼欣')
+  assert.equal(pickNamed('是的 小满是你的名字 雀雀是我对你这可爱女孩子的爱称', 'owner').name, '小满')
+  assert.equal(pickNamed('以后你就叫云湄', 'owner').via, '以后你就叫云湄', 'via 是触发的那一段原话')
+  // 两套形分开：主人那套不认「我叫 X」，自述那套不认「你叫 X」
+  assert.equal(pickNamed('我叫云湄', 'owner'), null)
+  assert.equal(pickNamed('你就叫云湄', 'self'), null)
+})
+
+test('旧账本没有 named：首次 herName 懒回填，名字与旧规则认定的相同（core-030）', async () => {
+  // 场景一：主人显式命名
+  const rootA = await tmpRoot()
+  await writeLedger(rootA, [ev({ id: 'ev_01J000000000000000000000A', text: '云湄是你的名字' })])
+  assert.equal(await herName(rootA), '云湄')
+  assert.equal(await countNamed(rootA), 1, '回填要真的落一条 named')
+  const namedA = (await readRows(rootA)).find((r) => r.type === 'named')
+  assert.equal(namedA.named.name, '云湄')
+  assert.equal(namedA.named.source, 'owner')
+  assert.equal(namedA.named.via, '云湄是你的名字')
+  assert.equal(namedA.text, '云湄', 'named 的正文就是名字')
+  assert.equal(namedA.source, 'system', 'named 只由系统侧写')
+
+  // 场景二：她自己认下的（旧规则里 self 优先）
+  const rootB = await tmpRoot()
+  await writeLedger(rootB, [
+    ev({ type: 'utterance', source: 'system', text: '我有名字了：云雀', channel: '', person: '', visibility: '', origin: 'self' }),
+  ])
+  assert.equal(await herName(rootB), '云雀')
+  const namedB = (await readRows(rootB)).find((r) => r.type === 'named')
+  assert.equal(namedB.named.name, '云雀')
+  assert.equal(namedB.named.source, 'self')
+  assert.equal(namedB.named.via, '我有名字了：云雀')
+})
+
+test('懒回填幂等：同一账本跑两遍，named 条数不翻倍（core-030）', async () => {
+  const root = await tmpRoot()
+  await writeLedger(root, [ev({ text: '小满是你的名字' })])
+  assert.equal(await herName(root), '小满')
+  assert.equal(await countNamed(root), 1)
+  await bustCache(root) // 真的让缓存失效，第二遍必须重扫账本
+  assert.equal(await herName(root), '小满')
+  assert.equal(await countNamed(root), 1, '第二遍不能再补一条')
+  await bustCache(root)
+  assert.equal(await herName(root), '小满')
+  assert.equal(await countNamed(root), 1, '第三遍也不翻倍')
+})
+
+test('named 落定之后，闲话（你问我叫老大）不再改名字（core-030）', async () => {
+  const root = await tmpRoot()
+  await writeLedger(root, [ev({ text: '云湄是你的名字' })])
+  assert.equal(await herName(root), '云湄')
+  const settled = await countNamed(root)
+  // 追加一条会被旧规则误抽成「老大」的闲话
+  await fs.appendFile(
+    path.join(root, 'events.jsonl'),
+    JSON.stringify(ev({
+      id: 'ev_01J000000000000000000000B', ts: '2026-12-11T10:00:00.000Z',
+      type: 'utterance', source: 'system', text: '你问我叫老大',
+      channel: '', person: '', visibility: '', origin: 'self', influence: 'constitution',
+    })) + '\n',
+    'utf8',
+  )
+  assert.equal(await herName(root), '云湄', '落定之后闲话不动名字')
+  assert.equal(await countNamed(root), settled, '闲话不产出新的 named')
+  assert.equal(workspaceTitle(await herName(root)), '云湄的家')
+})
+
+test('没有命名：herName 空串、界面回「她的家」、账本不写 named（core-030）', async () => {
+  const root = await tmpRoot()
+  await writeLedger(root, [
+    ev({ type: 'utterance', source: 'system', text: '今天天气不错。', channel: '', person: '', visibility: '', origin: 'self' }),
+  ])
+  assert.equal(await herName(root), '')
+  assert.equal(await countNamed(root), 0, '认不出就不落定')
+  assert.equal(workspaceTitle(''), '她的家')
+  assert.equal(sessionTitle(''), '跟她说话')
+  assert.equal(navLabel(''), '她')
+})
+
+test('named 不进派生：deriveSelf 对含 / 不含 named 的账本输出逐字节一致（core-030）', () => {
+  const base = [
+    ev({ id: 'ev_01J000000000000000000000A', type: 'heard', text: '云湄是你的名字' }),
+    ev({ id: 'ev_01J000000000000000000000B', ts: '2026-11-03T10:00:00.000Z', type: 'utterance', source: 'system', text: '今天有点累。', channel: '', person: '', visibility: '', origin: 'self' }),
+    ev({ id: 'ev_01J000000000000000000000C', ts: '2026-11-04T10:00:00.000Z', type: 'heard', text: '嗯，我在。' }),
+  ]
+  const named = ev({
+    id: 'ev_01J000000000000000000000D', ts: '2026-11-04T10:00:01.000Z',
+    type: 'named', text: '云湄', named: { name: '云湄', source: 'owner', via: '云湄是你的名字' },
+  })
+  const now = Date.parse('2026-11-06T00:00:00.000Z')
+  const without = deriveSelf(base, { now })
+  const withNamed = deriveSelf([...base, named], { now })
+  assert.equal(JSON.stringify(withNamed), JSON.stringify(without), 'named 不能改任何派生结果')
+  assert.ok(!JSON.stringify(withNamed).includes('named'))
 })

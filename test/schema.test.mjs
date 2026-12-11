@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { newId, idTime, validateEvent, detectSelfMod, Reject, HER_TYPES, isBlankNarration } from '../lib/schema.js'
+import { newId, idTime, validateEvent, detectSelfMod, Reject, HER_TYPES, ALL_TYPES, EVENT_SCHEMA_VERSION, isBlankNarration } from '../lib/schema.js'
 
 test('ULID 单调递增，且能从 id 反解时间', () => {
   const t = 1759000000000
@@ -101,4 +101,49 @@ test('confidence 被夹到 0–1，未知 flag 被丢弃', () => {
   assert.equal(ev.confidence, 1)
   assert.deepEqual(ev.flags, [])
   assert.ok(Reject)
+})
+
+// ---------------------------------------------------------------- 2026-12-11 core-030：named 落定
+
+test('named：ALL_TYPES 有、HER_TYPES 没有；她的工具写不了（名字只能系统落定）', () => {
+  assert.ok(ALL_TYPES.includes('named'), 'ALL_TYPES 要有 named')
+  assert.ok(!HER_TYPES.includes('named'), 'named 不能进 HER_TYPES——她不能给自己落定名字')
+  assert.throws(
+    () => validateEvent({ type: 'named', named: { name: '云湄', source: 'owner' } }, { day: 1, stage: 1, source: 'tool' }),
+    (e) => e.code === 'NOT_HER_TYPE',
+  )
+})
+
+test('named：字段收口（name 清洗到 1–8 字、source 白名单、via 截断 120、text 用 name）', () => {
+  const ev = validateEvent(
+    { type: 'named', named: { name: ' 云 湄 ', source: 'self', via: 'x'.repeat(200) } },
+    { day: 2, stage: 3, source: 'system' },
+  )
+  assert.equal(ev.text, '云湄', 'named 的正文就是名字')
+  assert.deepEqual(ev.named, { name: '云湄', source: 'self', via: 'x'.repeat(120) })
+  assert.equal(ev.source, 'system')
+  assert.equal(ev.v, EVENT_SCHEMA_VERSION)
+
+  const long = validateEvent(
+    { type: 'named', text: '一二三四五六七八九十', named: { name: '一二三四五六七八九十' } },
+    { source: 'system' },
+  )
+  assert.equal(long.named.name, '一二三四五六七八', '名字最多 8 字')
+  assert.equal(long.text, long.named.name)
+  assert.equal(long.named.source, null, '不认识的 source 当没写，不瞎猜')
+  assert.equal(long.named.via, '')
+
+  // 平铺形状也认（name / source / via 直接写在事件上）
+  const flat = validateEvent({ type: 'named', name: '云雀', source: 'owner', via: '我有名字了：云雀' }, { source: 'system' })
+  assert.deepEqual(flat.named, { name: '云雀', source: 'owner', via: '我有名字了：云雀' })
+})
+
+test('named：没有名字就整条拒收（BAD_NAME），不落一条空落定', () => {
+  assert.throws(() => validateEvent({ type: 'named', text: '云湄' }, { source: 'system' }), (e) => e.code === 'BAD_NAME')
+  assert.throws(() => validateEvent({ type: 'named', named: { name: '   ', source: 'owner' } }, { source: 'system' }), (e) => e.code === 'BAD_NAME')
+  assert.throws(() => validateEvent({ type: 'named' }, { source: 'system' }), (e) => e.code === 'BAD_NAME')
+})
+
+test('named 不升事件格式版本（加类型不升 v，AGENTS §5）', () => {
+  assert.equal(EVENT_SCHEMA_VERSION, 1)
 })
