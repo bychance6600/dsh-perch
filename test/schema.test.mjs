@@ -287,3 +287,15 @@ test('reflect：系统侧写，refs 必填；「我没想清楚」一句放行',
     (e) => e.code === 'REF_NOT_FOUND',
   )
 })
+
+test('未知类型：原型链上的名字（constructor/toString/__proto__）也被拒', () => {
+  // 2026-12-11 r1 BLOCK：动作表用普通对象时，这些名字会被 `ACTIONS[name]` 取到真值，
+  // 未知类型在系统侧漏进账本。表改无原型底座 + hasOwn 查表后，必须一律 BAD_TYPE。
+  for (const bad of ['constructor', 'toString', 'hasOwnProperty', '__proto__', 'valueOf']) {
+    assert.throws(
+      () => validateEvent({ type: bad, text: 'x' }, { day: 1, stage: 1, source: 'system' }),
+      (e) => e.code === 'BAD_TYPE',
+      `${bad} 不应能写进账本`,
+    )
+  }
+})
