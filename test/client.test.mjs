@@ -935,8 +935,10 @@ test('数据页收口：九项都在，blockedCard 收进换家留痕（A17）',
   const atCheck = page.indexOf("group('本插件工作自检'")
   assert.ok(atCheck < atMove && atBlocked > atMove, '「在别处也开着」要收进换家留痕，换家排在自检之后、体检之前')
 
-  assert.ok(page.includes("'备份成一份文件'"), '备份按钮要在')
-  assert.ok(page.includes("'从备份恢复'"), '恢复按钮要在')
+  // 2026-12-11（块A-3）：备份改成目录快照，按钮语义跟着变（现在备份 / 恢复到这一刻）。
+  assert.ok(page.includes("'现在备份'"), '备份按钮要在')
+  assert.ok(page.includes("'恢复到这一刻'"), '按快照恢复的按钮要在')
+  assert.ok(!page.includes("'备份成一份文件'"), '不再有单文件备份按钮')
   // 2026-11-12：备份与恢复下面三行只读数字，用现有的 jget('/data') 拉，缺值显示「—」。
   assert.ok(src.includes("jget('/data')"), '要拉 /data')
   assert.ok(src.includes('账本 '), '要有账本条数')

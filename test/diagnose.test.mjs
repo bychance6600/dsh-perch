@@ -10,8 +10,8 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   DIAG_KEEP,
@@ -22,6 +22,9 @@ import {
   diagName,
   diagStamp,
   eventTypeCounts,
+  homeRecordFile,
+  homeRecordLines,
+  noteHomeRoot,
   saveDiagnose,
 } from '../lib/diagnose.js'
 import { logLine } from '../lib/log.js'
@@ -161,6 +164,75 @@ test('没有事件流时也不炸', async () => {
   const root = await tempRoot()
   const counts = eventTypeCounts(root)
   assert.equal(counts.exists, false)
-  const { text } = buildDiagnose(root, { version: 'x' })
+  const { text } = buildDiagnose(root, { version: 'x', homeFile: join(root, 'no-such-last-home.json') })
   assert.ok(text.includes('还没有 events.jsonl'))
+})
+
+test('家目录记录：第一次只记位置，同一家不算换，换了才计数', async () => {
+  const box = await tempRoot()
+  const file = join(box, 'last-home.json')
+  try {
+    const a = join(box, 'a')
+    const b = join(box, 'b')
+    const first = await noteHomeRoot(a, { file, now: new Date('2026-12-11T00:00:00Z') })
+    assert.equal(first.known, true)
+    assert.equal(first.changed, false, '没有上一次，谈不上换家')
+    assert.equal(first.changes, 0)
+
+    const same = await noteHomeRoot(a + '\\', { file })
+    assert.equal(same.changed, false, '同一个家换写法不算换家')
+    assert.equal(same.changes, 0)
+    assert.ok(homeRecordLines(a, file).some((l) => l.includes('和上次是同一个目录')))
+
+    const moved = await noteHomeRoot(b, { file })
+    assert.equal(moved.changed, true)
+    assert.equal(moved.changes, 1)
+
+    const lines = homeRecordLines(b, file)
+    assert.ok(lines.some((l) => l.includes('换了目录')), lines.join('|'))
+    assert.ok(lines.includes('换家次数: 1'))
+    assert.ok(!lines.join('\n').includes(a), '记录行不写路径')
+    assert.ok(!lines.join('\n').includes(b), '记录行不写路径')
+  } finally {
+    await rm(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('诊断包含「家目录记录」一节；路径与用户名都不进包', async () => {
+  const box = await tempRoot()
+  const other = join(box, 'other')
+  const root = join(box, 'root')
+  const file = join(box, 'last-home.json')
+  try {
+    await mkdir(root, { recursive: true })
+    await seedEvents(root, [{ type: 'seed' }])
+    await noteHomeRoot(other, { file })
+    await noteHomeRoot(root, { file, now: new Date('2026-12-11T00:00:00Z') })
+    logLine('warn', [`换家了：${other} → ${root}`], root)
+    const { text, summary } = buildDiagnose(root, { version: 'x', homeFile: file })
+    assert.ok(text.includes('--- 家目录记录'), '要有独立一节')
+    assert.ok(text.includes('本次启动: 换了目录'))
+    assert.ok(text.includes('换家次数: 1'))
+    assert.ok(text.includes('<数据目录>'), '日志里的路径要换成占位符')
+    assert.ok(text.includes('状态库: (路径不写入诊断包)'))
+    for (const leak of [root, other, box, homedir()]) assert.ok(!text.includes(leak), `诊断包不能写路径：${leak}`)
+    assert.ok(!summary.includes(root))
+  } finally {
+    await rm(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
+})
+
+test('没有家目录记录时写「无记录」', async () => {
+  const root = await tempRoot()
+  try {
+    await seedEvents(root, [{ type: 'seed' }])
+    const { text } = buildDiagnose(root, { version: 'x', homeFile: join(root, 'missing.json') })
+    assert.ok(text.includes('家目录记录'))
+    assert.ok(text.includes('无记录'))
+    if (!process.env.DSH_ROOST_LAST_HOME && !process.env.DSH_ROOST_HOMES) {
+      assert.ok(homeRecordFile().endsWith('.dsh-perch-last-home.json'))
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  }
 })

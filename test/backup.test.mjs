@@ -1,58 +1,75 @@
-﻿/**
- * backup.test.mjs —— 备份/恢复与事件格式版本
+/**
+ * backup.test.mjs —— 目录快照备份 / 列表 / 恢复 / 回退（2026-12-11 块A-3 重做）
  *
- * 为什么要有（2026-10-25，发布体检第 2、4 项）：
- *   ①「换台机器还能接着养」是用户明确的诉求。备份如果只是复制几个 json，
- *     日记、她的房间、头像都会丢——那些才是她这几年长出来的东西。
- *   ② 恢复是危险动作。所以它必须是「先封存再放回」：现在的档整体改名搬到
- *     `dsh-perch-backups/pre-restore-<时间>/`，一个字节都不删，恢复错了还能换回来。
- *   ③ 事件格式加版本号，是为了让「读到了哪个年代的档」变成可判断的事；
- *     没有 `v` 的老事件必须按 v1 读，并计数（legacy），不能崩、也不能装作一样。
+ * 钉住：① 备份含整个数据目录（不含 logs/backups），带 manifest；② 列表按时间倒序，
+ * 旧单文件 json 只列「不支持恢复」；③ 恢复先封存再复制，条数与关键文件对得上；
+ * ④ 快照不完整不碰当前档；恢复后校验失败自动回退，当前档一个字节不少。
  */
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, readFile, stat, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, stat, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, dirname } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import {
-  BACKUP_FORMAT,
-  collectBackup,
-  checkBundle,
-  restoreBackup,
-  backupFileName,
+  SNAPSHOT_FORMAT,
+  MANIFEST_NAME,
+  backupArea,
+  createSnapshot,
+  checkSnapshot,
+  listSnapshots,
+  restoreSnapshot,
   quarantineDirFor,
+  snapshotName,
 } from '../lib/backup.js'
 import { readEvents, appendEvent } from '../lib/store.js'
 import { validateEvent, EVENT_SCHEMA_VERSION } from '../lib/schema.js'
 
 async function makeRoot() {
-  const root = await mkdtemp(join(tmpdir(), 'fish-backup-'))
-  await writeFile(join(root, 'events.jsonl'), '{"id":"ev_01J0000000000000000000000A","v":1,"type":"utterance","text":"我看见了。","ts":"2026-10-25T00:00:00.000Z","day":1,"stage":1}\n')
+  const box = await mkdtemp(join(tmpdir(), 'perch-backup-'))
+  const root = join(box, 'root')
+  await mkdir(join(root, 'diary'), { recursive: true })
+  await mkdir(join(root, 'home'), { recursive: true })
+  await writeFile(
+    join(root, 'events.jsonl'),
+    '{"id":"ev_01J0000000000000000000000A","v":1,"type":"utterance","text":"我看见了。","ts":"2026-10-25T00:00:00.000Z","day":1,"stage":1}\n' +
+      '{"id":"ev_01J0000000000000000000000B","v":1,"type":"utterance","text":"第二句。","ts":"2026-10-25T00:01:00.000Z","day":1,"stage":1}\n',
+  )
   await writeFile(join(root, 'config.json'), '{"chat":{"rotateAfter":40}}')
   await writeFile(join(root, 'owner.json'), '{"mid":"123","hasCookie":true}')
-  await mkdir(join(root, 'diary'), { recursive: true })
   await writeFile(join(root, 'diary', '2026-10-25.md'), '# 日记\n今天看到了海。\n')
-  await mkdir(join(root, 'home'), { recursive: true })
-  await writeFile(join(root, 'home', '她的身份.md'), '# 你是谁\n你是小满。\n')
-  // 二进制：头像
+  await writeFile(join(root, 'home', '她的身份.md'), '# 你是谁\n')
   await writeFile(join(root, 'avatar.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
-  // 不该进备份的两类
+  // 不该进快照的两类
   await mkdir(join(root, 'logs'), { recursive: true })
   await writeFile(join(root, 'logs', 'dsh-perch.log'), '现场日志\n')
   await mkdir(join(root, 'backups'), { recursive: true })
   await writeFile(join(root, 'backups', 'old.json'), '{}')
-  return root
+  return { box, root }
 }
 
-test('备份：该拿的都拿到，日志与旧备份不进包', async () => {
-  const root = await makeRoot()
+async function clean(box) {
+  await rm(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+}
+
+test('备份 = 目录快照：全量复制、manifest 完整、logs 与 backups 不进快照', async () => {
+  const { box, root } = await makeRoot()
   try {
-    const b = await collectBackup(root)
-    assert.equal(b.format, BACKUP_FORMAT)
-    assert.equal(b.schema, EVENT_SCHEMA_VERSION)
-    const paths = b.files.map((f) => f.path).sort()
+    const now = new Date('2026-10-25T00:31:00')
+    const r = await createSnapshot(root, { now })
+    assert.equal(r.ok, true, r.why)
+    assert.equal(r.name, snapshotName(now))
+    assert.equal(dirname(r.dir), backupArea(root))
+    assert.equal(basename(dirname(r.dir)), 'dsh-perch-backups')
+
+    const m = r.manifest
+    assert.equal(m.format, SNAPSHOT_FORMAT)
+    assert.equal(m.schema, EVENT_SCHEMA_VERSION)
+    assert.equal(m.events, 2)
+    assert.equal(m.fileCount, m.files.length)
+    assert.equal(m.bytes, m.files.reduce((n, f) => n + f.size, 0))
+    const paths = m.files.map((f) => f.path).sort()
     assert.deepEqual(paths, [
       'avatar.png',
       'config.json',
@@ -61,88 +78,163 @@ test('备份：该拿的都拿到，日志与旧备份不进包', async () => {
       'home/她的身份.md',
       'owner.json',
     ])
-    const avatar = b.files.find((f) => f.path === 'avatar.png')
-    assert.equal(avatar.enc, 'base64')
-    assert.equal(Buffer.from(avatar.data, 'base64').length, 8)
-    assert.equal(b.files.find((f) => f.path === 'config.json').enc, 'utf8')
-    assert.ok(b.skipped.some((s) => s.startsWith('logs/')), b.skipped.join('|'))
-    assert.ok(b.skipped.some((s) => s.startsWith('backups/')), b.skipped.join('|'))
-    assert.match(backupFileName(new Date('2026-10-25T00:31:00Z')), /^她的备份-20261025-\d{4}\.json$/)
+    assert.ok(!paths.some((p) => p.startsWith('logs/')), 'logs 不进快照')
+    assert.ok(!paths.some((p) => p.startsWith('backups/')), 'backups 不进快照')
+    assert.ok(m.skipped.some((s) => s.path.startsWith('logs/')), JSON.stringify(m.skipped))
+    assert.ok(m.skipped.some((s) => s.path.startsWith('backups/')), JSON.stringify(m.skipped))
+
+    // 清单落盘在快照里；二进制原样
+    const onDisk = JSON.parse(await readFile(join(r.dir, MANIFEST_NAME), 'utf8'))
+    assert.equal(onDisk.fileCount, 6)
+    const png = await readFile(join(r.dir, 'avatar.png'))
+    assert.deepEqual([...png], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    assert.match(await readFile(join(r.dir, 'diary', '2026-10-25.md'), 'utf8'), /今天看到了海/)
+
+    // 校验：快照自身完整
+    const chk = await checkSnapshot(r.dir)
+    assert.equal(chk.ok, true, chk.why)
+    assert.equal(chk.events, 2)
+    assert.equal(chk.bytes, m.bytes)
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await clean(box)
   }
 })
 
-test('校验：格式不对、空包、路径穿越、比程序新，全都要拦', () => {
-  const ok = { format: BACKUP_FORMAT, schema: 1, files: [{ path: 'a.json', enc: 'utf8', data: '{}' }] }
-  assert.equal(checkBundle(ok).ok, true)
+test('列表：按时间倒序；旧格式 json 单独列出且明确不支持恢复', async () => {
+  const { box, root } = await makeRoot()
+  try {
+    const a = await createSnapshot(root, { now: new Date('2026-10-25T00:10:00') })
+    const b = await createSnapshot(root, { now: new Date('2026-10-25T00:20:00') })
+    assert.equal(a.ok, true, a.why)
+    assert.equal(b.ok, true, b.why)
+    // 旧格式：数据目录里的 backups/*.json + 备份区里的散落 json；reset-/pre-restore- 不算快照
+    await writeFile(join(backupArea(root), '她的备份-20261024-1200.json'), '{"format":"dsh-perch-backup/1"}')
+    await mkdir(join(backupArea(root), 'reset-20261025-000000'), { recursive: true })
+    await writeFile(join(root, 'backups', 'old.json'), '{}')
 
-  assert.equal(checkBundle(null).ok, false)
-  assert.equal(checkBundle({ ...ok, format: 'dsh-perch-backup/99' }).ok, false)
-  assert.match(checkBundle({ ...ok, format: 'x' }).why, /只认/)
-  assert.equal(checkBundle({ ...ok, files: [] }).ok, false)
-  assert.equal(checkBundle({ ...ok, files: [{ path: '', enc: 'utf8', data: '' }] }).ok, false)
-  assert.equal(checkBundle({ ...ok, files: [{ path: 'a.json', enc: 'hex', data: '' }] }).ok, false)
-
-  const trav = { ...ok, files: [{ path: '../../evil.json', enc: 'utf8', data: 'x' }] }
-  assert.equal(checkBundle(trav).ok, false)
-  assert.match(checkBundle(trav).why, /可疑/)
-
-  const newer = { ...ok, schema: EVENT_SCHEMA_VERSION + 1 }
-  assert.equal(checkBundle(newer).ok, false)
-  assert.match(checkBundle(newer).why, /更新的版本/)
+    const list = await listSnapshots(root)
+    assert.equal(list.snapshots.length, 2)
+    assert.equal(list.snapshots[0].name, b.name, '新的排前面')
+    assert.equal(list.snapshots[0].events, 2)
+    assert.equal(list.snapshots[1].name, a.name)
+    assert.ok(list.snapshots.every((s) => s.ok === true && s.files === 6))
+    const legacyNames = list.legacy.map((x) => x.name).sort()
+    assert.deepEqual(legacyNames, ['old.json', '她的备份-20261024-1200.json'])
+    assert.ok(list.legacy.every((x) => x.legacy === true && /不支持恢复/.test(x.note)))
+  } finally {
+    await clean(box)
+  }
 })
 
-test('恢复：先封存旧档，再放回备份；旧档一个字节都不删', async () => {
-  const root = await makeRoot()
-  const oldRoot = root
+test('恢复往返：先封存当前档 → 复制快照回来 → event 条数与关键文件一致', async () => {
+  const { box, root } = await makeRoot()
   try {
-    const bundle = await collectBackup(oldRoot)
-    // 备份之后她又写了两句：恢复应该回到备份那一刻
-    await appendEvent({ type: 'utterance', text: '备份之后说的话。' }, { day: 2, stage: 1 }, oldRoot)
-    const before = await readEvents(oldRoot)
-    assert.equal(before.events.length, 2)
+    const snap = await createSnapshot(root, { now: new Date('2026-10-25T00:31:00') })
+    assert.equal(snap.ok, true, snap.why)
 
-    const r = await restoreBackup(bundle, oldRoot)
+    // 备份之后她又写了一句
+    await appendEvent({ type: 'utterance', text: '备份之后说的话。' }, { day: 2, stage: 1 }, root)
+    assert.equal((await readEvents(root)).events.length, 3)
+
+    const r = await restoreSnapshot(snap.name, root)
     assert.equal(r.ok, true, r.why)
-    assert.equal(r.restored, bundle.files.length)
-    assert.ok(r.quarantined, '应该返回封存目录')
+    assert.equal(r.restored, 6)
+    assert.equal(r.events, 2)
+    assert.ok(r.quarantined, '恢复前的档要封存')
 
-    const after = await readEvents(oldRoot)
-    assert.equal(after.events.length, 1, '恢复后回到备份那一刻')
-    // 旧档在封存目录里，且真的包含那句多出来的话
-    const kept = await readEvents(r.quarantined)
-    assert.equal(kept.events.length, 2)
-    const cfg = JSON.parse(await readFile(join(oldRoot, 'config.json'), 'utf8'))
+    const after = await readEvents(root)
+    assert.equal(after.events.length, 2, '恢复后回到备份那一刻')
+    const cfg = JSON.parse(await readFile(join(root, 'config.json'), 'utf8'))
     assert.equal(cfg.chat.rotateAfter, 40)
+    assert.equal(await readFile(join(root, 'avatar.png')).then((b) => b.length), 8)
+
+    // 当前档（含多出来的那句）在封存目录里，一个字节没少
+    const kept = await readEvents(r.quarantined)
+    assert.equal(kept.events.length, 3)
+    assert.ok(kept.events.some((e) => e.text === '备份之后说的话。'))
+    // 快照本身没被恢复过程改坏
+    assert.equal((await checkSnapshot(snap.dir)).ok, true)
   } finally {
-    await rm(oldRoot, { recursive: true, force: true })
-    // 封存目录在 root 的同级：按文件名前缀清掉，避免污染 tmp
-    const parent = dirname(oldRoot)
-    const { readdir } = await import('node:fs/promises')
-    for (const n of await readdir(parent)) {
-      if (n.startsWith('dsh-perch-backups')) await rm(join(parent, n), { recursive: true, force: true })
-    }
+    await clean(box)
   }
 })
 
-test('恢复：格式不对时什么都不动', async () => {
-  const root = await makeRoot()
+test('快照不完整：恢复直接拒绝，当前档一个字节不动', async () => {
+  const { box, root } = await makeRoot()
   try {
-    const r = await restoreBackup({ format: 'nope', files: [] }, root)
+    const snap = await createSnapshot(root, { now: new Date('2026-10-25T00:31:00') })
+    assert.equal(snap.ok, true, snap.why)
+    // 弄坏快照：删掉事件流
+    await rm(join(snap.dir, 'events.jsonl'))
+    const before = (await readEvents(root)).events.length
+
+    const r = await restoreSnapshot(snap.name, root)
     assert.equal(r.ok, false)
-    const ev = await readEvents(root)
-    assert.equal(ev.events.length, 1)
-    await assert.doesNotReject(stat(join(root, 'events.jsonl')))
+    assert.match(r.why, /不完整|缺文件/)
+
+    assert.equal((await readEvents(root)).events.length, before, '当前档不能被动过')
+    const qs = (await readdir(backupArea(root))).filter((n) => n.startsWith('pre-restore-'))
+    assert.deepEqual(qs, [], '校验在封存之前，不该留下 pre-restore')
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await clean(box)
+  }
+})
+
+test('恢复后校验失败：自动回退到 pre-restore，当前档完好', async () => {
+  const { box, root } = await makeRoot()
+  try {
+    const snap = await createSnapshot(root, { now: new Date('2026-10-25T00:31:00') })
+    assert.equal(snap.ok, true, snap.why)
+    await appendEvent({ type: 'utterance', text: '备份之后说的话。' }, { day: 2, stage: 1 }, root)
+    assert.equal((await readEvents(root)).events.length, 3)
+
+    // 复制完、校验前把恢复出来的事件流弄坏（模拟写到一半坏了）
+    const r = await restoreSnapshot(snap.name, root, {
+      beforeVerify: async (restored) => {
+        await writeFile(join(restored, 'events.jsonl'), '这一行不是 json\n')
+      },
+    })
+    assert.equal(r.ok, false)
+    assert.equal(r.rolledBack, true, r.why)
+    assert.match(r.why, /已退回恢复前的档/)
+
+    const after = await readEvents(root)
+    assert.equal(after.events.length, 3, '回退后必须是恢复前的档')
+    assert.ok(after.events.some((e) => e.text === '备份之后说的话。'))
+    const qs = (await readdir(backupArea(root))).filter((n) => n.startsWith('pre-restore-'))
+    assert.deepEqual(qs, [], '回退后 pre-restore 要放回原位，不能留空壳')
+  } finally {
+    await clean(box)
+  }
+})
+
+test('校验：路径可疑、字节数不对、比程序新，全都要拦', async () => {
+  const { box, root } = await makeRoot()
+  try {
+    const snap = await createSnapshot(root, { now: new Date('2026-10-25T00:31:00') })
+    const file = join(snap.dir, MANIFEST_NAME)
+    const m = JSON.parse(await readFile(file, 'utf8'))
+
+    await writeFile(file, JSON.stringify({ ...m, files: [{ path: '../../evil.json', size: 1 }] }))
+    assert.match((await checkSnapshot(snap.dir)).why, /可疑/)
+
+    await writeFile(file, JSON.stringify({ ...m, files: [{ path: 'events.jsonl', size: 999999 }] }))
+    assert.match((await checkSnapshot(snap.dir)).why, /字节数对不上/)
+
+    await writeFile(file, JSON.stringify({ ...m, schema: EVENT_SCHEMA_VERSION + 1 }))
+    assert.match((await checkSnapshot(snap.dir)).why, /更新的版本/)
+
+    await writeFile(file, JSON.stringify({ ...m, format: 'nope' }))
+    assert.match((await checkSnapshot(snap.dir)).why, /只认/)
+  } finally {
+    await clean(box)
   }
 })
 
 test('封存目录名带 pre-restore 前缀，同一秒两次不撞名', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'fish-q-'))
+  const { box, root } = await makeRoot()
   try {
-    const now = new Date('2026-10-25T00:00:00Z')
+    const now = new Date('2026-10-25T00:00:00')
     const a = await quarantineDirFor(root, now)
     assert.match(a, /pre-restore-\d{8}-\d{6}$/)
     await mkdir(a, { recursive: true })
@@ -150,12 +242,7 @@ test('封存目录名带 pre-restore 前缀，同一秒两次不撞名', async (
     assert.notEqual(a, b)
     assert.match(b, /-2$/)
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-    const parent = dirname(root)
-    const { readdir } = await import('node:fs/promises')
-    for (const n of await readdir(parent)) {
-      if (n.startsWith('dsh-perch-backups')) await rm(join(parent, n), { recursive: true, force: true })
-    }
+    await clean(box)
   }
 })
 
@@ -164,59 +251,39 @@ test('事件格式版本：新事件带 v，老事件按 v1 读并计数', async
   const ev = validateEvent({ type: 'utterance', text: '我看见了。' }, { day: 1, stage: 1 })
   assert.equal(ev.v, 1)
 
-  const root = await mkdtemp(join(tmpdir(), 'fish-ver-'))
+  const box = await mkdtemp(join(tmpdir(), 'perch-ver-'))
   try {
     // 模拟「加版本号之前写的事件」：没有 v 字段
     await writeFile(
-      join(root, 'events.jsonl'),
+      join(box, 'events.jsonl'),
       '{"id":"ev_01J0000000000000000000000B","type":"utterance","text":"老的一句。","ts":"2026-10-20T00:00:00.000Z","day":1,"stage":1}\n' +
         '这一行不是 json\n',
     )
-    const r = await readEvents(root)
+    const r = await readEvents(box)
     assert.equal(r.events.length, 1)
     assert.equal(r.legacy, 1)
     assert.equal(r.skipped, 1)
     assert.equal(r.events[0].v, 1, '缺 v 的老事件在内存里补成 v1')
 
-    await appendEvent({ type: 'utterance', text: '新的一句。' }, { day: 1, stage: 1 }, root)
-    const r2 = await readEvents(root)
+    await appendEvent({ type: 'utterance', text: '新的一句。' }, { day: 1, stage: 1 }, box)
+    const r2 = await readEvents(box)
     assert.equal(r2.legacy, 1, '只有那条老的算 legacy')
     assert.equal(r2.events[1].v, 1)
   } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    await clean(box)
   }
 })
 
-test('备份进包后能原样读回（含二进制）', async () => {
-  const root = await makeRoot()
-  const dest = await mkdtemp(join(tmpdir(), 'fish-restore-'))
-  try {
-    const b = await collectBackup(root)
-    const r = await restoreBackup(b, dest)
-    assert.equal(r.ok, true, r.why)
-    const png = await readFile(join(dest, 'avatar.png'))
-    assert.deepEqual([...png], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-    const txt = await readFile(join(dest, 'diary', '2026-10-25.md'), 'utf8')
-    assert.match(txt, /今天看到了海/)
-  } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-    await rm(dest, { recursive: true, force: true })
-    const parent = dirname(dest)
-    const { readdir } = await import('node:fs/promises')
-    for (const n of await readdir(parent)) {
-      if (n.startsWith('dsh-perch-backups')) await rm(join(parent, n), { recursive: true, force: true })
-    }
-  }
-})
-
-test('界面与路由都接上了（别只写了个模块）', async () => {
+test('界面与路由都接上了（快照，不再是单文件导出）', async () => {
   const c = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8')
-  assert.match(c, /备份成一份文件/)
-  assert.match(c, /从备份恢复/)
+  assert.match(c, /现在备份/)
+  assert.match(c, /恢复到这一刻/)
   assert.match(c, /pre-restore-/)
+  assert.ok(!c.includes('备份成一份文件'), '旧的单文件按钮要换掉')
   const o = await readFile(new URL('../lib/observe.js', import.meta.url), 'utf8')
   assert.match(o, /\['\/backup\/restore'/)
-  assert.match(o, /collectBackup\(root\)/)
-  // 恢复必须走「先封存」那条路，不许直接覆盖
-  assert.match(o, /restoreBackup\(b, root\)/)
+  assert.match(o, /createSnapshot\(root\)/)
+  assert.match(o, /listSnapshots\(root\)/)
+  // 恢复必须走「按快照名恢复 + 先封存」那条路，不许直接覆盖
+  assert.match(o, /restoreSnapshot\(b\.name, root\)/)
 })
