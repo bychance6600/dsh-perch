@@ -287,3 +287,16 @@ test('界面与路由都接上了（快照，不再是单文件导出）', async
   // 恢复必须走「按快照名恢复 + 先封存」那条路，不许直接覆盖
   assert.match(o, /restoreSnapshot\(b\.name, root\)/)
 })
+
+test('备份期间源目录被追加：快照仍可恢复（清单按副本计数）', async () => {
+  const { promises: fsp } = await import('node:fs')
+  const root = join(await mkdtemp(join(tmpdir(), 'perch-backup-race-')), 'root')
+  await mkdir(root, { recursive: true })
+  const ev = join(root, 'events.jsonl'); await writeFile(ev, '{"a":1}\n')
+  const orig = fsp.copyFile; fsp.copyFile = async (from, to, ...rest) => {
+    await orig.call(fsp, from, to, ...rest)
+    if (String(from) === ev) await fsp.appendFile(ev, '{"a":2}\n')
+  }
+  const snap = await createSnapshot(root).finally(() => { fsp.copyFile = orig })
+  assert.equal((await checkSnapshot(snap.dir)).ok, true)
+})
