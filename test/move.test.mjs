@@ -82,7 +82,7 @@ test('planMove：不能搬进自己里面，也不能搬到会把自己套进去
   })
 })
 
-test('planMove：目标里已有非空 dsh-fish 就拒绝，空的话就用它', async () => {
+test('planMove：目标里已有非空 dsh-perch 就拒绝，空的话就用它', async () => {
   await withEnv(async ({ box, src }) => {
     const dst = join(box, 'dst')
     await mkdir(dst, { recursive: true })

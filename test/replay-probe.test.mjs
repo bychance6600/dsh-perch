@@ -71,7 +71,7 @@ test('备份里没有事件时失败', async (t) => {
   b.files = b.files.filter((f) => f.path !== 'events.jsonl')
   const dir = sampleDir(b)
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  await assert.rejects(() => coldRestoreProbe(dir), /事件流为空/)
+  await assert.rejects(() => coldRestoreProbe(dir), /没有事件流/)
 })
 
 test('schema 比程序新时拒收', async (t) => {
