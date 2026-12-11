@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { newId, idTime, validateEvent, detectSelfMod, Reject, HER_TYPES, ALL_TYPES, EVENT_SCHEMA_VERSION, isBlankNarration } from '../lib/schema.js'
+import { newId, idTime, validateEvent, detectSelfMod, Reject, HER_TYPES, ALL_TYPES, ACTIONS, EVENT_SCHEMA_VERSION, isBlankNarration } from '../lib/schema.js'
 
 test('ULID 单调递增，且能从 id 反解时间', () => {
   const t = 1759000000000
@@ -146,4 +146,144 @@ test('named：没有名字就整条拒收（BAD_NAME），不落一条空落定'
 
 test('named 不升事件格式版本（加类型不升 v，AGENTS §5）', () => {
   assert.equal(EVENT_SCHEMA_VERSION, 1)
+})
+
+// ---------------------------------------------------------------- 2026-12-11 core-034：开放动作表
+
+test('动作表：ALL_TYPES 由表派生，旧类型一个不少、顺序不变，新类型加在表尾', () => {
+  const old = [
+    'seed', 'utterance', 'answer', 'test', 'revise',
+    'absence', 'reunion', 'refusal', 'narration', 'meta', 'diary',
+    'voice', 'grant_offer', 'grant', 'ask',
+    'heard', 'openq', 'openq-close', 'dream', 'named',
+  ]
+  assert.ok(Array.isArray(ALL_TYPES), 'ALL_TYPES 仍是数组（老调用方按数组用）')
+  assert.deepEqual([...ALL_TYPES].slice(0, old.length), old, '旧类型的内容与顺序要原样保留')
+  assert.deepEqual([...ALL_TYPES].slice(old.length), ['replay', 'reflect'], '新类型加在表尾')
+  assert.deepEqual(Object.keys(ACTIONS), [...ALL_TYPES], 'ALL_TYPES 就是动作表的行序')
+  assert.equal(EVENT_SCHEMA_VERSION, 1, '加类型不升 v（AGENTS §5）')
+})
+
+test('动作表：每个动作都写清 herWritable / needsText / refs；HER_TYPES 与表对得上', () => {
+  for (const t of ALL_TYPES) {
+    const a = ACTIONS[t]
+    assert.equal(a.type, t)
+    assert.equal(typeof a.herWritable, 'boolean', `${t}.herWritable`)
+    assert.equal(typeof a.needsText, 'boolean', `${t}.needsText`)
+    assert.ok(['required', 'optional', 'none'].includes(a.refs), `${t}.refs 取值`)
+    if (a.refs === 'required') assert.equal(typeof a.refsWhy, 'string', `${t} 缺 refs 时要有一句给她的话`)
+  }
+  // 她可写的那 5 个：内容与顺序都不变（capture 的 growth_commit enum 锁着顺序）
+  assert.deepEqual([...HER_TYPES], ['utterance', 'revise', 'reunion', 'narration', 'refusal'])
+  // 表和导出不能各说一套：顺序可以不同，集合必须相同
+  const her = ALL_TYPES.filter((t) => ACTIONS[t].herWritable)
+  assert.deepEqual([...her].sort(), [...HER_TYPES].sort())
+  for (const t of ['replay', 'reflect']) assert.ok(!her.includes(t), `${t} 不该由她的工具写`)
+})
+
+test('动作表：只有 meta / absence 免正文，只有 4 个动作要凭证', () => {
+  assert.deepEqual(ALL_TYPES.filter((t) => !ACTIONS[t].needsText).sort(), ['absence', 'meta'])
+  assert.deepEqual(ALL_TYPES.filter((t) => ACTIONS[t].refs === 'required').sort(), [
+    'narration', 'reflect', 'replay', 'revise',
+  ])
+})
+
+test('旧类型的字段收口照旧（收口只是搬进表里，形状不变）', () => {
+  const oc = validateEvent({ type: 'openq-close', how: 'resolved', refs: ['ev_01J9'] }, { source: 'system' })
+  assert.equal(oc.text, 'resolved', 'text 缺省时用 how 顶上')
+  assert.equal(oc.openqId, 'ev_01J9', 'openqId 从 refs[0] 兜底')
+  assert.equal(oc.how, 'resolved')
+
+  const abs = validateEvent({ type: 'absence', days: -3 }, { source: 'system' })
+  assert.equal(abs.text, '')
+  assert.equal(abs.days, 0, '负数夹到 0')
+
+  const grant = validateEvent(
+    { type: 'grant_offer', text: '我想改一条规矩', grant: { rule: 'no-read-self' } },
+    { source: 'system' },
+  )
+  assert.equal(grant.grant.rule, 'no-read-self')
+
+  const ask = validateEvent({ type: 'ask', text: '我能问一句吗', ask: { kind: 'other', subject: '一件事' } }, { source: 'system' })
+  assert.equal(ask.ask.kind, 'other')
+
+  const refusal = validateEvent({ type: 'refusal', text: '我不想看这个视频。' }, { source: 'tool' })
+  assert.equal(typeof refusal.refuse, 'object')
+
+  // 系统侧的老类型照样能写，她的工具照样不能写
+  for (const t of ['seed', 'voice', 'dream', 'openq-close', 'heard', 'grant', 'grant_offer', 'ask', 'diary', 'test']) {
+    assert.equal(ACTIONS[t].herWritable, false, `${t} 不该由她的工具写`)
+  }
+})
+
+// ---------------------------------------------------------------- 2026-12-11 core-034：replay / reflect
+
+test('replay：系统侧写，text + refs 必填，via 只留一句情境', () => {
+  const ev = validateEvent(
+    { type: 'replay', text: '  她当时说她有点在意那个视频里的人。  ', refs: ['ev_1'], via: '  第 3 轮重演  ' },
+    { day: 2, stage: 2, source: 'system' },
+  )
+  assert.equal(ev.type, 'replay')
+  assert.equal(ev.text, '她当时说她有点在意那个视频里的人。')
+  assert.deepEqual(ev.refs, ['ev_1'])
+  assert.equal(ev.via, '第 3 轮重演')
+  assert.equal(ev.v, EVENT_SCHEMA_VERSION, '新类型不升 v')
+
+  // 没写 via 时不多一个键（与老事件一样干净）
+  const plain = validateEvent({ type: 'replay', text: 'x', refs: ['ev_1'] }, { source: 'system' })
+  assert.equal('via' in plain, false)
+
+  assert.throws(() => validateEvent({ type: 'replay', text: 'x', refs: [] }, { source: 'system' }), (e) => e.code === 'REPLAY_NEEDS_REF')
+  assert.throws(() => validateEvent({ type: 'replay', text: 'x' }, { source: 'system' }), (e) => e.code === 'REPLAY_NEEDS_REF')
+  assert.throws(() => validateEvent({ type: 'replay', text: '   ', refs: ['ev_1'] }, { source: 'system' }), (e) => e.code === 'EMPTY_TEXT')
+  assert.throws(
+    () => validateEvent({ type: 'replay', text: 'x'.repeat(2001), refs: ['ev_1'] }, { source: 'system' }),
+    (e) => e.code === 'TOO_LONG',
+  )
+  // 她不能自己伪造一次重演
+  assert.throws(
+    () => validateEvent({ type: 'replay', text: 'x', refs: ['ev_1'] }, { day: 1, stage: 1, source: 'tool' }),
+    (e) => e.code === 'NOT_HER_TYPE',
+  )
+  // 传了 knownIds 就查存在性（与 revise/narration 同款）
+  const knownIds = new Set(['ev_AAAAAAAAAAAAAAAAAAAAAAAA'])
+  assert.throws(
+    () => validateEvent({ type: 'replay', text: 'x', refs: ['ev_BBBBBBBBBBBBBBBBBBBBBBBB'] }, { source: 'system', knownIds }),
+    (e) => e.code === 'REF_NOT_FOUND',
+  )
+  assert.doesNotThrow(() =>
+    validateEvent({ type: 'replay', text: 'x', refs: ['ev_AAAAAAAAAAAAAAAAAAAAAAAA'] }, { source: 'system', knownIds }),
+  )
+})
+
+test('reflect：系统侧写，refs 必填；「我没想清楚」一句放行', () => {
+  const ev = validateEvent(
+    { type: 'reflect', text: '我发现自己总是在等别人先开口。', refs: ['ev_1', 'ev_2'] },
+    { day: 3, stage: 2, source: 'system' },
+  )
+  assert.equal(ev.type, 'reflect')
+  assert.deepEqual(ev.refs, ['ev_1', 'ev_2'])
+
+  assert.throws(
+    () => validateEvent({ type: 'reflect', text: '我这一年变了很多。' }, { source: 'system' }),
+    (e) => e.code === 'REFLECT_NEEDS_REF',
+  )
+  // 真的没想清楚：与 narration 同一个出口（isBlankNarration）
+  assert.doesNotThrow(() => validateEvent({ type: 'reflect', text: '我没想清楚。' }, { source: 'system' }))
+  // 不能拿「我没想清楚」当开头接一整篇自传
+  const long = '我没想清楚。' + '但我确实变了很多。'.repeat(7)
+  assert.equal(isBlankNarration(long), false)
+  assert.throws(
+    () => validateEvent({ type: 'reflect', text: long }, { source: 'system' }),
+    (e) => e.code === 'REFLECT_NEEDS_REF',
+  )
+  assert.throws(
+    () => validateEvent({ type: 'reflect', text: 'x', refs: ['ev_1'] }, { source: 'tool' }),
+    (e) => e.code === 'NOT_HER_TYPE',
+  )
+  const knownIds = new Set(['ev_AAAAAAAAAAAAAAAAAAAAAAAA'])
+  assert.throws(
+    () => validateEvent({ type: 'reflect', text: 'x', refs: ['ev_BBBBBBBBBBBBBBBBBBBBBBBB'] }, { source: 'system', knownIds }),
+    (e) => e.code === 'REF_NOT_FOUND',
+  )
 })
