@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   stageBounds, stageOf, deriveSelf, stampOf, consistency, novelty,
   similarity, pickName, DAY_MS,
+  // 块 B-1（core-036）：model 的新维度
+  typingOf, pickBoundaries, milestonesOf, depthOf, moodOf, heldThings, MILESTONES,
 } from '../lib/derive.js'
 // 2026-10-26：stability 从 derive.js 搬到 quality.js（它要用到 persona 的渲染，
 // 留在 derive 里会绕出 quality → persona → derive → quality 的环）。
@@ -165,7 +167,13 @@ test('needs 只有三个键，且绝不出现好感度类字段', () => {
   const evs = [ev('ev_seed', 'seed', 1, '种', { source: 'system' }), ev('ev_a', 'utterance', 2, '我不喜欢被催。')]
   const m = deriveSelf(evs, { now: T0 + 2 * DAY_MS })
   assert.deepEqual(Object.keys(m.needs).sort(), ['autonomy', 'competence', 'relatedness'])
-  const flat = JSON.stringify(m).toLowerCase()
+  // 块 B-1（core-036）：定型度里有一个 score，但它是「反思稳不稳」的吸收强度，
+  // 与好感度/亲密度不是一回事（契约 §二、§六）。扫描时只豁免 score 这一个数字键，
+  // 定型度下的其它键（stable 及以后新增的）仍逐字扫。
+  const { 定型度, ...rest } = m
+  assert.deepEqual(Object.keys(定型度).sort(), ['score', 'stable'])
+  assert.ok(定型度.score >= 0 && 定型度.score <= 1)
+  const flat = JSON.stringify({ ...rest, 定型度: { stable: 定型度.stable } }).toLowerCase()
   for (const banned of ['affinity', 'favorability', '好感度', '亲密度', 'level"', 'score"']) {
     assert.ok(!flat.includes(banned), `不得出现 ${banned}`)
   }
@@ -644,4 +652,131 @@ test('同一天同一句只算一次提及，口头禅刷不动 mentions', () =>
   assert.ok(b, '这句是判断')
   assert.ok(b.mentions < 3, '同一天说十遍不该把 mentions 抬过 3（实际 ' + b.mentions + '）')
   assert.equal(b.solid, false, '同一天刷十遍不固化')
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 块 B-1（core-036）：model 新结构——定型度 / 里程碑 / 关系深浅 / 她对自己的说法 /
+// 边界 / 情绪状态 / 手上的东西。只从账本推，空账本给兜底、不许抛。
+// ─────────────────────────────────────────────────────────────────────────────
+
+const NEW_FIELDS = ['定型度', '里程碑', '关系深浅', '她对自己的说法', '边界', '情绪状态', '手上的东西']
+const seedEv = () => ev('ev_seed', 'seed', 1, '种', { source: 'system' })
+/** 反思事件（系统侧写；本卡只读 text，不看 refs）。 */
+const reflectEv = (id, day, text) => ev(id, 'reflect', day, text, { source: 'system' })
+
+test('新 model 字段齐全；空账本全部是「还没有」的兜底', () => {
+  const m = deriveSelf([], { now: T0 })
+  for (const k of NEW_FIELDS) assert.ok(k in m, `model 缺字段 ${k}`)
+  assert.deepEqual(m.定型度, { stable: false, score: 0 }, '没有反思就谈不上一致')
+  assert.deepEqual([m.里程碑, m.关系深浅, m.她对自己的说法, m.情绪状态], [0, 0, '', ''])
+  assert.deepEqual([m.边界, m.手上的东西], [[], []])
+  // 过渡垫：beliefs 与旧 stage 口径这一版没删（B2 才删）
+  const old = deriveSelf([seedEv(), ev('ev_a', 'utterance', 2, '我觉得安静更好。')], { now: T0 + 2 * DAY_MS })
+  assert.equal(old.beliefs.length, 1, '过渡期旧字段照旧可用')
+  assert.equal(old.stage, 1, 'stage 仍是「天数 + 三道瓶颈」的旧口径')
+})
+
+test('边界：只认第一人称的取舍，太长的句子与重复的都不收', () => {
+  assert.deepEqual(
+    pickBoundaries('我不做那种让人难堪的玩笑。我要先把自己站稳。他爱怎么说就怎么说。'),
+    ['我不做那种让人难堪的玩笑', '我要先把自己站稳'],
+  )
+  assert.deepEqual(pickBoundaries('他总是半夜才回消息。'), [], '评价别人不是边界')
+  assert.deepEqual(pickBoundaries('我不熬夜。我不熬夜。'), ['我不熬夜'], '重复只留一条')
+  assert.deepEqual(pickBoundaries('我不' + '很'.repeat(80) + '。'), [], '整段自述不算一条')
+  const many = Array.from({ length: 12 }, (_, i) => `我不做第${i}件事`).join('。') + '。'
+  assert.equal(pickBoundaries(many).length, 6, '最多 6 条')
+})
+
+test('定型度：反思一致 + 边界立住 → 定型；翻脸 / 只有一次 → 不定型（不掺时间）', () => {
+  const said = '我不做那种让人难堪的玩笑。我要先把自己站稳。'
+  const said2 = '我决定不替谁圆场了，要把自己的事做好。'
+  const steady = [seedEv(), reflectEv('ev_r1', 2, said), reflectEv('ev_r2', 4, said2)]
+  const m = deriveSelf(steady, { now: T0 + 5 * DAY_MS })
+  assert.equal(m.定型度.stable, true, '边界措辞不同也算成形（r2 F3）')
+  assert.ok(m.定型度.score >= 0.5, `分数要过线，实际 ${m.定型度.score}`)
+  assert.equal(m.她对自己的说法, said2, '她对自己的说法 = 最新一条反思正文')
+  assert.deepEqual(m.边界, pickBoundaries(said2), '边界从最新那条能抽出边界的反思里取')
+  // 不掺时间：同一本账把 now 推后 300 天，定型度与里程碑一个字都不该变
+  const late = deriveSelf(steady, { now: T0 + 300 * DAY_MS })
+  assert.deepEqual([late.定型度, late.里程碑], [m.定型度, m.里程碑], '定型度不许掺时间')
+  // 后来翻脸了：边界不再是同一套
+  const flipped = [seedEv(), reflectEv('ev_r1', 2, said), reflectEv('ev_r2', 4, '我还是想做那种玩笑，站稳这种事不着急。')]
+  assert.equal(deriveSelf(flipped, { now: T0 + 5 * DAY_MS }).定型度.stable, false)
+  // 只有一条：谈不上「一致」，也不算定型
+  const one = deriveSelf([seedEv(), reflectEv('ev_r1', 2, said)], { now: T0 + 5 * DAY_MS })
+  assert.equal(one.定型度.stable, false)
+  assert.equal(one.她对自己的说法, said)
+  // 纯函数兜底：空输入不许抛，score 恒在 0–1
+  assert.deepEqual(typingOf([]), { stable: false, score: 0 })
+  const alone = typingOf([steady[1]])
+  assert.equal(alone.stable, false, '一次反思谈不上一致')
+  assert.ok(alone.score >= 0 && alone.score <= 1)
+})
+
+test('里程碑：最小集逐项可判（交心 / 和好 / 她拒绝过 / 记得旧事 / 主动找你）', () => {
+  assert.deepEqual(MILESTONES, ['交心', '和好', '她拒绝过', '记得旧事', '主动找你'])
+  // 每条都在「他刚说过话」之后，避免把「主动找你」顺带点亮
+  const after = (id, text) => [
+    ev('ev_h_' + id, 'heard', 2, '主人：在吗', { origin: 'owner' }),
+    ev(id, 'utterance', 2, text),
+  ]
+  const flags = (evs) => MILESTONES.filter((k) => milestonesOf(evs)[k])
+  assert.deepEqual(flags([seedEv(), ...after('ev_open', '我其实有点怕一个人待着。')]), ['交心'])
+  assert.deepEqual(flags([seedEv(), ...after('ev_past', '你上次说要带我去看海，我还记得。')]), ['记得旧事'])
+  assert.deepEqual(flags([seedEv(), ...after('ev_no', '我不去。')]), ['她拒绝过'])
+  // 「主动找你」：他来过之后、隔了半天她先开口才算
+  const before = [seedEv(), ev('ev_h1', 'heard', 3, '主人：在吗', { origin: 'owner' }), ev('ev_first', 'utterance', 4, '我在看窗外。')]
+  assert.deepEqual(flags(before), ['主动找你'], '他来过、隔了半天她先开口')
+  assert.deepEqual(flags([seedEv(), ev('ev_first', 'utterance', 2, '我在看窗外。')]), [], '他没来过，不算主动找你')
+  assert.deepEqual(flags([seedEv(), ...after('ev_quiet', '我在看窗外。')]), [], '他刚说完，不算她自己找上来')
+  // 和好：一次拒绝之后三天内她让了步；没让步、也没重逢就不算
+  const healed = [seedEv(), ev('ev_ref', 'refusal', 2, '我不去。', { source: 'system' }), ev('ev_c1', 'utterance', 3, '好吧，那我听你的。')]
+  assert.equal(milestonesOf(healed)['和好'], true)
+  const stiff = [seedEv(), ev('ev_ref', 'refusal', 2, '我不去。', { source: 'system' }), ev('ev_c1', 'utterance', 3, '我还是不去。')]
+  assert.equal(milestonesOf(stiff)['和好'], false)
+  assert.equal(deriveSelf([seedEv(), ...after('ev_open', '我其实有点怕一个人待着。')], { now: T0 + 2 * DAY_MS }).里程碑, 1)
+})
+
+test('关系深浅：0–1 的连续值，经历越多越深，空账本是 0', () => {
+  assert.equal(depthOf([], {}), 0)
+  const few = [seedEv(), ev('ev_a', 'utterance', 2, '我在看窗外。')]
+  const more = [seedEv()]
+  for (let i = 0; i < 40; i++) {
+    more.push(ev(`ev_h${i}`, 'heard', 2, `主人：第 ${i} 句`, { origin: 'owner' }))
+    more.push(ev(`ev_u${i}`, 'utterance', 2, `这是我第 ${i} 次说一句话。`))
+  }
+  more.push(ev('ev_r', 'reunion', 3, '你上次说要去很久，我还记得。', { refs: ['ev_a'] }))
+  const small = depthOf(few, milestonesOf(few))
+  const big = depthOf(more, milestonesOf(more))
+  assert.ok(big > small, `经历更多该更深：${big} vs ${small}`)
+  assert.ok(big >= 0 && big <= 1 && small >= 0 && small <= 1)
+})
+
+test('情绪状态：只读她自己的话，没事件就不编一句心情', () => {
+  assert.equal(moodOf([], T0), '')
+  const moodFor = (text, day) =>
+    deriveSelf([seedEv(), ev('ev_m', 'utterance', day, text)], { now: T0 + day * DAY_MS }).情绪状态
+  assert.equal(moodFor('今天有点累，也不太开心。', 3), '这几天心里沉')
+  assert.equal(moodFor('今天挺开心的，也踏实。', 3), '这几天心情不错')
+  assert.equal(moodFor('我在看窗外。', 3), '这几天平静')
+  // 三天窗口：一个月前的语气不再算「最近」
+  const old = deriveSelf([seedEv(), ev('ev_old', 'utterance', 1, '今天有点累，也不太开心。')], { now: T0 + 30 * DAY_MS })
+  assert.equal(old.情绪状态, '')
+})
+
+test('手上的东西：承诺与悬着的事，兑现/答复之后就不在手上', () => {
+  assert.deepEqual(heldThings([], T0), [])
+  const now = T0 + 3 * DAY_MS
+  const evs = [
+    seedEv(),
+    ev('ev_p', 'utterance', 2, '回头我把报告写完。', { origin: 'self' }), // commitments.js 的口径
+    ev('ev_ask', 'ask', 2, '能不能一起看个电影？', { source: 'system' }), // 问过还没人答
+  ]
+  const held = deriveSelf(evs, { now }).手上的东西
+  assert.deepEqual(held.map((x) => x.kind).sort(), ['悬着的事', '承诺'])
+  for (const item of held) assert.ok(item.text.length > 0 && !Number.isNaN(Date.parse(item.since)), 'since 要给能读的时间')
+  // 答复过的 ask 不再是悬着的事
+  const answered = [...evs, ev('ev_ans', 'answer', 3, '可以。', { source: 'system', ask: { askId: 'ev_ask' } })]
+  assert.equal(deriveSelf(answered, { now }).手上的东西.some((x) => x.kind === '悬着的事'), false)
 })
