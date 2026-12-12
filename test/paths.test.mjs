@@ -99,3 +99,12 @@ test('core-043：旧的 fish-docs 标记算最新（不重写、不覆盖用户�
   assert.equal(r.wrote, false)
   assert.ok(fs.readFileSync(file, 'utf8').includes('我改过的一句'))
 })
+
+test('core-043：旧标记家族 + 落后版本仍要重写（兼容只认当前版本）', () => {
+  const root = fs.mkdtempSync(join(os.tmpdir(), 'rd-legacy0-'))
+  const file = join(root, README_NAME)
+  fs.writeFileSync(file, '<!-- fish-docs:v0 -->\n旧内容\n', 'utf8')
+  const r = ensureDataReadme(root)
+  assert.equal(r.wrote, true)
+  assert.ok(fs.readFileSync(file, 'utf8').includes(README_MARK))
+})

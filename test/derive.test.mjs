@@ -1148,8 +1148,11 @@ test('手上的东西：承诺与悬着的事，兑现/答复之后就不在手�
 
 test('core-043：稳定度层已删（无引用守卫：lib/test 里没有该模块说明符）', () => {
   const spec = ['quality', 'js'].join('.')
-  const lib = readdirSync(new URL('../lib', import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => new URL('../lib/' + f, import.meta.url))
-  const tests = readdirSync(new URL('./', import.meta.url)).filter((f) => f.endsWith('.test.mjs')).map((f) => new URL('./' + f, import.meta.url))
-  const hits = [...lib, ...tests].filter((f) => readFileSync(f, 'utf8').includes(spec))
+  const walk = (dir, ext) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = new URL((dir.href.endsWith('/') ? dir.href : dir.href + '/') + e.name)
+    return e.isDirectory() ? walk(p, ext) : (e.name.endsWith(ext) ? [p] : [])
+  })
+  const files = [...walk(new URL('../lib', import.meta.url), '.js'), ...walk(new URL('./', import.meta.url), '.test.mjs')]
+  const hits = files.filter((f) => readFileSync(f, 'utf8').includes(spec))
   assert.deepEqual(hits.map(String), [], '仍有引用：' + hits.map(String).join(','))
 })
