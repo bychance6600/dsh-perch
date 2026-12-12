@@ -12,7 +12,22 @@ function ev(id, type, day, text, extra = {}) {
   }
 }
 
-const NOW = T0 + 6 * DAY_MS
+const NOW = T0 + 20 * DAY_MS
+
+/**
+ * 4 条够格定型的反思（core-044：开闸后社会层只在该定型度下生效）。
+ * 跨 4 个日子、18 天跨度、都有边界、说法一致。
+ */
+function steadyReflects() {
+  const a = '我不做那种让人难堪的玩笑。我要先把自己站稳。'
+  const b = '我不做那种让人难堪的玩笑，我要先把自己站稳再说。'
+  return [
+    ev('ev_01J9ZKR00000000000000001', 'reflect', 2, a, { sessionId: 's1' }),
+    ev('ev_01J9ZKR00000000000000002', 'reflect', 8, b, { sessionId: 's2' }),
+    ev('ev_01J9ZKR00000000000000003', 'reflect', 15, a, { sessionId: 's3' }),
+    ev('ev_01J9ZKR00000000000000004', 'reflect', 20, b, { sessionId: 's4' }),
+  ]
+}
 
 // ---- 字段本身 ----
 
@@ -122,6 +137,7 @@ test('开闸之后：social 进 influence.social，不进 beliefs，也不动阶
   const base = [
     ev('ev_01J9ZK0000000000000000001', 'seed', 1, '我是一条鱼。'),
     ev('ev_01J9ZK0000000000000000002', 'utterance', 2, '我不喜欢被人安排要做什么。'),
+    ...steadyReflects(),
     ev('ev_01J9ZK0000000000000000003', 'meta', 3, `${SOCIAL_OPEN_PREFIX}2026-10-03T00:00:00.000Z`),
     ev('ev_01J9ZK0000000000000000004', 'utterance', 4, '你们说的这个我不太懂，但我可以听。', {
       person: 'u_7', channel: 'qq', origin: 'guest', influence: 'social', visibility: 'public',
@@ -145,7 +161,7 @@ test('开闸之后：social 进 influence.social，不进 beliefs，也不动阶
 })
 
 test('社会层有 30% 权重上限：立宪层 7 条时，最多留 3 条', () => {
-  const base = [ev('ev_01J9ZK0000000000000000001', 'seed', 1, '我是一条鱼。')]
+  const base = [ev('ev_01J9ZK0000000000000000001', 'seed', 1, '我是一条鱼。'), ...steadyReflects()]
   let n = 2
   for (let i = 0; i < 7; i++) {
     base.push(ev(`ev_01J9ZK00000000000000000${String(n++).padStart(2, '0')}`, 'utterance', 2, `立宪第 ${i} 条判断。`))

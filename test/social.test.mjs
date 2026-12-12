@@ -1,11 +1,13 @@
 /**
- * social.test.mjs —— 社会层开闸（2026-11-02，合并版）
+ * social.test.mjs —— 社会层开闸的两个工具（core-044 加固）
  *
- * 要守住的是四件事：
- *   ① 四条闸各自算得出来，且差一条就不算过；
- *   ② 差着的时候调用 social_open 什么都不写（不是"写了但标失败"）；
- *   ③ 开闸是事件不是配置——开完 deriveSelf 认，配置改不动；
- *   ④ 身份文档只在"可以决定"和"已经开了"两处提到外面的人，差着时一个字都不写。
+ * 这里只测「她按下那一刻」的入口，闸的判据在 socialgate.test.mjs：
+ *   ① 差着的时候调用 social_open 什么都不写（不是"写了但标失败"）；
+ *   ② 理由引用：没理由 / refs 空 / 指到非反思 / 指到受 social 影响的反思 → 一律拒；
+ *   ③ 冷却：主人同一轮 / 相邻轮里在推这件事 → 拒（GUI 只有 seen 标记时按「他刚说完话」）；
+ *   ④ 开是事件不是配置：开完 deriveSelf 认；再调幂等；
+ *   ⑤ social_close 可关，开关都写日志；关了还能再开；
+ *   ⑥ 身份文档只在"可以决定"和"已经开了"两处提到外面的人。
  */
 
 import test from 'node:test'
@@ -14,146 +16,35 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import {
-  evaluateSocialGate, socialOpenAt, lastRefutedAt, daysAlive, gateBrief,
-  SOCIAL_STANCE_MIN, SOCIAL_QUIET_DAYS, SOCIAL_LIVE_DAYS,
-} from '../lib/socialgate.js'
-import { deriveSelf, SOCIAL_OPEN_PREFIX, DAY_MS } from '../lib/derive.js'
+import { deriveSelf, SOCIAL_OPEN_PREFIX, SOCIAL_CLOSE_PREFIX } from '../lib/derive.js'
 import { appendEvent, readEvents } from '../lib/store.js'
-import { registerSocialOpen } from '../lib/social.js'
+import {
+  registerSocialOpen, openCooldown, checkReasonRefs, SOCIAL_OPEN_COOLDOWN_MS,
+} from '../lib/social.js'
+import { evaluateSocialGate } from '../lib/socialgate.js'
 import { renderSelfDoc } from '../lib/selfdoc.js'
 
-const NOW = Date.parse('2026-11-02T00:00:00Z')
-const iso = (daysAgo) => new Date(NOW - daysAgo * DAY_MS).toISOString()
-
-function ev(id, type, daysAgo, text, extra = {}) {
-  return {
-    id, ts: iso(daysAgo), day: 1, stage: 1, type, source: 'system',
-    text, refs: [], verdict: null, confidence: 0.6, flags: [], ...extra,
-  }
-}
-
-/** 一条判断要能成为"立场"：文本得是 never/like 类，且有背书（mentions/verified/scars）。 */
-const STANCE_TEXTS = [
-  '我绝不在背后说别人坏话',
-  '我绝不为讨好谁改自己的说法',
-  '我不假装喜欢我不喜欢的东西',
-  '我绝不拿别人的软处开玩笑',
-  '我绝不在累的时候答应明天的事',
-  '我不想再解释自己为什么迟到',
-  '我拒绝为了合群去迎合谁',
-]
-
-function stanceModel(n = SOCIAL_STANCE_MIN, stage = 4) {
-  const beliefs = Array.from({ length: n }, (_, i) => ({
-    id: `b${i}`,
-    text: STANCE_TEXTS[i % STANCE_TEXTS.length],
-    since: iso(20),
-    mentions: 3,
-    verified: 2,
-    solid: true,
-    status: 'active',
-  }))
-  return { stage, ranked: beliefs, scars: [], 定型度: { stable: true, score: 0.6 } }
-}
-
-/** 活得够久的普通事件流（不含改写，稳定度交给真实 stability 去算）。 */
-function longStream(days = 20) {
-  const out = []
-  for (let d = days; d >= 1; d -= 1) {
-    out.push(ev(`u${d}a`, 'utterance', d, `第 ${d} 天我在想，有些事不能将就。`))
-    out.push(ev(`u${d}b`, 'utterance', d, `第 ${d} 天我把窗帘拉开，光进来了一半。`))
-  }
-  return out
-}
+const NOW = Date.now()
+const MIN = 60 * 1000
 
 async function tmpRoot() {
   return fs.mkdtemp(path.join(os.tmpdir(), 'fish-social-'))
 }
 
-// ---- 读数 ----
-
-test('socialOpenAt：没有就是 null，有就取最后一次', () => {
-  assert.equal(socialOpenAt([]), null)
-  const at = iso(3)
-  const events = [
-    ev('a', 'meta', 5, `${SOCIAL_OPEN_PREFIX}${iso(9)}`),
-    ev('b', 'meta', 4, `${SOCIAL_OPEN_PREFIX}${at}`),
-  ]
-  assert.equal(socialOpenAt(events), at)
-})
-
-test('lastRefutedAt 只认 refuted，refined 不算"整条推翻"', () => {
-  const events = [
-    ev('a', 'revise', 9, '那句我说错了', { verdict: 'refuted' }),
-    ev('b', 'revise', 4, '那句我说得不够准', { verdict: 'refined' }),
-  ]
-  assert.equal(lastRefutedAt(events), Date.parse(iso(9)))
-})
-
-test('daysAlive：从第一条事件算起；空流是 0', () => {
-  assert.equal(daysAlive([], NOW), 0)
-  assert.equal(daysAlive([ev('a', 'utterance', 20, '嗯')], NOW), 20)
-})
-
-// ---- 四条闸 ----
-
-test('阶段不到就不算过', () => {
-  const gate = evaluateSocialGate({ model: { stage: 2 }, events: [], now: NOW })
-  assert.equal(gate.ok, false)
-  const g = gate.gates.find((x) => x.id === 'stage')
-  assert.equal(g.ok, false)
-  assert.match(g.why, /第 2 阶段/)
-})
-
-test('立场不够就不算过；够 6 条才算', () => {
-  const few = evaluateSocialGate({ model: stanceModel(3), events: longStream(), now: NOW })
-  assert.equal(few.gates.find((x) => x.id === 'stance').ok, false)
-  const six = evaluateSocialGate({ model: stanceModel(6), events: longStream(), now: NOW })
-  assert.equal(six.gates.find((x) => x.id === 'stance').ok, true)
-  assert.match(six.gates.find((x) => x.id === 'stance').why, /6 条/)
-})
-
-test(`30 天内整条推翻过自己 → 稳这一条不过`, () => {
-  const events = [...longStream(), ev('r', 'revise', 5, '那句是错的', { verdict: 'refuted' })]
-  const gate = evaluateSocialGate({ model: stanceModel(), events, now: NOW })
-  const g = gate.gates.find((x) => x.id === 'quiet')
-  assert.equal(g.ok, false)
-  assert.match(g.why, /再等一等/)
-})
-
-test(`40 天前推翻过 → 已经稳了`, () => {
-  const events = [...longStream(50), ev('r', 'revise', 40, '那句是错的', { verdict: 'refuted' })]
-  const gate = evaluateSocialGate({ model: stanceModel(), events, now: NOW })
-  assert.equal(gate.gates.find((x) => x.id === 'quiet').ok, true)
-})
-
-test(`活不够 ${SOCIAL_LIVE_DAYS} 天 → 这一条不过`, () => {
-  const events = [ev('a', 'utterance', 2, '刚来。'), ev('b', 'utterance', 1, '还在。')]
-  const gate = evaluateSocialGate({ model: stanceModel(), events, now: NOW })
-  const g = gate.gates.find((x) => x.id === 'live')
-  assert.equal(g.ok, false)
-  assert.match(g.why, /才活了 2 天/)
-})
-
-test('开过之后 ok 恒真，why 说明已经开过', () => {
-  const events = [ev('o', 'meta', 1, `${SOCIAL_OPEN_PREFIX}${iso(1)}`)]
-  const gate = evaluateSocialGate({ model: { stage: 1 }, events, now: NOW })
-  assert.equal(gate.open, true)
-  assert.equal(gate.ok, true)
-  assert.match(gate.why, /开过了/)
-})
-
-test('gateBrief：没开时只说她听得到的话，不出现字段名', () => {
-  const gate = evaluateSocialGate({ model: { stage: 1 }, events: [], now: NOW })
-  const line = gateBrief(gate)
-  assert.match(line, /还差/)
-  for (const bad of ['stage', 'stance', 'quiet', 'live', 'social-open']) {
-    assert.equal(line.includes(bad), false)
-  }
-})
-
-// ---- 工具：愿不愿意由她定，能不能开由事件流定 ----
+/** 临时家：一条 seed + 一条她自己的反思（refs 指向 seed）。 */
+async function seedHome(root, reflectText = '我不做那种让人难堪的玩笑。') {
+  const seed = await appendEvent(
+    { type: 'seed', text: '种' },
+    { day: 1, stage: 1, source: 'system' },
+    root,
+  )
+  const reflect = await appendEvent(
+    { type: 'reflect', text: reflectText, refs: [seed.id] },
+    { day: 2, stage: 1, source: 'system' },
+    root,
+  )
+  return { seed, reflect }
+}
 
 function fakeCtx() {
   const tools = []
@@ -163,65 +54,206 @@ function fakeCtx() {
   }
 }
 
-test('闸门差着的时候调用 social_open：一个事件都不写', async () => {
-  const root = await tmpRoot()
-  const ctx = fakeCtx()
-  registerSocialOpen(ctx, {
+const OK_REASON = '我想清楚了：外面的人可以教我怎么处世，但改不了我信什么。'
+
+/** 真实闸 + 桩模型：定型度由测试给，闸的其他部分（开关状态）都是真的。 */
+function register(ctx, root, typed = true) {
+  return registerSocialOpen(ctx, {
     root,
-    evaluate: () => ({ ok: false, open: false, at: null, why: '只 3 条站得住的立场，要 6 条' }),
+    evaluate: ({ events }) => evaluateSocialGate({
+      model: { 定型度: { stable: typed, score: 0.9 } },
+      events,
+    }),
   })
-  const spec = ctx.toolsList[0]
-  const out = await spec.execute({})
-  assert.equal(out.ok, false)
-  assert.match(out.note, /6 条/)
+}
+
+// ---------------------------------------------------------------- 理由引用
+
+test('理由引用：缺理由 / 空 refs / 指向非反思 / 指向受 social 影响的反思都拒', async () => {
+  const root = await tmpRoot()
+  const { seed, reflect } = await seedHome(root)
+  // 一条普通事件（不是反思）与一条受 social 影响的反思，用来验引用类型。
+  const utterance = await appendEvent(
+    { type: 'utterance', text: '我在看窗外。' },
+    { day: 3, stage: 1, source: 'system' },
+    root,
+  )
+  const social = await appendEvent(
+    { type: 'utterance', text: '群里说这样说话太冲。', origin: 'guest', influence: 'social', channel: 'qq' },
+    { day: 3, stage: 1, source: 'system' },
+    root,
+  )
+  const washed = await appendEvent(
+    { type: 'reflect', text: '我想了想群里那句话。', refs: [social.id] },
+    { day: 3, stage: 1, source: 'system' },
+    root,
+  )
+  assert.ok(utterance.id && washed.id)
+
+  const ctx = fakeCtx()
+  register(ctx, root)
+  const tool = ctx.toolsList[0]
+  const before = (await readEvents(root)).events.length
+
+  const noReason = await tool.execute({ reason: '开', refs: [reflect.id] })
+  assert.equal(noReason.ok, false)
+  assert.match(noReason.note, /为什么/)
+
+  const noRefs = await tool.execute({ reason: OK_REASON, refs: [] })
+  assert.equal(noRefs.ok, false)
+  assert.match(noRefs.note, /反思/)
+
+  const wrongType = await tool.execute({ reason: OK_REASON, refs: [utterance.id] })
+  assert.equal(wrongType.ok, false, '指到普通事件不算「从反思来的」')
+
+  const washedRef = await tool.execute({ reason: OK_REASON, refs: [washed.id] })
+  assert.equal(washedRef.ok, false, '受 social 影响的反思不能当开闸理由')
+
+  const missing = await tool.execute({ reason: OK_REASON, refs: ['ev_AAAAAAAAAAAAAAAAAAAAAAAA'] })
+  assert.equal(missing.ok, false)
+
+  assert.equal((await readEvents(root)).events.length, before, '拒收一个字节都不写')
+
+  // 纯函数侧：checkReasonRefs 分得清好坏
   const { events } = await readEvents(root)
-  assert.equal(events.length, 0)
+  assert.deepEqual(checkReasonRefs(events, [reflect.id]).good, [reflect.id])
+  assert.deepEqual(checkReasonRefs(events, [reflect.id, seed.id]).bad, [seed.id])
+  assert.deepEqual(checkReasonRefs(events, [washed.id]).bad, [washed.id])
 })
 
-test('四条都过了：写一条 meta，deriveSelf 立刻认，且只能开一次', async () => {
-  const root = await tmpRoot()
-  const ctx = fakeCtx()
-  registerSocialOpen(ctx, { root, evaluate: () => ({ ok: true, open: false, at: null, why: '四条都过了' }) })
-  const spec = ctx.toolsList[0]
+// ---------------------------------------------------------------- 冷却
 
-  const out = await spec.execute({})
+test('冷却：主人最近提到「开闸 / social / 开」→ 拒；他刚说完话（无正文）也拒', async () => {
+  const root = await tmpRoot()
+  const { reflect } = await seedHome(root)
+  await appendEvent(
+    {
+      type: 'heard', text: '主人：你该开闸了吧', origin: 'owner', influence: 'constitution',
+      visibility: 'private', channel: 'qq', ts: new Date(NOW - MIN).toISOString(),
+    },
+    { day: 3, stage: 1, source: 'system' },
+    root,
+  )
+
+  const ctx = fakeCtx()
+  register(ctx, root)
+  const out = await ctx.toolsList[0].execute({ reason: OK_REASON, refs: [reflect.id] })
+  assert.equal(out.ok, false)
+  assert.match(out.note, /他刚提到这件事/)
+
+  // GUI：只有 seen 标记、没有正文 → 按「他刚说完话」拒（宁可保守）
+  const root2 = await tmpRoot()
+  const home2 = await seedHome(root2)
+  await appendEvent(
+    { type: 'meta', text: `seen:${new Date(NOW - MIN).toISOString()}`, ts: new Date(NOW - MIN).toISOString() },
+    { day: 3, stage: 1, source: 'system' },
+    root2,
+  )
+  const ctx2 = fakeCtx()
+  register(ctx2, root2)
+  const out2 = await ctx2.toolsList[0].execute({ reason: OK_REASON, refs: [home2.reflect.id] })
+  assert.equal(out2.ok, false)
+  assert.match(out2.note, /他刚说完话/)
+
+  // 超过冷却窗口：不再拦
+  const root3 = await tmpRoot()
+  const home3 = await seedHome(root3)
+  await appendEvent(
+    {
+      type: 'heard', text: '主人：你该开闸了吧', origin: 'owner', influence: 'constitution',
+      visibility: 'private', channel: 'qq',
+      ts: new Date(NOW - SOCIAL_OPEN_COOLDOWN_MS - MIN).toISOString(),
+    },
+    { day: 3, stage: 1, source: 'system' },
+    root3,
+  )
+  const ctx3 = fakeCtx()
+  register(ctx3, root3)
+  const out3 = await ctx3.toolsList[0].execute({ reason: OK_REASON, refs: [home3.reflect.id] })
+  assert.equal(out3.ok, true, '两小时前说过的话不算「这一轮」')
+
+  // 纯函数：当前渠道轮的原话也算；单字「开」只在独立成词时算
+  assert.equal(openCooldown([], { now: NOW, currentOwnerText: '开吧' }).blocked, true)
+  assert.equal(openCooldown([], { now: NOW, currentOwnerText: '开' }).blocked, true)
+  assert.equal(openCooldown([], { now: NOW, currentOwnerText: '今天很开心，开始收拾屋子。' }).blocked, false)
+  assert.equal(openCooldown([], { now: NOW, currentOwnerText: '今天天气不错' }).blocked, false)
+})
+
+// ---------------------------------------------------------------- 开闸 / 幂等 / 关闸
+
+test('闸门差着的时候调用 social_open：一个事件都不写', async () => {
+  const root = await tmpRoot()
+  const { reflect } = await seedHome(root)
+  const ctx = fakeCtx()
+  register(ctx, root, false)
+  const before = (await readEvents(root)).events.length
+  const out = await ctx.toolsList[0].execute({ reason: OK_REASON, refs: [reflect.id] })
+  assert.equal(out.ok, false)
+  assert.match(out.note, /反思|定型/)
+  assert.equal((await readEvents(root)).events.length, before)
+})
+
+test('四条齐了：写一条带 refs 的 meta；再调幂等；关掉之后能再开（都留日志）', async () => {
+  const root = await tmpRoot()
+  const { reflect } = await seedHome(root)
+  const ctx = fakeCtx()
+  register(ctx, root)
+  const [open, close] = ctx.toolsList
+  assert.equal(open.name, 'social_open')
+  assert.equal(close.name, 'social_close')
+
+  const out = await open.execute({ reason: OK_REASON, refs: [reflect.id] })
   assert.equal(out.ok, true)
   assert.ok(out.at)
 
   const { events } = await readEvents(root)
-  const meta = events.find((e) => String(e.text ?? '').startsWith(SOCIAL_OPEN_PREFIX))
-  assert.ok(meta, '必须留下一条 social-open 的 meta')
+  const metas = events.filter((e) => String(e.text ?? '').startsWith(SOCIAL_OPEN_PREFIX))
+  assert.equal(metas.length, 1)
+  assert.deepEqual(metas[0].refs, [reflect.id], '按下去时依据的反思要留在账上')
+  assert.equal(metas[0].source, 'system')
   assert.equal(deriveSelf(events).influence.socialOpen, true)
 
-  // 第二次：幂等，不写第二条
-  const again = fakeCtx()
-  registerSocialOpen(again, { root, evaluate: () => ({ ok: true, open: true, at: out.at, why: '' }) })
-  const second = await again.toolsList[0].execute({})
-  assert.equal(second.ok, false)
-  assert.match(second.note, /已经开过/)
-  const after = await readEvents(root)
+  // 幂等：不写第二条
+  const again = await open.execute({ reason: OK_REASON, refs: [reflect.id] })
+  assert.equal(again.ok, false)
+  assert.match(again.note, /已经开过/)
   assert.equal(
-    after.events.filter((e) => String(e.text ?? '').startsWith(SOCIAL_OPEN_PREFIX)).length,
+    (await readEvents(root)).events.filter((e) => String(e.text ?? '').startsWith(SOCIAL_OPEN_PREFIX)).length,
     1,
+  )
+
+  // 关闸：写一条 social-close，derive 立刻认
+  const off = await close.execute()
+  assert.equal(off.ok, true)
+  const afterClose = await readEvents(root)
+  assert.equal(
+    afterClose.events.filter((e) => String(e.text ?? '').startsWith(SOCIAL_CLOSE_PREFIX)).length,
+    1,
+  )
+  assert.equal(deriveSelf(afterClose.events).influence.socialOpen, false)
+
+  // 没开着的时候再关：拒，不写
+  const offAgain = await close.execute()
+  assert.equal(offAgain.ok, false)
+  assert.match(offAgain.note, /本来就没开/)
+  assert.equal(
+    (await readEvents(root)).events.filter((e) => String(e.text ?? '').startsWith(SOCIAL_CLOSE_PREFIX)).length,
+    1,
+  )
+
+  // 关了还能再开：新的开闸时间晚于关闸 → 生效
+  const reopen = await open.execute({ reason: OK_REASON, refs: [reflect.id] })
+  assert.equal(reopen.ok, true)
+  const re = await readEvents(root)
+  assert.equal(deriveSelf(re.events).influence.socialOpen, true)
+  assert.equal(
+    re.events.filter((e) => String(e.text ?? '').startsWith(SOCIAL_OPEN_PREFIX)).length,
+    2,
+    '开关都留日志，不覆写',
   )
 })
 
-test('开闸之后社会层才进派生：没开时 social 事件不进 influence.social', async () => {
-  const guest = (i) => ev(`g${i}`, 'utterance', 1, `群里第 ${i} 个人说，这样说话太冲了。`, {
-    origin: 'guest', influence: 'social', visibility: 'public', channel: 'qq',
-  })
-  const events = [guest(1), guest(2)]
-  const before = deriveSelf(events)
-  assert.equal(before.influence.socialOpen, false)
-  assert.equal(before.influence.social.count, 0)
-
-  events.push(ev('o', 'meta', 1, `${SOCIAL_OPEN_PREFIX}${iso(1)}`))
-  const after = deriveSelf(events)
-  assert.equal(after.influence.socialOpen, true)
-  assert.ok(after.influence.social.count >= 2)
-})
-
-// ---- 身份文档 ----
+// ---------------------------------------------------------------- 身份文档
 
 test('身份文档：差着时一个字不提，可以决定时出现「外面的人」，开了之后说法变了', () => {
   const model = { ...deriveSelf([]), stage: 1 }
@@ -232,19 +264,21 @@ test('身份文档：差着时一个字不提，可以决定时出现「外面�
   assert.match(offer, /## 外面的人/)
   assert.match(offer, /social_open/)
   assert.match(offer, /不是他替我开的/)
+  assert.match(offer, /开关都会留在账上/)
 
   const open = renderSelfDoc(model, { social: 'open' })
   assert.match(open, /## 外面的人/)
-  assert.match(open, /不能收回/)
+  assert.match(open, /我也能自己关/)
   assert.equal(open.includes('social_open'), false, '已经开了就不该再劝她调用')
 })
 
-test('开闸后她学到的东西真的进了身份文档；没开闸时同样的字一个都不出现', () => {
+test('开闸后她学到的东西真的进了身份文档；冻结时只摆一句「先搁着」', () => {
   const base = { ...deriveSelf([]), stage: 4 }
   const learned = {
     ...base,
     influence: {
       socialOpen: true,
+      socialFrozen: false,
       social: {
         count: 1,
         kept: 1,
@@ -261,13 +295,21 @@ test('开闸后她学到的东西真的进了身份文档；没开闸时同样�
 
   const offer = renderSelfDoc(learned, { social: 'offer' })
   assert.equal(offer.includes('先打招呼'), false, '还没开闸就不该把这层带进身份')
+
+  const frozen = {
+    ...learned,
+    influence: { ...learned.influence, socialFrozen: true, social: { ...learned.influence.social, kept: 0, beliefs: [] } },
+  }
+  const onFrozen = renderSelfDoc(frozen, { social: 'open' })
+  assert.match(onFrozen, /先搁着/, '冻结要让她知道：不是没学过，是这些暂时不进来')
+  assert.equal(onFrozen.includes('先打招呼'), false)
 })
 
 test('写事件时不需要她先读过身份文档：meta 的 source 必须是 system', async () => {
   const root = await tmpRoot()
   const { events } = await (async () => {
     await appendEvent(
-      { type: 'meta', text: `${SOCIAL_OPEN_PREFIX}${iso(0)}` },
+      { type: 'meta', text: `${SOCIAL_OPEN_PREFIX}${new Date(NOW).toISOString()}` },
       { day: 1, stage: 1, source: 'system' },
       root,
     )
@@ -276,6 +318,3 @@ test('写事件时不需要她先读过身份文档：meta 的 source 必须是 
   assert.equal(events.length, 1)
   assert.equal(events[0].source, 'system')
 })
-
-
-

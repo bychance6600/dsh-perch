@@ -7,7 +7,7 @@
  *   · 老账本 ≥500 条且从没反思 → 每 500 条一段，只跑一次；
  *   · 没想清楚就写「我没想清楚」是合法出口（空手不写空事件）；
  *   · talkmem 删除后，换房接续来自她自己的反思/重演原话；
- *   · 定型度在「写得够多 + 边界立过」时降级判定，不能永远过不去。
+ *   · 定型度旧的兜底出口已删（core-044）：写得够多但一直飘，不再降级判为定型。
  */
 
 import { test } from 'node:test'
@@ -30,7 +30,7 @@ import {
   REFLECT_SEGMENT, REFLECT_INTERVAL_MS,
 } from '../lib/reflect.js'
 import { appendEvent, readEvents } from '../lib/store.js'
-import { typingOf, TYPING_FALLBACK_REFLECTS } from '../lib/derive.js'
+import { typingOf } from '../lib/derive.js'
 
 const HOUR = 3_600_000
 const DAY = 86_400_000
@@ -273,20 +273,24 @@ test('重述私聊原话的 replay 不进全局 carry（r4 NOTE）', () => {
   assert.ok(!text.includes('私事X'), '重述私聊内容的 replay 不能进全局身份段')
 })
 
-// ---------------------------------------------------------------- 定型兜底（§八.4）
+// ---------------------------------------------------------------- 定型兜底已删（core-044）
 
-test('定型兜底：反思够多、边界立过，分数差一点也降级判为定型；只有五条仍不定型', () => {
-  const reflectEv = (id, text) => ({ type: 'reflect', text, ts: new Date(NOW).toISOString() })
+test('定型兜底已删：写得够多但一直飘，不再降级判为定型', () => {
+  const reflectEv = (id, ts, text, extra = {}) => ({
+    id, type: 'reflect', text, ts: new Date(ts).toISOString(), ...extra,
+  })
   const b1 = '我不做那种让人难堪的玩笑。'
   const b2 = '我决定不替谁圆场了。'
   const others = ['今天风很大，窗子响了一晚上。', '楼下的猫又蹲在门口。', '我把杯子洗了，水有点凉。', '睡不着，数了很久的呼吸。']
-  // 最近五条里要有两条边界（b1 / b2），否则不算「边界真的立过」
-  const six = [others[0], others[1], others[2], b1, b2, others[3]].map((text, i) => reflectEv(`ev_${i}`, text))
-  const m = typingOf(six)
-  assert.ok(TYPING_FALLBACK_REFLECTS <= 6)
-  assert.equal(m.stable, true, '六条反思 + 两次边界 → 兜底判为定型')
-  assert.ok(m.score < 0.5, `这条用例要求分数确实差一点，实际 ${m.score}`)
+  // 六条反思、两条边界——旧判据（含兜底）会说「定型」，新判据不认：
+  // 全挤在同一天、跨度 0、分数也过不了 0.6。
+  const six = [others[0], others[1], others[2], b1, b2, others[3]]
+    .map((text, i) => reflectEv(`ev_${i}`, NOW - i * 1000, text))
+  const m = typingOf(six, { now: NOW })
+  assert.equal(m.stable, false, '兜底出口已删：写得够多不等于定型')
+  assert.ok(m.score < 0.6, `这条用例要求分数确实差一点，实际 ${m.score}`)
+  assert.match(m.missing.join('；'), /跨度|日子|综合分/)
 
-  const five = six.slice(0, 5)
-  assert.equal(typingOf(five).stable, false, '没到兜底条数仍然不定型')
+  // 迁移报告仍然认得旧判据（只读、不参与闸门）
+  assert.equal(m.legacyStable, true, '旧判据下它会被误判成定型——这正是要删兜底的原因')
 })

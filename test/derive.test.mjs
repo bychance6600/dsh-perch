@@ -170,9 +170,9 @@ test('needs 只有三个键，且绝不出现好感度类字段', () => {
   assert.deepEqual(Object.keys(m.needs).sort(), ['autonomy', 'competence', 'relatedness'])
   // 块 B-1（core-036）：定型度里有一个 score，但它是「反思稳不稳」的吸收强度，
   // 与好感度/亲密度不是一回事（契约 §二、§六）。扫描时只豁免 score 这一个数字键，
-  // 定型度下的其它键（stable 及以后新增的）仍逐字扫。
+  // 定型度下的其它数字（core-044 的反思条数 / 天数 / 跨度 / 边界组数 / 分数）不叫评分。
   const { 定型度, ...rest } = m
-  assert.deepEqual(Object.keys(定型度).sort(), ['score', 'stable'])
+  for (const k of ['stable', 'score']) assert.ok(k in 定型度, `定型度缺 ${k}`)
   assert.ok(定型度.score >= 0 && 定型度.score <= 1)
   const flat = JSON.stringify({ ...rest, 定型度: { stable: 定型度.stable } }).toLowerCase()
   for (const banned of ['affinity', 'favorability', '好感度', '亲密度', 'level"', 'score"']) {
@@ -648,13 +648,32 @@ test('同一天同一句只算一次提及，口头禅刷不动 mentions', () =>
 
 const NEW_FIELDS = ['定型度', '里程碑', '关系深浅', '她对自己的说法', '边界', '情绪状态', '手上的东西']
 const seedEv = () => ev('ev_seed', 'seed', 1, '种', { source: 'system' })
-/** 反思事件（系统侧写；本卡只读 text，不看 refs）。 */
-const reflectEv = (id, day, text) => ev(id, 'reflect', day, text, { source: 'system' })
+/** 反思事件（系统侧写；core-044 起定型度还看 ts / day / sessionId / refs 来源）。 */
+const reflectEv = (id, day, text, extra = {}) => ev(id, 'reflect', day, text, { source: 'system', ...extra })
+
+/** 一组够格定型的反思：4 条、3 个自然日以上、跨度 ≥14 天、都有边界、说法一致。 */
+function stableReflects() {
+  const said = '我不做那种让人难堪的玩笑。我要先把自己站稳。'
+  const said2 = '我不做那种让人难堪的玩笑，我要先把自己站稳再说。'
+  return [
+    reflectEv('ev_r1', 1, said, { sessionId: 's1' }),
+    reflectEv('ev_r2', 6, said2, { sessionId: 's2' }),
+    reflectEv('ev_r3', 11, said, { sessionId: 's3' }),
+    reflectEv('ev_r4', 20, said2, { sessionId: 's4' }),
+  ]
+}
+
+/**
+ * 造一条「整条推翻」。
+ * 不能用 ev()：它会用 day 推 ts；这里让 revise 落在指定自然日上。
+ */
+const reviseEv = (id, day, verdict = 'refuted') => ev(id, 'revise', day, '那句我说错了', { verdict })
 
 test('新 model 字段齐全；空账本全部是「还没有」的兜底', () => {
   const m = deriveSelf([], { now: T0 })
   for (const k of NEW_FIELDS) assert.ok(k in m, `model 缺字段 ${k}`)
-  assert.deepEqual(m.定型度, { stable: false, score: 0 }, '没有反思就谈不上一致')
+  assert.equal(m.定型度.stable, false, '没有反思就谈不上定型')
+  assert.equal(m.定型度.score, 0)
   assert.deepEqual([m.里程碑, m.关系深浅, m.她对自己的说法, m.情绪状态], [0, 0, '', ''])
   assert.deepEqual([m.边界, m.手上的东西], [[], []])
   // 块 B-2：判断表不再作为 model 字段；stage 改为里程碑计数（0–5）。
@@ -677,30 +696,121 @@ test('边界：只认第一人称的取舍，太长的句子与重复的都不�
   assert.equal(pickBoundaries(many).length, 6, '最多 6 条')
 })
 
-test('定型度：反思一致 + 边界立住 → 定型；翻脸 / 只有一次 → 不定型（不掺时间）', () => {
+test('定型度新判据：≥4 条 / ≥3 个日子 / ≥14 天跨度 / ≥2 组边界 / ≥0.6 / 近 30 天无推翻', () => {
   const said = '我不做那种让人难堪的玩笑。我要先把自己站稳。'
-  const said2 = '我决定不替谁圆场了，要把自己的事做好。'
-  const steady = [seedEv(), reflectEv('ev_r1', 2, said), reflectEv('ev_r2', 4, said2)]
-  const m = deriveSelf(steady, { now: T0 + 5 * DAY_MS })
-  assert.equal(m.定型度.stable, true, '边界措辞不同也算成形（r2 F3）')
-  assert.ok(m.定型度.score >= 0.5, `分数要过线，实际 ${m.定型度.score}`)
+  const said2 = '我不做那种让人难堪的玩笑，我要先把自己站稳再说。'
+  const steady = [seedEv(), ...stableReflects()]
+  const NOW = T0 + 20 * DAY_MS
+  const m = deriveSelf(steady, { now: NOW })
+  assert.equal(m.定型度.stable, true, '五道量尺都过了才定型')
+  assert.ok(m.定型度.score >= 0.6, `分数要过线，实际 ${m.定型度.score}`)
+  assert.deepEqual(
+    [m.定型度.reflects, m.定型度.days, m.定型度.spanDays, m.定型度.boundarySets],
+    [4, 4, 19, 4],
+  )
   assert.equal(m.她对自己的说法, said2, '她对自己的说法 = 最新一条反思正文')
   assert.deepEqual(m.边界, pickBoundaries(said2), '边界从最新那条能抽出边界的反思里取')
-  // 不掺时间：同一本账把 now 推后 300 天，定型度与里程碑一个字都不该变
-  const late = deriveSelf(steady, { now: T0 + 300 * DAY_MS })
-  assert.deepEqual([late.定型度, late.里程碑], [m.定型度, m.里程碑], '定型度不许掺时间')
-  // 后来翻脸了：边界不再是同一套
-  const flipped = [seedEv(), reflectEv('ev_r1', 2, said), reflectEv('ev_r2', 4, '我还是想做那种玩笑，站稳这种事不着急。')]
-  assert.equal(deriveSelf(flipped, { now: T0 + 5 * DAY_MS }).定型度.stable, false)
-  // 只有一条：谈不上「一致」，也不算定型
-  const one = deriveSelf([seedEv(), reflectEv('ev_r1', 2, said)], { now: T0 + 5 * DAY_MS })
+
+  // ① 条数不够：3 条即使分数高也不定型
+  assert.equal(typingOf(stableReflects().slice(0, 3), { now: NOW }).stable, false)
+  // ② 日子不够：4 条都挤在同一天
+  const sameDay = stableReflects().map((e) => ({ ...e, day: 2, ts: new Date(T0 + DAY_MS).toISOString() }))
+  assert.equal(typingOf(sameDay, { now: NOW }).stable, false)
+  // ③ 跨度不够：首末只差 5 天
+  const tight = stableReflects().map((e, i) => ({
+    ...e,
+    day: 1 + i,
+    ts: new Date(T0 + i * DAY_MS).toISOString(),
+  }))
+  assert.equal(typingOf(tight, { now: NOW }).stable, false)
+  // ④ 边界不够：都抽不出「我不… / 我要…」
+  const noEdge = stableReflects().map((e) => ({ ...e, text: '今天风很大，窗子响了一晚上。' }))
+  assert.equal(typingOf(noEdge, { now: NOW }).stable, false)
+  // ⑤ 分数不够：说法完全不着边
+  const scattered = [
+    '今天风很大，窗子响了一晚上。',
+    '楼下的猫又蹲在门口。',
+    '我把杯子洗了，水有点凉。',
+    '睡不着，数了很久的呼吸。',
+  ].map((text, i) => ({
+    ...stableReflects()[i],
+    text,
+  }))
+  assert.equal(typingOf(scattered, { now: NOW }).stable, false)
+
+  // ⑥ 只有一条：谈不上「一致」，也不算定型
+  const one = deriveSelf([seedEv(), reflectEv('ev_r1', 2, said)], { now: NOW })
   assert.equal(one.定型度.stable, false)
   assert.equal(one.她对自己的说法, said)
   // 纯函数兜底：空输入不许抛，score 恒在 0–1
-  assert.deepEqual(typingOf([]), { stable: false, score: 0 })
-  const alone = typingOf([steady[1]])
+  const empty = typingOf([])
+  assert.equal(empty.stable, false)
+  assert.equal(empty.score, 0)
+  assert.deepEqual(empty.missing, ['还没有一条算得上的反思'])
+  const alone = typingOf([steady[1]], { now: NOW })
   assert.equal(alone.stable, false, '一次反思谈不上一致')
   assert.ok(alone.score >= 0 && alone.score <= 1)
+})
+
+test('定型度：整条推翻 → 降级 + 跨度清零（记录不删，重新攒够还能定型）', () => {
+  const stable = stableReflects()
+  const now = T0 + 20 * DAY_MS
+  // 推翻落在最后一条反思之后：旧跨度作废，一条算数反思都不剩
+  const after = [...stable, reviseEv('ev_c1', 21)]
+  const m = deriveSelf([seedEv(), ...after], { now })
+  assert.equal(m.定型度.stable, false)
+  assert.equal(m.定型度.reflects, 0, '推翻之前的反思不再计入')
+  assert.ok(m.定型度.refutedAt, '要记下最近一次整条推翻')
+  assert.match(m.定型度.missing.join('；'), /整条推翻/)
+
+  // 30 天之后仍然不定型：得重新攒出 4 条 / 3 日 / 14 天跨度
+  assert.equal(deriveSelf([seedEv(), ...after], { now: T0 + 60 * DAY_MS }).定型度.stable, false)
+
+  // 推翻之后再写 4 条：跨度从推翻之后重新计，30 天安静期也过了 → 重新定型
+  const renewed = [
+    seedEv(), ...after,
+    reflectEv('ev_n1', 23, '我不做那种让人难堪的玩笑。我要先把自己站稳。', { sessionId: 'n1' }),
+    reflectEv('ev_n2', 28, '我不做那种让人难堪的玩笑，我要先把自己站稳再说。', { sessionId: 'n2' }),
+    reflectEv('ev_n3', 33, '我不做那种让人难堪的玩笑。我要先把自己站稳。', { sessionId: 'n3' }),
+    reflectEv('ev_n4', 40, '我不做那种让人难堪的玩笑，我要先把自己站稳再说。', { sessionId: 'n4' }),
+  ]
+  const back = deriveSelf(renewed, { now: T0 + 70 * DAY_MS })
+  assert.equal(back.定型度.stable, true, '推翻不是永久的，重新稳下来就能定型')
+  assert.equal(back.定型度.reflects, 4)
+
+  // refined 不是「整条推翻」：不降级
+  const refined = [...stable, reviseEv('ev_c2', 21, 'refined')]
+  assert.equal(deriveSelf([seedEv(), ...refined], { now }).定型度.stable, true)
+})
+
+test('定型度来源：同一 session 最多计 1 条；受 social 影响的反思不计', () => {
+  const now = T0 + 20 * DAY_MS
+  // 同一条会话里写 4 条（跨 3 个日子、跨度 19 天）→ 只算 1 条，不定型
+  const oneSession = stableReflects().map((e) => ({ ...e, sessionId: 'same-session' }))
+  const m = typingOf(oneSession, { now })
+  assert.equal(m.reflects, 1)
+  assert.equal(m.stable, false)
+
+  // 四条都引用群友的话（social 事件）→ 洗白通道：不计入定型度
+  const guest = ev('ev_guest1', 'utterance', 2, '群里说这样说话太冲。', {
+    origin: 'guest', influence: 'social', visibility: 'public', channel: 'qq',
+  })
+  const washed = stableReflects().map((e) => ({ ...e, refs: [guest.id] }))
+  const w = typingOf([guest, ...washed], { now })
+  assert.equal(w.socialReflects, 4)
+  assert.equal(w.reflects, 0, '受 social 影响的反思不能拿来凑定型')
+  assert.equal(w.stable, false)
+  // 她自己的说法 / 边界也不从这些反思里取
+  const model = deriveSelf([seedEv(), guest, ...washed], { now })
+  assert.equal(model.她对自己的说法, '')
+  assert.deepEqual(model.边界, [])
+
+  // 一半自己想的、一半转手来的：只有自己的那几条算数
+  const half = [
+    ...stableReflects().slice(0, 3),
+    { ...stableReflects()[3], refs: [guest.id] },
+  ]
+  assert.equal(typingOf([guest, ...half], { now }).reflects, 3)
 })
 
 test('里程碑：最小集逐项可判（交心 / 和好 / 她拒绝过 / 记得旧事 / 主动找你）', () => {
