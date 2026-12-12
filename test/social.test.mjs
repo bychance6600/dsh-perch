@@ -54,7 +54,7 @@ function stanceModel(n = SOCIAL_STANCE_MIN, stage = 4) {
     solid: true,
     status: 'active',
   }))
-  return { stage, beliefs, scars: [] }
+  return { stage, ranked: beliefs, scars: [], 定型度: { stable: true, score: 0.6 } }
 }
 
 /** 活得够久的普通事件流（不含改写，稳定度交给真实 stability 去算）。 */

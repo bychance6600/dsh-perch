@@ -107,7 +107,7 @@ test('疤不折：过了 90 天，没想通的事也不退档（A12）', () => {
   ])
   const m = deriveSelf(evs, { now: T0 + 200 * DAY_MS })
   assert.equal(m.scars.length, 1)
-  const same = m.beliefs.find((b) => b.text === REFUSE)
+  const same = m.ranked.find((b) => b.text === REFUSE)
   assert.ok(same, '那条判断还在')
   assert.equal(same.faded, false, '疤对应的判断不许退档')
   assert.equal(same.solid, true)

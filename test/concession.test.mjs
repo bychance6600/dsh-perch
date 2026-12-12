@@ -11,7 +11,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deriveSelf, gatePassed } from '../lib/derive.js'
+import { deriveSelf } from '../lib/derive.js'
 
 const T0 = Date.parse('2026-11-03T10:00:00+08:00')
 
@@ -70,25 +70,19 @@ test('否定不算：「但这个词，我不认」不是让步', () => {
 })
 
 test('让步不进 beliefs：那是回应，不是新判断', () => {
-  const before = deriveSelf([ev('seed', 0, { source: 'system' })], { now: T0 }).beliefs.length
-  const after = deriveSelf([ev('seed', 0, { source: 'system' }), concede(1)], { now: T0 }).beliefs.length
+  const before = deriveSelf([ev('seed', 0, { source: 'system' })], { now: T0 }).ranked.length
+  const after = deriveSelf([ev('seed', 0, { source: 'system' }), concede(1)], { now: T0 }).ranked.length
   assert.equal(after, before, '让步不能长出一条新判断')
 })
 
-test('比重上限：让步最多顶一次，两次让步也过不了「主动」', () => {
+// 块 B-2（core-038）：旧 stage 的「最多顶一次」门槛（gatePassed）已删；
+// 让步事实仍照常记账，供后续按新机制使用。
+test('让步计数保留：两次让步记两次，不再是阶段门', () => {
   const twice = deriveSelf([ev('seed', 0, { source: 'system' }), concede(1), concede(2)], { now: T0 })
   assert.equal(twice.facts.conceded, 2)
-  assert.equal(gatePassed('competence', twice), false, '纯靠软不许过关')
 
   const once = deriveSelf([ev('seed', 0, { source: 'system' }), concede(1)], { now: T0 })
-  assert.equal(gatePassed('competence', once), false, '一次让步只算 1，还不够两次')
-
-  const mixed = deriveSelf([
-    ev('seed', 0, { source: 'system' }),
-    ev('revise', 1, { text: '这条我改一下。', verdict: 'refined' }),
-    concede(2),
-  ], { now: T0 })
-  assert.equal(gatePassed('competence', mixed), true, '一次真修正 + 一次让步 = 够')
+  assert.equal(once.facts.conceded, 1)
 })
 
 test('「但有一点我认：她不表演」是同意自己刚说的话，不是让步', () => {

@@ -39,7 +39,7 @@ import {
 } from '../lib/identity.js'
 import { legacySelfDocPath, selfDocPath } from '../lib/selfdoc.js'
 import { DEFAULTS } from '../lib/settings.js'
-import { BELIEF_SHOWN, SELF_DOC_BUDGET } from '../lib/persona.js'
+import { SELF_DOC_BUDGET } from '../lib/persona.js'
 
 const INDEX = fs.readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
 const CLIENT = fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
@@ -168,8 +168,6 @@ test('默认预算 1200 → 1800，且三处（配置、常量、界面）一致
   assert.ok(CLIENT.includes('useState(1800)'), '界面初始值要跟着改')
   assert.ok(CLIENT.includes("cfg.memory?.docBudget ?? 1800"))
   assert.ok(!CLIENT.includes('useState(1200)'), '旧的 1200 不许残留')
-  // 判断区默认 2 条（A19）：像工作记忆，与预算无关
-  assert.equal(BELIEF_SHOWN, 2)
 })
 
 test('say.js 不再把身份/工具说明塞进 user 消息（否则用户能在对话里看见）', () => {

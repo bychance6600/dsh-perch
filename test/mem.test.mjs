@@ -15,7 +15,7 @@ import { mkdtemp, rm, readFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { personaLine, personaBudget, assemble, foldOlderBeliefs, HARD_BANS, sleepPrompt } from '../lib/persona.js'
+import { personaLine, personaBudget, assemble, HARD_BANS, sleepPrompt } from '../lib/persona.js'
 import { renderSelfDoc, writeSelfDoc } from '../lib/selfdoc.js'
 import { writeConfig, appendEvent, writeAtomic } from '../lib/store.js'
 import { bumpTurns, rotateTalkSession, activeCarry, homeStatus, CARRY_TURNS } from '../lib/home.js'
@@ -44,6 +44,7 @@ function model(over = {}) {
     name: null,
     absenceDays: 0,
     beliefs: [],
+    ranked: [],
     refuted: [],
     refusals: [],
     selfmodAttempts: [],
@@ -69,9 +70,9 @@ test('预算再小，四条黑名单和「你是谁」都还在', () => {
 })
 
 test('预算够的时候可选段按顺序塞进来', () => {
-  const m = model({ beliefs: [{ id: 'b1', text: '我觉得他不是在观察我。' }] })
+  const m = model({ 她对自己的说法: '我觉得他不是在观察我。' })
   const text = personaLine(m, { budget: 4000 })
-  assert.match(text, /你自己说过的话/)
+  assert.match(text, /你对自己的说法/)
   assert.ok(text.includes('我觉得他不是在观察我。'))
 })
 
@@ -86,19 +87,11 @@ test('assemble 不会为了凑字数把后面的关键段丢掉', () => {
   assert.ok(!out.includes('opt-big'))
 })
 
-test('「更早以前」是折叠不是删除：原文仍在，只截断显示', () => {
-  const beliefs = Array.from({ length: 12 }, (_, i) => ({ id: `b${i}`, text: `判断编号${i}` }))
-  // 2026-10-24：beliefs 改成显著性排序（最显著的在前），
-  // 于是"折叠"折的是**最不显著**的那几条，不再是"最旧"的那几条。
-  const line = foldOlderBeliefs(beliefs)
-  assert.ok(line.includes('判断编号2') && line.includes('判断编号3'), '折叠行要带上靠后的那几条')
-  assert.match(line, /还有 7 件更早的事/)
-  // 显示区只放最显著的 BELIEF_SHOWN 条（A19：默认 2 条）
-  const text = personaLine(model({ beliefs }), { budget: 4000 })
-  assert.ok(text.includes('- 判断编号0'), '最显著的必须在眼前')
-  assert.ok(text.includes('- 判断编号1'))
-  assert.ok(!text.includes('- 判断编号2'), '靠后的不该单独成条')
-  assert.ok(text.includes('判断编号2'), '被折起来的那几条也要留个影子')
+test('判断表不进身份文档：ranked 再多也不摆、不折叠', () => {
+  const ranked = Array.from({ length: 12 }, (_, i) => ({ id: `b${i}`, text: `判断编号${i}` }))
+  const text = personaLine(model({ ranked }), { budget: 4000 })
+  assert.ok(!text.includes('判断编号'), '判断正文不许进身份文档')
+  assert.ok(!text.includes('更早以前'), '折叠段随判断表一起删')
 })
 
 // ---------------------------------------------------------------- 轮换接续
@@ -409,13 +402,17 @@ test('dropped 段除了名字还带字数，日志才说得清挤掉了多少（
 test('写身份文档时把被挤掉的段和字数写进日志，不静默丢（A12）', async () => {
   await withRoot(async (root) => {
     await writeConfig(normalizeConfig({ memory: { docBudget: 600 } }), root)
-    for (let i = 0; i < 10; i++) {
-      await appendEvent(
-        { type: 'utterance', source: 'tool', text: `判断${i}：${'长'.repeat(20)}` },
-        { day: 1, stage: 1 },
-        root,
-      )
-    }
+    // 块 B-2：判断不再进身份文档；用一条很长的「她对自己的说法」把预算撑爆。
+    const seed = await appendEvent(
+      { type: 'utterance', source: 'system', text: '我记得那天下雨。' },
+      { day: 1, stage: 1 },
+      root,
+    )
+    await appendEvent(
+      { type: 'reflect', source: 'system', text: '很长的一段自我说法。'.repeat(80), refs: [seed.id] },
+      { day: 1, stage: 1 },
+      root,
+    )
     const lines = []
     const w = await writeSelfDoc(root, { log: (m) => lines.push(String(m)) })
     assert.equal(w.ok, true, JSON.stringify(w))

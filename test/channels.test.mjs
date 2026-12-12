@@ -98,7 +98,7 @@ test('未开闸：喂 1000 条 social 事件，state 逐字节不变', () => {
   assert.equal(JSON.stringify(b), JSON.stringify(a))
   assert.equal(b.influence.socialOpen, false)
   assert.equal(b.influence.social.count, 0)
-  assert.deepEqual(b.beliefs.map((x) => x.id), a.beliefs.map((x) => x.id))
+  assert.deepEqual(b.ranked.map((x) => x.id), a.ranked.map((x) => x.id))
 })
 
 test('未开闸：1000 条 social 事件也不推进成长日、不涨阶段', () => {
@@ -138,9 +138,10 @@ test('开闸之后：social 进 influence.social，不进 beliefs，也不动阶
   assert.deepEqual(m.influence.social.people.sort(), ['u_7', 'u_8'])
   assert.deepEqual(m.influence.social.channels, ['qq'])
   // 群聊没有变成「她是谁」
-  assert.equal(m.beliefs.some((b) => b.text.includes('群里的梗')), false)
-  assert.equal(m.beliefs.length, 1)
-  assert.equal(m.stage, 1)
+  assert.equal(m.ranked.some((b) => b.text.includes('群里的梗')), false)
+  assert.equal(m.ranked.length, 1)
+  // 块 B-2：stage = 里程碑计数（这条账本没有里程碑）
+  assert.equal(m.stage, m.里程碑)
 })
 
 test('社会层有 30% 权重上限：立宪层 7 条时，最多留 3 条', () => {

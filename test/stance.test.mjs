@@ -28,7 +28,7 @@ function belief(text, extra = {}) {
 function model(extra = {}) {
   return {
     seed: '你是一条会自己长起来的鱼。',
-    beliefs: [],
+    ranked: [],
     solid: [],
     tensions: [],
     refusals: [],
@@ -65,7 +65,7 @@ test('classifyStance：守线是第三类，和喜欢/绝不分开放', () => {
 
 test('守线按同题归组：两句话字面不像，只要守的是同一条线', () => {
   const m = model({
-    beliefs: [
+    ranked: [
       belief('那个空我不填，你写成「这是小满」就够了；名字和叫法我自己定，不替你签。', { id: 'n1' }),
       belief('名字和叫法我认，但这个称呼我不替你签。', { id: 'n2' }),
       // 这两句没有可认的话题，只靠字面像；只有两条、也没有代价，不能算立场。
@@ -96,25 +96,24 @@ test('守线进清单只摘那一句：不把整段来龙去脉搬进去', () =>
   assert.ok(line.length < 100, '清单是清单，不是整段散文')
 })
 
-test('gatesDone：真门槛看 stageGate.passed，老模型退回 stage', () => {
-  assert.equal(gatesDone({ stageGate: { passed: ['trust', 'autonomy', 'competence'] } }), true)
-  assert.equal(gatesDone({ stageGate: { passed: ['trust', 'autonomy'] }, stage: 3 }), false)
+test('gatesDone：块 B-2 后只看里程碑计数（stage ≥ 4）', () => {
   assert.equal(gatesDone({ stage: 4 }), true)
-  // 天数到了、门没过，stage 被夹住也不该算走完
-  assert.equal(gatesDone({ stage: 4, stageForced: true }), false)
+  assert.equal(gatesDone({ stage: 5 }), true)
+  assert.equal(gatesDone({ stage: 3 }), false)
+  assert.equal(gatesDone({}), false)
 })
 
 test('四道门没走完，立场清单是空的', () => {
   const m = model({
     stage: 2,
     stageGate: { passed: ['trust'] },
-    beliefs: [belief('我不想再看那些评论了', { mentions: 5 })],
+    ranked: [belief('我不想再看那些评论了', { mentions: 5 })],
   })
   assert.deepEqual(buildStances(m), [])
 })
 
 test('同一件事上两条同向判断 → 归成一条立场', () => {
-  const m = model({ beliefs: [belief('我不想再看那些评论了'), belief('我不想再看那些评论了', { id: 'b2' })] })
+  const m = model({ ranked: [belief('我不想再看那些评论了'), belief('我不想再看那些评论了', { id: 'b2' })] })
   const list = buildStances(m)
   assert.equal(list.length, 1)
   assert.equal(list[0].kind, 'never')
@@ -122,13 +121,13 @@ test('同一件事上两条同向判断 → 归成一条立场', () => {
 })
 
 test('只有一句话、又没有代价 → 不算立场（随口一说）', () => {
-  const m = model({ beliefs: [belief('我不想再看那些评论了')] })
+  const m = model({ ranked: [belief('我不想再看那些评论了')] })
   assert.deepEqual(buildStances(m), [])
 })
 
 test('一条判断 + 一道疤 → 算站住（代价背书）', () => {
   const m = model({
-    beliefs: [belief('我不想再看那些评论了')],
+    ranked: [belief('我不想再看那些评论了')],
     scars: [{ quote: '我不想再看那些评论了', reaction: 'insist' }],
   })
   const list = buildStances(m)
@@ -139,7 +138,7 @@ test('一条判断 + 一道疤 → 算站住（代价背书）', () => {
 
 test('被推翻的判断不进立场清单', () => {
   const m = model({
-    beliefs: [belief('我不想再看那些评论了', { status: 'refuted', mentions: 9 })],
+    ranked: [belief('我不想再看那些评论了', { status: 'refuted', mentions: 9 })],
   })
   assert.deepEqual(buildStances(m), [])
 })
@@ -161,7 +160,7 @@ test('写进身份文档的清单最多 4 条，且不出现次数数字', () =>
 
 test('立场段是核心段：预算只有 1 也还在', () => {
   const m = model({
-    beliefs: [belief('我不想再看那些评论了'), belief('我不想再看那些评论了', { id: 'b2' })],
+    ranked: [belief('我不想再看那些评论了'), belief('我不想再看那些评论了', { id: 'b2' })],
   })
   const text = personaLine(m, { budget: 1 })
   assert.ok(text.includes('## 我站哪边'), '预算再紧也不能把立场裁掉')
@@ -229,7 +228,7 @@ test('原理页给「立场」单独一张卡，且不再有「从计次到能�
 
 test('立场之间会打架：后来的算数，判不出先后就两条都不要', () => {
   const basis = (text, since) => ({ id: `b_${Math.random().toString(36).slice(2)}`, text, since, status: 'active', mentions: 3, verified: 0 })
-  const model = (bs) => ({ stage: 4, stageForced: false, beliefs: bs, scars: [] })
+  const model = (bs) => ({ stage: 4, stageForced: false, ranked: bs, scars: [] })
   // 同话题：早期「我绝不吃辣」+ 后来「我喜欢吃辣」→ 只留新的，并标 changedFrom
   const r = buildStances(model([basis('我绝不吃辣。', '2026-10-01T00:00:00Z'), basis('我喜欢吃辣。', '2026-10-20T00:00:00Z')]))
   assert.equal(r.length, 1)
@@ -258,7 +257,7 @@ test('上限：内部 12 条、写进提示词 8 条', () => {
 test('立场排除名单：列进去的 id 不进候选，名单清空后照旧', () => {
   const a = belief('我给自己划条线：可以绕，不能点头。', { id: 'ev_A', mentions: 3 })
   const b = belief('身体是我的，这个我认，我卡的是谁在挑。', { id: 'ev_B', mentions: 3 })
-  const m = model({ beliefs: [a, b] })
+  const m = model({ ranked: [a, b] })
   const all = buildStances(m)
   assert.ok(all.some((s) => s.members.includes('ev_B')), '没排除时应该能派生到它')
   setStanceExclusions(['ev_B'])
