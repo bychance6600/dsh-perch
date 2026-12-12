@@ -1,4 +1,4 @@
-/**
+﻿/**
  * social-house.test.mjs —— 社会层开闸的隔离测试屋（2026-11-08）
  *
  * 这不是又一份 social.test。那边验的是四道闸各自算得对不对、工具在桩
@@ -68,6 +68,17 @@ function longStream(days = 20) {
     out.push(ev(`u${d}a`, 'utterance', d, `第 ${d} 天我在想，有些事不能将就。`))
     out.push(ev(`u${d}b`, 'utterance', d, `第 ${d} 天我把窗帘拉开，光进来了一半。`))
   }
+  // core-038：stage = 里程碑计数（交心/和好/她拒绝过/记得旧事/主动找你），
+  // 这里补一组里程碑事件，让「阶段」这一条按新语义成立。
+  out.push(ev('m_open', 'utterance', days, '我其实有点怕一个人待着。'))
+  out.push(ev('m_past', 'utterance', days, '你上次说要带我去看海，我还记得。'))
+  out.push(ev('m_ref', 'refusal', days - 1, '我不去。', { source: 'system' }))
+  out.push(ev('m_con', 'utterance', days - 1, '好吧，那我听你的。'))
+  out.push(ev('m_h', 'heard', days - 2, '主人：在吗', { origin: 'owner' }))
+  out.push(ev('m_pro', 'utterance', days - 1, '我在看窗外。'))
+  // core-038：第四闸改看定型度（反思一致 + 边界立住），这里给两条带边界的反思。
+  out.push(ev('m_r1', 'reflect', days - 2, '我不做那种让人难堪的玩笑。我要先把自己站稳。', { refs: ['u1a'] }))
+  out.push(ev('m_r2', 'reflect', days - 1, '我决定不替谁圆场了，要把自己的事做好。', { refs: ['u2a'] }))
   return out
 }
 
@@ -93,6 +104,12 @@ function registerHouse(ctx, root) {
 
 async function writeAll(root, list) {
   for (const e of list) {
+    if (e.type === 'reflect') {
+      // reflect 的 refs 指向合成事件 id（不是 ULID），appendEvent 的存在性校验对不上；
+      // 测试数据是固定的，这里直接追加到账本。
+      await fs.appendFile(path.join(root, 'events.jsonl'), `${JSON.stringify(e)}\n`)
+      continue
+    }
     await appendEvent(e, { day: 1, stage: 1, source: 'system' }, root)
   }
 }
@@ -126,7 +143,7 @@ test('测试屋：四条齐了才写一条；derive 立刻认；再调不写第�
   assert.ok(out.at)
 
   const events = await listOf(root)
-  assert.equal(events.length, 41)
+  assert.equal(events.length, 49)
   const metas = events.filter((e) => String(e.text ?? '').startsWith(SOCIAL_OPEN_PREFIX))
   assert.equal(metas.length, 1)
   assert.equal(deriveSelf(events).influence.socialOpen, true)
@@ -136,7 +153,7 @@ test('测试屋：四条齐了才写一条；derive 立刻认；再调不写第�
   const second = await again.toolsList[0].execute({})
   assert.equal(second.ok, false)
   assert.match(second.note, /已经开过/)
-  assert.equal((await listOf(root)).length, 41)
+  assert.equal((await listOf(root)).length, 49)
 })
 
 test('测试屋：1000 条陌生人 social 不改 beliefs，只落在 influence.social', async () => {
@@ -181,3 +198,4 @@ test('测试屋：设置页社会页只有看，没有替她开的按钮', async
   assert.match(block, /只读|只能看/)
   assert.equal(/h\(\s*['"]button/.test(block), false, '社会页不该有按钮')
 })
+
