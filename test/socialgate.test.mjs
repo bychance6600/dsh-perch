@@ -24,7 +24,7 @@ import {
 import { deriveSelf, SOCIAL_OPEN_PREFIX, SOCIAL_CLOSE_PREFIX, DAY_MS } from '../lib/derive.js'
 import {
   TYPING_MIN_REFLECTS, TYPING_MIN_DAYS, TYPING_MIN_SPAN_DAYS, TYPING_MIN_BOUNDARY_SETS,
-  TYPING_STABLE_MIN,
+  TYPING_STABLE_MIN, TYPING_QUIET_DAYS,
 } from '../lib/derive.js'
 import { socialSection, renderSelfDoc, writeSelfDoc } from '../lib/selfdoc.js'
 import { appendEvent, readEvents } from '../lib/store.js'
@@ -204,7 +204,7 @@ test('开着但定型度回落：gateBrief 报「先搁着」，不报「还差�
   assert.equal(gateBrief(steady), '外面的人已经在影响我了。')
 })
 
-test('gates[0].need 从 derive.js 的判据常量拼出来，不再手写一份（r6 NOTE 2）', async () => {
+test('gates[0].need 从 derive.js 的判据常量拼出来，不再手写一份（r6 NOTE 2 / r7 BLOCK）', async () => {
   const gate = evaluateSocialGate({ model: { 定型度: typing() }, events: [], now: NOW })
   assert.equal(gate.gates[0].need, [
     `${TYPING_MIN_REFLECTS} 条`,
@@ -212,12 +212,22 @@ test('gates[0].need 从 derive.js 的判据常量拼出来，不再手写一份�
     `${TYPING_MIN_SPAN_DAYS} 天`,
     `${TYPING_MIN_BOUNDARY_SETS} 组边界`,
     TYPING_STABLE_MIN.toFixed(2),
+    `近 ${TYPING_QUIET_DAYS} 天无推翻`,
   ].join(' / '))
-  assert.equal(gate.gates[0].need, '4 条 / 3 个日子 / 14 天 / 2 组边界 / 0.60')
+  assert.equal(
+    gate.gates[0].need,
+    '4 条 / 3 个日子 / 14 天 / 2 组边界 / 0.60 / 近 30 天无推翻',
+  )
+  // r7 BLOCK：「近 30 天无整条推翻」也是 typingOf 的判据之一（能单独把她挡在闸外），
+  // 展示层少这一条，`/social` 与身份文档就会说「这五项过了就能开」。
+  assert.ok(gate.gates[0].need.includes(String(TYPING_QUIET_DAYS)), 'need 必须带上安静期判据')
+  assert.match(gate.gates[0].need, /无推翻/)
   // 反向：回退成手写 `need: '4 条…'` 会红（源码定位，和 r4 legacy 那条同一个做法）。
   const src = await fs.readFile(new URL('../lib/socialgate.js', import.meta.url), 'utf8')
   assert.match(src, /need:\s*TYPING_NEED/)
   assert.equal(/need:\s*'4 条/.test(src), false, 'need 不许再手写一份')
+  // 每一条判据都从常量拼：quiet 天数也必须来自 derive.js（手写 30 会漂）
+  assert.match(src, /TYPING_QUIET_DAYS/)
 })
 
 

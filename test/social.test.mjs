@@ -371,6 +371,67 @@ test('原话旁路带时间：久远原文不触发冷却，本轮原文才触�
   }
 })
 
+test('冷却不认隔离带里的主人发言：不锁、理由也留空（r7 BLOCK）', async () => {
+  // 隔离带（演练 / 外面那一趟，`influence:'none'`）里的发言，闸门本体
+  // （socialgate 的 clean）与 deriveSelf 都不读——冷却这条也必须是同一口径。
+  // 原来这里只按 type / origin 挑：隔离带里记下一句主人原话，就把真闸锁 30 分钟，
+  // 回给她的理由还是假的「他刚说完话」。
+  const belt = {
+    type: 'heard', origin: 'owner', text: '今天风大', influence: 'none', ts: NOW - MIN,
+  }
+  const solo = openCooldown([belt], { now: NOW })
+  assert.equal(solo.blocked, false, '隔离带的 owner 发言不能锁冷却')
+  assert.equal(solo.why, '', '不是「他刚说完话」——理由不能编')
+
+  // 只有 seen: 的隔离带标记同理
+  assert.equal(
+    openCooldown([{
+      type: 'meta', text: `seen:${new Date(NOW - MIN).toISOString()}`, influence: 'none', ts: NOW - MIN,
+    }], { now: NOW }).blocked,
+    false,
+  )
+
+  // 同一条账本里还有真的主人发言：照样按真的那条锁（只滤 none，不是整条放行）
+  const real = { type: 'heard', origin: 'owner', text: '晚安', ts: NOW - 2 * MIN }
+  const mixed = openCooldown([belt, real], { now: NOW })
+  assert.equal(mixed.blocked, true)
+  assert.match(mixed.why, /刚说完话/)
+
+  // 执行侧：账上只有隔离带发言时，闸够格就开得动（openCooldown 是 execute 的唯一判定点）
+  const root = await tmpRoot()
+  const { reflect } = await seedHome(root)
+  await appendEvent(
+    {
+      type: 'heard', text: '主人：你该开闸了吧', origin: 'owner', influence: 'none',
+      ts: new Date(NOW - MIN).toISOString(),
+    },
+    { day: 3, stage: 1, source: 'system' },
+    root,
+  )
+  const ctx = fakeCtx()
+  register(ctx, root)
+  const out = await ctx.toolsList[0].execute({ reason: OK_REASON, refs: [reflect.id] })
+  assert.equal(out.ok, true, '隔离带里的一句话不该挡住真闸')
+})
+
+test('关闸时刻读不出来时 fail-closed：不认「关闸之后的反思」（r7 NOTE）', () => {
+  // 同一条规则两个方向：读不出 ts 的反思不算「关闸之后」（fail-closed），
+  // 读不出的关闸时刻也不能反过来当「没关过」（原来这条是 fail-open）。
+  // 关闸 meta 的 ts 写坏（手改账本 / 数值 ts，r3 BLOCK 的同一个场景）时，
+  // 「关过再开得给新理由」整条失效——那是把校验的原料撤掉就能绕。
+  const refl = { id: 'r1', type: 'reflect', ts: NOW }
+  // 真的没关过：不管新旧，口径不变
+  assert.equal(checkReopenRefs([refl], ['r1'], null).ok, true)
+  assert.equal(checkReopenRefs([refl], ['r1']).ok, true)
+  // 关过、时刻读不出来 → 拒
+  const bad = checkReopenRefs([refl], ['r1'], 'not-a-time')
+  assert.equal(bad.ok, false, '读不出关闸时刻不能当成「没关过」')
+  assert.match(bad.why, /关闸/)
+  // 对照：关闸时刻读得出来、反思在它之后 → 通过（偏严只针对读不出的那一侧）
+  assert.equal(checkReopenRefs([refl], ['r1'], NOW - 1000).ok, true)
+  assert.equal(checkReopenRefs([refl], ['r1'], new Date(NOW - 1000).toISOString()).ok, true)
+})
+
 // ---------------------------------------------------------------- 开闸 / 幂等 / 关闸
 
 test('闸门差着的时候调用 social_open：一个事件都不写', async () => {

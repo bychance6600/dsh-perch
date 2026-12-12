@@ -955,6 +955,51 @@ test('定型度来源：受 social 影响沿 refs 链递归判定——两跳洗
   assert.deepEqual(model.边界, pickBoundaries(a2))
 })
 
+test('refs 指向账本里不存在的 id：判受污染，不算「她自己的」（r7 NOTE）', () => {
+  // 旧实现对认不出的 refs 直接 continue，把这一跳判成干净——账本被裁剪 / 迁移
+  // （漏洞 6、7 的处置面）丢掉社会层事件之后，受污染的反思就会重新变成她自己的。
+  // 现在认不出的 id 一律当污染：指错一个 id 只是让她多攒几天，方向不会放宽。
+  const now = T0 + 20 * DAY_MS
+  const ghost = {
+    ...reflectEv('ev_ghost', 21, '外面的人说这样说话太冲，我要先把自己站稳。', { sessionId: 'g1' }),
+    refs: ['ev_removed'],
+  }
+  const m = typingOf([...stableReflects(), ghost], { now })
+  assert.equal(m.reflects, 4, '认不出的 refs 不能把这条算成她自己的')
+  assert.equal(m.socialReflects, 1)
+  assert.equal(m.stable, true, '干净 4 条本来达标，不因一条来路不明一票否决')
+  assert.match(m.notes.join('；'), /1 条反思沾了外面的话/)
+
+  // 派生侧同一判定：来路不明的反思不算她的自我认知
+  const model = deriveSelf([seedEv(), ...stableReflects(), ghost], { now })
+  assert.equal(model.定型度.socialReflects, 1)
+  assert.notEqual(model.她对自己的说法, ghost.text)
+})
+
+test('受污染 reflect 的正文仍可查：textById 从全部 constitution 事件建（r7 NOTE）', () => {
+  // textById 是「改口指向的那句原文」的取文来源（遗忘匹配 / 回声判定）。r4 把剔除面
+  // 扩到所有派生入口时，它被顺手改成只从 ownEvs 建——受污染的 reflect 正文不再可查，
+  // refs 落在这类反思上的 revise 取不到原文，匹配静默失配。
+  // 恢复成从 evs 建：**只影响取文，不影响派生**（ownEvs 一个字都没改）。
+  const now = T0 + 3 * DAY_MS
+  const guest = ev('ev_s1', 'utterance', 1, '群里说我太冲', {
+    origin: 'guest', influence: 'social', visibility: 'public', channel: 'qq',
+  })
+  const taintedText = '我不做那种让人难堪的玩笑，我要先把自己站稳再说。'
+  const tainted = { ...reflectEv('ev_t1', 2, taintedText, { sessionId: 't1' }), refs: [guest.id] }
+  const revise = ev('ev_rev', 'revise', 3, '我想明白了，先把自己站稳。', {
+    refs: [tainted.id], verdict: 'refined',
+  })
+  const model = deriveSelf([seedEv(), guest, tainted, revise], { now })
+  const b = (model.ranked ?? []).find((x) => x.id === revise.id)
+  assert.ok(b, 'revise 要进判断池')
+  assert.deepEqual(b.refTexts, [taintedText], '受污染 reflect 的正文也要查得到')
+
+  // 只影响取文：受污染的反思本身仍不进派生
+  assert.equal(model.她对自己的说法, '', '取文恢复不等于把它算成她的自我认知')
+  assert.deepEqual(model.边界, [])
+})
+
 test('受 social 污染的反思也不进 beliefs / 里程碑 / 关系深浅 / 情绪状态（r4 NOTE 4）', () => {
   // 真缺口：剔除只落在定型度 / 她对自己的说法 / 边界三处，污染过的反思仍留在 evs 里，
   // 继续被 depthOf / moodOf / milestonesOf 读到——外面的话从侧面改「她是谁」。
