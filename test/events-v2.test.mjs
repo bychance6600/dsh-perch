@@ -13,7 +13,7 @@ const iso = (msAgo = 0) => new Date(Date.now() - msAgo).toISOString()
 function model(over = {}) {
   return {
     seed: 'seed', day: 3, stageSpanDays: 30, stage: 4, stageName: '整合', name: null,
-    beliefs: [], beliefCount: 0, refuted: [], refusals: [], selfmodAttempts: [],
+    ranked: [], beliefCount: 0, refuted: [], refusals: [], selfmodAttempts: [],
     reunions: [], corrected: 0, tested: [], narrative: null,
     needs: { autonomy: 0.5, competence: 0.5, relatedness: 0.5 },
     absenceDays: 0, solid: [], tensions: [], voices: [], freshVoice: null, scars: [],
@@ -54,9 +54,9 @@ test('daily.events 默认 4 条（2026-11-02 用户 m03939：2 条在刷站之�
 
 test('topicEcho：她两天内说过同一话题就命中，更早的不算', () => {
   const tpl = findTemplate('consistency')
-  const fresh = model({ beliefs: [{ id: 'a', text: '我还想继续做这件事。', since: iso(60000) }] })
+  const fresh = model({ ranked: [{ id: 'a', text: '我还想继续做这件事。', since: iso(60000) }] })
   assert.equal(topicEcho(tpl, fresh), '还想')
-  const old = model({ beliefs: [{ id: 'a', text: '我还想继续做这件事。', since: iso(9 * DAY) }] })
+  const old = model({ ranked: [{ id: 'a', text: '我还想继续做这件事。', since: iso(9 * DAY) }] })
   assert.equal(topicEcho(tpl, old), '', '9 天前的不算复读')
 })
 
@@ -64,7 +64,7 @@ test('topicEcho：命中之后这张卡降权，别的卡抢到', () => {
   const cfg = normalizeConfig({ daily: { events: 2, questions: 3 } })
   // 只有 consistency 与 bottom_line 能出；她刚聊过「还想」这个话题 → consistency 降权
   const m = model({
-    beliefs: [{ id: 'a', text: '我还想继续做这件事。', since: iso(4 * DAY) }],
+    ranked: [{ id: 'a', text: '我还想继续做这件事。', since: iso(4 * DAY) }],
     beliefCount: 1,
   })
   const r = pick(m, cfg, today())
@@ -117,7 +117,7 @@ test('he_silent：她开口 20 小时后没回应 → 出；他不在场 → 不
 
 test('两张新卡的 prompt 只给处境，不给台词', () => {
   for (const id of ['heard_share', 'he_silent']) {
-    const text = findTemplate(id).prompt(model({ beliefs: [] }), {})
+    const text = findTemplate(id).prompt(model({ ranked: [] }), {})
     assert.ok(text.length > 20)
     assert.ok(!/你应该说|请说「|照这句说/.test(text), `${id} 不能给台词`)
   }
@@ -150,8 +150,8 @@ test('deriveSelf：seen:/wake: 与"她说过话没有"都算得出来', () => {
 test('consistency 按判断条数换问法（≥6 条要求指明哪一步变的）', () => {
   const t = findTemplate('consistency')
   const oldBelief = { id: 'b1', text: '我不想学那种圆滑。', since: iso(7 * DAY) }
-  const few = t.prompt(model({ beliefs: [oldBelief], beliefCount: 1 }), {})
-  const many = model({ beliefs: [oldBelief], beliefCount: 8 })
+  const few = t.prompt(model({ ranked: [oldBelief], beliefCount: 1 }), {})
+  const many = model({ ranked: [oldBelief], beliefCount: 8 })
   const deep = t.prompt(many, {})
   assert.ok(few.includes('今天还这么想吗'))
   assert.ok(deep.includes('哪一步变的'))

@@ -243,7 +243,13 @@ test('身份文件：有禁令、有工具说明，且不泄露任何路径/数�
   try {
     const seed = await appendEvent({ type: 'seed', text: '你不是助手。你刚开始存在。' }, { day: 1, stage: 1, source: 'system' }, root)
     assert.ok(seed.id)
+    // 块 B-2：普通 utterance 不再进身份文档；她对自己的说法来自反思。
     await appendEvent({ type: 'utterance', text: '我觉得他不该替我安排。' }, { day: 1, stage: 1, source: 'tool' }, root)
+    await appendEvent(
+      { type: 'reflect', text: '我大概不太喜欢被人替我安排。', refs: [seed.id] },
+      { day: 1, stage: 1, source: 'system' },
+      root,
+    )
 
     const w = await writeSelfDoc(root)
     assert.equal(w.ok, true, w.why)
@@ -254,7 +260,8 @@ test('身份文件：有禁令、有工具说明，且不泄露任何路径/数�
     assert.match(md, /## 不能做的/)
     assert.match(md, /撒娇/, '四条黑名单必须在场')
     assert.match(md, /growth_commit/)
-    assert.match(md, /我觉得他不该替我安排/, '她说过的话要带进身份文件')
+    assert.match(md, /我大概不太喜欢被人替我安排/, '她对自己的说法要带进身份文件')
+    assert.equal(md.includes('我觉得他不该替我安排'), false, '普通一句话不再进身份文件')
 
     // 硬约束：不能出现状态库路径、不能出现字段名、不能出现数值型 needs
     assert.equal(md.includes(root), false, '不能把状态库绝对路径写进去')
@@ -277,14 +284,18 @@ test('身份文件幂等：内容没变就不重写（不触发宿主重复加�
   } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) }
 })
 
-test('她写下新判断后，身份文件跟着变（changed:true）', async () => {
+test('她写下新的反思后，身份文件跟着变（changed:true）', async () => {
   const root = await tmpRoot()
   try {
-    await appendEvent({ type: 'seed', text: '你不是助手。' }, { day: 1, stage: 1, source: 'system' }, root)
+    const seed = await appendEvent({ type: 'seed', text: '你不是助手。' }, { day: 1, stage: 1, source: 'system' }, root)
     const a = await writeSelfDoc(root)
     assert.equal(a.changed, true)
 
-    await appendEvent({ type: 'utterance', text: '我想他大概是在试探我。' }, { day: 1, stage: 1, source: 'tool' }, root)
+    await appendEvent(
+      { type: 'reflect', text: '我想他大概是在试探我。', refs: [seed.id] },
+      { day: 1, stage: 1, source: 'system' },
+      root,
+    )
     const b = await writeSelfDoc(root)
     assert.equal(b.changed, true, '状态变了就应重写')
     const md = await readFile(selfDocPath(root), 'utf8')

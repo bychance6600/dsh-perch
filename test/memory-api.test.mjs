@@ -125,8 +125,8 @@ test('记忆 API：?kinds=belief 保持老信封，不多 meta、不多原话层
       const json = await getMemory(routes, '?kinds=belief')
 
       assert.deepEqual(Object.keys(json).sort(), [
-        'edges', 'events', 'generatedAt', 'nodes', 'ok', 'stage', 'stageName', 'stats',
-      ], '老客户端只问 belief 时，返回的字段与加三层之前完全一样')
+        'edges', 'events', 'generatedAt', 'nodes', 'ok', 'stats',
+      ], '块 B-2：旧 stage/stageName 不再出接口；其余老信封字段不变')
       assert.equal(json.meta, undefined, '只问 belief 时不许加 meta')
       assert.ok(json.nodes.length > 0)
       assert.ok(json.nodes.every((n) => n.kind === 'belief' || n.kind === 'scar'),

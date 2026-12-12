@@ -146,41 +146,46 @@ test('观测台 /state 不泄露 needs 数值', async () => {
     for (const leak of ['autonomy', 'competence', 'relatedness', 'needs', 'affinity']) {
       assert.ok(!dumped.includes(leak), `观测台不应返回 ${leak}`)
     }
-    assert.ok(res.json.stageName)
+    // 块 B-2：旧 stageName 不再出接口；新字段只读给出。
+    assert.equal('stageName' in res.json, false)
+    assert.ok(Array.isArray(res.json.边界))
+    assert.equal(typeof res.json.她对自己的说法, 'string')
 
     h.dispose?.()
   })
 })
 
-test('/state 与 /memory 把「对不上」和「记得很牢」报出来（2026-10-24 P0）', async () => {
+test('/state 与 /memory 报出四个新字段（块 B-2，判断表不再出接口）', async () => {
   await withRoot(async (root) => {
     const { ctx, routes } = fakeCtx()
     const h = apply(ctx, { root })
     await new Promise((r) => setTimeout(r, 120))
 
-    // 两句极性相反、剥掉否定后是同一件事 → 她心里对不上
-    // 注意：正面那句不能带「别 / 没 / 无」——那些字本身就算否定词，两句会同极性而被跳过。
     await appendEvent({ type: 'utterance', source: 'tool', text: '它是在看我。' }, {}, root)
-    await appendEvent({ type: 'utterance', source: 'tool', text: '它不是在看我。' }, {}, root)
 
     const stateRoute = await waitFor(() => routes.find((r) => r.path === '/dsh-perch/state'))
     const sres = fakeRes()
     await stateRoute.handler({ url: '/dsh-perch/state', method: 'GET' }, sres)
     assert.equal(sres.code, 200)
-    assert.ok(sres.json.tension, '对不上要在 /state 里露出来')
-    assert.equal(sres.json.tension.count, 1)
-    assert.ok(sres.json.tension.a && sres.json.tension.b, '两句原话都要给，界面才能显示')
-    assert.equal(typeof sres.json.solidCount, 'number')
+    assert.equal(typeof sres.json.她对自己的说法, 'string')
+    assert.ok(Array.isArray(sres.json.边界))
+    assert.equal(typeof sres.json.情绪状态, 'string')
+    assert.ok(Array.isArray(sres.json.手上的东西))
+    // 旧判断表字段不再出接口
+    assert.equal('tension' in sres.json, false)
+    assert.equal('solidCount' in sres.json, false)
+    assert.equal('beliefCount' in sres.json, false)
 
     const memRoute = await waitFor(() => routes.find((r) => r.path === '/dsh-perch/memory'))
     const mres = fakeRes()
     await memRoute.handler({ url: '/dsh-perch/memory', method: 'GET' }, mres)
     assert.equal(mres.code, 200)
-    assert.equal(mres.json.sections.tensions, 1)
-    assert.ok(mres.json.sections.tensionFirst)
-    assert.equal(typeof mres.json.sections.solid, 'number')
-    // 界面说的「在眼前」必须和真正注入的条数一致（曾出现 8 vs 3 的虚报）
-    assert.ok(mres.json.sections.beliefsShown <= 3)
+    assert.equal(typeof mres.json.sections.selfStatement, 'number')
+    assert.equal(typeof mres.json.sections.boundaries, 'number')
+    assert.equal(typeof mres.json.sections.mood, 'string')
+    assert.equal(typeof mres.json.sections.held, 'number')
+    assert.equal('tensions' in mres.json.sections, false)
+    assert.equal('beliefsShown' in mres.json.sections, false)
 
     h.dispose?.()
   })
@@ -707,7 +712,7 @@ test('屋子会话没了：退回独立会话，并且把原因说出来', async
   })
 })
 
-test('整条链路：她说一句 → 判断数 +1 → 阶段门仍卡着（不跳级）', async () => {
+test('整条链路：她说一句 → 判断原料 +1 → stage 仍按里程碑计数（不跳级）', async () => {
   await withRoot(async (root) => {
     await writeConfig(normalizeConfig({ stageSpanDays: 30 }), root)
     const { ctx, tools } = fakeCtx()
@@ -719,9 +724,10 @@ test('整条链路：她说一句 → 判断数 +1 → 阶段门仍卡着（不�
 
     const { events } = await readEvents(root)
     const m = deriveSelf(events, { stageSpanDays: 30 })
-    assert.equal(m.beliefCount, 1)
-    assert.equal(m.stage, 1, '只过 trust 门、没过 autonomy 门，不该到 stage 2')
-    assert.equal(m.stageGate.pending, 'autonomy')
+    assert.equal(m.ranked.length, 1)
+    assert.equal(m.stage, 0, '只有一句普通的话，没有里程碑')
+    assert.equal(m.stage, m.里程碑)
+    assert.equal(m.stageGate, undefined, '旧阶段门字段已删')
 
     h.dispose?.()
   })

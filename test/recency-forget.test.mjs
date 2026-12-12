@@ -114,7 +114,7 @@ test('折叠话题不命中时那句不出现，belief.text 也能当话题', ()
 
 test('M5b：pinned 不会被当成折叠的旧话', () => {
   const model = {
-    beliefs: [
+    ranked: [
       { id: 'o0', text: '今天风很大' },
       { id: 'o1', text: '楼下有只猫' },
       { id: 'o2', text: '我后来换了说法' },

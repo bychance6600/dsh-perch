@@ -175,7 +175,7 @@ test('遗忘的 refTexts 超过 200 字时被截断', () => {
     ev(T0 - DAY, { type: 'revise', text: '我后来换了说法', verdict: 'refuted', refs: [old.id] }),
     old,
   ], { now: T0 })
-  const b = (model.beliefs ?? []).find((x) => Array.isArray(x.refTexts) && x.refTexts.length)
+  const b = (model.ranked ?? []).find((x) => Array.isArray(x.refTexts) && x.refTexts.length)
   assert.ok(b, '应有带 refTexts 的判断')
   assert.equal(b.refTexts[0].length, 200)
   assert.equal(b.refTexts[0], longText.slice(0, 200))
