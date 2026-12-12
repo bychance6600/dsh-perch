@@ -104,5 +104,5 @@ test('白名单里额外放行的工具要念给她听（0.6.1，用户 m01371�
   assert.ok(withQq.includes('qq_send_message'))
   assert.ok(withQq.includes('qq_get_unread_messages'))
   assert.ok(withQq.includes('qq_reply'))
-  assert.ok(withQq.includes('也在你手边'), '要说清这是她能用的手，不是权限事故')
+  assert.ok(withQq.includes('也在我手边'), '要说清这是她能用的手，不是权限事故')
 })

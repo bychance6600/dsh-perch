@@ -162,8 +162,8 @@ test('身份文档里明确写着：那是别人说的，只有她说出口才�
   const text = personaLine(m, { budget: 4000 })
   assert.match(text, /## 你读到的一句话/)
   assert.match(text, /这游戏根本不值得买/)
-  assert.match(text, /陌生人在评论区写的，不是你写的/)
-  assert.match(text, /只有当你自己把说法说出口/)
+  assert.match(text, /陌生人在评论区写的，不是我写的/)
+  assert.match(text, /只有我自己把说法说出口/)
 })
 
 // -------------------------------------------------------------------- 模板

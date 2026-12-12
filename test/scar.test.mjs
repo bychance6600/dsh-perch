@@ -87,7 +87,7 @@ test('身份文档里疤是核心段：写「至今没想通」，且预算再�
   const m = deriveSelf(base([react('r1', 'insist'), ev('u2', 'utterance', 3, CONCEDE)]))
   const text = personaLine(m, { budget: 1 })
   assert.ok(text.includes('## 你至今没想通的事'))
-  assert.ok(text.includes('这件事你至今没想通'))
+  assert.ok(text.includes('这件事我至今没想通'))
   assert.ok(text.includes(REFUSE))
   assert.ok(text.includes(CONCEDE), '把她当初让步那句话也摊出来')
   assert.ok(text.includes('refs 指向当初那次拒绝'))

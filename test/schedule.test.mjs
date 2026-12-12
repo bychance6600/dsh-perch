@@ -42,7 +42,7 @@ test('说明书讲清三件事：怎么定、到点怎么做、歇着时先别�
   assert.ok(/每天|daily|at/.test(SCHEDULE_BRIEF), '得写清时间怎么写')
   assert.ok(SCHEDULE_BRIEF.includes('定时消息'), '到点来的是什么，要先说清')
   assert.ok(SCHEDULE_BRIEF.includes('歇着'), '宿主投递不经过插件的闸门，这条只能靠她记住')
-  assert.ok(SCHEDULE_BRIEF.includes('不替你记成长'), '别让她以为提醒做完就自动算成长')
+  assert.ok(SCHEDULE_BRIEF.includes('不替我记成长'), '别让她以为提醒做完就自动算成长')
 })
 
 test('身份文档只在放行时挂这段说明书', () => {
