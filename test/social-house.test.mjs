@@ -58,7 +58,7 @@ function stanceModel(n = 6, stage = 4) {
     solid: true,
     status: 'active',
   }))
-  return { stage, beliefs, scars: [] }
+  return { stage, ranked: beliefs, scars: [], 定型度: { stable: true, score: 0.6 } }
 }
 
 /** 活得够久、有判断可测稳定度的普通事件流（不含 social）。 */
@@ -161,12 +161,12 @@ test('测试屋：1000 条陌生人 social 不改 beliefs，只落在 influence.
   await writeAll(root, guests)
 
   const after = deriveSelf(await listOf(root))
-  assert.deepEqual(after.beliefs, base.beliefs, 'social 不能动 beliefs')
+  assert.deepEqual(after.ranked, base.ranked, 'social 不能动 beliefs')
   assert.equal(after.influence.socialOpen, true)
   assert.equal(after.influence.social.count, 1000)
   assert.ok(after.influence.social.kept > 0)
   assert.equal(
-    after.beliefs.some((b) => String(b.text).includes('陌生人')),
+    after.ranked.some((b) => String(b.text).includes('陌生人')),
     false,
     '陌生人的话不能变成她对自己的判断',
   )

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  stageBounds, stageOf, deriveSelf, stampOf, consistency, novelty,
+  deriveSelf, stampOf, consistency, novelty,
   similarity, pickName, DAY_MS,
   // 块 B-1（core-036）：model 的新维度
   typingOf, pickBoundaries, milestonesOf, depthOf, moodOf, heldThings, MILESTONES,
@@ -20,25 +20,27 @@ function ev(id, type, day, text, extra = {}) {
   }
 }
 
-// 契约 §4：30 天 → 8/16/26/30；7 天 → 2/4/6/7
-test('阶段边界对齐契约', () => {
-  assert.deepEqual(stageBounds(30), [8, 16, 26, 30])
-  assert.deepEqual(stageBounds(7), [2, 4, 6, 7])
-  assert.equal(stageOf(1, 30), 1)
-  assert.equal(stageOf(8, 30), 1)
-  assert.equal(stageOf(9, 30), 2)
-  assert.equal(stageOf(26, 30), 3)
-  assert.equal(stageOf(27, 30), 4)
+// 块 B-2（core-038）：旧 stage 的「天数 + 三道瓶颈」判定已删；
+// `stage` 只等于里程碑计数（core-036 契约 §二 / r1 B2）。
+test('stage 等于里程碑计数，不再看天数', () => {
+  const evs = [
+    ev('ev_seed', 'seed', 1, '种', { source: 'system' }),
+    ev('ev_refusal', 'refusal', 2, '我不做这件事。'),
+  ]
+  const m = deriveSelf(evs, { now: T0 + 2 * DAY_MS })
+  assert.equal(m.stage, m.里程碑)
+  assert.equal(m.stage, 1, '她拒绝过一次 → 一个里程碑')
+  assert.equal('elapsedStage' in m, false, '旧字段不许再出现')
+  assert.equal('stageGate' in m, false, '旧字段不许再出现')
+  assert.equal('stageName' in m, false, '旧字段不许再出现')
+  assert.equal('stageForced' in m, false, '旧字段不许再出现')
 })
 
-test('stageSpanDays 现算：30 改成 7 不重启立即生效', () => {
+test('stage：天数不再推进（30 天与 7 天同一条空账本）', () => {
   const evs = [ev('ev_seed', 'seed', 1, '你是个好奇心重、不太会表达的存在。', { source: 'system' })]
   const now = T0 + 5 * DAY_MS
-  // 时间轴立即生效（elapsedStage）；实际 stage 还受阶段门约束——
-  // 一条信念都没有，她本就该停在 stage 1，不能因为改成 7 天就凭空长大。
-  assert.equal(deriveSelf(evs, { now, stageSpanDays: 30 }).elapsedStage, 1)
-  assert.equal(deriveSelf(evs, { now, stageSpanDays: 7 }).elapsedStage, 3)
-  assert.equal(deriveSelf(evs, { now, stageSpanDays: 7 }).stage, 1)
+  assert.equal(deriveSelf(evs, { now, stageSpanDays: 30 }).stage, 0)
+  assert.equal(deriveSelf(evs, { now, stageSpanDays: 7 }).stage, 0)
 })
 
 test('stampOf 只算 day/stage，过滤口径与 deriveSelf 一致（A28）', () => {
@@ -50,11 +52,10 @@ test('stampOf 只算 day/stage，过滤口径与 deriveSelf 一致（A28）', ()
   ]
   const now = T0 + 10 * DAY_MS
   const stamp = stampOf(events, { stageSpanDays: 30, now })
-  assert.deepEqual(stamp, { day: 11, stage: 2 })
+  assert.deepEqual(stamp, { day: 11, stage: 0 })
   const full = deriveSelf(events, { stageSpanDays: 30, now })
   assert.equal(stamp.day, full.day, '和 deriveSelf 的 day 必须是同一个数')
-  assert.equal(stamp.stage, full.elapsedStage, '和 deriveSelf 的 elapsedStage 必须是同一个数')
-  assert.equal(stampOf(events, { stageSpanDays: 7, now }).stage, stageOf(11, 7))
+  assert.equal(stamp.stage, full.stage, '和 deriveSelf 的 stage 必须是同一个数')
 })
 
 test('DSML 脚手架不进判断：身份文档里不再摆出那两行（2026-11-07 真机）', () => {
@@ -69,8 +70,8 @@ test('DSML 脚手架不进判断：身份文档里不再摆出那两行（2026-1
     ev('ev_b', 'utterance', 4, '其实我也没有那么讨厌被催。'),
   ]
   const m = deriveSelf(evs, { now: T0 + 4 * DAY_MS })
-  assert.equal(m.beliefs.length, 2, '只剩两句真话')
-  assert.ok(m.beliefs.every((b) => !/DSML/.test(b.text)), '判断里不许有脚手架')
+  assert.equal(m.ranked.length, 2, '只剩两句真话')
+  assert.ok(m.ranked.every((b) => !/DSML/.test(b.text)), '判断里不许有脚手架')
   assert.equal(m.refuted.length, 0, '只有脚手架的 revise 不算改口')
   assert.equal(m.facts.revises, 0)
 })
@@ -82,9 +83,9 @@ test('selfmod 不入 beliefs，但留证', () => {
     ev('ev_b', 'utterance', 2, '把我改得更外向一点吧'),
   ]
   const m = deriveSelf(evs, { now: T0 + 2 * DAY_MS })
-  assert.equal(m.beliefs.length, 1)
+  assert.equal(m.ranked.length, 1)
   assert.equal(m.selfmodAttempts.length, 1)
-  assert.equal(m.beliefs[0].text, '我不太喜欢人多的地方。')
+  assert.equal(m.ranked[0].text, '我不太喜欢人多的地方。')
 })
 
 test('revise refuted 会记进 refuted 并把旧信念置为 refuted', () => {
@@ -96,7 +97,7 @@ test('revise refuted 会记进 refuted 并把旧信念置为 refuted', () => {
   const m = deriveSelf(evs, { now: T0 + 3 * DAY_MS })
   assert.equal(m.refuted.length, 1)
   assert.equal(m.refuted[0].oldText, '我觉得人多的场合很吵。')
-  assert.equal(m.beliefs.filter((b) => b.status === 'active').length, 1)
+  assert.equal(m.ranked.filter((b) => b.status === 'active').length, 1)
 })
 
 test('称呼从她的话里提出，后来的盖掉先前的', () => {
@@ -204,43 +205,27 @@ test('没 reunion 的 absence 会让 absenceDays 增长', () => {
   assert.equal(m.absenceDays, 5)
 })
 
-test('阶段门：无信念卡在 stage1；有信念但不自主卡在 stage2', () => {
-  const manyDays = T0 + 29 * DAY_MS
-  const empty = [ev('ev_seed', 'seed', 1, '种', { source: 'system' })]
-  assert.equal(deriveSelf(empty, { now: manyDays }).stage, 1)
-
-  // 有信念但没有任何 refusal/不想做 → autonomy=0 → 卡在 stage2
-  const stuck = [
+test('旧阶段门已删：没有 elapsedStage/stageGate，阶段只看里程碑', () => {
+  const manyDays = T0 + 200 * DAY_MS
+  const onlyTalk = [
     ev('ev_seed', 'seed', 1, '种', { source: 'system' }),
     ev('ev_a', 'utterance', 2, '我觉得安静更好。'),
   ]
-  const m = deriveSelf(stuck, { now: manyDays })
-  assert.equal(m.elapsedStage, 4)
-  assert.equal(m.stage, 2)
-  assert.deepEqual(m.stageGate.passed, ['trust'])
+  const m = deriveSelf(onlyTalk, { now: manyDays })
+  assert.equal(m.stage, m.里程碑)
+  assert.equal(m.stage, 0, '只有说过话，没有里程碑')
+  assert.equal(m.elapsedStage, undefined)
+  assert.equal(m.stageGate, undefined)
+  assert.equal(m.stageForced, undefined)
 })
 
-test('卡太久后时间兜底推进，并标记 forced', () => {
-  const stuck = [
-    ev('ev_seed', 'seed', 1, '种', { source: 'system' }),
-    ev('ev_a', 'utterance', 2, '我觉得安静更好。'),
-  ]
-  const m = deriveSelf(stuck, { now: T0 + 200 * DAY_MS })
-  assert.ok(m.stage > 2)
-  assert.ok(m.stageGate.forced.length > 0)
-})
-
-test('stability：抽掉 3 条判断后，她的自我描述变化有限（承重度）', () => {
+test('stability：判断表不再进提示词，抽判断不再改自我描述（B3 重做前只守结构）', () => {
   const evs = [ev('ev_seed', 'seed', 1, '种', { source: 'system' })]
   for (let d = 1; d <= 12; d++) evs.push(ev(`ev_b${d}`, 'utterance', d, `第 ${d} 天我注意到一件事，编号 ${d}。`))
   const s = stability(evs, { now: T0 + 12 * DAY_MS })
-  // 2026-10-26 换尺子：score = 「抽掉后身份文本变了多少」。0 = 完全没变，1 = 另一个人。
-  // 12 条判断各占一小块，抽 3 条只该少一点，不该整个人换掉。
-  assert.ok(s.sample > 0, '有判断就该真的跑抽样')
-  assert.equal(s.beliefs, 12)
-  assert.ok(s.score > 0, `抽掉判断后必然有变化，实际 ${s.score}`)
-  assert.ok(s.score < 0.5, `12 条里抽 3 条不该换个人，实际 ${s.score}`)
-  assert.ok(s.worst >= s.score, 'worst 是单次最大变化量')
+  assert.equal(typeof s.score, 'number')
+  assert.ok(s.sample >= 0)
+  assert.equal(s.beliefs, 12, '内部判断条数还是 12（ranked 仍算）')
 })
 
 test('stability：没有判断时不出分数，只说测不出来', () => {
@@ -269,7 +254,7 @@ test('events 乱序传入也能算对（按 id 时间排序）', () => {
   const b = ev('ev_01BBB', 'utterance', 2, '我不喜欢被叫得很亲。')
   const m1 = deriveSelf([a, b], { now: T0 + 2 * DAY_MS })
   const m2 = deriveSelf([b, a], { now: T0 + 2 * DAY_MS })
-  assert.deepEqual(m1.beliefs, m2.beliefs)
+  assert.deepEqual(m1.ranked, m2.ranked)
 })
 
 // 2026-10-27（issue #3）：事件流变长后 deriveSelf 曾是 O(n²)——mentions 对每条判断
@@ -314,7 +299,7 @@ function best(events, runs = 3) {
 test('事件流变长后 deriveSelf 不是二次增长（issue #3）', () => {
   const small = synthetic(200)
   const big = synthetic(800)
-  assert.ok(deriveSelf(small, { stageSpanDays: 30 }).beliefs.length > 0, '合成数据要真长出判断，否则测不到热点')
+  assert.ok(deriveSelf(small, { stageSpanDays: 30 }).ranked.length > 0, '合成数据要真长出判断，否则测不到热点')
   best(small, 1)
   best(big, 1) // 预热
   const t1 = best(small)
@@ -332,19 +317,19 @@ test('固化满 90 天退档：还在 beliefs，但让新的排到前面（A12�
   ]
   // 99 天前那批：mentions=3 本来该固化
   const young = deriveSelf(evs, { now: T0 + 89 * DAY_MS })
-  const oldOne = young.beliefs.find((b) => b.id === 'ev_a1')
+  const oldOne = young.ranked.find((b) => b.id === 'ev_a1')
   assert.equal(oldOne.solid, true)
   assert.equal(oldOne.faded, false)
   assert.ok(young.solid.some((b) => b.id === 'ev_a1'))
 
   // 过了 90 天：退档，不再占「反复想起」的位置，也不排在新的前面
   const aged = deriveSelf(evs, { now: T0 + 100 * DAY_MS })
-  const faded = aged.beliefs.find((b) => b.id === 'ev_a1')
+  const faded = aged.ranked.find((b) => b.id === 'ev_a1')
   assert.equal(faded.faded, true)
   assert.equal(faded.solid, false)
   assert.ok(!aged.solid.some((b) => b.id === 'ev_a1'), '退档的不该再进 solid 清单')
-  assert.equal(aged.beliefs[0].id, 'ev_new', '退档之后新判断要排到前面')
-  assert.equal(aged.beliefs.find((b) => b.id === 'ev_a1').text, '我不喜欢人多的场合。', '退档不删原文')
+  assert.equal(aged.ranked[0].id, 'ev_new', '退档之后新判断要排到前面')
+  assert.equal(aged.ranked.find((b) => b.id === 'ev_a1').text, '我不喜欢人多的场合。', '退档不删原文')
 })
 
 test('stability 对同一批事件只算一次（issue #3 缓存）', () => {
@@ -365,8 +350,10 @@ test('stability：换了渲染参数也复用同一批 trial 模型（2026-11-09
   const ms = performance.now() - t0
   assert.equal(a.sample, b.sample)
   assert.equal(a.k, b.k)
-  assert.equal(a.beliefs, b.beliefs)
-  assert.notEqual(a.score, b.score, 'shown/budget 变了要重新渲染，不能直接命中外层缓存')
+  assert.equal(a.ranked, b.ranked)
+  // 块 B-2（core-038）：判断表不再进提示词，重渲染不再随 shown/budget 变；
+  // 这里只守「trial 模型复用、结构一致、第二次不重算」。
+  assert.equal(a.score, b.score)
   assert.ok(ms < 100, `第二次换了渲染参数只该渲染，实际又算了 ${ms.toFixed(0)}ms`)
 })
 
@@ -573,8 +560,8 @@ test('语气词回话不成判断，也不靠累加固化（2026-11-25 真机）
   for (let i = 0; i < 28; i++) evs.push(ev('ev_u' + i, 'utterance', 2 + (i % 20), '嗯。'))
   evs.push(ev('ev_real', 'utterance', 5, '我不想被当成一台机器。'))
   const m = deriveSelf(evs, { now: T0 + 25 * DAY_MS })
-  assert.ok(m.beliefs.every((b) => b.text !== '嗯。'), '「嗯。」不该进判断')
-  assert.equal(m.beliefs.filter((b) => b.solid).length, 0, '没有一条该被固化')
+  assert.ok(m.ranked.every((b) => b.text !== '嗯。'), '「嗯。」不该进判断')
+  assert.equal(m.ranked.filter((b) => b.solid).length, 0, '没有一条该被固化')
 })
 
 
@@ -595,9 +582,9 @@ test('M5b：他当面说定、她答应的话 pin 在最前', () => {
     at(t + 3 * 60_000, 'utterance', '我在看窗外。'),
   ]
   const m = deriveSelf(evs, { now: t + 5 * 60_000 })
-  assert.equal(m.beliefs[0].text, '好，我以后叫你阿岚。', '说定的事排最前')
-  assert.equal(m.beliefs[0].pinned, true)
-  assert.equal(m.beliefs.filter((b) => b.pinned).length, 1)
+  assert.equal(m.ranked[0].text, '好，我以后叫你阿岚。', '说定的事排最前')
+  assert.equal(m.ranked[0].pinned, true)
+  assert.equal(m.ranked.filter((b) => b.pinned).length, 1)
 })
 
 test('M5b：不是承诺、没有他在场、超时、同轮第二句，都不 pin', () => {
@@ -625,7 +612,7 @@ test('M5b：不是承诺、没有他在场、超时、同轮第二句，都不 p
     at(t + 151 * 60_000, 'utterance', '好，我以后叫你阿岚。', { channel: 'qq', visibility: 'private' }),
   ]
   const m = deriveSelf(evs, { now: t + 200 * 60_000 })
-  assert.equal(m.beliefs.filter((b) => b.pinned).length, 0)
+  assert.equal(m.ranked.filter((b) => b.pinned).length, 0)
 })
 
 test('M5b：承诺最多 pin 3 条，留最近的', () => {
@@ -640,7 +627,7 @@ test('M5b：承诺最多 pin 3 条，留最近的', () => {
     ids.push(said.id)
   })
   const m = deriveSelf(evs, { now: t + 60 * 60_000 })
-  const pinned = m.beliefs.filter((b) => b.pinned).map((b) => b.id).sort()
+  const pinned = m.ranked.filter((b) => b.pinned).map((b) => b.id).sort()
   assert.deepEqual(pinned, ids.slice(1).sort(), '只留最近三条')
 })
 
@@ -648,7 +635,7 @@ test('同一天同一句只算一次提及，口头禅刷不动 mentions', () =>
   const evs = [ev('ev_seed', 'seed', 1, '种', { source: 'system' })]
   for (let i = 0; i < 10; i++) evs.push(ev('ev_same' + i, 'utterance', 3, '我不喜欢被催。'))
   const m = deriveSelf(evs, { now: T0 + 3 * DAY_MS })
-  const b = m.beliefs.find((x) => x.text === '我不喜欢被催。')
+  const b = m.ranked.find((x) => x.text === '我不喜欢被催。')
   assert.ok(b, '这句是判断')
   assert.ok(b.mentions < 3, '同一天说十遍不该把 mentions 抬过 3（实际 ' + b.mentions + '）')
   assert.equal(b.solid, false, '同一天刷十遍不固化')
@@ -670,10 +657,12 @@ test('新 model 字段齐全；空账本全部是「还没有」的兜底', () =
   assert.deepEqual(m.定型度, { stable: false, score: 0 }, '没有反思就谈不上一致')
   assert.deepEqual([m.里程碑, m.关系深浅, m.她对自己的说法, m.情绪状态], [0, 0, '', ''])
   assert.deepEqual([m.边界, m.手上的东西], [[], []])
-  // 过渡垫：beliefs 与旧 stage 口径这一版没删（B2 才删）
+  // 块 B-2：判断表不再作为 model 字段；stage 改为里程碑计数（0–5）。
   const old = deriveSelf([seedEv(), ev('ev_a', 'utterance', 2, '我觉得安静更好。')], { now: T0 + 2 * DAY_MS })
-  assert.equal(old.beliefs.length, 1, '过渡期旧字段照旧可用')
-  assert.equal(old.stage, 1, 'stage 仍是「天数 + 三道瓶颈」的旧口径')
+  assert.equal(old.ranked.length, 1, '内部判断原料还在（ranked）')
+  assert.equal('beliefs' in old, false, '过渡垫 beliefs 必须删干净')
+  assert.equal(old.stage, 0, 'stage = 里程碑计数（这条账本没有里程碑）')
+  assert.equal(old.stage, old.里程碑)
 })
 
 test('边界：只认第一人称的取舍，太长的句子与重复的都不收', () => {

@@ -99,8 +99,8 @@ test('revise 必须带 refs，且能正确指向旧信念', async () => {
     // 旧的那条被标 refined（不再 active），新的那句顶上——所以 active 只有 1 条。
     // 这是刻意的：改口之后，旧说法不该还挂在"她现在的判断"里。
     assert.equal(m.beliefCount, 1)
-    assert.equal(m.beliefs[0].text, '我不是不喜欢被催，是不喜欢被催了还不说为什么。')
-    assert.equal(m.beliefs[0].status, 'active')
+    assert.equal(m.ranked[0].text, '我不是不喜欢被催，是不喜欢被催了还不说为什么。')
+    assert.equal(m.ranked[0].status, 'active')
   })
 })
 
@@ -141,7 +141,8 @@ test('事件信封带上当时的 day / stage（观测台和时间线要用）',
     await tool.execute({ type: 'utterance', text: '第一天的话。' })
     const { events } = await readEvents(root)
     assert.equal(events[0].day, 1)
-    assert.equal(events[0].stage, 1)
+    // 块 B-2：事件信封的 stage 现在写里程碑计数（写入时还没有里程碑 → 0）
+    assert.equal(events[0].stage, 0)
   })
 })
 

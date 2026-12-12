@@ -11,7 +11,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { deriveSelf } from '../lib/derive.js'
-import { beliefOrigin } from '../lib/persona.js'
 import { searchEvents, renderBrief, registerRecall } from '../lib/recall.js'
 import { countEvents } from '../lib/eventcount.js'
 import { readJson } from '../lib/store.js'
@@ -42,13 +41,7 @@ test('拒绝词表：新词算拒绝，但「我不同意他」这种第三人�
   assert.equal(refused('我拒绝。'), 1, '旧词仍然算')
 })
 
-test('判断后面带日期与来路：改的口 / 推翻的 / 普通（A20）', () => {
-  const since = new Date(2026, 9, 1, 12, 0, 0).toISOString()
-  assert.equal(beliefOrigin({ since }), '（10-01）')
-  assert.equal(beliefOrigin({ since, verdict: 'refined' }), '（10-01 改的口）')
-  assert.equal(beliefOrigin({ since, verdict: 'refuted' }), '（10-01 推翻了以前那句）')
-  assert.equal(beliefOrigin({ since: '不是日期' }), '')
-})
+// 块 B-2（core-038）：判断表不再进身份文档，「判断后面带日期与来路」这条展示随它删。
 
 test('her_recall 的 brief 档：只给条数与短片段，不列 id（A20）', () => {
   const rows = [

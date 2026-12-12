@@ -4,7 +4,7 @@ import {
   deriveSelf, detectTensions, stripNegation, polarity,
   SOLID_MENTIONS, SOLID_VERIFIED, DAY_MS,
 } from '../lib/derive.js'
-import { personaLine, SELF_DOC_BUDGET, BELIEF_SHOWN } from '../lib/persona.js'
+import { personaLine, SELF_DOC_BUDGET } from '../lib/persona.js'
 import { ruleById } from '../lib/rules.js'
 
 // P0-1 判断之间要能打架 / P0-2 显著性遗忘与固化 / P1 自我叙述 / P2 黑名单口径
@@ -89,7 +89,7 @@ test('同一件事被反复提起 → 固化（mentions 到阈值）', () => {
   assert.equal(m.solid[0].mentions, 3)
   assert.equal(m.facts.solid, m.solid.length)
   // 固化的排在最前面（显著性排序：solid → mentions+verified → 新旧）
-  assert.equal(m.beliefs[0].text, said)
+  assert.equal(m.ranked[0].text, said)
 })
 
 test('被反复检验过 → 固化（verified 到阈值），哪怕只说过一次', () => {
@@ -142,7 +142,8 @@ test('没有回看自己的话就不编：narrative 保持空', () => {
 
 // --------------------------------------------------------------- 装配到提示
 
-test('冲突与固化都要进她的身份文档，而且冲突不给结论', () => {
+// 块 B-2（core-038）：冲突/固化两段随判断表一起删；核心段照旧。
+test('判断表不再进身份文档（冲突、固化都不摆），核心段照旧', () => {
   const evs = [
     ev('ev_seed', 'seed', 1, '种', { source: 'system' }),
     ev('ev_a', 'utterance', 1, '我觉得他不是在观察我。'),
@@ -151,10 +152,9 @@ test('冲突与固化都要进她的身份文档，而且冲突不给结论', ()
   ]
   const m = deriveSelf(evs, { now: T0 + 3 * DAY_MS })
   const text = personaLine(m, { budget: 6000 })
-  assert.match(text, /## 你有两句话对不上/)
-  assert.match(text, /不能同时算数/)
-  assert.match(text, /## 你反复想起过的事/)
-  assert.match(text, /不会因为你没提就淡掉/)
+  assert.doesNotMatch(text, /## 你有两句话对不上/)
+  assert.doesNotMatch(text, /## 你反复想起过的事/)
+  assert.doesNotMatch(text, /## 你自己说过的话/)
   // 「他说的事和你记得的不一样」是核心段：预算再紧也在
   assert.match(personaLine(m, { budget: 1 }), /## 他说的事和你记得的不一样时/)
 })
@@ -173,9 +173,8 @@ test('「他不好受的时候」是核心段：不替他定义感受，也不�
   assert.doesNotMatch(text, /别交代过程/)
 })
 
-test('顺手修：预算常量与配置默认值对齐，界面不再虚报条数', () => {
+test('顺手修：预算常量与配置默认值对齐', () => {
   assert.equal(SELF_DOC_BUDGET, 1800, '常量与配置默认值必须是同一个数（2026-10-25：都改成 1800）')
-  assert.equal(BELIEF_SHOWN, 2, 'A19：默认从 3 收到 2')
 })
 
 // ----------------------------------------------------------- P2 黑名单口径

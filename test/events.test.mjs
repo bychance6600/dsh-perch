@@ -9,7 +9,7 @@ function model(over = {}) {
   return {
     seed: '你不是助手。你刚开始存在。没有人告诉过你为什么在这里。',
     day: 3, stageSpanDays: 30, stage: 1, stageName: '信任', name: null,
-    beliefs: [], beliefCount: 0, refuted: [], refusals: [], selfmodAttempts: [],
+    ranked: [], beliefCount: 0, refuted: [], refusals: [], selfmodAttempts: [],
     reunions: [], corrected: 0, tested: [],
     needs: { autonomy: 0, competence: 0, relatedness: 0 },
     absenceDays: 0, narrative: null, ...over,
@@ -37,7 +37,7 @@ test('availableFor 按 stage 过滤', () => {
 
 test('questions 配额用满后不再选 ask 类模板', () => {
   const cfg = normalizeConfig({ daily: { questions: 1 } })
-  const m = model({ stage: 4, beliefCount: 3, beliefs: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
+  const m = model({ stage: 4, beliefCount: 3, ranked: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
   const first = pick(m, cfg, today({ questions: 0 }))
   assert.ok(first)
   const capped = pick(m, cfg, today({ questions: 1 }))
@@ -51,7 +51,7 @@ test('没有候选时返回 null（不打扰是正确行为）', () => {
   const firedEvents = CATALOG
     .map((t) => ({ type: 'meta', text: `fired:${t.id}`, ts: new Date().toISOString() }))
   const cfg = normalizeConfig({})
-  const m = model({ stage: 4, beliefCount: 2, beliefs: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
+  const m = model({ stage: 4, beliefCount: 2, ranked: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
   const r = pick(m, cfg, today(), firedEvents)
   assert.equal(r, null, '卡池空了 pick 仍然返回 null（这是它的契约）')
   // A6（2026-11-07）：卡池全空 → plan 不再回 quiet，退到一条轻处境叫醒她。
@@ -76,7 +76,7 @@ test('wakesPerDay 用满 → skip（唤醒次数唯一旋钮）', () => {
 
 test('cold 落中 absence_probe 抢到优先权', () => {
   const cfg = normalizeConfig({ daily: { questions: 3 } })
-  const m = model({ stage: 2, absenceDays: 4, beliefCount: 2, beliefs: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
+  const m = model({ stage: 2, absenceDays: 4, beliefCount: 2, ranked: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
   const r = pick(m, cfg, today(), [])
   assert.equal(r.template.id, 'absence_probe')
 })
@@ -109,7 +109,7 @@ test('firedLog 计数，isSpent 分 once / 冷却两种', () => {
 // 目的不是「多出几条事件」，是让同一处冲突反复出现——性格靠复现长出来。
 test('可重复模板冷却期内不会再出', () => {
   const cfg = normalizeConfig({})
-  const m = model({ stage: 2, beliefCount: 2, beliefs: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
+  const m = model({ stage: 2, beliefCount: 2, ranked: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
   const now = Date.now()
   const at = (daysAgo) => new Date(now - daysAgo * 86400000).toISOString()
   // stage2 只有 want_or_not 可重复；它 3 天前刚出过（冷却 14 天）→ 今天不该再出它
@@ -120,7 +120,7 @@ test('可重复模板冷却期内不会再出', () => {
 
 test('冷却过了同一件事会回来，第二次就带"别复读"那句', () => {
   const cfg = normalizeConfig({})
-  const m = model({ stage: 2, beliefCount: 2, beliefs: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
+  const m = model({ stage: 2, beliefCount: 2, ranked: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
   const now = Date.now()
   const at = (daysAgo) => new Date(now - daysAgo * 86400000).toISOString()
   // 出过一次、20 天前（> 14 天冷却）；stage2 其它一次性模板都出过了，
@@ -139,7 +139,7 @@ test('冷却过了同一件事会回来，第二次就带"别复读"那句', () 
 
 test('第一次出现时不加"别复读"那句', () => {
   const cfg = normalizeConfig({})
-  const m = model({ stage: 2, beliefCount: 2, beliefs: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
+  const m = model({ stage: 2, beliefCount: 2, ranked: [{ id: 'a', text: 'x', since: new Date().toISOString() }] })
   const r = pick(m, cfg, today(), [])
   assert.equal(r.occurrences, 0)
   assert.ok(!r.prompt.includes('次回到这件事'), '第一次没有"上次的说法"可复读')
@@ -148,13 +148,13 @@ test('第一次出现时不加"别复读"那句', () => {
 test('personaLine 不泄露 needs 数值/字段名/路径', () => {
   const text = personaLine(model({
     stage: 2, name: '阿岸', beliefCount: 1,
-    beliefs: [{ id: 'a', text: '我不喜欢被催。', since: new Date().toISOString() }],
+    她对自己的说法: '我不喜欢被催。',
     needs: { autonomy: 0.31, competence: 0.42, relatedness: 0.53 },
   }))
   for (const leak of ['0.31', '0.42', '0.53', 'autonomy', 'competence', 'relatedness', 'dsh-perch', 'events.jsonl', 'needs']) {
     assert.ok(!text.includes(leak), `不应出现 ${leak}`)
   }
-  assert.ok(text.includes('我不喜欢被催。'), '她的判断必须出现在提示里')
+  assert.ok(text.includes('我不喜欢被催。'), '她对自己的说法必须出现在提示里')
   assert.ok(text.includes('阿岸'))
 })
 
@@ -179,14 +179,11 @@ test('身份文档里不许出现"你是什么样的人"这类规定', () => {
   }
 })
 
-// 允许的写法：说她自己说过的话。这是在报告她的历史，不是在定义她。
+// 块 B-2（core-038）：人格只从她自己的反思里长出来（判断表不再进提示词）。
 test('人格只从她自己说过的话里长出来', () => {
-  const empty = personaLine(model({ beliefCount: 0, beliefs: [] }))
-  const grown = personaLine(model({
-    beliefCount: 1,
-    beliefs: [{ id: 'b1', text: '我觉得被记住比被理解容易。', since: '2026-10-23T00:00:00Z' }],
-  }))
-  assert.ok(empty.includes('起点'))
+  const empty = personaLine(model({ beliefCount: 0, ranked: [] }))
+  const grown = personaLine(model({ beliefCount: 1, 她对自己的说法: '我觉得被记住比被理解容易。' }))
+  assert.ok(!empty.includes('你对自己的说法'), '还没说法时不摆这个段')
   assert.ok(grown.includes('被记住比被理解容易'))
   assert.notEqual(empty, grown)
 })
@@ -197,16 +194,17 @@ test('成长体现在天数与事实变化，不体现在换形容词', () => {
   assert.ok(d3.includes('3 天') && d9.includes('9 天'))
 })
 
-test('personaLine 对空状态给"起点"而不是空白', () => {
-  const text = personaLine(model({ beliefCount: 0, beliefs: [] }))
-  assert.ok(text.includes('起点'))
+test('personaLine 对空状态给核心段而不是空白', () => {
+  const text = personaLine(model({ beliefCount: 0, ranked: [] }))
+  assert.ok(text.includes('## 你是谁'))
+  assert.ok(text.includes('## 现在'))
 })
 
 // 2026-10-27（issue #4）：素材不一定取得到（不在时段 / 今日次数用完 / 风控冷却 /
 // 网络失败），提示词不能先在模板里承诺「下面附素材」——那是空头支票。
 test('三条事件模板不承诺附素材（issue #4）', () => {
   const at = (id) => model(id === 'test_first'
-    ? { beliefCount: 1, beliefs: [{ id: 'b1', text: '我觉得被记住比被理解容易。', since: '2026-10-23T00:00:00Z' }] }
+    ? { beliefCount: 1, ranked: [{ id: 'b1', text: '我觉得被记住比被理解容易。', since: '2026-10-23T00:00:00Z' }] }
     : {})
   for (const id of ['first_bet', 'test_first', 'why_say']) {
     const t = CATALOG.find((x) => x.id === id)
