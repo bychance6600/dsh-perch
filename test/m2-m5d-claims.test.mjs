@@ -6,7 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { claimOf, softenClaims, CLAIM_ABSENT, CLAIM_HINT } from '../lib/pastclaims.js'
+import { claimOf, softenClaims, CLAIM_ABSENT, CLAIM_HINT, claimKeywordsOf, claimSentenceOf, findExcuses } from '../lib/pastclaims.js'
 import { findCommitments, pendingCommitments, reminderBlock, COMMIT_MAX, COMMIT_CHARS } from '../lib/commitments.js'
 
 const NOW = Date.parse('2026-11-30T12:00:00+08:00')
@@ -104,4 +104,18 @@ test('M5d：纸空了，纸条上的承诺就不再念', () => {
   const events = [{ type: 'utterance', origin: 'self', text: '回头我把纸上第 3 条划掉。', at: NOW - 20 * H }]
   assert.equal(pendingCommitments(events, { now: NOW, notes: [] }).length, 0)
   assert.equal(pendingCommitments(events, { now: NOW, notes: [{ text: '拼图' }] }).length, 1)
+})
+
+test('issue #78：肯定式经历按关键词查出处；拿「断片」当借口要拦', () => {
+  // 肯定式命中
+  assert.ok(claimSentenceOf('那本书我看过一阵，主角能苟就苟。'))
+  // 否定式不误判为肯定式
+  assert.equal(claimSentenceOf('我没看过那本书。'), null)
+  // 关键词：书名号里的书名
+  assert.deepEqual(claimKeywordsOf('我看过《洪荒：这个天帝太稳健》，挺好笑。'), ['洪荒：这个天帝太稳健'])
+  // 动词后名词
+  assert.ok(claimKeywordsOf('我去过上海外滩。').includes('上海外滩'))
+  // 借口
+  assert.equal(findExcuses('我这头断了，你再说一遍？').length, 1)
+  assert.equal(findExcuses('我不记得了，你提我一句？').length, 0)
 })
