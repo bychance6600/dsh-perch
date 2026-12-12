@@ -11,7 +11,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { deriveSelf, beliefStatesOf } from '../lib/derive.js'
 import { searchEvents } from '../lib/recall.js'
-import { MEMORY_PAGE } from '../lib/memory-page.js'
 
 const NOW = Date.parse('2026-11-12T12:00:00+08:00')
 
@@ -86,8 +85,5 @@ test('指针只派生：同一份事件重放两次全等', () => {
   assert.deepStrictEqual(deriveSelf(events, { now: NOW }), deriveSelf(events, { now: NOW }))
 })
 
-test('记忆页认识 revise 边与「原话 → 改口 → 现话」文案', () => {
-  assert.match(MEMORY_PAGE, /e\.kind==="revise"/)
-  assert.match(MEMORY_PAGE, /原话 → 改口 → 现话/)
-  assert.match(MEMORY_PAGE, /isRevise/)
-})
+// 记忆页（3D 图谱）已由 core-039 换成只读面板，不再画 revise 边；
+// 改口链本身仍由上面 4 条钉住，面板用例见 memory-page / memory-panel。

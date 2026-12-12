@@ -191,7 +191,7 @@ test('/state 与 /memory 报出四个新字段（块 B-2，判断表不再出接
   })
 })
 
-test('记忆图谱：页面认 text/html，数据同源只读，不带 Accept 仍走栅栏', async () => {
+test('记忆面板：页面认 text/html，数据分页只读，不带 Accept 仍走栅栏', async () => {
   await withRoot(async (root) => {
     // allow=false 模拟没登录的浏览器：除了明确放行的，所有 /dsh-perch/* 都该 403。
     const { ctx, routes } = fakeCtx({ allow: false })
@@ -202,10 +202,25 @@ test('记忆图谱：页面认 text/html，数据同源只读，不带 Accept �
     const page = fakeRes()
     await pageRoute.handler({ url: '/dsh-perch/memory', method: 'GET', headers: { accept: 'text/html,application/xhtml+xml' } }, page)
     assert.equal(page.code, 200, '地址栏直接打开要给整页，不能 403')
-    assert.match(page.body, /记忆图谱/)
-    assert.match(page.body, /\/dsh-perch\/api\/memory/, '页面要自己取数据')
+    assert.match(page.body, /<title>记忆 · dsh-perch<\/title>/)
+    assert.match(page.body, /\/dsh-perch\/memory-panel/, '页面要自己取分页数据')
+    assert.doesNotMatch(page.body, /<canvas|buildModel/, '只读面板不画 3D')
     assert.match(page.body, /读不到记忆/, '断网/空数据要有空态，不能白屏')
     assert.ok(!/(?:src|href)\s*=\s*["']https?:/i.test(page.body), '页面不引外部脚本/样式，断网也要能开')
+
+    // 面板数据接口：同源只读 JSON，分页给摘要；只认 GET。
+    const panelRoute = await waitFor(() => routes.find((r) => r.path === '/dsh-perch/memory-panel'))
+    const panel = fakeRes()
+    await panelRoute.handler({ url: '/dsh-perch/memory-panel?page=0&size=10', method: 'GET' }, panel)
+    assert.equal(panel.code, 200, '同源只读数据不设栅栏')
+    assert.equal(panel.json.ok, true)
+    assert.equal(panel.json.page, 0)
+    assert.equal(panel.json.size, 10)
+    assert.ok(Array.isArray(panel.json.items))
+    assert.equal(panel.json.total, 0, '空账本分页 total 是 0')
+    const denied = fakeRes()
+    await panelRoute.handler({ url: '/dsh-perch/memory-panel', method: 'POST' }, denied)
+    assert.equal(denied.code, 405, '面板接口没有写入口')
 
     const json = fakeRes()
     await pageRoute.handler({ url: '/dsh-perch/memory', method: 'GET' }, json)

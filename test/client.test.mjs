@@ -120,7 +120,7 @@ test('client.js 能被 ModuleLoader 装载，且导出了 apply / inject', async
   assert.equal(typeof exports.FishSection, 'function')
 })
 
-test('apply 注册设置节、侧栏「记忆图谱」行与 main 页面', async () => {
+test('apply 注册设置节、侧栏「记忆」行与 main 页面', async () => {
   const react = fakeReact()
   const { exports, opened } = await loadClient({ react })
 
@@ -163,7 +163,7 @@ test('apply 注册设置节、侧栏「记忆图谱」行与 main 页面', async
   const row = registered.find((x) => x.meta.name === 'sidebar.panellist')
   assert.equal(row.meta.id, 'roost-memory')
   assert.equal(row.meta.order, 2)
-  assert.equal(row.meta.label, '记忆图谱')
+  assert.equal(row.meta.label, '记忆')
   const icon = row.Component({ size: 16 })
   assert.equal(icon.type, 'svg')
   assert.equal(icon.props.width, 16)
@@ -181,7 +181,7 @@ test('apply 注册设置节、侧栏「记忆图谱」行与 main 页面', async
   walk(panel.Component())
   assert.equal(found.length, 1)
   assert.equal(found[0].props.src, '/dsh-perch/memory')
-  assert.equal(found[0].props.title, '记忆图谱')
+  assert.equal(found[0].props.title, '记忆')
   assert.equal(found[0].props.style.width, '100%')
   assert.equal(found[0].props.style.height, '100%')
   assert.equal(found[0].props.style.border, 0)
@@ -191,7 +191,7 @@ test('apply 注册设置节、侧栏「记忆图谱」行与 main 页面', async
   // 2026-11-13：图谱已经是侧栏独立页，「成长」页不再放重复入口。
   const grow = openTab(exports, react, '成长')
   const flat = textOf(grow).join('')
-  assert.ok(!flat.includes('打开记忆图谱'), '「成长」页不该再有重复的图谱入口')
+  assert.ok(!flat.includes('打开记忆'), '「成长」页不该再有重复的记忆入口')
 })
 
 test('组件在"还没有数据"时也能渲染，不抛错', async () => {
