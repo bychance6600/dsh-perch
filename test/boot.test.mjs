@@ -12,6 +12,7 @@ import { startScheduler, wakeNow, wakeTimeLine, shouldLogSkip } from '../lib/sch
 import { rememberKnownTools } from '../lib/restrict.js'
 import { dateKey } from '../lib/settings.js'
 import { writeSelfDoc } from '../lib/selfdoc.js'
+import { autoUnlocked } from '../lib/unlock.js'
 import { clearWakeSection, getWakeSection } from '../lib/identity.js'
 import { WAKE_TRIGGER } from '../lib/wakeconst.js'
 import { logFile, logLine } from '../lib/log.js'
@@ -892,13 +893,12 @@ test('调度器 skip 日志：同一小时同一原因只记一条，换小时�
   assert.match(nextDay, /^2026-10-29T22\|/)
 })
 
-// 0.7.4（用户 m00659 C）：手动叫醒也要认「她不在家」。
-// tick() 早就有这道闸门，理由写在调度器里：两条会话并行会互相踩 events.jsonl，
-// 还会在侧栏里凭空多出一条「家里醒了」的对话。手动 /wake 以前绕过去了。
-test('解禁申请真的会落盘（不再被 source 误判成她写的）', async () => {
+// core-042（2026-12-12，主人拍板「人批 = 变相设置」）：唤醒里不再写 grant_offer、
+// 也不再问主人「可以 / 这次不行」。证据够了就由 autoUnlocked 从账本算出来。
+test('证据够了就自动解锁，账本里不再写 grant_offer', async () => {
   await withRoot(async (root) => {
     await writeConfig(normalizeConfig({ browse: { enabled: false } }), root)
-    // seed 往前放 20 天，growthDay 才会越过「证据最后一天 + 1~3 天」的到期日
+    // seed 往前放 20 天，growthDay 才会越过「证据最后一天 + 1~3 天」的旧到期日
     const seedTs = new Date(Date.now() - 20 * 86400000).toISOString()
     await appendEvent({ type: 'seed', ts: seedTs, text: '开局' }, { day: 1, stage: 1, source: 'system' }, root)
     const ev = (body, day) => appendEvent(body, { day, stage: 1, source: 'tool' }, root)
@@ -915,14 +915,13 @@ test('解禁申请真的会落盘（不再被 source 误判成她写的）', asy
     assert.equal(r.ok, true, JSON.stringify(r))
 
     const { events } = await readEvents(root)
-    const offers = events.filter((e) => e.type === 'grant_offer')
-    assert.equal(offers.length, 1, '证据够了就必须真的写下一条申请，而不是只在日志里报错')
-    const o = offers[0]
-    assert.equal(o.source, 'system', '这条是系统替她出的卡，source 必须是 system')
-    assert.equal(o.grant?.rule, 'learn-affection')
-    assert.ok(String(o.text).includes('我想试试'), `申请正文不对：${o.text}`)
-    // 落了盘才可能被 pendingOffer 看见——否则第二天又出一张，还会盖住用户没处理的卡
-    assert.ok(await readFile(paths(root).events, 'utf8').then((s) => s.includes('grant_offer')))
+    assert.equal(events.filter((e) => e.type === 'grant_offer').length, 0, '不该再写申请')
+    assert.equal(events.filter((e) => e.type === 'grant').length, 0, '也不该有人批的裁决')
+    assert.ok(
+      autoUnlocked(deriveSelf(events), events).includes('learn-affection'),
+      '证据够了就必须自己解锁，不需要任何事件或人批',
+    )
+    assert.ok(!(await readFile(paths(root).events, 'utf8')).includes('grant_offer'))
   })
 })
 

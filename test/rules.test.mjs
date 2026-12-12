@@ -13,7 +13,7 @@ import { RULES, LAYERS, promptBans, rulesByLayer, ruleById } from '../lib/rules.
 import { personaLine, HARD_BANS } from '../lib/persona.js'
 import { deriveSelf } from '../lib/derive.js'
 import {
-  assess, offerDueDay, pendingOffer, offerHistory, activeGrants, grantableRules, EVIDENCE,
+  assess, autoUnlocked, grantableRules, EVIDENCE,
 } from '../lib/unlock.js'
 
 const NOW = Date.parse('2026-10-24T12:00:00+08:00')
@@ -93,61 +93,46 @@ function baseEvidence(from = 3) {
   ]
 }
 
-test('证据不够时不出卡', () => {
+test('证据不够时不解锁', () => {
   const events = [ev('utterance', 1), ev('revise', 2, { verdict: 'refined' })]
   const m = modelOf(events)
   assert.equal(assess('learn-affection', m, events).ready, false)
-  assert.equal(offerDueDay('learn-affection', m, events), null)
+  assert.deepEqual(autoUnlocked(m, events, NOW), [])
 })
 
-test('证据够了才有 due day，且落在证据最后一天之后', () => {
-  const events = baseEvidence(3) // 最后一天 = 8
+test('证据够了就自动解锁，不需要任何申请或人批', () => {
+  const events = baseEvidence(3) // 跨第 3–8 天
   const m = modelOf(events)
   const a = assess('learn-affection', m, events)
   assert.equal(a.ready, true, JSON.stringify(a.checks))
-  const due = offerDueDay('learn-affection', m, events)
-  assert.ok(due !== null)
-  assert.ok(due > 8, `due 必须在最后一条证据之后，实际 ${due}`)
-  assert.ok(due <= 11, `最多晚三天，实际 ${due}`)
-  // 稳定：同样的输入算两次给同一个值（不能是随机数）
-  assert.equal(due, offerDueDay('learn-affection', m, events))
+  assert.deepEqual(autoUnlocked(m, events, NOW), ['learn-affection'])
+  assert.ok(
+    !events.some((e) => e.type === 'grant' || e.type === 'grant_offer'),
+    '账本里不该有任何申请/裁决，解锁完全由证据算出来',
+  )
+  // 纯函数：同样的输入算两次给同一个结果
+  assert.deepEqual(autoUnlocked(m, events, NOW), autoUnlocked(m, events, NOW))
 })
 
-test('驳回之后要等冷却，且不撤销已有授权', () => {
-  const base = baseEvidence(3)
-  const offer = {
-    ...ev('grant_offer', 9, { text: '我想试试' }),
-    id: 'ev_OFFER00000000000000000000A',
-    grant: { rule: 'learn-affection', offerId: '', verdict: null, reason: '' },
-  }
+test('空账本不解锁', () => {
+  assert.deepEqual(autoUnlocked(modelOf([]), [], NOW), [])
+})
+
+test('旧账本的 grant approve 照旧兼容（条件不够也算已经会了）', () => {
   const approve = {
     ...ev('grant', 10),
     id: 'ev_GRANT00000000000000000000A',
-    grant: { rule: 'learn-affection', offerId: offer.id, verdict: 'approve', reason: '可以。' },
+    grant: { rule: 'learn-affection', offerId: 'ev_OLD', verdict: 'approve', reason: '可以。' },
   }
-  const withApprove = [...base, offer, approve]
-  assert.deepEqual(activeGrants(withApprove, NOW), ['learn-affection'])
-  // 已经批了，不再出卡
-  assert.equal(offerDueDay('learn-affection', modelOf(withApprove), withApprove), null)
+  assert.deepEqual(autoUnlocked(modelOf([approve]), [approve], NOW), ['learn-affection'])
 
-  // 驳回分支：没有 approve，只有 reject
+  // reject 不授予（驳回不撤销已经长出来的，但也不加新的）
   const reject = { ...approve, grant: { ...approve.grant, verdict: 'reject', reason: '这次不行。' } }
-  const withReject = [...base, offer, reject]
-  assert.deepEqual(activeGrants(withReject, NOW), [])
-  const due = offerDueDay('learn-affection', modelOf(withReject), withReject)
-  assert.ok(due !== null && due >= 13, `驳回后要到第 10+3 天之后，实际 ${due}`)
-})
+  assert.deepEqual(autoUnlocked(modelOf([reject]), [reject], NOW), [])
 
-test('未裁决的申请会挡住新卡', () => {
-  const events = [
-    ...baseEvidence(3),
-    { ...ev('grant_offer', 9, { text: '我想试试' }), id: 'ev_OFFER00000000000000000000B', grant: { rule: 'learn-affection', offerId: '', verdict: null, reason: '' } },
-  ]
-  // 申请是 10-09 提的，"现在"取当天中午——超过 holdDays 会被判成"搁置"，那不是这条要测的
-  const p = pendingOffer(events, Date.parse('2026-10-09T12:00:00.000Z'))
-  assert.ok(p, '应该有未决申请')
-  assert.equal(p.grant.rule, 'learn-affection')
-  assert.equal(offerHistory(events).at(-1).verdict, 'pending')
+  // 旧账本里带 expiresAt 且过期的，和旧 activeGrants 一样跳过
+  const expired = { ...approve, grant: { ...approve.grant, expiresAt: '2026-10-01T00:00:00.000Z' } }
+  assert.deepEqual(autoUnlocked(modelOf([expired]), [expired], NOW), [])
 })
 
 test('门禁看次数，不看 needs 的 0–1 满足度', () => {

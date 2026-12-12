@@ -1,8 +1,9 @@
 /**
- * grant.test.mjs —— 解禁裁决写进事件流（0.7.5，用户 m00239）
+ * grant.test.mjs —— 旧账本的解禁裁决（0.7.5，用户 m00239；core-042 起 dead）
  *
- * 为什么单独测这一层：0.7.5 之后「点头」有两个入口（会话里的提问卡片、观测台规则页），
- * 两个入口都走 `recordGrant`。这里守住那条唯一的写入路径，尤其是 0.7.4 那个
+ * core-042（2026-12-12）之后解锁改成自动的（unlock.js 的 autoUnlocked），
+ * 调度器与观测台都不再写 grant；recordGrant 保留只为旧账本兼容，没有调用方。
+ * 这里守住那条历史写入路径，尤其是 0.7.4 那个
  * **appendEvent 第二参是 ctx、第三参才是 root** 的坑——传错位会被 schema 以
  * NOT_HER_TYPE 拒收，表现是「点了可以但什么都没发生」。
  */
@@ -12,7 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { currentOffer, recordGrant } from '../lib/grant.js'
+import { recordGrant } from '../lib/grant.js'
 import { readEvents } from '../lib/store.js'
 
 /**
@@ -20,8 +21,7 @@ import { readEvents } from '../lib/store.js'
  *
  * ⚠️ 必须能等异步：老写法 `try { return fn(root) } finally { rmSync(root) }` 在
  * `fn` 是 async 的时候，`finally` 会在第一个 await 处**立刻**删目录——那时
- * 函数体还没跑完。读事件的 `fs.readFile` 若还没来得及 open，就撞 ENOENT，
- * 于是 `currentOffer` 返回 null，测试报 `null == true`。
+ * 函数体还没跑完。读事件的 `fs.readFile` 若还没来得及 open，就撞 ENOENT。
  * 这是**时序**问题：本机快、open 抢在 unlink 前面就过；CI 的 ubuntu-20 慢，
  * 0.8.2 那次就红了（2026-10-30，run 41083997221 的 job 124160216212）。
  */
@@ -40,7 +40,7 @@ function withRoot(fn) {
   return out
 }
 
-/** 写一条等人裁决的申请进去（模拟调度器 wake() 里那一步）。 */
+/** 写一条旧账本里的申请进去（core-042 后调度器不再产生，只为兼容用例造数据）。 */
 function seedOffer(root, { id = 'g-1', rule = 'learn-affection', at = Date.now() } = {}) {
   mkdirSync(root, { recursive: true })
   const now = new Date(at).toISOString()
@@ -99,20 +99,4 @@ test('recordGrant：给了理由就用理由原文（会话里选的那句）', 
   await recordGrant(root, { offerId: offer.id, rule: 'learn-affection', verdict: 'approve', reason: ' 好啊 ' })
   const { events } = await readEvents(root)
   assert.equal(events.find((e) => e.type === 'grant').text, '好啊')
-}))
-
-test('currentOffer：有申请时带出 id 与规则，没有时返回 null', async () => withRoot(async (root) => {
-  assert.equal(await currentOffer(root), null)
-  const offer = seedOffer(root, { id: 'g-9' })
-  const now = await currentOffer(root)
-  assert.ok(now)
-  assert.equal(now.id, 'g-9')
-  assert.equal(now.rule, 'learn-affection')
-}))
-
-test('裁决完就不再是待裁决的申请（避免同一张卡片被答两次）', async () => withRoot(async (root) => {
-  const offer = seedOffer(root)
-  assert.ok(await currentOffer(root))
-  await recordGrant(root, { offerId: offer.id, rule: 'learn-affection', verdict: 'approve' })
-  assert.equal(await currentOffer(root), null)
 }))
