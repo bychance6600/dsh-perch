@@ -10,7 +10,6 @@ import {
 } from '../lib/derive.js'
 // 2026-10-26：stability 从 derive.js 搬到 quality.js（它要用到 persona 的渲染，
 // 留在 derive 里会绕出 quality → persona → derive → quality 的环）。
-import { stability, stabilityBand, clearStabilityCache } from '../lib/quality.js'
 import { newId } from '../lib/schema.js'
 
 const T0 = Date.parse('2026-10-01T00:00:00Z')
@@ -236,29 +235,6 @@ test('旧阶段门已删：没有 elapsedStage/stageGate，阶段只看里程碑
   assert.equal(m.stageForced, undefined)
 })
 
-test('stability：判断表不再进提示词，抽判断不再改自我描述（B3 重做前只守结构）', () => {
-  const evs = [ev('ev_seed', 'seed', 1, '种', { source: 'system' })]
-  for (let d = 1; d <= 12; d++) evs.push(ev(`ev_b${d}`, 'utterance', d, `第 ${d} 天我注意到一件事，编号 ${d}。`))
-  const s = stability(evs, { now: T0 + 12 * DAY_MS })
-  assert.equal(typeof s.score, 'number')
-  assert.ok(s.sample >= 0)
-  assert.equal(s.beliefs, 12, '内部判断条数还是 12（ranked 仍算）')
-})
-
-test('stability：没有判断时不出分数，只说测不出来', () => {
-  const s = stability([])
-  assert.deepEqual(s, { score: 0, worst: 0, sample: 0, k: 0, beliefs: 0 })
-  assert.equal(stabilityBand(s), '还没攒到判断，测不出来')
-})
-
-test('stabilityBand：三档判读按真实数据方向给话', () => {
-  assert.equal(stabilityBand({ score: 0.0, sample: 24, beliefs: 12 }), '这些判断还只是记账，抽掉几条她没变')
-  assert.equal(stabilityBand({ score: 0.2, sample: 24, beliefs: 12 }), '长在这些事上，抽掉一条少一块')
-  assert.equal(stabilityBand({ score: 0.6, sample: 24, beliefs: 12 }), '全压在这几条上，少一条就是另一个人')
-  // 判断太少时，任何分数都不该被解读成上面三档——抽一条就是一大块。
-  assert.equal(stabilityBand({ score: 0.2, sample: 24, beliefs: 2 }), '只有 2 条判断，抽掉一条就是一大块')
-})
-
 test('consistency / novelty 在数据不足时给安全默认值', () => {
   assert.equal(consistency([]).pairs, 0)
   assert.equal(novelty([], Date.now()).score, 0)
@@ -275,7 +251,7 @@ test('events 乱序传入也能算对（按 id 时间排序）', () => {
 })
 
 // 2026-10-27（issue #3）：事件流变长后 deriveSelf 曾是 O(n²)——mentions 对每条判断
-// 遍历全部 utterance、detectTensions 两两比、stability 每次全量重算。
+// 遍历全部 utterance、detectTensions 两两比。
 // 这里只验证「不该是二次增长」：4 倍事件不该涨到 16 倍。取 3 次最小值压抖动。
 // 合成句子用伪随机汉字串（不用固定模板），避免所有句子共享同一批二元组——
 // 那样倒排候选会退化成全集，测出来的就不是真实分布。
@@ -347,31 +323,6 @@ test('固化满 90 天退档：还在 beliefs，但让新的排到前面（A12�
   assert.ok(!aged.solid.some((b) => b.id === 'ev_a1'), '退档的不该再进 solid 清单')
   assert.equal(aged.ranked[0].id, 'ev_new', '退档之后新判断要排到前面')
   assert.equal(aged.ranked.find((b) => b.id === 'ev_a1').text, '我不喜欢人多的场合。', '退档不删原文')
-})
-
-test('stability 对同一批事件只算一次（issue #3 缓存）', () => {
-  clearStabilityCache()
-  const events = synthetic(120)
-  const a = stability(events, { stageSpanDays: 30 })
-  const b = stability(events, { stageSpanDays: 30 })
-  assert.deepEqual(a, b)
-  assert.ok(a.sample > 0, '有判断时应该真的抽过样')
-})
-
-test('stability：换了渲染参数也复用同一批 trial 模型（2026-11-09 启动慢）', () => {
-  clearStabilityCache()
-  const events = synthetic(200)
-  const a = stability(events, { stageSpanDays: 30 }, { shown: 2, budget: 1800 })
-  const t0 = performance.now()
-  const b = stability(events, { stageSpanDays: 30 }, { shown: 3, budget: 1200 })
-  const ms = performance.now() - t0
-  assert.equal(a.sample, b.sample)
-  assert.equal(a.k, b.k)
-  assert.equal(a.beliefs, b.beliefs, '同一样本基数（判断条数）')
-  // 块 B-2（core-038）：判断表不再进提示词，重渲染不再随 shown/budget 变；
-  // 这里只守「trial 模型复用、结构一致、第二次不重算」。
-  assert.equal(a.score, b.score)
-  assert.ok(ms < 100, `第二次换了渲染参数只该渲染，实际又算了 ${ms.toFixed(0)}ms`)
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
