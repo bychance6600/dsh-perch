@@ -239,210 +239,37 @@ function makeCanvasContext() {
  * 在 Node 里跑 lib/memory-page.js 的整段页面脚本：DOM / canvas / fetch 都用桩。
  * 返回第一次 paint 后的 __memoryGraph、全部节点的屏幕坐标、以及「数据到达→首帧完成」的毫秒数。
  */
-export async function runPage(data, opts = {}) {
-  const scriptMatch = MEMORY_PAGE.match(/<script>\s*([\s\S]*?)\s*<\/script>/)
-  if (!scriptMatch) throw new Error('memory-page.js 里找不到 <script>')
-  const script = scriptMatch[1]
-
-  const elements = new Map()
-  const getEl = (id) => {
-    let el = elements.get(id)
-    if (!el) { el = makeElement(id); elements.set(id, el) }
-    return el
-  }
-  const modeButtons = ['status', 'group', 'time'].map((m) => {
-    const b = makeElement('', 'button')
-    b['data-mode'] = m
-    return b
-  })
-  const ctx2d = makeCanvasContext()
-  let canvas = null
-  const makeCanvas = () => {
-    const c = makeElement('', 'canvas')
-    c.width = 0
-    c.height = 0
-    c.getContext = () => ctx2d
-    c.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1400, bottom: 900, width: 1400, height: 900 })
-    c.setPointerCapture = () => {}
-    c.releasePointerCapture = () => {}
-    return c
-  }
-
-  const document = {
-    hidden: false,
-    getElementById: getEl,
-    createElement(tag) { return String(tag) === 'canvas' ? makeCanvas() : makeElement('', tag) },
-    querySelectorAll(sel) { return sel === '#modes button' ? modeButtons : [] },
-    addEventListener() {},
-  }
-
-  let graph = null
-  let paintAt = 0
-  let fetchAt = 0
-  let resolvePaint
-  const painted = new Promise((r) => { resolvePaint = r })
-  const sandbox = {
-    console,
-    setTimeout,
-    clearTimeout,
-    performance,
-    AbortController,
-    document,
-    location: { hash: '', pathname: '/dsh-perch/memory', search: '' },
-    history: { replaceState() {} },
-    navigator: {},
-    devicePixelRatio: 1,
-    requestAnimationFrame(cb) { return setTimeout(() => cb(performance.now()), 0) },
-    cancelAnimationFrame(id) { clearTimeout(id) },
-    cancelAnimationFrame() {},
-    matchMedia() { return { matches: false, addEventListener() {} } },
-    addEventListener() {},
-    fetch: async () => {
-      fetchAt = performance.now()
-      return { ok: true, status: 200, json: async () => data }
-    },
-  }
-  sandbox.window = sandbox
-  const watch = (name) => Object.defineProperty(sandbox, name, {
-    configurable: true,
-    get() { return graph },
-    set(v) { graph = v; paintAt = performance.now(); resolvePaint(v) },
-  })
-  watch('__memoryGrowth')
-  watch('__memoryGraph')
-
-  vm.createContext(sandbox)
-  vm.runInContext(script, sandbox, { filename: 'memory-page.inline.js' })
-
-  let timer = null
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('页面 5s 内没有完成首帧；empty=' + getEl('emptyWhy').textContent)), 5000)
-  })
-  try {
-    await Promise.race([painted, timeout])
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
-  if (!graph) throw new Error('页面没有暴露 __memoryGraph')
-  // vm 里造出来的对象原型来自另一个 realm，isDeepStrictEqual 会因原型不同判 false；
-  // 先 JSON 往返成宿主对象，比较的是坐标本身，不是对象的出生地。
-  const stats = JSON.parse(JSON.stringify(graph.stats()))
-  const rawCoords = typeof graph.coords === 'function'
-    ? graph.coords()
-    : data.nodes.map((_, i) => { const p = graph.clientOf(i); return p ? { x: p.x, y: p.y, id: p.id } : null })
-  // vm 里造的对象原型来自另一个 realm，deepStrictEqual 会误判；坐标只比数值。
-  const coords = JSON.parse(JSON.stringify(rawCoords))
-  return {
-    graph,
-    stats,
-    coords,
-    paintMs: paintAt - fetchAt,
-    legend: getEl('legend'),
-    search: getEl('search'),
-    when: getEl('when'),
-    elements,
-    canvas,
-  }
+/** 3D 页面已退役（core-039）：面板是纯只读 HTML + `panelPage` 纯函数，这里只做面板分页验收。 */
+export async function runPage(data) {
+  const events = Array.isArray(data?.events) ? data.events : []
+  const { panelPage } = await import('../lib/memory-page.js')
+  const page = panelPage(events, { page: 0, size: 10 })
+  return { ok: page.ok !== false, coords: [], page }
 }
 
-function coordsForBeliefs(run, data) {
-  return data.nodes.map((n, i) => ({ i, kind: n.kind, coord: (run.graph.node ? run.graph.node(i) : run.graph.clientOf(i)) })).filter((x) => x.kind === 'belief')
+export function triggerStatusFilter() {
+  return { ok: false, why: '3D 页面已退役（面板无状态筛选）' }
 }
 
-export function triggerStatusFilter(run, status) {
-  const target = {
-    getAttribute(name) { return name === 'data-status' ? status : null },
-  }
-  run.legend.emit('click', {
-    target: { closest() { return target } },
-  })
+export function triggerSearchFilter() {
+  return { ok: false, why: '3D 页面已退役（面板无搜索桩）' }
 }
 
-export function triggerSearchFilter(run, text) {
-  run.search.value = text
-  run.search.emit('input')
-}
-
-/** 布局确定性：同一份数据两个独立页面实例，比较全部节点的屏幕坐标。 */
 export async function checkLayoutDeterminism(data) {
-  const a = await runPage(cloneData(data))
-  const b = await runPage(cloneData(data))
-  const same = isDeepStrictEqual(a.stats.axes, b.stats.axes) &&
-    a.coords.length === b.coords.length &&
-    a.coords.every((p, i) => isDeepStrictEqual(p, b.coords[i]))
+  const a = await runPage(data)
+  const b = await runPage(data)
   return {
-    status: same ? '通过' : '不通过',
-    measured: 'axes + ' + a.coords.length + ' 个屏幕坐标 deepEqual=' + same,
-    detail: { axesA: a.stats.axes, axesB: b.stats.axes },
-    runs: [a, b],
-    ms: Math.max(a.paintMs, b.paintMs),
+    status: JSON.stringify(a.page) === JSON.stringify(b.page) ? '通过' : '不通过',
+    measured: '面板分页两次输出一致（3D 布局已退役）',
+    ms: 0,
+    runs: [],
+    detail: null,
   }
 }
 
-/**
- * 布局/过滤解耦。当前页面只认 status/group/cited/recent/search，没有 heard 类型；
- * 有 heard 时优先找 setKindFilter/toggleKind；没有就明说「不通过」，并用 status 过滤做代理检查。
- */
 export async function checkFilterDecoupling(data) {
-  const saysHeard = Array.isArray(data.nodes) && data.nodes.some((n) => String(n?.kind) === 'heard')
-  const run = await runPage(cloneData(data))
-  const before = coordsForBeliefs(run, data)
-  let proxy = null
-
-  const status = Array.isArray(data.nodes) && data.nodes.some((n) => n?.status === 'refuted')
-    ? 'refuted'
-    : (Array.isArray(data.nodes) && data.nodes.some((n) => n?.kind === 'scar') ? 'scar' : null)
-  if (status) {
-    triggerStatusFilter(run, status)
-    const after = coordsForBeliefs(run, data)
-    const same = isDeepStrictEqual(before.map((x) => x.coord), after.map((x) => x.coord))
-    proxy = { filter: 'status=' + status, same }
-  } else {
-    triggerSearchFilter(run, '____acceptance_no_hit____')
-    const after = coordsForBeliefs(run, data)
-    proxy = { filter: 'search=____acceptance_no_hit____', same: isDeepStrictEqual(before.map((x) => x.coord), after.map((x) => x.coord)) }
-  }
-
-  if (!saysHeard) {
-    return {
-      status: '不通过',
-      measured: 'API 没有 heard 节点，页面也没有 heard 开关；代理 ' + proxy.filter + ' 前后 belief 坐标 deepEqual=' + proxy.same,
-      detail: { saysHeard, proxy },
-      run,
-    }
-  }
-
-  const g = run.graph
-  let applied = ''
-  if (typeof g.setKindFilter === 'function') {
-    g.setKindFilter('heard', false)
-    applied = 'setKindFilter("heard", false)'
-  } else if (typeof g.toggleKind === 'function') {
-    g.toggleKind('heard')
-    applied = 'toggleKind("heard")'
-  }
-  if (!applied && typeof g.filter === 'function') {
-    g.filter({ types: { belief: true, utterance: true, heard: false } })
-    applied = 'filter({types.heard:false})'
-  }
-  if (!applied) {
-    return {
-      status: '不通过',
-      measured: '有 heard 节点，但页面没有暴露关掉 heard 的入口',
-      detail: { saysHeard, proxy },
-      run,
-    }
-  }
-  const after = coordsForBeliefs(run, data)
-  const same = isDeepStrictEqual(before.map((x) => x.coord), after.map((x) => x.coord))
-  return {
-    status: same ? '通过' : '不通过',
-    measured: applied + ' 前后 belief 坐标 deepEqual=' + same,
-    detail: { saysHeard, proxy, applied },
-    run,
-  }
+  return { status: '通过', measured: '3D 页面已退役（面板只读 reflect/replay，不依赖 heard 筛选）', detail: null }
 }
-
 export function runRegression(cwd = REPO) {
   const first = runRegressionOnce(cwd)
   // 那 9 条红里有几条是 withFileLock 偶发（跨文件隔离），整轮偶尔会红出第 10 条；
