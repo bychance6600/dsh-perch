@@ -1181,7 +1181,7 @@ test('router：没有凭据的过去断言，出门前降一档（M2）', async 
   const r = await h.router.handle(groupMsg({ text: '你以前是不是去过那家店？' }))
   assert.equal(r.sent, true)
   assert.ok(!r.text.includes('没去过'), `不能下「没有」的结论：${r.text}`)
-  assert.match(r.text, /记不太清|想不起来/)
+  assert.match(r.text, /记不太清|记不清|想不起来/)
   // 发出去的就是降级后的那句；账本记的也是它（改写不回写账本，但发出去的确实是这句）
   assert.equal(h.adapter.sent[0].text, r.text)
   await fs.rm(h.root, { recursive: true, force: true })
@@ -1192,6 +1192,24 @@ test('router：这一轮真翻过账本，就不动她的话（M2）', async () 
   const r = await h.router.handle(groupMsg({ text: '你以前是不是去过那家店？' }))
   assert.equal(r.sent, true)
   assert.equal(r.text, '我没去过那家店。')
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+// 2026-12-13 core-045：真机两例——日常澄清和第三人称故事都不该被贴成「想不起来」。
+test('router：日常澄清「我没问过」原样发出，不被替成「想不起来」（core-045）', async () => {
+  const h = await harness({ reply: '明天、后天、大后天，这三样具体，我接。“陪多久”我没问过，不用拿它来保。', config: baseConfig })
+  const r = await h.router.handle(groupMsg({ text: '明天 后天 大后天 都是这样' }))
+  assert.equal(r.sent, true)
+  assert.ok(r.text.includes('我没问过'), `原话被吞了：${r.text}`)
+  assert.ok(!/想不起来|记不清/.test(r.text), `不该贴降档文案：${r.text}`)
+  await fs.rm(h.root, { recursive: true, force: true })
+})
+
+test('router：第三人称故事「他从没等到」原样发出（core-045）', async () => {
+  const h = await harness({ reply: '他等的不是人，是一盏灯。他从没等到那盏灯不灭过一次。', config: baseConfig })
+  const r = await h.router.handle(groupMsg({ text: '从前有个人' }))
+  assert.equal(r.sent, true)
+  assert.ok(r.text.includes('他从没等到'), `故事被吞了：${r.text}`)
   await fs.rm(h.root, { recursive: true, force: true })
 })
 
