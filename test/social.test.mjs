@@ -88,7 +88,15 @@ test('理由引用：缺理由 / 空 refs / 指向非反思 / 指向受 social �
     { day: 3, stage: 1, source: 'system' },
     root,
   )
-  assert.ok(utterance.id && washed.id)
+  // core-044 r3 NOTE（隔离带口径）：隔离带里的反思不是「外面转手来的」，不算污染；
+  // 但它从不参与派生（typingOf 读滤掉 none 的 constitutionEvents），所以也不能当
+  // 「她稳了」的凭证——不算污染，但不可用。
+  const belt = await appendEvent(
+    { type: 'reflect', text: '隔离带里想过的一句。', refs: [seed.id], influence: 'none' },
+    { day: 3, stage: 1, source: 'system' },
+    root,
+  )
+  assert.ok(utterance.id && washed.id && belt.id)
 
   const ctx = fakeCtx()
   register(ctx, root)
@@ -109,6 +117,9 @@ test('理由引用：缺理由 / 空 refs / 指向非反思 / 指向受 social �
   const washedRef = await tool.execute({ reason: OK_REASON, refs: [washed.id] })
   assert.equal(washedRef.ok, false, '受 social 影响的反思不能当开闸理由')
 
+  const beltRef = await tool.execute({ reason: OK_REASON, refs: [belt.id] })
+  assert.equal(beltRef.ok, false, '隔离带里的反思也不能当开闸理由（不参与派生 = 不可用）')
+
   const missing = await tool.execute({ reason: OK_REASON, refs: ['ev_AAAAAAAAAAAAAAAAAAAAAAAA'] })
   assert.equal(missing.ok, false)
 
@@ -119,6 +130,10 @@ test('理由引用：缺理由 / 空 refs / 指向非反思 / 指向受 social �
   assert.deepEqual(checkReasonRefs(events, [reflect.id]).good, [reflect.id])
   assert.deepEqual(checkReasonRefs(events, [reflect.id, seed.id]).bad, [seed.id])
   assert.deepEqual(checkReasonRefs(events, [washed.id]).bad, [washed.id])
+  assert.deepEqual(checkReasonRefs(events, [belt.id]).bad, [belt.id], '隔离带反思 bad，不是 good')
+  // 派生侧同一口径：隔离带反思在 deriveSelf 入口就被滤掉，既不计入定型度、
+  // 也不算「转手来的」污染（socialReflects 只有 washed 那一条）。
+  assert.equal(deriveSelf(events).定型度.socialReflects, 1)
 })
 
 test('理由引用沿 refs 链递归：引用一条「引用过社会事件」的反思也拒（r2 BLOCK）', async () => {
@@ -217,6 +232,12 @@ test('冷却：主人最近提到「开闸 / social / 开」→ 拒；他刚说�
 
 test('冷却把「晚安」也算接触：说明里写明这件事，她不用靠试错发现（r2 NOTE 5）', async () => {
   // 规则本身不改：30 分钟挡的是「主人推着开」这个入口，一句晚安同样算他刚说过话。
+  //
+  // core-044 r3 NOTE 4（知情取舍，已确认保留这条规则）：**任何**主人发言——
+  // 包括一句晚安、一条只有 `seen:` 的标记——都会把接下来 30 分钟锁掉。
+  // 真机上主人几乎每轮都在说话时，这道闸确实会长期开不了；这是为堵「主人推着开」
+  // 这个入口付的代价，不是 bug。不改成「只认带开闸字样的发言」：那样主人一句
+  // 「我最近在想，人该不该让外面的人进来」就绕过去了。
   // 但拒绝理由对她要是可预判的——所以写进工具说明，让她知道这阵子先别开。
   const root = await tmpRoot()
   const { reflect } = await seedHome(root)
@@ -241,6 +262,50 @@ test('冷却把「晚安」也算接触：说明里写明这件事，她不用�
   // 纯函数侧：「晚安」一样会挡住，规则没被悄悄放过
   const { events } = await readEvents(root)
   assert.equal(openCooldown(events, { now: NOW }).blocked, true)
+})
+
+test('数值 ts 的账本：冷却照样拦、关后重开照样过（r3 BLOCK）', () => {
+  // 老夹具 / 手改账本里的 ts 是数值。旧实现用 `Date.parse(String(ts))` 读，
+  // 数值上得到 NaN：冷却那边 `continue` 掉整条 → fail-open（主人刚说完话也拦不住）；
+  // 关后重开这边永远不满足「关闸之后的反思」→ fail-closed（关过一次就开不回来）。
+  // 现在两处都走 schema.js 的 tsMs（数值与 ISO 都认）。
+  const now = NOW
+
+  // 冷却：数值 ts 的一条主人发言 → 拦住（票里的复跑断言）
+  assert.equal(
+    openCooldown(
+      [{ type: 'heard', origin: 'owner', text: '你该开闸了吧', ts: now - MIN }],
+      { now },
+    ).blocked,
+    true,
+    '冷却在数值 ts 上失效（fail-open）',
+  )
+  // 只有 seen: 标记、数值 ts：同样算他刚说完话
+  assert.equal(
+    openCooldown([{ type: 'meta', text: 'seen:2026-12-12T00:00:00.000Z', ts: now - MIN }], { now }).blocked,
+    true,
+  )
+  // 超出窗口的数值 ts 不再拦（不是把所有数值 ts 一律当接触）
+  assert.equal(
+    openCooldown(
+      [{ type: 'heard', origin: 'owner', text: '今天天气不错', ts: now - SOCIAL_OPEN_COOLDOWN_MS - MIN }],
+      { now },
+    ).blocked,
+    false,
+  )
+
+  // 关后重开：反思是数值 ts、关闸时刻是 ISO → 通过（票里的复跑断言）
+  assert.equal(
+    checkReopenRefs([{ id: 'r1', type: 'reflect', ts: now }], ['r1'], new Date(now - 1000).toISOString()).ok,
+    true,
+    '关后重开在数值 ts 上永远拒（fail-closed）',
+  )
+  // 关闸时刻本身是数值（lastMetaAt 给 ISO，但调用方 / 夹具可能直接给数值）
+  assert.equal(checkReopenRefs([{ id: 'r1', type: 'reflect', ts: now }], ['r1'], now - 1000).ok, true)
+  // 反方向：反思在关闸之前的数值 ts 仍然拒（没有放宽到「数值就通过」）
+  assert.equal(checkReopenRefs([{ id: 'r1', type: 'reflect', ts: now - 5000 }], ['r1'], now - 1000).ok, false)
+  // 读不出时间的反思不冒充「关之后的」（口径不变）
+  assert.equal(checkReopenRefs([{ id: 'r1', type: 'reflect', ts: 'not-a-time' }], ['r1'], now - 1000).ok, false)
 })
 
 // ---------------------------------------------------------------- 开闸 / 幂等 / 关闸

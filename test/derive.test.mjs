@@ -5,6 +5,7 @@ import {
   similarity, pickName, DAY_MS,
   // 块 B-1（core-036）：model 的新维度
   typingOf, pickBoundaries, milestonesOf, depthOf, moodOf, heldThings, MILESTONES,
+  TYPING_QUIET_DAYS,
 } from '../lib/derive.js'
 // 2026-10-26：stability 从 derive.js 搬到 quality.js（它要用到 persona 的渲染，
 // 留在 derive 里会绕出 quality → persona → derive → quality 的环）。
@@ -796,6 +797,34 @@ test('定型度：整条推翻 → 降级 + 跨度清零（记录不删，重新
   assert.equal(deriveSelf([seedEv(), ...refined], { now }).定型度.stable, true)
 })
 
+test('推翻静默期边界：恰好满 30 天算过了，差 1ms 仍冻结（r3 NOTE 4）', () => {
+  // 原来用 `now - refutedAt > 30 天`（严格大于）：恰好第 30 天仍判「最近 30 天里
+  // 整条推翻过自己」，与「30 天安静期」的文案差一天。改成 >=：满 30 天就是过了。
+  const said = '我不做那种让人难堪的玩笑。我要先把自己站稳。'
+  const said2 = '我不做那种让人难堪的玩笑，我要先把自己站稳再说。'
+  const events = [
+    seedEv(),
+    reviseEv('ev_cq', 1),
+    // 推翻之后的四条：3 个以上自然日、跨度 19 天、说法一致、两组边界
+    reflectEv('ev_q1', 2, said, { sessionId: 'q1' }),
+    reflectEv('ev_q2', 7, said2, { sessionId: 'q2' }),
+    reflectEv('ev_q3', 12, said, { sessionId: 'q3' }),
+    reflectEv('ev_q4', 21, said2, { sessionId: 'q4' }),
+  ]
+  const refutedAt = T0 // reviseEv 落在 day 1 → ts = T0
+  const quiet = TYPING_QUIET_DAYS * DAY_MS
+
+  // 恰好 30 天：安静期满足，重新定型
+  const atEdge = typingOf(events, { now: refutedAt + quiet })
+  assert.equal(atEdge.stable, true, '恰好满 30 天应算过了安静期（旧实现差一天，这里冻结）')
+  assert.doesNotMatch(atEdge.missing.join('；'), /整条推翻/)
+
+  // 差 1ms：仍在 30 天里，不定型，且文案是「最近 30 天里」而不是「第 0 天」
+  const justBefore = typingOf(events, { now: refutedAt + quiet - 1 })
+  assert.equal(justBefore.stable, false)
+  assert.match(justBefore.missing.join('；'), /最近 30 天里整条推翻过自己/)
+})
+
 test('定型度来源：同一 session 最多计 1 条；受 social 影响的反思不计', () => {
   const now = T0 + 20 * DAY_MS
   // 同一条会话里写 4 条（跨 3 个日子、跨度 19 天）→ 只算 1 条，不定型
@@ -813,17 +842,23 @@ test('定型度来源：同一 session 最多计 1 条；受 social 影响的反
   assert.equal(w.socialReflects, 4)
   assert.equal(w.reflects, 0, '受 social 影响的反思不能拿来凑定型')
   assert.equal(w.stable, false)
+  // core-044 r3 NOTE 3：全被判成转手来的时，提示不能只说「还没有一条算得上的」——
+  // socialReflects 有值却不进提示，她会以为是自己没写，反复重写同一种反思。
+  assert.match(w.missing.join('；'), /还没有一条算得上的反思/)
+  assert.match(w.missing.join('；'), /4 条反思沾了外面的话，没算进去/)
   // 她自己的说法 / 边界也不从这些反思里取
   const model = deriveSelf([seedEv(), guest, ...washed], { now })
   assert.equal(model.她对自己的说法, '')
   assert.deepEqual(model.边界, [])
 
-  // 一半自己想的、一半转手来的：只有自己的那几条算数
+  // 一半自己想的、一半转手来的：只有自己的那几条算数；提示里也要说清有几条没算
   const half = [
     ...stableReflects().slice(0, 3),
     { ...stableReflects()[3], refs: [guest.id] },
   ]
-  assert.equal(typingOf([guest, ...half], { now }).reflects, 3)
+  const halfTyping = typingOf([guest, ...half], { now })
+  assert.equal(halfTyping.reflects, 3)
+  assert.match(halfTyping.missing.join('；'), /1 条反思沾了外面的话/)
 })
 
 test('定型度来源：受 social 影响沿 refs 链递归判定——两跳洗白也堵死（r2 BLOCK）', () => {
