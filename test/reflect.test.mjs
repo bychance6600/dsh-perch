@@ -264,6 +264,15 @@ test('carryFromLedger 回退：没有反思时用最近对话接上，但私聊/
   assert.ok(!text.includes('晚上好'), '群友的话不进来（只接她与主人的对话）')
 })
 
+test('重述私聊原话的 replay 不进全局 carry（r4 NOTE）', () => {
+  const rows = [
+    ev('ev_priv', 'heard', NOW - HOUR, '主人：私事X', { origin: 'owner', visibility: 'private' }),
+    ev('ev_rp', 'replay', NOW - 30 * 60e3, '你说过私事X', { refs: ['ev_priv'] }),
+  ]
+  const text = carryFromLedger(rows, { now: NOW })
+  assert.ok(!text.includes('私事X'), '重述私聊内容的 replay 不能进全局身份段')
+})
+
 // ---------------------------------------------------------------- 定型兜底（§八.4）
 
 test('定型兜底：反思够多、边界立过，分数差一点也降级判为定型；只有五条仍不定型', () => {
