@@ -149,10 +149,10 @@ test('staleAfter：7 天里 2 天就算旧判断，180 天里放宽到 12 天', 
 test('consistency 的「旧判断」门槛跟着成长期走', () => {
   const tpl = findTemplate('consistency')
   const since = new Date(Date.now() - 3 * DAY).toISOString()
-  const m = model({ beliefs: [{ text: '我记得', since }], beliefCount: 1, stageSpanDays: 7 })
+  const m = model({ ranked: [{ text: '我记得', since }], beliefCount: 1, stageSpanDays: 7 })
   // 3 天前的一句判断：7 天成长期里已经算旧（门槛 2 天）
   assert.equal(tpl.cond(m), true)
   // 同样 3 天，在 30 天成长期里还没到 5 天门槛
-  assert.equal(tpl.cond(model({ beliefs: [{ text: '我记得', since }], beliefCount: 1, stageSpanDays: 30 })), false)
+  assert.equal(tpl.cond(model({ ranked: [{ text: '我记得', since }], beliefCount: 1, stageSpanDays: 30 })), false)
   assert.match(tpl.prompt(m), /3 天前/)
 })

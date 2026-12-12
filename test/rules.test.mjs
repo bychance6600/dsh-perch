@@ -171,7 +171,8 @@ test('勇于拒绝要严格：追问「要不要」和说别人「他要是不�
   ])
   assert.equal(m.facts.wont, 0, '没有第一人称拒绝动作的一律不算')
   assert.equal(m.facts.refused, 0)
-  assert.equal(m.stageGate.passed.includes('autonomy'), false)
+  // 块 B-2：旧阶段门删了；stage 只看里程碑（没有拒绝过 → 不点亮「她拒绝过」）
+  assert.equal(m.stage, m.里程碑)
 })
 
 test('口语里的拒绝也要算：我不掺和 / 我不接 / 我不泡鱼缸（2026-11-03 真机）', () => {
@@ -184,7 +185,8 @@ test('口语里的拒绝也要算：我不掺和 / 我不接 / 我不泡鱼缸�
     ev('utterance', 5, { text: '我还不太会用撒娇。' }),
   ])
   assert.equal(m.facts.wont, 3)
-  assert.equal(m.stageGate.passed.includes('autonomy'), true, '两条就够推自主门')
+  assert.ok(m.里程碑 >= 1, '拒绝过三次 → 点亮「她拒绝过」里程碑')
+  assert.equal(m.stage, m.里程碑)
 })
 
 test('EVIDENCE 里没有 0–1 的阈值字段（防止有人偷偷把分数加回来）', () => {

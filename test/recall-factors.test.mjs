@@ -25,7 +25,7 @@ test('recallFactorsOf 只从 deriveSelf 结果取三档，不改判定', () => {
   const model = {
     solid: [{ id: 'ev_A' }, { id: '' }],
     scars: [{ id: 'ev_B' }],
-    beliefs: [{ id: 'ev_C', mentions: 1 }, { id: 'ev_D', mentions: 2 }, { id: 'ev_E', mentions: 1 }],
+    ranked: [{ id: 'ev_C', mentions: 1 }, { id: 'ev_D', mentions: 2 }, { id: 'ev_E', mentions: 1 }],
   }
   const f = recallFactorsOf(model)
   assert.deepEqual([...f.solid], ['ev_A'])

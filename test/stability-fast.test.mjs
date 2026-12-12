@@ -13,12 +13,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { deriveSelf, similarity, clampInt, DAY_MS } from '../lib/derive.js'
-import { buildSections, shownCount, SELF_DOC_BUDGET, BELIEF_FOLDED } from '../lib/persona.js'
+import { buildSections, SELF_DOC_BUDGET } from '../lib/persona.js'
 import { buildStances, classifyStance } from '../lib/stance.js'
 import { stability, clearStabilityCache } from '../lib/quality.js'
 
 const T0 = Date.parse('2026-10-01T00:00:00Z')
 const STAGE_SPAN = 7
+// 块 B-2（core-038）：判断表不再进提示词，旧的「摆几条/折叠几条」窗口只剩历史意义；
+// 这里给个本地常量，只为挑样本时保持原来那句「看不见」的口径。
+const SHOWN = 2
+const FOLDED = 3
 
 // 老实现的固定骨架（和 quality.js 里那份一样；测试里独立写一份，
 // 免得哪天有人顺手改了实现又把测试一起改了，两边一起错）。
@@ -93,6 +97,13 @@ function buildEvents() {
   for (let i = 0; i < 2; i++) events.push(mk('utterance', 17 + i, '我喜欢在夜里写字。'))
   // 叙事句（「我原来…」）：谁抽到它就必须走真重放，否则那句回看自己的话不会退回去。
   events.push(mk('utterance', 19, '我原来以为安静只是没人理我。'))
+  // 块 B-2（core-038）：stage 改成里程碑计数后，立场要等里程碑到 4 个才长。
+  // 这里补三条能点亮里程碑的话，让「立场段有内容」这条断言仍然成立：
+  //   交心（「我其实…」）、记得旧事（「之前…」）、主动找你（他来过之后隔久了才开口）。
+  events.push(mk('utterance', 20, '我其实有点怕一个人待着。'))
+  events.push(mk('utterance', 20, '之前那次我没接话，后来一直记着。'))
+  events.push(mk('heard', 20, '在吗', { origin: 'owner' }))
+  events.push(mk('utterance', 21, '我想主动跟你说一句，不用等你先问。'))
   // 剩下的是互不相干的一堆判断：让判断条数过 80，且大部分 mentions 只有 1。
   // 这里用「按 i 播种的伪随机汉字串」而不是模板句：模板句之间会被判成互相提到
   // （真实账本 1014 条里 983 条 mentions 是 1，这份合成数据得长得像它）。
@@ -143,7 +154,7 @@ function oldStability(events, opts = {}, ablate = {}) {
     withBans: ablate.withBans !== false,
   }
   const base = deriveSelf(events, opts)
-  const beliefIds = (base.beliefs ?? []).map((b) => b.id).filter(Boolean)
+  const beliefIds = (base.ranked ?? []).map((b) => b.id).filter(Boolean)
   if (!beliefIds.length) return { score: 0, worst: 0, sample: 0, k: 0, beliefs: 0 }
   const baseText = oldVariableSelfText(base, renderOpts)
   const rnd = mulberry32(seed)
@@ -189,17 +200,18 @@ function keyOf(r) {
   return { score: r.score, worst: r.worst, sample: r.sample, k: r.k, beliefs: r.beliefs }
 }
 
-test('合成事件流真的覆盖了四个阶段、80+ 条判断、改口、退档与立场', () => {
+test('合成事件流真的覆盖了里程碑、80+ 条判断、改口、退档与立场', () => {
   const events = buildEvents()
   const m = deriveSelf(events, OPTS)
-  assert.equal(m.stage, 4, '四个阶段都过了：' + JSON.stringify(m.stageGate))
-  assert.ok(m.beliefs.length >= 80, '判断条数 ' + m.beliefs.length)
+  assert.equal(m.stage, m.里程碑, 'stage 只等于里程碑计数')
+  assert.ok(m.里程碑 >= 2, '里程碑至少两个（她拒绝过 等），实际 ' + m.里程碑)
+  assert.ok(m.ranked.length >= 80, '判断条数 ' + m.ranked.length)
   assert.equal(m.refuted.length, 1, '一条被推翻的改口')
-  assert.deepEqual(m.stageGate.passed, ['trust', 'autonomy', 'competence'])
-  assert.ok(m.beliefs.some((b) => b.faded), '有过了 90 天退档的判断')
+  assert.equal(m.stageGate, undefined, '旧阶段门字段已删')
+  assert.ok(m.ranked.some((b) => b.faded), '有过了 90 天退档的判断')
   assert.ok(m.solid.length > 0, '有反复想起过的判断')
   assert.ok(buildStances(m).length > 0, '立场段有内容，快版复刻才有意义')
-  assert.ok(m.beliefs.some((b) => classifyStance(b.text)), '有会被立场认出来的判断')
+  assert.ok(m.ranked.some((b) => classifyStance(b.text)), '有会被立场认出来的判断')
 })
 
 test('新实现与老实现逐位相同（三组参数）', () => {
@@ -230,7 +242,7 @@ test('opts.model 传进来时直接当 base，结果与不传完全一致', () =
   assert.deepEqual(keyOf(withModel), keyOf(without))
   // 传进来的模型形状不对（比如少了 ranked）时必须退回自己算，而不是算出一堆 NaN。
   clearStabilityCache()
-  const broken = stability(events, { ...OPTS, model: { beliefs: model.beliefs } }, { k: 3, trials: 16, seed: 42 })
+  const broken = stability(events, { ...OPTS, model: { beliefs: model.ranked } }, { k: 3, trials: 16, seed: 42 })
   assert.deepEqual(keyOf(broken), keyOf(without))
 })
 
@@ -260,11 +272,11 @@ test('verify 对拍零不一致：包括抽到可见判断、改口事件、立�
   const events = buildEvents()
   clearStabilityCache()
   const base = deriveSelf(events, OPTS)
-  const beliefIds = base.beliefs.map((b) => b.id)
+  const beliefIds = base.ranked.map((b) => b.id)
   const shown = 2
   const visible = new Set(beliefIds.slice(0, shown))
   const reviseIds = new Set(events.filter((e) => e.type === 'revise').map((e) => e.id))
-  const stanceIds = new Set(base.beliefs.filter((b) => classifyStance(b.text)).map((b) => b.id))
+  const stanceIds = new Set(base.ranked.filter((b) => classifyStance(b.text)).map((b) => b.id))
 
   // 挑一个种子：三次抽样里既要抽到可见的那两条，也要抽到改口事件，还要抽到立场句。
   let seed = null
@@ -288,7 +300,7 @@ test('抽掉一条她看不见的判断：文本只差折叠行里那个数', ()
   const events = buildEvents()
   const base = deriveSelf(events, OPTS)
   const shown = 2
-  const beliefIds = base.beliefs.map((b) => b.id)
+  const beliefIds = base.ranked.map((b) => b.id)
   // 「看不见」= 不在前 shown 条、不在折叠窗口里、不是立场句、不是反复想起的、没有提到别人，
   // 也不是「你对自己的说法」那句、不是「两句话对不上」里的任何一句——
   // 这几种抽掉会真的改文本（实现里 needsReal 会把它们推回真重放，这里要挑的正是剩下的那种）。
@@ -301,8 +313,8 @@ test('抽掉一条她看不见的判断：文本只差折叠行里那个数', ()
   // 只挑普通的 utterance 判断：改口事件本身也是一条判断，但抽掉它会让「能力门」
   // 少一次改口、阶段退回，那是真的会改文本（实现同样会推回真重放）。
   const evType = new Map(events.map((e) => [e.id, e.type]))
-  const target = base.beliefs.find((b, i) => evType.get(b.id) === 'utterance'
-    && i >= shown + BELIEF_FOLDED
+  const target = base.ranked.find((b, i) => evType.get(b.id) === 'utterance'
+    && i >= SHOWN + FOLDED
     && !classifyStance(b.text)
     && !b.solid
     && Number(b.mentions) === 1
@@ -321,16 +333,13 @@ test('抽掉一条她看不见的判断：文本只差折叠行里那个数', ()
     if (drops[0].length === 1 && drops[0][0] === target.id) seed = s
   }
   assert.ok(seed !== null, 'k=1 时总能挑到抽中它的种子')
-  assert.ok(targetIndex >= shown + BELIEF_FOLDED)
+  assert.ok(targetIndex >= SHOWN + FOLDED)
 
-  // ① 先确认它真的「看不见」：真 deriveSelf 渲染出来的文本，只有折叠行的数字变了。
-  const baseText = oldVariableSelfText(base, { shown })
+  // ① 块 B-2：判断表不再进身份文档，抽掉任何「不可见」判断都不该改文本。
+  const baseText = oldVariableSelfText(base, { shown: SHOWN })
   const kept = events.filter((e) => e.id !== target.id)
-  const realText = oldVariableSelfText(deriveSelf(kept, OPTS), { shown })
-  const fold = (text) => text.replace(/（还有 \d+ 件更早的事）/, '（还有 N 件更早的事）')
-  assert.equal(fold(realText), fold(baseText), '不可见判断被抽掉后，除折叠计数外不该有任何变化')
-  const countOf = (text) => Number((/（还有 (\d+) 件更早的事/.exec(text) ?? [])[1])
-  assert.equal(countOf(baseText) - countOf(realText), 1, '折叠计数正好少 1')
+  const realText = oldVariableSelfText(deriveSelf(kept, OPTS), { shown: SHOWN })
+  assert.equal(realText, baseText, '判断表不进文本，抽掉不可见判断不该有任何变化')
 
   // ② 快路径必须和这个真值逐字相同（verify 会逐条比对）。
   const verified = stability(events, OPTS, { k: 1, trials: 1, seed, verify: true })

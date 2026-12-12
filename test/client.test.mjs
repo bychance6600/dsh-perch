@@ -343,21 +343,16 @@ test('组件里没有任何"改她性格"的控件（B §8 红线）', async () 
   }
 })
 
-test('quality 是宿主那套 {score} 结构体时也要能渲染（2026-10-23 设置页空白的根因）', async () => {
-  // 现场事实：宿主 /state 返回的 quality 不是数字，是带样本量的结构体：
-  //   { stability:{score,sample,worst}, consistency:{score,pairs}, novelty:{score,recent,older} }
-  // 客户端曾写成 s.quality.stability.toFixed(2) → 对对象调 toFixed → TypeError
-  // → React 渲染抛错 → 设置节被错误边界吞掉 → 用户看到**一片空白**。
-  // 这个用例把"真实形状"钉死，谁再退回裸数字假设就会红。
+test('状态页渲染四个新字段（她对自己的说法 / 边界 / 情绪 / 手边），旧判断漂移不再出现', async () => {
+  // 块 B-2（core-038）：/state 不再返回 quality；界面只读四个从她自己的话里长出来的字段。
   const realShape = {
-    day: 1, stageSpanDays: 30, stage: 1, stageName: '信任', stageForced: false,
-    pendingGate: 'trust', name: null, beliefCount: 0, absenceDays: 0,
+    day: 1, stageSpanDays: 30, stage: 0,
+    name: null, absenceDays: 0,
+    她对自己的说法: '我不做那种让人难堪的玩笑。',
+    边界: ['我不做那种让人难堪的玩笑'],
+    情绪状态: '这几天心里沉',
+    手上的东西: [{ kind: '承诺', text: '明天带一张唱片', since: '2026-10-01T00:00:00.000Z' }],
     counts: { utterance: 0, revise: 0, refusal: 0, reunion: 0, total: 2 },
-    quality: {
-      stability: { score: 0, sample: 0, worst: 0 },
-      consistency: { score: 1, pairs: 0 },
-      novelty: { score: 0, recent: 0, older: 0 },
-    },
     config: { window: ['20:00', '23:00'], daily: { events: 1, questions: 1 }, diary: { enabled: true, visible: false }, absenceAfterDays: 2 },
   }
 
@@ -366,75 +361,25 @@ test('quality 是宿主那套 {score} 结构体时也要能渲染（2026-10-23 �
   react.resetCursor()
 
   let tree
-  assert.doesNotThrow(() => { tree = openTab(exports, react, '状态') }, 'quality 是结构体时不许抛')
+  assert.doesNotThrow(() => { tree = openTab(exports, react, '状态') }, '新字段齐全时不许抛')
   const txt = textOf(tree).join(' ')
-  assert.ok(txt.includes('判断漂移'), '质量那行要渲染出来')
-  // 2026-10-26 改（用户 m05785「为什么剩下两个全是0」）：
-  // 这个形状就是全新一局的样子——0 条判断、0 对可比的话、0 条七天前的老话。
-  // 原来三个数会照默认值印成「0.00 / 1.00 / 0.00」，让人以为她很差、还想把 1.00 当满分。
-  // 现在样本不足一律写人话，数字只在真能测时才印。
-  assert.ok(txt.includes('还没攒到判断，测不出来'), `没有判断时要说测不出来，实际: ${txt.slice(0, 300)}`)
-  assert.ok(txt.includes('还没有跨阶段的话可比'), '说话不足两条时要说还没得比')
-  // 新鲜：这个夹具里最近一周一条没说（recent=0），先说「没说过话」；
-  // 有近期没历史时才说「还没有七天前的老话可比」。两者都不是 0.00。
-  assert.ok(txt.includes('最近一周没说过话'), '最近没说话时要说没说过话')
-  assert.ok(!txt.includes('稳定 0.00'), '样本不足时不许再印 0.00 冒充读数')
+  assert.ok(txt.includes('她对自己的说法'), '要能看到她对自己的说法')
+  assert.ok(txt.includes('我不做那种让人难堪的玩笑'), '说法正文要渲染')
+  assert.ok(txt.includes('边界') && txt.includes('1 条'), '边界条数要渲染')
+  assert.ok(txt.includes('这几天心里沉'), '情绪要渲染')
+  assert.ok(txt.includes('手边') && txt.includes('1 件'), '手边的事要渲染')
+  assert.ok(!txt.includes('判断漂移'), '旧判断漂移不再出现')
   assert.ok(!txt.includes('undefined'), '不许把 undefined 渲染到界面上')
   assert.ok(!txt.includes('NaN'), '不许把 NaN 渲染到界面上')
 })
 
-test('quality 能测出稳定值时，数字和判读一起给（用户 m06350）', async () => {
-  const react = fakeReact({
-    0: {
-      day: 30, stageSpanDays: 30, stage: 2, stageName: '自主', stageForced: false, pendingGate: null,
-      name: '梦尘', beliefCount: 6, absenceDays: 0,
-      counts: { utterance: 40, revise: 3, refusal: 2, reunion: 1, total: 60 },
-      quality: {
-        stability: { score: 0.41, sample: 24, k: 3, beliefs: 6, band: '全压在这几条上，少一条就是另一个人' },
-        consistency: { score: 0.72, pairs: 12 },
-        novelty: { score: 0.35, recent: 9, older: 20 },
-      },
-      config: { window: ['20:00', '23:00'], daily: { events: 1, questions: 1 }, diary: { enabled: true, visible: false }, absenceAfterDays: 2 },
-    },
-  })
-  const { exports } = await loadClient({ react })
-  react.resetCursor()
-  const txt = textOf(openTab(exports, react, '状态')).join(' ')
-  assert.ok(txt.includes('全压在这几条上'), `band 那句话要显示出来，实际: ${txt.slice(0, 300)}`)
-  assert.ok(txt.includes('0.41'), '能测出数值时，数字必须印出来——只给判读会让人以为没测（用户 m06350）')
-  assert.ok(txt.includes('0.72'), '一致仍然显示数字')
-  assert.ok(txt.includes('0.35'), '新鲜仍然显示数字')
-})
-
-// 2026-11-06（用户定）：三个诊断值折叠回一行——它们都是体检值，不是三个要分别盯的指标。
-// 旧决定（2026-10-27 m06107）是拆三行；新项目改回一行，接口不变。
-test('判断漂移的三个值折叠在一行里（2026-11-06 改回）', async () => {
-  const react = fakeReact({
-    0: {
-      day: 30, stageSpanDays: 30, stage: 2, stageName: '自主', stageForced: false, pendingGate: null,
-      name: '梦尘', beliefCount: 6, absenceDays: 0,
-      counts: { utterance: 40, revise: 3, refusal: 2, reunion: 1, total: 60 },
-      quality: {
-        stability: { score: 0.41, sample: 24, k: 3, beliefs: 6, band: '全压在这几条上，少一条就是另一个人' },
-        consistency: { score: 0.72, pairs: 12 },
-        novelty: { score: 0.35, recent: 9, older: 20 },
-      },
-      config: { window: ['20:00', '23:00'], daily: { events: 1, questions: 1 }, diary: { enabled: true, visible: false }, absenceAfterDays: 2 },
-    },
-  })
-  const { exports } = await loadClient({ react })
-  react.resetCursor()
-  const txt = textOf(openTab(exports, react, '状态')).join(' ')
-  assert.ok(txt.includes('判断漂移'), '要有一行判断漂移')
-  assert.ok(txt.includes('稳定') && txt.includes('一致') && txt.includes('新鲜'), '三个值都要在那一行里')
-})
-
-test('quality 缺失 / 是裸数字时也都能渲染', async () => {
+test('quality 缺失 / 是裸数字时也都能渲染（旧接口兼容不做假设）', async () => {
   for (const q of [undefined, null, {}, { stability: 0.5, consistency: 0.6, novelty: 0.7 }]) {
     const react = fakeReact({
       0: {
-        day: 1, stageSpanDays: 30, stage: 1, stageName: '信任', stageForced: false, pendingGate: null,
-        name: null, beliefCount: 0, absenceDays: 0,
+        day: 1, stageSpanDays: 30, stage: 0,
+        name: null, absenceDays: 0,
+        她对自己的说法: '', 边界: [], 情绪状态: '', 手上的东西: [],
         counts: { utterance: 0, revise: 0, refusal: 0, reunion: 0, total: 0 },
         quality: q,
         config: { window: [], daily: { events: 1, questions: 1 }, diary: {}, absenceAfterDays: 2 },
@@ -471,34 +416,23 @@ test('观测台有「在线状态」条：7 种状态都有颜色，且页面在
 /** 状态卡用的最小 /state 形状（用例按需覆盖字段） */
 function stateWith(extra = {}) {
   return {
-    day: 3, stageSpanDays: 30, stage: 1, stageName: '信任', stageForced: false,
-    pendingGate: null, name: null, beliefCount: 1, absenceDays: 0,
+    day: 3, stageSpanDays: 30, stage: 0,
+    name: null, absenceDays: 0,
+    她对自己的说法: '', 边界: [], 情绪状态: '', 手上的东西: [],
     counts: { utterance: 1, revise: 0, refusal: 0, reunion: 0, total: 1 },
-    quality: { stability: 0, consistency: 1, novelty: 0 },
     config: { window: ['20:00', '23:00'], daily: { events: 1, questions: 1 }, diary: {}, absenceAfterDays: 3 },
     ...extra,
   }
 }
 
-test('「下一道门」显示中文，不把 trust / autonomy / competence 漏到界面上', async () => {
-  // 现场事实：用户看到「下一道门 competence」不知道是什么。宿主 stageGate.pending
-  // 给的是技术名，显示层必须翻成 信任 / 自主 / 主动。
-  for (const [gate, name] of [['trust', '信任'], ['autonomy', '自主'], ['competence', '主动']]) {
-    const react = fakeReact({ 0: stateWith({ pendingGate: gate }) })
-    const { exports } = await loadClient({ react })
-    react.resetCursor()
-    const txt = textOf(openTab(exports, react, '状态')).join(' ')
-    assert.ok(txt.includes(name), `pendingGate=${gate} 时应显示「${name}」，实际：${txt.slice(0, 200)}`)
-    assert.ok(!txt.includes(gate), `不该把技术名 ${gate} 印到界面上`)
-  }
-})
-
-test('三道门都走完时显示「已走完」，不显示 null', async () => {
-  const react = fakeReact({ 0: stateWith({ pendingGate: null }) })
+test('状态页不再出现旧阶段 / 成长瓶颈 / 判断漂移', async () => {
+  const react = fakeReact({ 0: stateWith() })
   const { exports } = await loadClient({ react })
   react.resetCursor()
   const txt = textOf(openTab(exports, react, '状态')).join(' ')
-  assert.ok(txt.includes('已走完'), '没门可走时要有话说')
+  for (const old of ['下一道门', '下一个成长瓶颈', '三道瓶颈', '判断漂移', '认知矛盾', '记得很牢']) {
+    assert.ok(!txt.includes(old), `状态页不该再有「${old}」`)
+  }
   assert.ok(!txt.includes('null'), '不许把 null 渲染出来')
 })
 
@@ -510,8 +444,8 @@ test('规则卡：没有待裁决的申请时不渲染空态行，有申请才�
   }
 
   // 1) 有 pending 通道但没有申请：整行不渲染，也不该出现裁决按钮
-  //    rules 是组件里第 13 个 useState（0 基下标 12；0.7.6 请求事件插了 asks/askMsg，0.8.x 梦境实验又插了 dreams），数据来自 /rules，不在 /state 里。
-  let react = fakeReact({ 0: stateWith(), 11: idle })
+  //    rules 是组件里第 11 个 useState（0 基下标 10；数据来自 /rules，不在 /state 里）。
+  let react = fakeReact({ 0: stateWith(), 10: idle })
   let loaded = await loadClient({ react })
   react.resetCursor()
   let txt = textOf(openTab(loaded.exports, react, '状态')).join(' ')
@@ -520,7 +454,7 @@ test('规则卡：没有待裁决的申请时不渲染空态行，有申请才�
   assert.ok(!txt.includes('这次不行'), '没有申请就不该有裁决按钮')
 
   // 2) 有申请：卡片 + 两个按钮都要出来
-  react = fakeReact({ 0: stateWith(), 11: { ...idle, pending: { why: '想自己决定要不要出门。' } } })
+  react = fakeReact({ 0: stateWith(), 10: { ...idle, pending: { why: '想自己决定要不要出门。' } } })
   loaded = await loadClient({ react })
   react.resetCursor()
   txt = textOf(openTab(loaded.exports, react, '状态')).join(' ')
@@ -528,7 +462,7 @@ test('规则卡：没有待裁决的申请时不渲染空态行，有申请才�
   assert.ok(txt.includes('可以') && txt.includes('这次不行'), '两个裁决按钮都要在')
 
   // 3) 通道关着：并进卡片说明行，不单独占一行
-  react = fakeReact({ 0: stateWith(), 11: { ...idle, offersOn: false } })
+  react = fakeReact({ 0: stateWith(), 10: { ...idle, offersOn: false } })
   loaded = await loadClient({ react })
   react.resetCursor()
   txt = textOf(openTab(loaded.exports, react, '状态')).join(' ')
@@ -536,17 +470,10 @@ test('规则卡：没有待裁决的申请时不渲染空态行，有申请才�
   assert.ok(!txt.includes('目前没有待处理的申请'), '仍然不该有那句空态')
 })
 
-test('用户改过的标签已固化：阶段四行、叫法、记忆三项（2026-10-24）', async () => {
-  // 这些字原来是用户在文案面板里改的覆盖，已固化进源码；copy.json 也清空了。
-  // 谁要是改回短版本，这条会拦下来——那是用户亲手定的措辞。
+test('用户改过的标签已固化：规则与流水（2026-10-24）', async () => {
   const src = await readFile(CLIENT, 'utf8')
   for (const s of [
-    // 2026-11-06（设计 §四）：阶段四行不再写死，由 gatePassed / 三道瓶颈的进度实时生成。
-    "`1 信任 · 先从所见所闻里形成一条自己拿着的判断（现在 ${gateNow('信任')}）`",
-    "`2 自主 · 明确拒绝过两次，说不出口就不算（现在 ${gateNow('自主')}）`",
-    "`3 主动 · 推翻或修正过两次自己的判断；让步最多只顶一次（现在 ${gateNow('胜任')}）`",
-    '4 整合 · 前三个瓶颈都过了，之后才开始谈立场。',
-    '下一个成长瓶颈', '规则约束',
+    '规则约束',
     '特意留给你的话。某种意义上代表她当前的状态，可能含有关键信息。',
     '认知重构', '勇于拒绝',
   ]) {
@@ -556,34 +483,38 @@ test('用户改过的标签已固化：阶段四行、叫法、记忆三项（20
   // 2026-11-02（用户 m02666）：天数与阶段只在最上面那行说一次，状态页里不再重复一遍。
   assert.ok(!src.includes("rowTip('已成长天数'"), '状态页不应再重复列出已成长天数')
   assert.ok(!src.includes("rowTip('当前阶段'"), '状态页不应再重复列出当前阶段')
-  assert.ok(!src.includes("rowTip('下一道门'"), '「下一道门」已改叫「下一个成长瓶颈」')
+  assert.ok(!src.includes("rowTip('下一道门'"), '「下一道门」已删')
 })
 
-test('状态卡把「认知矛盾」和「记得很牢」露出来（2026-10-24 P0）', async () => {
+test('状态卡只读四个新字段，不再露判断表', async () => {
   const react = fakeReact({
-    0: stateWith({ solidCount: 2, tension: { count: 1, a: '它不是在看别的。', b: '它就是在看别的。' } }),
+    0: stateWith({
+      她对自己的说法: '我更愿意把话说慢一点。',
+      边界: ['我不熬夜'],
+      情绪状态: '这几天平静',
+      手上的东西: [{ kind: '承诺', text: '明天给她带唱片', since: '2026-10-01T00:00:00.000Z' }],
+    }),
   })
   const { exports } = await loadClient({ react })
   react.resetCursor()
   const txt = textOf(openTab(exports, react, '状态')).join(' ')
-  assert.ok(txt.includes('认知矛盾'), '冲突必须能在界面上看见')
-  assert.ok(txt.includes('1 处'))
-  assert.ok(txt.includes('记得很牢'), '固化的条数也要露出来')
-  // 提示语在 title 属性里，textOf 取不到，直接查源码
+  assert.ok(txt.includes('我更愿意把话说慢一点'), '她对自己的说法要露出来')
+  assert.ok(txt.includes('边界') && txt.includes('1 条'))
+  assert.ok(txt.includes('这几天平静'))
+  assert.ok(txt.includes('手边') && txt.includes('1 件'))
   const src = await readFile(CLIENT, 'utf8')
-  assert.ok(src.includes('不能同时算数'), '要说清这是什么，不能只丢一个数字')
-  assert.ok(src.includes('可以直接问她'), '给她留一条出路：去问，而不是让她自己猜')
-  assert.ok(!src.includes('这不是正确答案'), '界面不许替她裁决哪句对')
+  assert.ok(!src.includes("rowTip('认知矛盾'"), '旧冲突提示随判断表删掉')
+  assert.ok(!src.includes("rowTip('最近的判断'"), '旧判断条数随判断表删掉')
 })
 
 test('互动计数的问号写清四个数字的口径（用户定稿）', async () => {
   const src = await readFile(CLIENT, 'utf8')
-  assert.ok(src.includes('说=她写过几句自己的判断（含留话）'))
+  assert.ok(src.includes('说=她写过几句自己的话（含留话）'))
   assert.ok(src.includes('改口=按照规则推翻历史认知并指明改的是哪条'))
   assert.ok(src.includes('拒绝=她明确登记拒绝过什么'))
   assert.ok(src.includes('重聚=久别之后她自己写下的感受'))
   assert.ok(src.includes('让步 '), '流水里要有让步')
-  assert.ok(src.includes('三道瓶颈'), '门进度要单独一行')
+  assert.ok(!src.includes("rowTip('三道瓶颈'"), '门进度已删')
   assert.ok(!src.includes('她自己写下的事件条数，不含系统记的。'), '旧口径已作废')
 })
 
@@ -662,57 +593,7 @@ test('日记翻页：日期 ≥ 2 才出「← 更早 / 更晚 →」，一天�
   assert.ok(!src.includes('diarySegs'), '别为同日追加再加一级翻页')
 })
 
-// ---------------------------------------------------------------------------
-test('用户改过的标签已固化：阶段四行、叫法、记忆三项（2026-10-24）', async () => {
-  // 这些字原来是用户在文案面板里改的覆盖，已固化进源码；copy.json 也清空了。
-  // 谁要是改回短版本，这条会拦下来——那是用户亲手定的措辞。
-  const src = await readFile(CLIENT, 'utf8')
-  for (const s of [
-    // 2026-11-06（设计 §四）：阶段四行不再写死，由 gatePassed / 三道瓶颈的进度实时生成。
-    "`1 信任 · 先从所见所闻里形成一条自己拿着的判断（现在 ${gateNow('信任')}）`",
-    "`2 自主 · 明确拒绝过两次，说不出口就不算（现在 ${gateNow('自主')}）`",
-    "`3 主动 · 推翻或修正过两次自己的判断；让步最多只顶一次（现在 ${gateNow('胜任')}）`",
-    '4 整合 · 前三个瓶颈都过了，之后才开始谈立场。',
-    '下一个成长瓶颈', '规则约束',
-    '特意留给你的话。某种意义上代表她当前的状态，可能含有关键信息。',
-    '认知重构', '勇于拒绝',
-  ]) {
-    assert.ok(src.includes(s), `源码里缺少用户定的这句：${s}`)
-  }
-  assert.ok(!src.includes('想改自己 '), '「想改自己」已按用户要求删掉')
-  // 2026-11-02（用户 m02666）：天数与阶段只在最上面那行说一次，状态页里不再重复一遍。
-  assert.ok(!src.includes("rowTip('已成长天数'"), '状态页不应再重复列出已成长天数')
-  assert.ok(!src.includes("rowTip('当前阶段'"), '状态页不应再重复列出当前阶段')
-  assert.ok(!src.includes("rowTip('下一道门'"), '「下一道门」已改叫「下一个成长瓶颈」')
-})
-
-test('状态卡把「认知矛盾」和「记得很牢」露出来（2026-10-24 P0）', async () => {
-  const react = fakeReact({
-    0: stateWith({ solidCount: 2, tension: { count: 1, a: '它不是在看别的。', b: '它就是在看别的。' } }),
-  })
-  const { exports } = await loadClient({ react })
-  react.resetCursor()
-  const txt = textOf(openTab(exports, react, '状态')).join(' ')
-  assert.ok(txt.includes('认知矛盾'), '冲突必须能在界面上看见')
-  assert.ok(txt.includes('1 处'))
-  assert.ok(txt.includes('记得很牢'), '固化的条数也要露出来')
-  // 提示语在 title 属性里，textOf 取不到，直接查源码
-  const src = await readFile(CLIENT, 'utf8')
-  assert.ok(src.includes('不能同时算数'), '要说清这是什么，不能只丢一个数字')
-  assert.ok(src.includes('可以直接问她'), '给她留一条出路：去问，而不是让她自己猜')
-  assert.ok(!src.includes('这不是正确答案'), '界面不许替她裁决哪句对')
-})
-
-test('互动计数的问号写清四个数字的口径（用户定稿）', async () => {
-  const src = await readFile(CLIENT, 'utf8')
-  assert.ok(src.includes('说=她写过几句自己的判断（含留话）'))
-  assert.ok(src.includes('改口=按照规则推翻历史认知并指明改的是哪条'))
-  assert.ok(src.includes('拒绝=她明确登记拒绝过什么'))
-  assert.ok(src.includes('重聚=久别之后她自己写下的感受'))
-  assert.ok(src.includes('让步 '), '流水里要有让步')
-  assert.ok(src.includes('三道瓶颈'), '门进度要单独一行')
-  assert.ok(!src.includes('她自己写下的事件条数，不含系统记的。'), '旧口径已作废')
-})
+// 块 B-2（core-038）：状态卡的第二组重复断言已随旧阶段/判断表删除。
 
 // ---------------------------------------------------------------------------
 // 2026-10-28：用户转来的四条反馈（m00802）
@@ -921,7 +802,6 @@ test('数据页收口：九项都在，blockedCard 收进换家留痕（A17）',
     "group('运行日志导出'",
     "group('换家留痕'",
     "group('本插件工作自检'",
-    "group('记忆体检'",
     'archivedCard,',
     'resetCard)',
   ]
@@ -944,7 +824,7 @@ test('数据页收口：九项都在，blockedCard 收进换家留痕（A17）',
   assert.ok(src.includes('账本 '), '要有账本条数')
   assert.ok(src.includes('上次重放 '), '要有上次重放耗时')
   assert.ok(src.includes('占用 '), '要有目录占用')
-  assert.equal((page.match(/group\('记忆体检'/g) || []).length, 1, '记忆体检只留一张卡')
+  assert.ok(!page.includes("group('记忆体检'"), '旧记忆体检卡（判断表）已删，B3 重做')
 })
 
 test('渠道页的主人号走 /channels/owner，不再塞进 config（A29）', async () => {
