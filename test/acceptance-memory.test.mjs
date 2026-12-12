@@ -1,8 +1,10 @@
 /**
- * acceptance-memory.test.mjs —— 记忆验收工装的纯函数与页面桩
+ * acceptance-memory.test.mjs —— 记忆验收工装的纯函数
  *
  * 不碰真账本、不跑全量回归；真账本矩阵在 tools/acceptance-memory.mjs。
- * 合成数据只用来钉：realm 归一化后的坐标比较、kinds 统计、缺 heard 时的判定。
+ * 合成数据只用来钉：kinds 统计与账本逐行计数。
+ * 页面桩（坐标 / 布局 / 过滤）随 core-039 的 3D 图谱一起退役，
+ * 只读面板的用例见 memory-page.test.mjs 与 memory-panel.test.mjs。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,10 +15,6 @@ import { join, resolve } from 'node:path'
 import {
   countKinds,
   readLedger,
-  runPage,
-  checkLayoutDeterminism,
-  checkFilterDecoupling,
-  triggerStatusFilter,
   parseArgs,
   EXPECTED_KIND_COUNTS,
 } from '../tools/acceptance-memory.mjs'
@@ -97,37 +95,4 @@ test('readLedger：逐行计数、字节与坏行数；缺文件报清楚', asyn
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
-})
-
-test('页面桩：同一份数据跑两次，axes 与全部屏幕坐标 deepEqual', async () => {
-  const data = sampleData()
-  const a = await runPage(data)
-  const b = await runPage(data)
-  assert.equal(a.coords.length, 4)
-  assert.deepEqual(a.stats.axes, b.stats.axes)
-  assert.deepEqual(a.coords, b.coords)
-  assert.ok(a.paintMs > 0)
-  const det = await checkLayoutDeterminism(data)
-  assert.equal(det.status, '通过')
-  assert.match(det.measured, /axes \+ 4 个屏幕坐标 deepEqual=true/)
-})
-
-test('没有 heard：验收项明确不通过，但 status 过滤前后 belief 坐标不变', async () => {
-  const data = sampleData()
-  const got = await checkFilterDecoupling(data)
-  assert.equal(got.status, '不通过')
-  assert.match(got.measured, /没有 heard/)
-  assert.equal(got.detail.proxy.same, true)
-  assert.equal(got.detail.proxy.filter, 'status=refuted')
-
-  const run = await runPage(data)
-  const pick = () => [0, 1, 2, 3]
-    .filter((i) => data.nodes[i].kind === 'belief')
-    .map((i) => run.coords[i])
-  const before = pick()
-  triggerStatusFilter(run, 'refuted')
-  const after = pick()
-  assert.deepEqual(before, after)
-  const stats = JSON.parse(JSON.stringify(run.graph.stats()))
-  assert.ok(stats.matched >= 1, '页面统计里至少有一个命中的 belief')
 })
