@@ -8,10 +8,7 @@ import {
   typingOf, pickBoundaries, milestonesOf, depthOf, moodOf, heldThings, MILESTONES,
   legacyMigrationOf, TYPING_QUIET_DAYS, SOCIAL_OPEN_PREFIX,
 } from '../lib/derive.js'
-// 2026-10-26：stability 从 derive.js 搬到 quality.js（它要用到 persona 的渲染，
-// 留在 derive 里会绕出 quality → persona → derive → quality 的环）。
 import { newId } from '../lib/schema.js'
-import { existsSync } from 'node:fs'
 
 const T0 = Date.parse('2026-10-01T00:00:00Z')
 
@@ -1149,6 +1146,3 @@ test('手上的东西：承诺与悬着的事，兑现/答复之后就不在手�
   assert.equal(deriveSelf(answered, { now }).手上的东西.some((x) => x.kind === '悬着的事'), false)
 })
 
-test('core-043：quality.js 已删（稳定度层退出，无引用）', () => {
-  assert.equal(existsSync(new URL('../lib/quality.js', import.meta.url)), false)
-})

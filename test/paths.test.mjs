@@ -44,7 +44,7 @@ test('readme：已经是当前版本就不覆盖（用户改过的内容不许�
 test('readme：版本标记落后就重写', () => {
   const root = tmp()
   const file = join(root, README_NAME)
-  fs.writeFileSync(file, '<!-- fish-docs:v0 -->\n旧的说明\n', 'utf8')
+  fs.writeFileSync(file, '<!-- perch-docs:v0 -->\n旧的说明\n', 'utf8')
   const r = ensureDataReadme(root)
   assert.equal(r.wrote, true)
   assert.ok(fs.readFileSync(file, 'utf8').startsWith(README_MARK))
