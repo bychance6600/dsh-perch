@@ -173,12 +173,13 @@ test('动作表：每个动作都写清 herWritable / needsText / refs；HER_TYP
     assert.ok(['required', 'optional', 'none'].includes(a.refs), `${t}.refs 取值`)
     if (a.refs === 'required') assert.equal(typeof a.refsWhy, 'string', `${t} 缺 refs 时要有一句给她的话`)
   }
-  // 她可写的那 5 个：内容与顺序都不变（capture 的 growth_commit enum 锁着顺序）
+  // growth_commit 的 5 个：内容与顺序都不变（capture 的 enum 锁着顺序）
   assert.deepEqual([...HER_TYPES], ['utterance', 'revise', 'reunion', 'narration', 'refusal'])
-  // 表和导出不能各说一套：顺序可以不同，集合必须相同
+  // 2026-12-12（core-037）：replay / reflect 也由她写（herWritable: true），
+  // 但只走专用工具（her_replay / write_reflect），不进 growth_commit 的 enum。
   const her = ALL_TYPES.filter((t) => ACTIONS[t].herWritable)
-  assert.deepEqual([...her].sort(), [...HER_TYPES].sort())
-  for (const t of ['replay', 'reflect']) assert.ok(!her.includes(t), `${t} 不该由她的工具写`)
+  assert.deepEqual([...her].sort(), [...HER_TYPES, 'replay', 'reflect'].sort())
+  for (const t of ['replay', 'reflect']) assert.ok(!HER_TYPES.includes(t), `${t} 不进 growth_commit 的 enum`)
 })
 
 test('动作表：只有 meta / absence 免正文，只有 4 个动作要凭证', () => {
@@ -218,7 +219,7 @@ test('旧类型的字段收口照旧（收口只是搬进表里，形状不变�
 
 // ---------------------------------------------------------------- 2026-12-11 core-034：replay / reflect
 
-test('replay：系统侧写，text + refs 必填，via 只留一句情境', () => {
+test('replay：她可写（专用工具），text + refs 必填，via 只留一句情境', () => {
   const ev = validateEvent(
     { type: 'replay', text: '  她当时说她有点在意那个视频里的人。  ', refs: ['ev_1'], via: '  第 3 轮重演  ' },
     { day: 2, stage: 2, source: 'system' },
@@ -240,23 +241,22 @@ test('replay：系统侧写，text + refs 必填，via 只留一句情境', () =
     () => validateEvent({ type: 'replay', text: 'x'.repeat(2001), refs: ['ev_1'] }, { source: 'system' }),
     (e) => e.code === 'TOO_LONG',
   )
-  // 她不能自己伪造一次重演
-  assert.throws(
+  // 2026-12-12（core-037）：她的工具可以写（her_replay），但 refs 义务一点没松——
+  // 传了 knownIds 就查存在性（与 revise/narration 同款）。
+  assert.doesNotThrow(
     () => validateEvent({ type: 'replay', text: 'x', refs: ['ev_1'] }, { day: 1, stage: 1, source: 'tool' }),
-    (e) => e.code === 'NOT_HER_TYPE',
   )
-  // 传了 knownIds 就查存在性（与 revise/narration 同款）
   const knownIds = new Set(['ev_AAAAAAAAAAAAAAAAAAAAAAAA'])
   assert.throws(
-    () => validateEvent({ type: 'replay', text: 'x', refs: ['ev_BBBBBBBBBBBBBBBBBBBBBBBB'] }, { source: 'system', knownIds }),
+    () => validateEvent({ type: 'replay', text: 'x', refs: ['ev_BBBBBBBBBBBBBBBBBBBBBBBB'] }, { source: 'tool', knownIds }),
     (e) => e.code === 'REF_NOT_FOUND',
   )
   assert.doesNotThrow(() =>
-    validateEvent({ type: 'replay', text: 'x', refs: ['ev_AAAAAAAAAAAAAAAAAAAAAAAA'] }, { source: 'system', knownIds }),
+    validateEvent({ type: 'replay', text: 'x', refs: ['ev_AAAAAAAAAAAAAAAAAAAAAAAA'] }, { source: 'tool', knownIds }),
   )
 })
 
-test('reflect：系统侧写，refs 必填；「我没想清楚」一句放行', () => {
+test('reflect：她可写（专用工具），refs 必填；「我没想清楚」一句放行', () => {
   const ev = validateEvent(
     { type: 'reflect', text: '我发现自己总是在等别人先开口。', refs: ['ev_1', 'ev_2'] },
     { day: 3, stage: 2, source: 'system' },
@@ -277,13 +277,13 @@ test('reflect：系统侧写，refs 必填；「我没想清楚」一句放行',
     () => validateEvent({ type: 'reflect', text: long }, { source: 'system' }),
     (e) => e.code === 'REFLECT_NEEDS_REF',
   )
-  assert.throws(
-    () => validateEvent({ type: 'reflect', text: 'x', refs: ['ev_1'] }, { source: 'tool' }),
-    (e) => e.code === 'NOT_HER_TYPE',
+  // 她的工具可以写（write_reflect）；没想清楚那句照样放行
+  assert.doesNotThrow(
+    () => validateEvent({ type: 'reflect', text: '我没想清楚。' }, { source: 'tool' }),
   )
   const knownIds = new Set(['ev_AAAAAAAAAAAAAAAAAAAAAAAA'])
   assert.throws(
-    () => validateEvent({ type: 'reflect', text: 'x', refs: ['ev_BBBBBBBBBBBBBBBBBBBBBBBB'] }, { source: 'system', knownIds }),
+    () => validateEvent({ type: 'reflect', text: 'x', refs: ['ev_BBBBBBBBBBBBBBBBBBBBBBBB'] }, { source: 'tool', knownIds }),
     (e) => e.code === 'REF_NOT_FOUND',
   )
 })

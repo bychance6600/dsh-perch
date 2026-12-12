@@ -4,7 +4,8 @@
  * 覆盖：
  *   1. 身份文档的预算装配：超预算时**核心段与四条黑名单绝不被裁**
  *   2. 「更早以前」折叠：压缩而不是删除
- *   3. 会话轮换的原话搬运（talkmem）与到期失效（activeCarry）
+ *   3. 会话轮换：原话搬运（talkmem）已随块 B 删除，接续材料改由账本里的
+ *      反思/重演承担（carryFromLedger）+ home.json 的 carry 新鲜度窗口
  *   4. 回忆工具：中文切片、时间窗、条数封顶、翻不到就说翻不到
  */
 
@@ -17,7 +18,6 @@ import { join } from 'node:path'
 import { personaLine, personaBudget, assemble, foldOlderBeliefs, HARD_BANS, sleepPrompt } from '../lib/persona.js'
 import { renderSelfDoc, writeSelfDoc } from '../lib/selfdoc.js'
 import { writeConfig, appendEvent, writeAtomic } from '../lib/store.js'
-import { addExchange, recentExchanges, renderCarry, TALK_KEEP } from '../lib/talkmem.js'
 import { bumpTurns, rotateTalkSession, activeCarry, homeStatus, CARRY_TURNS } from '../lib/home.js'
 import { searchEvents, tokensOf, renderRecall, RECALL_LIMIT } from '../lib/recall.js'
 import { rotateNote } from '../lib/say.js'
@@ -101,43 +101,25 @@ test('「更早以前」是折叠不是删除：原文仍在，只截断显示',
   assert.ok(text.includes('判断编号2'), '被折起来的那几条也要留个影子')
 })
 
-// ---------------------------------------------------------------- 轮换搬运
+// ---------------------------------------------------------------- 轮换接续
+//
+// 2026-12-12（core-037）：talkmem 的原话搬运已删。接续材料改成她自己的反思/重演
+//（carryFromLedger）——这里钉住「删了之后换房仍有东西可接」，不是只删不补。
 
-test('talkmem 只留最近几轮，且不改原话', () => withRoot(async (root) => {
-  for (let i = 0; i < TALK_KEEP + 3; i++) await addExchange(root, { me: `他说第${i}句`, her: `她说第${i}句` })
-  const list = await recentExchanges(root, 50)
-  assert.equal(list.length, TALK_KEEP)
-  assert.equal(list.at(-1).me, `他说第${TALK_KEEP + 2}句`)
-  const txt = renderCarry(list)
-  assert.match(txt, /上次我们说到这/)
-  assert.match(txt, /他说第/)
-}))
-
-// 2026-11-07（A21）：搬运的话按**本地日**写。UTC 的 11-06 19:00 在东八区是 11-07，
-// 以前直接 slice(0,10) 会写成前一天，她一看就以为自己记错了日子。
-test('搬运的原话按本地日写日期，不是 UTC 的日期', () => {
-  const at = '2026-11-06T17:06:00.000Z'
-  const d = new Date(at)
-  const p2 = (n) => String(n).padStart(2, '0')
-  const local = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
-  const txt = renderCarry([{ at, me: '这句是晚上说的', her: '这句是应他的' }])
-  assert.ok(txt.includes(local), `要写本地日 ${local}：\n${txt}`)
-})
-
-test('空的话不记（避免一堆空行占名额）', () => withRoot(async (root) => {
-  const r = await addExchange(root, { me: '   ', her: '嗯' })
-  assert.equal(r.ok, false)
-  assert.equal((await recentExchanges(root)).length, 0)
-}))
-
-// 下面钉住「旧会话收起来」「留档名带时分秒」「收不动就记账」。
-test('轮换：改名留档、新会话接管、原话搬过去，旧会话收起来（#23）', () => withRoot(async (root) => {  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
-  await addExchange(root, { me: '你还记得那天吗', her: '记得。' })
+test('轮换：改名留档、新会话接管、反思原话作为 carry 接过来，旧会话收起来（#23）', () => withRoot(async (root) => {
+  await seedHome(root, { sessionId: 'sess-old', turns: 40 })
+  const seed = await appendEvent({ type: 'utterance', text: '你还记得那天吗' }, { day: 1, stage: 1, source: 'system' }, root)
+  await appendEvent(
+    { type: 'reflect', text: '那天下雨，你问我还记不记得，我记得。', refs: [seed.id] },
+    { day: 2, stage: 1, source: 'tool' },
+    root,
+  )
   const ctx = fakeHost({ ids: ['sess-new'] })
   const r = await rotateTalkSession(ctx, { root })
   assert.deepEqual([r.ok, r.sessionId, r.old, r.archived], [true, 'sess-new', 'sess-old', true])
   assert.match(ctx.calls.rename[0].title, /·\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 之前$/)
-  assert.match(await activeCarry(root), /你还记得那天吗/)
+  assert.match(await activeCarry(root), /那天下雨/, '换房后的接续材料来自她自己的反思')
+  assert.match(await activeCarry(root), /接上之前的自己/)
   assert.equal((await homeStatus(root)).sessionId, 'sess-new')
   assert.deepEqual(ctx.calls.archive.map((c) => [c.sid, c.opts.stopActivity]), [['sess-old', false]], '归档一律不关旧会话的活动')
   assert.ok(ctx.calls.seq.indexOf('create:sess-new') < ctx.calls.seq.indexOf('archive:sess-old'))

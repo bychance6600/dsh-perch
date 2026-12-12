@@ -5,7 +5,7 @@
  *   ① 来源判据：真人打的（带 clientTimeZone）/ 插件 prompt 的（wake-/say- 前缀、
  *      无时区）/ 宿主拼的上下文（kind 不是 user）分得清；
  *   ② 真机会话事件的形态能取到正文（content 数组里的 text 块）；
- *   ③ 她屋里那一轮的 turn/end 结账：turns +1、原话进 talkmem；
+ *   ③ 她屋里那一轮的 turn/end 结账：turns +1；
  *   ④ 不是她屋里、或者不是人打的，一律不涨轮数；
  *   ⑤ 满 rotateAfter 就换会话，事件流里留一条 meta。
  */
@@ -19,7 +19,6 @@ import { join } from 'node:path'
 import { classifyMessage, messageText, assistantText, registerTurns } from '../lib/turns.js'
 import { homeStatus } from '../lib/home.js'
 import { appendEvent, readEvents, writeAtomic, paths } from '../lib/store.js'
-import { recentExchanges } from '../lib/talkmem.js'
 import { beginExternalTurn, endExternalTurn, _resetExternalTurn } from '../lib/extturn.js'
 
 const HER_SESSION = 's-her'
@@ -209,7 +208,7 @@ test('她说出口的话：只收 text 块，reasoning 不算她说的话', () =
   assert.equal(assistantText(null), '')
 })
 
-test('她屋里真人说一句 → turn/end 结账：turns +1、原话进 talkmem', async () => {
+test('她屋里真人说一句 → turn/end 结账：turns +1', async () => {
   const root = await tmpRoot()
   try {
     await writeCfg(root, { chat: { rotateAfter: 40 } })
@@ -217,69 +216,12 @@ test('她屋里真人说一句 → turn/end 结账：turns +1、原话进 talkme
     const off = registerTurns(ctx, { root, log: () => {} })
     try {
       ctx.emit('session/event', session(), humanMsg('今天外面下雨了'))
-      // 等她那条人话把 pending 认下来（sinceId 记的是"这一轮开始前"的位置）
+      // 等她那条人话把 pending 认下来
       await settled()
       await appendEvent({ type: 'utterance', text: '那我把窗开着' }, { day: 0, stage: 1, source: 'system' }, root)
 
       ctx.emit('session/event', session(), TURN_END)
       await waitFor(async () => (await homeStatus(root)).turns === 1)
-
-      const list = await recentExchanges(root)
-      assert.equal(list.length, 1, '换会话时要搬的那几句里得有这一轮')
-      assert.match(list[0].me, /今天外面下雨了/)
-      assert.match(list[0].her, /那我把窗开着/, '她那一轮说的话要一起记下来')
-    } finally {
-      off()
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
-  }
-})
-
-test('她在侧栏里说出口的话，也要进 talkmem（原来 her 永远是空的）', async () => {
-  const root = await tmpRoot()
-  try {
-    await writeCfg(root, { chat: { rotateAfter: 40 } })
-    const { ctx } = fakeCtx()
-    const off = registerTurns(ctx, { root, log: () => {} })
-    try {
-      ctx.emit('session/event', session(), humanMsg('外面下雨了吗'))
-      await settled()
-      // 宿主把她说的话作为 assistant/message 追加进来（不是 events.jsonl）
-      ctx.emit('session/event', session(), herMsg([{ type: 'text', text: '下了，我把窗关上了。' }]))
-      ctx.emit('session/event', session(), TURN_END)
-      await waitFor(async () => (await homeStatus(root)).turns === 1)
-
-      const list = await recentExchanges(root)
-      assert.equal(list.length, 1)
-      assert.match(list[0].me, /外面下雨了吗/)
-      assert.match(list[0].her, /下了，我把窗关上了/, '她说的原话要跟着这一轮一起存下来')
-    } finally {
-      off()
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
-  }
-})
-
-test('同一条 assistant/message 重放两次，只记一次', async () => {
-  const root = await tmpRoot()
-  try {
-    await writeCfg(root, { chat: { rotateAfter: 40 } })
-    const { ctx } = fakeCtx()
-    const off = registerTurns(ctx, { root, log: () => {} })
-    try {
-      ctx.emit('session/event', session(), humanMsg('你在想什么'))
-      await settled()
-      const one = herMsg([{ type: 'text', text: '想一件很久以前的事。' }], { id: 'a-dup' })
-      ctx.emit('session/event', session(), one)
-      ctx.emit('session/event', session(), one)
-      ctx.emit('session/event', session(), TURN_END)
-      await waitFor(async () => (await homeStatus(root)).turns === 1)
-
-      const list = await recentExchanges(root)
-      const hits = String(list[0].her).match(/很久以前/g) ?? []
-      assert.equal(hits.length, 1, '同一个 message id 的重放不该记成两句')
     } finally {
       off()
     }
@@ -300,7 +242,6 @@ test('没有等结账的那一轮（唤醒轮）里她说的话，不算进「�
       ctx.emit('session/event', session(), TURN_END)
       await settled()
       assert.equal((await homeStatus(root)).turns, 0)
-      assert.deepEqual(await recentExchanges(root), [], '唤醒轮不该留下对话记录')
     } finally {
       off()
     }
@@ -335,9 +276,8 @@ test('叫醒轮里她说出口的话，也要进事件流（否则「刷了没�
       assert.equal(mine[0].origin, 'self')
       assert.equal(mine[0].channel, 'dsh')
       assert.equal(mine[0].source, 'system')
-      // 但不进「他来过」的账：轮数、对话记录都不动
+      // 但不进「他来过」的账：轮数不动
       assert.equal((await homeStatus(root)).turns, 0)
-      assert.deepEqual(await recentExchanges(root), [])
     } finally {
       off()
     }
@@ -406,7 +346,6 @@ test('插件自己 prompt 进去的消息不涨轮数（没有 clientTimeZone）
       ctx.emit('session/event', session(), TURN_END)
       await settled()
       assert.equal((await homeStatus(root)).turns, 0)
-      assert.deepEqual(await recentExchanges(root), [])
     } finally {
       off()
     }
@@ -629,11 +568,6 @@ test('这一轮只吐了 DSML 标记 → 不当沉默，再问一次（2026-11-0
       assert.equal(asked.mode, 'queue')
       assert.match(String(asked.requestId), /^scaffold-/)
       assert.match(String(asked.content?.[0]?.text ?? ''), /模型标记/)
-
-      // 标记不能被当成她说的话搬进下一段
-      const list = await recentExchanges(root)
-      assert.equal(list.at(-1)?.her, '')
-      assert.ok(!JSON.stringify(list).includes('DSML'))
     } finally {
       off()
     }
