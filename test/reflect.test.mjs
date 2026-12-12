@@ -12,9 +12,16 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+test('调度接线：maybeReflect 在 tick 里真的被调用（不许只定义不调用）', () => {
+  // 2026-12-12 r1 BLOCK：调度器里只写了定义、tick 没调用，补课/分段全是死代码。
+  const s = readFileSync(new URL('../lib/scheduler.js', import.meta.url), 'utf8')
+  assert.ok((s.match(/maybeReflect\(/g) || []).length >= 2, 'maybeReflect 必须有调用点')
+})
 
 import {
   needsReflect, busyReflectToday, reflectedOn, reflectTurnOn, lastReflectAt,
