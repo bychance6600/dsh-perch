@@ -237,6 +237,19 @@ test('carryFromLedger：换房接续来自她自己的反思/重演；旧的、�
   assert.ok(!text.includes('很久以前的想法'), '超过窗口的不贴')
 })
 
+test('carryFromLedger 回退：没有反思时用最近对话接上，但私聊/群友原话不进来（r2 BLOCK）', () => {
+  const rows = [
+    ev('ev_u', 'utterance', NOW - HOUR, '我在看窗外。'),
+    ev('ev_h', 'heard', NOW - 30 * 60e3, '主人：我的私事', { origin: 'owner', visibility: 'private' }),
+    ev('ev_g', 'heard', NOW - 20 * 60e3, '群友：晚上好', { origin: 'guest', visibility: 'public' }),
+  ]
+  const text = carryFromLedger(rows, { now: NOW })
+  assert.match(text, /接上刚才/, '回退分支要有接续')
+  assert.match(text, /我在看窗外/, '她自己的话可以接续')
+  assert.ok(!text.includes('我的私事'), '私聊原话不进全局 carry')
+  assert.ok(!text.includes('晚上好'), '群友的话不进来（只接她与主人的对话）')
+})
+
 // ---------------------------------------------------------------- 定型兜底（§八.4）
 
 test('定型兜底：反思够多、边界立过，分数差一点也降级判为定型；只有五条仍不定型', () => {
