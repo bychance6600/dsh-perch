@@ -352,13 +352,17 @@ test('触发语收尾：回合结束后能把那条 user/message 换成空节点
   assert.deepEqual(session.appended.data.message.content, [])
   assert.equal(typeof session.appended.data.message.id, 'string', '替换节点必须带 id（2026-11-01 真机：缺 id 会让整条会话写不下去）')
   assert.ok(session.appended.data.message.id.length > 0)
+  // 还必须带 producer-owned source：宿主 v4 的 assertV4MessageSources 缺了它整条会话
+  // 读不出来（2026-12-12 真机：报 "format v4 message requires a producer-owned source kind"）。
+  assert.equal(session.appended.data.message.source?.kind, 'system-prompt', '替换节点必须带 source.kind')
   assert.deepEqual(session.appended.opts.surfaceOp, { op: 'replace', startSeq: 3, endSeq: 3 })
   assert.deepEqual(session.appended.opts.sourceEventSeqs, [3], '要带 sourceEventSeqs，宿主才知道替的是哪条')
   assert.equal(session.appended.data.turn, 7, 'turn 取触发语所在回合，不伪造')
   assert.equal(session.appended.data.step, 2)
 
-  // turn / step 拿不到时退回 1：0 会让宿主 v4 校验抛「must be positive」，
-  // 那和缺 id 一样是写盘时才炸、会把整条会话毒成 drainPaused。
+  // 落点不在开着的回合里（启动补扫、turn/end 之后）一律不写：宿主的 v4 关系校验
+  // 会判 `system/message does not match an open turn and step`，写进去等于把整条
+  // 会话毒成读不出来（2026-12-12 真机：session-78545ec1）。
   const bare = {
     appended: null,
     snapshotEvents: () => [{ seq: 1, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: 'x' }], source: { rpcId: 'proactive-bare' } } }],
@@ -366,9 +370,25 @@ test('触发语收尾：回合结束后能把那条 user/message 换成空节点
       this.appended = { type, data, opts }
     },
   }
-  assert.equal(hideTrigger(bare, { rpcId: 'proactive-bare' }), true)
-  assert.ok(bare.appended.data.turn > 0, 'turn 绝不能是 0')
-  assert.ok(bare.appended.data.step > 0, 'step 绝不能是 0')
+  assert.equal(hideTrigger(bare, { rpcId: 'proactive-bare' }), false)
+  assert.equal(bare.appended, null, '没有开着的回合时不许写 system/message')
+
+  // 回合已经结束也一样：step/end + turn/end 之后不写。
+  const closed = {
+    appended: null,
+    snapshotEvents: () => [
+      { seq: 1, type: 'turn/start', data: { turn: 7 } },
+      { seq: 2, type: 'step/start', data: { turn: 7, step: 1 } },
+      { seq: 3, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: '（现在没有人跟你说话。）' }], source: { kind: 'user', rpcId: 'proactive-closed' } } },
+      { seq: 4, type: 'step/end', data: { turn: 7, step: 1 } },
+      { seq: 5, type: 'turn/end', data: { turn: 7 } },
+    ],
+    append(type, data, opts) {
+      this.appended = { type, data, opts }
+    },
+  }
+  assert.equal(hideTrigger(closed, { rpcId: 'proactive-closed' }), false)
+  assert.equal(closed.appended, null, '回合结束之后不许再改对话表面')
 
   // 找不到、没会话、没 rpcId 都不该抛，也不该乱写。
   assert.equal(hideTrigger(session, { rpcId: 'proactive-别的' }), false)
@@ -414,6 +434,7 @@ test('补扫：历史里遗留的触发语也要收走，但别误伤她复述�
     { seq: 4, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: '（现在没有人跟你说话。）这句不是我写的' }] } },
     { seq: 5, type: 'turn/start', data: { turn: 4 } },
     { seq: 6, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: '（现在没有人跟你说话。）' }] } },
+    { seq: 7, type: 'step/start', data: { turn: 4, step: 1 } },
   ]
   const appended = []
   const session = {
@@ -425,17 +446,36 @@ test('补扫：历史里遗留的触发语也要收走，但别误伤她复述�
   assert.equal(sweepTriggers(session), 2, '两条完全相等的收走；她复述的那条留着')
   assert.deepEqual(appended.map((a) => a.opts.surfaceOp.startSeq), [2, 6])
   assert.deepEqual(appended.map((a) => a.opts.sourceEventSeqs), [[2], [6]])
-  assert.equal(appended[0].data.turn, 3)
+  assert.equal(appended[0].data.turn, 4)
   assert.equal(appended[1].data.turn, 4)
+  assert.deepEqual(appended.map((a) => a.data.step), [1, 1], '落点都取当前开着的 step')
 
   // 每条替换节点都得有自己的 id，不能复用
   const ids = appended.map((a) => String(a.data.message.id ?? ''))
   assert.equal(ids.filter((id) => id.length > 0).length, 2, '两条都要带 id')
   assert.notEqual(ids[0], ids[1], '两条替换节点不能共用一个 id')
 
+  // 没有开着的回合（启动时补扫就是这样：上一次对话早就 turn/end 了）一条都不许收：
+  // 写进去就是一条让整条会话读不出来的坏事件（2026-12-12 真机：session-78545ec1）。
+  const closed = {
+    appended: [],
+    snapshotEvents: () => [
+      { seq: 1, type: 'turn/start', data: { turn: 3 } },
+      { seq: 2, type: 'user/message', data: { role: 'user', content: [{ type: 'text', text: '（现在没有人跟你说话。）' }] } },
+      { seq: 3, type: 'step/start', data: { turn: 3, step: 1 } },
+      { seq: 4, type: 'step/end', data: { turn: 3, step: 1 } },
+      { seq: 5, type: 'turn/end', data: { turn: 3 } },
+    ],
+    append(type, data, opts) {
+      this.appended.push({ type, data, opts })
+    },
+  }
+  assert.equal(sweepTriggers(closed), 0)
+  assert.equal(closed.appended.length, 0, '回合关着时不许写 system/message')
+
   // 已收过的再扫不会再叠：把 replace 节点也放进事件流里
-  events.push({ seq: 7, type: 'system/message', data: { surfaceOp: { op: 'replace', startSeq: 2, endSeq: 2 }, message: { id: 'sys-2', role: 'system', content: [] } } })
-  events.push({ seq: 8, type: 'system/message', data: { surfaceOp: { op: 'replace', startSeq: 6, endSeq: 6 }, message: { id: 'sys-6', role: 'system', content: [] } } })
+  events.push({ seq: 8, type: 'system/message', data: { surfaceOp: { op: 'replace', startSeq: 2, endSeq: 2 }, message: { id: 'sys-2', role: 'system', content: [] } } })
+  events.push({ seq: 9, type: 'system/message', data: { surfaceOp: { op: 'replace', startSeq: 6, endSeq: 6 }, message: { id: 'sys-6', role: 'system', content: [] } } })
   appended.length = 0
   assert.equal(sweepTriggers(session), 0)
 })
