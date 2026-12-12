@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 
 import {
   evaluateSocialGate, socialOpenAt, socialCloseAt, socialState, gateBrief,
@@ -24,6 +25,7 @@ import { deriveSelf, SOCIAL_OPEN_PREFIX, SOCIAL_CLOSE_PREFIX, DAY_MS } from '../
 import { socialSection, renderSelfDoc, writeSelfDoc } from '../lib/selfdoc.js'
 import { appendEvent, readEvents } from '../lib/store.js'
 import { logFile } from '../lib/log.js'
+import { registerObserve } from '../lib/observe.js'
 
 const T0 = Date.parse('2026-12-01T00:00:00Z')
 
@@ -356,3 +358,122 @@ test('迁移日志：结论不同才写，每个家只写一行，写进日志�
   const log2 = await fs.readFile(logFile(root2), 'utf8').catch(() => '')
   assert.equal(log2.includes('社会闸迁移'), false)
 })
+
+// ---------------------------------------------------------------- r4 NOTE 补充用例
+
+test('冒充归属：origin / person / source 任一写着 owner 都不进社会层（r4 NOTE 3）', () => {
+  const base = [ev('ev_seed', 'seed', 1, '种'), ...stableReflects(), openAt(21)]
+  const after = [guest('ev_g1', 22), guest('ev_g2', 23)]
+  const spoofs = [
+    ev('ev_o1', 'utterance', 22, '只写 person 的冒充。', { influence: 'social', person: 'owner' }),
+    ev('ev_o2', 'utterance', 22, '只写 source 的冒充。', { influence: 'social', source: 'owner' }),
+    ev('ev_o3', 'utterance', 22, '只写 origin 的冒充。', { influence: 'social', origin: 'owner' }),
+  ]
+  const m = deriveSelf([...base, ...after, ...spoofs], { now: NOW })
+  assert.equal(m.influence.social.count, 2, '三条冒充一条都不进社会层（多字段 fail-closed）')
+  assert.equal(m.influence.social.people.includes('owner'), false, '冒充者也不进「她认得谁」')
+  for (const s of spoofs) {
+    assert.equal(
+      m.influence.social.beliefs.some((b) => b.text === s.text),
+      false,
+      `单字段冒充不得混进社会层：${s.text}`,
+    )
+  }
+})
+
+test('冻结不覆写 truncated：truncated 仍是额度截断，shelved 才是被搁置的总条数（r4 NOTE 5）', () => {
+  const base = [ev('ev_seed', 'seed', 1, '种'), ...stableReflects(), openAt(21)]
+  for (let i = 0; i < 7; i++) base.push(ev(`ev_b${i}`, 'utterance', 2, `立宪第 ${i} 条判断。`))
+  const social = []
+  for (let i = 0; i < 10; i++) social.push(guest(`ev_s${i}`, 22, `第 ${i} 个群友说，我这样说话太冲了。`))
+  const unfrozen = deriveSelf([...base, ...social], { now: NOW })
+  assert.equal(unfrozen.influence.socialFrozen, false)
+  assert.equal(unfrozen.influence.social.truncated, 7, '没冻结时：7 条被 30% 额度截掉')
+  assert.equal(unfrozen.influence.social.shelved, undefined, '没冻结就没有「搁置」')
+
+  // 整条推翻 → 定型度回落 → 影响冻结
+  const refuted = ev('ev_c1', 'revise', 24, '那句我说错了', { verdict: 'refuted' })
+  const frozen = deriveSelf([...base, ...social, refuted], { now: NOW })
+  assert.equal(frozen.influence.socialFrozen, true)
+  assert.equal(frozen.influence.social.kept, 0)
+  assert.deepEqual(frozen.influence.social.beliefs, [])
+  assert.equal(frozen.influence.social.truncated, 7, 'truncated 保持原义，不被改成总条数')
+  assert.equal(frozen.influence.social.shelved, 10, '被整层搁置的总条数单独记在 shelved')
+})
+
+test('socialSection 是纯函数：迁移日志由两个调用方各写一次，结论一致（r4 NOTE 7）', async () => {
+  // 一份「旧判据会定型、现行判据不会」的账本（三条反思全挤在同一天）。
+  async function seedChanged(root) {
+    const seed = await appendEvent({ type: 'seed', text: '种' }, { day: 1, stage: 1, source: 'system' }, root)
+    const sameDay = new Date(T0 + DAY_MS).toISOString()
+    for (let i = 0; i < 3; i += 1) {
+      await appendEvent(
+        { type: 'reflect', text: '我不做那种让人难堪的玩笑。我要先把自己站稳。', refs: [seed.id], ts: sameDay },
+        { day: 2, stage: 1, source: 'system' },
+        root,
+      )
+    }
+    return (await readEvents(root)).events
+  }
+  const now = T0 + 20 * DAY_MS
+
+  // 判定函数本身不写日志：传不传 root 都一样（原来带 root 才写，测试永远看不见）。
+  const rootPure = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-social-pure-'))
+  const eventsPure = await seedChanged(rootPure)
+  const modelPure = deriveSelf(eventsPure, { now })
+  const stateA = socialSection(modelPure, eventsPure)
+  const stateB = socialSection(modelPure, eventsPure, { root: rootPure })
+  assert.equal(stateA, stateB, '同一函数不许按调用方传不传 root 表现两种行为')
+  const pureLog = await fs.readFile(logFile(rootPure), 'utf8').catch(() => '')
+  assert.equal(pureLog.includes('社会闸迁移'), false, 'socialSection 不写日志')
+
+  // 调用方 A：writeSelfDoc（开机最近的那个读点）
+  const rootDoc = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-social-doc-'))
+  await seedChanged(rootDoc)
+  await writeSelfDoc(rootDoc)
+  const docLog = await fs.readFile(logFile(rootDoc), 'utf8')
+  assert.equal(docLog.split('社会闸迁移').length - 1, 1, 'writeSelfDoc 写一行')
+
+  // 调用方 B：/social（设置页社会页的数据源）
+  const rootApi = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-social-api-'))
+  await seedChanged(rootApi)
+  const json = await getSocial(rootApi)
+  const apiLog = await fs.readFile(logFile(rootApi), 'utf8')
+  assert.equal(apiLog.split('社会闸迁移').length - 1, 1, '/social 也写一行')
+  await getSocial(rootApi)
+  assert.equal((await fs.readFile(logFile(rootApi), 'utf8')).split('社会闸迁移').length - 1, 1, '同一家只写一次')
+  assert.equal(json.migration?.changed, true, '/social 的迁移报告仍是原样')
+
+  // 两条路径的结论一致：同样的字段、同样的值
+  for (const marker of ['legacyStable=true', 'stable=false', 'version=2']) {
+    assert.ok(docLog.includes(marker), `writeSelfDoc 的迁移日志缺 ${marker}`)
+    assert.ok(apiLog.includes(marker), `/social 的迁移日志缺 ${marker}`)
+  }
+})
+
+/** 用真路由打 /social，拿它返回的 JSON（只搭宿主给的最小子集）。 */
+async function getSocial(root) {
+  const routes = new Map()
+  registerObserve({
+    get(name) {
+      if (name === 'connection') return { requestRejection: () => null }
+      if (name === 'webServer') return { register(ex) { routes.set(ex.path, ex.handler); return () => {} } }
+      if (name === 'agents') return { get: () => null, list: () => [] }
+      if (name === 'workspaceRegistry') return { list: () => [] }
+      return undefined
+    },
+  }, { root })
+  const handler = routes.get('/dsh-perch/social')
+  assert.ok(handler, '/social 路由要注册上')
+  const req = Object.assign(Readable.from([]), { method: 'GET', url: '/dsh-perch/social', headers: {} })
+  let status = 0
+  let text = ''
+  const res = {
+    writableEnded: false,
+    writeHead(code) { status = code },
+    end(chunk) { text = String(chunk ?? ''); res.writableEnded = true },
+  }
+  await handler(req, res)
+  assert.equal(status, 200)
+  return text ? JSON.parse(text) : null
+}

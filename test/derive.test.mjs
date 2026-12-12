@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   deriveSelf, stampOf, consistency, novelty,
   similarity, pickName, DAY_MS,
   // 块 B-1（core-036）：model 的新维度
   typingOf, pickBoundaries, milestonesOf, depthOf, moodOf, heldThings, MILESTONES,
-  TYPING_QUIET_DAYS,
+  legacyMigrationOf, TYPING_QUIET_DAYS,
 } from '../lib/derive.js'
 // 2026-10-26：stability 从 derive.js 搬到 quality.js（它要用到 persona 的渲染，
 // 留在 derive 里会绕出 quality → persona → derive → quality 的环）。
@@ -720,7 +721,10 @@ test('定型度新判据：≥4 条 / ≥3 个日子 / ≥14 天跨度 / ≥2 �
   assert.ok(m.定型度.score >= 0.6, `分数要过线，实际 ${m.定型度.score}`)
   assert.deepEqual(
     [m.定型度.reflects, m.定型度.days, m.定型度.spanDays, m.定型度.boundarySets],
-    [4, 4, 19, 4],
+    // r4 NOTE 2：boundarySets 改成「去重后的不同边界句」。这四条反思在两句边界之间
+    // 反复（「我不做那种让人难堪的玩笑」+「我要先把自己站稳[再说]」），实际是 3 组，
+    // 旧口径报 4（数的是反思条数），等于把「≥2 组边界」的门槛降成「≥2 条反思」。
+    [4, 4, 19, 3],
   )
   assert.equal(m.她对自己的说法, said2, '她对自己的说法 = 最新一条反思正文')
   assert.deepEqual(m.边界, pickBoundaries(said2), '边界从最新那条能抽出边界的反思里取')
@@ -764,6 +768,24 @@ test('定型度新判据：≥4 条 / ≥3 个日子 / ≥14 天跨度 / ≥2 �
   const alone = typingOf([steady[1]], { now: NOW })
   assert.equal(alone.stable, false, '一次反思谈不上一致')
   assert.ok(alone.score >= 0 && alone.score <= 1)
+})
+
+test('边界组口径：同一句边界写四遍只算一组，不够「≥2 组」（r4 NOTE 2）', () => {
+  const now = T0 + 20 * DAY_MS
+  // 条数 / 日数 / 跨度 / 分数都够：只有边界这一项真的没立住。
+  const same = ['我不熬夜。', '我不熬夜。', '我不熬夜。', '我不熬夜。'].map((text, i) => (
+    reflectEv(`ev_g${i}`, [1, 6, 11, 20][i], text, { sessionId: `g${i}` })
+  ))
+  const m = typingOf(same, { now })
+  assert.equal(m.boundarySets, 1, '去重后只有一组边界——旧口径会报 4 组')
+  assert.equal(m.reflects, 4, '条数照旧够')
+  assert.equal(m.stable, false, '一组边界不能当两组用')
+  assert.match(m.missing.join('；'), /只有 1 组边界/)
+
+  // 同一句写四遍 + 另一句真边界：两组，这才算立住
+  const two = same.map((e, i) => (i === 3 ? { ...e, text: '我不熬夜。我要先把自己照顾好。' } : e))
+  const ok = typingOf(two, { now })
+  assert.equal(ok.boundarySets, 2)
 })
 
 test('定型度：整条推翻 → 降级 + 跨度清零（记录不删，重新攒够还能定型）', () => {
@@ -886,6 +908,38 @@ test('定型度来源：受 social 影响沿 refs 链递归判定——两跳洗
   assert.deepEqual(model.边界, pickBoundaries(a2))
 })
 
+test('受 social 污染的反思也不进 beliefs / 里程碑 / 关系深浅 / 情绪状态（r4 NOTE 4）', () => {
+  // 真缺口：剔除只落在定型度 / 她对自己的说法 / 边界三处，污染过的反思仍留在 evs 里，
+  // 继续被 depthOf / moodOf / milestonesOf 读到——外面的话从侧面改「她是谁」。
+  const now = T0 + 3 * DAY_MS
+  const guest = ev('ev_s1', 'utterance', 1, '群里说我这样说话太冲。', {
+    origin: 'guest', influence: 'social', visibility: 'public', channel: 'qq',
+  })
+  const own = [
+    seedEv(),
+    ev('ev_u1', 'utterance', 2, '我在看窗外。', { origin: 'owner' }),
+  ]
+  // 这条反思带情绪词、带边界、带「记得旧事」的口吻：旧实现里它会同时抬高关系深浅、
+  // 改写情绪状态，还可能被别的派生入口当成她自己的话。
+  const tainted = reflectEv('ev_t1', 3, '我想了很久，别人说我那样不好，我很难过。你上次说要带我去看海，我还记得。我要先把自己站稳。', {
+    refs: [guest.id],
+  })
+  const before = deriveSelf([...own, guest], { now })
+  const after = deriveSelf([...own, guest, tainted], { now })
+
+  assert.equal(after.关系深浅, before.关系深浅, '受污染的反思不能抬高关系深浅')
+  assert.equal(after.情绪状态, before.情绪状态, '受污染的反思里的情绪词不算她的心情')
+  assert.equal(after.里程碑, before.里程碑, '里程碑也不从受污染的反思来')
+  assert.equal(after.beliefCount, before.beliefCount)
+  assert.deepEqual(
+    after.ranked.map((b) => b.text),
+    before.ranked.map((b) => b.text),
+    'beliefs（判断池）逐条一致',
+  )
+  assert.equal(after.她对自己的说法, '', '受污染的反思不算她的自我认知')
+  assert.deepEqual(after.边界, [])
+})
+
 test('自然日键只有一个口径：读不出 ts 的事件不冒充「另一个日子」（r2 NOTE 3）', () => {
   const now = T0 + 20 * DAY_MS
   const base = stableReflects()
@@ -898,6 +952,45 @@ test('自然日键只有一个口径：读不出 ts 的事件不冒充「另一�
   const noTs = base.map(({ sessionId, ...rest }) => ({ ...rest, ts: 'x', day: rest.day }))
   assert.equal(typingOf(noTs, { now }).days, 0)
   assert.equal(typingOf(noTs, { now }).stable, false, '证明不了是不同日子，就不当不同日子算')
+})
+
+test('旧判据搬进只读的 legacyMigrationOf：typingOf 主路径不再有兜底表达式（r4 NOTE 1）', () => {
+  // 口径与旧实现逐字一致：6 条反思、只有两句真边界、分数过不了 0.5 → 旧判据靠兜底
+  // （历史 ≥6 条）判「定型」。这段现在是 migration 报告专用的只读计算。
+  const texts = [
+    '今天风很大，窗子响了一晚上。',
+    '楼下的猫又蹲在门口。',
+    '我把杯子洗了，水有点凉。',
+    '我不做那种让人难堪的玩笑。',
+    '我决定不替谁圆场了。',
+    '睡不着，数了很久的呼吸。',
+  ]
+  const evs = texts.map((text, i) => reflectEv(`ev_l${i}`, 1, text, {
+    ts: new Date(T0 - i * 1000).toISOString(),
+  }))
+  const legacy = legacyMigrationOf(evs)
+  assert.equal(legacy.stable, true, '旧判据（含兜底）会说它定型')
+  assert.equal(legacy.all, 6, '兜底看的是历史总条数')
+  assert.equal(legacy.reflects, 5, '打分只看最近 5 条')
+  assert.equal(typingOf(evs, { now: T0 }).legacyStable, true, '迁移报告字段读同一份结论')
+
+  // 主路径里不许再出现兜底表达式：整段必须在 legacyMigrationOf 里（名字带 legacy），
+  // 否则下一个人改定型度时会把已删的兜底又接回去。
+  const src = readFileSync(new URL('../lib/derive.js', import.meta.url), 'utf8')
+  const start = src.indexOf('export function typingOf')
+  const end = src.indexOf('\nexport function ', start + 10)
+  assert.ok(start >= 0 && end > start)
+  const typingBody = src.slice(start, end)
+  assert.doesNotMatch(
+    typingBody,
+    /TYPING_LEGACY_MIN|TYPING_LEGACY_FALLBACK_REFLECTS/,
+    'typingOf 里不许留着兜底判据',
+  )
+  const legacyStart = src.indexOf('export function legacyMigrationOf')
+  assert.ok(legacyStart > 0, 'legacy 判据要有独立函数')
+  const legacyBody = src.slice(legacyStart, src.indexOf('\nexport function ', legacyStart + 10))
+  assert.match(legacyBody, /TYPING_LEGACY_MIN/)
+  assert.match(legacyBody, /TYPING_LEGACY_FALLBACK_REFLECTS/)
 })
 
 test('定型度来源：没有 sessionId 的反思按「同一自然日 + 同一写入方」最多计 1 条', () => {
