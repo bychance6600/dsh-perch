@@ -350,7 +350,7 @@ test('stability：换了渲染参数也复用同一批 trial 模型（2026-11-09
   const ms = performance.now() - t0
   assert.equal(a.sample, b.sample)
   assert.equal(a.k, b.k)
-  assert.equal(a.ranked, b.ranked)
+  assert.equal(a.beliefs, b.beliefs, '同一样本基数（判断条数）')
   // 块 B-2（core-038）：判断表不再进提示词，重渲染不再随 shown/budget 变；
   // 这里只守「trial 模型复用、结构一致、第二次不重算」。
   assert.equal(a.score, b.score)
