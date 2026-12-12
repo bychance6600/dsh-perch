@@ -90,3 +90,12 @@ test('复制之后不再把路径回显在提示里', () => {
   assert.ok(CLIENT.includes('已复制到剪贴板。粘到资源管理器地址栏回车就能打开。'))
   assert.equal(CLIENT.includes('setNote(`已复制路径'), false)
 })
+
+test('core-043：旧的 fish-docs 标记算最新（不重写、不覆盖用户改动）', () => {
+  const root = fs.mkdtempSync(join(os.tmpdir(), 'rd-legacy-'))
+  const file = join(root, README_NAME)
+  fs.writeFileSync(file, README_MARK.replace('perch-docs', 'fish-docs') + '\n我改过的一句\n', 'utf8')
+  const r = ensureDataReadme(root)
+  assert.equal(r.wrote, false)
+  assert.ok(fs.readFileSync(file, 'utf8').includes('我改过的一句'))
+})

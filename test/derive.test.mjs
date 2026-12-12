@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import {
   deriveSelf, stampOf, consistency, novelty,
   similarity, pickName, DAY_MS,
@@ -9,7 +9,6 @@ import {
   legacyMigrationOf, TYPING_QUIET_DAYS, SOCIAL_OPEN_PREFIX,
 } from '../lib/derive.js'
 import { newId } from '../lib/schema.js'
-import { readdirSync } from 'node:fs'
 
 const T0 = Date.parse('2026-10-01T00:00:00Z')
 
