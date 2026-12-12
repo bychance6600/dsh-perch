@@ -169,15 +169,28 @@ test('needs 只有三个键，且绝不出现好感度类字段', () => {
   const m = deriveSelf(evs, { now: T0 + 2 * DAY_MS })
   assert.deepEqual(Object.keys(m.needs).sort(), ['autonomy', 'competence', 'relatedness'])
   // 块 B-1（core-036）：定型度里有一个 score，但它是「反思稳不稳」的吸收强度，
-  // 与好感度/亲密度不是一回事（契约 §二、§六）。扫描时只豁免 score 这一个数字键，
-  // 定型度下的其它数字（core-044 的反思条数 / 天数 / 跨度 / 边界组数 / 分数）不叫评分。
-  const { 定型度, ...rest } = m
-  for (const k of ['stable', 'score']) assert.ok(k in 定型度, `定型度缺 ${k}`)
-  assert.ok(定型度.score >= 0 && 定型度.score <= 1)
-  const flat = JSON.stringify({ ...rest, 定型度: { stable: 定型度.stable } }).toLowerCase()
-  for (const banned of ['affinity', 'favorability', '好感度', '亲密度', 'level"', 'score"']) {
+  // 与好感度/亲密度不是一回事（契约 §二、§六）。
+  //
+  // core-044 r2 NOTE（原 test/derive.test.mjs:173）：这里恢复**钉死全量键**的写法。
+  // 中间那版只断言「含 stable/score 即可」，等于把这一层自检撤掉了——以后在定型度下
+  // 再长出任何数字键（亲密度、依赖度…）用例都不会红。白名单里每一项都要有来历：
+  // stable / score 是 B-1 的两把尺；reflects / days / spanDays / boundarySets /
+  // refutedAt / socialReflects / legacyStable / missing 是 core-044 的时间、来源、
+  // 推翻与迁移报告（见 lib/derive.js 的 typingOf）。加字段先改这条，别顺手放宽。
+  assert.deepEqual(Object.keys(m.定型度).sort(), [
+    'boundarySets', 'days', 'legacyStable', 'missing', 'reflects',
+    'refutedAt', 'score', 'socialReflects', 'spanDays', 'stable',
+  ])
+  assert.ok(m.定型度.score >= 0 && m.定型度.score <= 1)
+  // banned 扫描喂**全量 model**：原来把定型度摘成 `{stable}` 再扫，新长出来的键
+  // 根本进不了扫描面。现在整份序列化后逐字扫，任何层级的禁用词都逃不掉。
+  const flat = JSON.stringify(m).toLowerCase()
+  for (const banned of ['affinity', 'favorability', '好感度', '亲密度', 'level"']) {
     assert.ok(!flat.includes(banned), `不得出现 ${banned}`)
   }
+  // score 只许出现在定型度这一处（它是「反思稳不稳」，不是关系分）：
+  // 别的层级再冒出一个 "score" 就是好感度类的分数，同一条禁令换个名字绕回来。
+  assert.equal((flat.match(/"score"/g) ?? []).length, 1, 'score 只许在定型度里出现一次')
 })
 
 test('absence + reunion 推 relatedness；reunion 提过去加分', () => {
@@ -811,6 +824,45 @@ test('定型度来源：同一 session 最多计 1 条；受 social 影响的反
     { ...stableReflects()[3], refs: [guest.id] },
   ]
   assert.equal(typingOf([guest, ...half], { now }).reflects, 3)
+})
+
+test('定型度来源：受 social 影响沿 refs 链递归判定——两跳洗白也堵死（r2 BLOCK）', () => {
+  // 审查票的复跑用例：A 直接引用社会事件，B 只引用 A。旧实现只看直接 refs，
+  // B 就成了「她自己想的」——群聊意见两跳即可凑够定型度。
+  const now = T0 + 20 * DAY_MS
+  const a1 = '我不做那种让人难堪的玩笑。我要先把自己站稳。'
+  const a2 = '我不做那种让人难堪的玩笑，我要先把自己站稳再说。'
+  const guest = ev('ev_s1', 'utterance', 1, '群里说我这样说话太冲', {
+    origin: 'guest', influence: 'social', visibility: 'public', channel: 'qq',
+  })
+  const hop1 = { ...reflectEv('ev_a', 2, a1), refs: [guest.id] }
+  const hop2 = { ...reflectEv('ev_b', 6, a2), refs: [hop1.id] }
+  const hop3 = { ...reflectEv('ev_c', 11, a1), refs: [hop2.id] }
+  const own = reflectEv('ev_d', 20, a2)
+  const m = typingOf([guest, hop1, hop2, hop3, own], { now, socialIds: [guest.id] })
+  assert.equal(m.reflects, 1, `两跳引用必须整条不计：实际计入 ${m.reflects} 条`)
+  assert.equal(m.socialReflects, 3, '链上三条都算转手来的')
+  assert.equal(m.days, 1, '条数 / 日数都只认自己那一条')
+  assert.equal(m.stable, false)
+
+  // 她对自己的说法 / 边界同样不能从这些反思里取（同一个判定器，deriveSelf 侧）。
+  const model = deriveSelf([seedEv(), guest, hop1, hop2, hop3, own], { now })
+  assert.equal(model.她对自己的说法, a2, '最新一条干净的反思才是她对自己的说法')
+  assert.deepEqual(model.边界, pickBoundaries(a2))
+})
+
+test('自然日键只有一个口径：读不出 ts 的事件不冒充「另一个日子」（r2 NOTE 3）', () => {
+  const now = T0 + 20 * DAY_MS
+  const base = stableReflects()
+  // 同一天里一条 ts 写坏、退回 day：旧口径会把它算成 d1，和其余三条相比多出一天。
+  const mixed = base.map((e, i) => (i === 0 ? { ...e, ts: 'not-a-time', day: 1 } : e))
+  const m = typingOf(mixed, { now })
+  assert.equal(m.days, 3, `坏 ts 那条并进「未知」，不额外算一个日子（实际 ${m.days}）`)
+
+  // 全部读不出 ts：一天也证明不了——宁可不漏，也不拿成长日冒充自然日。
+  const noTs = base.map(({ sessionId, ...rest }) => ({ ...rest, ts: 'x', day: rest.day }))
+  assert.equal(typingOf(noTs, { now }).days, 0)
+  assert.equal(typingOf(noTs, { now }).stable, false, '证明不了是不同日子，就不当不同日子算')
 })
 
 test('定型度来源：没有 sessionId 的反思按「同一自然日 + 同一写入方」最多计 1 条', () => {

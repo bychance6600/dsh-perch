@@ -86,6 +86,24 @@ test('socialState：最后动作说话（开 → 关 → 再开）', () => {
   assert.equal(socialState([open1, close1]).closedAt, new Date(T0 + 2 * DAY_MS).toISOString())
 })
 
+test('开 / 关时刻只有一份实现：数值 ts + 坏正文时 derive 与闸门不会各认一边（r2 NOTE 4）', () => {
+  // 旧实现里 socialgate 的 metaAt 用 `Date.parse(e.ts)` 兜底，derive 的 lastMetaAt 用 tsMs。
+  // 数值 ts 上 Date.parse(String(1790…)) 是 NaN —— 同一份账本会出现
+  // 「派生侧认关着、闸门侧认开着」。现在两处共用 lastMetaAt（兜底同为 tsMs）。
+  const openEv = ev('o1', 'meta', 1, `${SOCIAL_OPEN_PREFIX}${new Date(T0).toISOString()}`)
+  const closeEv = { ...ev('c1', 'meta', 5, SOCIAL_CLOSE_PREFIX), ts: T0 + 4 * DAY_MS } // 正文里没有 ISO，ts 是数值
+  const events = [openEv, closeEv]
+
+  const state = socialState(events)
+  assert.equal(state.open, false, '关闸时刻要认得出来')
+  assert.equal(state.closedAt, new Date(T0 + 4 * DAY_MS).toISOString())
+  assert.equal(socialCloseAt(events), new Date(T0 + 4 * DAY_MS).toISOString())
+
+  // 派生侧同一个答案（同一个函数，不是第二份实现）
+  const model = deriveSelf(events, { now: T0 + 6 * DAY_MS })
+  assert.equal(model.influence.socialOpen, false)
+})
+
 // ---------------------------------------------------------------- 只剩定型度
 
 test('闸只剩一道：stage / ranked / 活了多少天都不再影响', () => {
@@ -280,7 +298,8 @@ test('隔离带（influence:none）里的开关 meta：派生与闸门都不认�
   )
   const events = [...base, beltOpen, beltClose]
 
-  // core-044 r1 NOTE 6：derive 的开 / 关读取与 socialgate 的 metaAt 都得先滤 none。
+  // core-044 r1 NOTE 6：derive 的开 / 关读取与 socialgate 的 socialState 都得先滤 none。
+  // r2 之后两边连时刻都用同一个 lastMetaAt，隔离带这一条更要两边一致。
   const model = deriveSelf(events, { now: NOW })
   assert.equal(model.influence.socialOpen, false, '隔离带里的 meta 不算她按过')
   assert.equal(model.influence.socialFrozen, false)

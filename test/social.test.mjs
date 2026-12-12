@@ -121,6 +121,42 @@ test('理由引用：缺理由 / 空 refs / 指向非反思 / 指向受 social �
   assert.deepEqual(checkReasonRefs(events, [washed.id]).bad, [washed.id])
 })
 
+test('理由引用沿 refs 链递归：引用一条「引用过社会事件」的反思也拒（r2 BLOCK）', async () => {
+  // 和 derive.js 的定型度同一处漏法：只判直接 refs 时，开闸理由也能两跳洗白。
+  const root = await tmpRoot()
+  const { seed, reflect } = await seedHome(root)
+  const social = await appendEvent(
+    { type: 'utterance', text: '群里说这样说话太冲。', origin: 'guest', influence: 'social', channel: 'qq' },
+    { day: 3, stage: 1, source: 'system' },
+    root,
+  )
+  const hop1 = await appendEvent(
+    { type: 'reflect', text: '我想了想群里那句话。', refs: [social.id] },
+    { day: 3, stage: 1, source: 'system' },
+    root,
+  )
+  const hop2 = await appendEvent(
+    { type: 'reflect', text: '那句话我昨天又想过一遍。', refs: [hop1.id] },
+    { day: 3, stage: 1, source: 'system' },
+    root,
+  )
+  assert.ok(seed.id && hop2.id)
+
+  const { events } = await readEvents(root)
+  assert.deepEqual(checkReasonRefs(events, [hop1.id]).bad, [hop1.id])
+  assert.deepEqual(checkReasonRefs(events, [hop2.id]).bad, [hop2.id], '两跳的也算转手来的')
+  assert.deepEqual(checkReasonRefs(events, [reflect.id]).good, [reflect.id])
+
+  // 执行侧同样拒，且一个字节都不写
+  const ctx = fakeCtx()
+  register(ctx, root)
+  const before = events.length
+  const out = await ctx.toolsList[0].execute({ reason: OK_REASON, refs: [hop2.id] })
+  assert.equal(out.ok, false)
+  assert.match(out.note, /反思/)
+  assert.equal((await readEvents(root)).events.length, before)
+})
+
 // ---------------------------------------------------------------- 冷却
 
 test('冷却：主人最近提到「开闸 / social / 开」→ 拒；他刚说完话（无正文）也拒', async () => {
@@ -177,6 +213,34 @@ test('冷却：主人最近提到「开闸 / social / 开」→ 拒；他刚说�
   assert.equal(openCooldown([], { now: NOW, currentOwnerText: '开' }).blocked, true)
   assert.equal(openCooldown([], { now: NOW, currentOwnerText: '今天很开心，开始收拾屋子。' }).blocked, false)
   assert.equal(openCooldown([], { now: NOW, currentOwnerText: '今天天气不错' }).blocked, false)
+})
+
+test('冷却把「晚安」也算接触：说明里写明这件事，她不用靠试错发现（r2 NOTE 5）', async () => {
+  // 规则本身不改：30 分钟挡的是「主人推着开」这个入口，一句晚安同样算他刚说过话。
+  // 但拒绝理由对她要是可预判的——所以写进工具说明，让她知道这阵子先别开。
+  const root = await tmpRoot()
+  const { reflect } = await seedHome(root)
+  await appendEvent(
+    {
+      type: 'heard', text: '主人：晚安', origin: 'owner', influence: 'constitution',
+      visibility: 'private', channel: 'qq', ts: new Date(NOW - MIN).toISOString(),
+    },
+    { day: 3, stage: 1, source: 'system' },
+    root,
+  )
+  const ctx = fakeCtx()
+  register(ctx, root)
+  const [open] = ctx.toolsList
+  const out = await open.execute({ reason: OK_REASON, refs: [reflect.id] })
+  assert.equal(out.ok, false)
+  assert.match(out.note, /他刚说完话/)
+
+  assert.match(open.description, /刚说完话/, '说明里要有冷却这一条')
+  assert.match(open.description, /一个人的时候/, '要告诉她这阵子先等一等，不是理由写错了')
+
+  // 纯函数侧：「晚安」一样会挡住，规则没被悄悄放过
+  const { events } = await readEvents(root)
+  assert.equal(openCooldown(events, { now: NOW }).blocked, true)
 })
 
 // ---------------------------------------------------------------- 开闸 / 幂等 / 关闸
