@@ -92,6 +92,20 @@ test('分段：每 500 条一段，段边界按账本条数、最后一段不满
   assert.deepEqual(reflectSegments([]), [], '空账本没有段')
 })
 
+test('分段材料覆盖全部内容事件（meta 不占段位，r3 B1）', () => {
+  const events = []
+  for (let i = 0; i < 600; i++) {
+    const ts = new Date(NOW - 1e6 + i).toISOString()
+    events.push({ id: `m${i}`, type: 'meta', ts, text: 'x' })
+    events.push(ev(`u${i}`, 'utterance', ts, `第${i}句`))
+  }
+  const seen = new Set()
+  for (const s of reflectSegments(events)) {
+    for (const r of reflectMaterial(events, { segment: s, now: NOW, limit: 500, chars: 40 })) seen.add(r.id)
+  }
+  assert.equal(seen.size, 600, '每一条内容事件都要进到某一段的材料里')
+})
+
 test('migrationState：只在 ≥500 条、从没反思、没跑过时生效；开过的段不重开', () => {
   const big = Array.from({ length: 620 }, (_, i) => ev(`ev_${i}`, 'utterance', NOW - 620 * 1000 + i * 1000, `第${i}句`))
   assert.equal(migrationState(big.slice(0, 499)).active, false, '499 条不走分段')
