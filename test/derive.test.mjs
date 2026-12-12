@@ -6,7 +6,7 @@ import {
   similarity, pickName, DAY_MS,
   // 块 B-1（core-036）：model 的新维度
   typingOf, pickBoundaries, milestonesOf, depthOf, moodOf, heldThings, MILESTONES,
-  legacyMigrationOf, TYPING_QUIET_DAYS,
+  legacyMigrationOf, TYPING_QUIET_DAYS, SOCIAL_OPEN_PREFIX,
 } from '../lib/derive.js'
 // 2026-10-26：stability 从 derive.js 搬到 quality.js（它要用到 persona 的渲染，
 // 留在 derive 里会绕出 quality → persona → derive → quality 的环）。
@@ -177,10 +177,12 @@ test('needs 只有三个键，且绝不出现好感度类字段', () => {
   // 中间那版只断言「含 stable/score 即可」，等于把这一层自检撤掉了——以后在定型度下
   // 再长出任何数字键（亲密度、依赖度…）用例都不会红。白名单里每一项都要有来历：
   // stable / score 是 B-1 的两把尺；reflects / days / spanDays / boundarySets /
-  // refutedAt / socialReflects / legacyStable / missing 是 core-044 的时间、来源、
+  // refutedAt / socialReflects / legacyStable / missing / notes 是 core-044 的时间、来源、
   // 推翻与迁移报告（见 lib/derive.js 的 typingOf）。加字段先改这条，别顺手放宽。
+  // r5 BLOCK：notes 是提示字段，不是判据——它出现时 stable 仍可能为 true，别把它
+  // 当成 missing 的一部分来读（用例里有「干净 4 条 + 1 条污染」这一格）。
   assert.deepEqual(Object.keys(m.定型度).sort(), [
-    'boundarySets', 'days', 'legacyStable', 'missing', 'reflects',
+    'boundarySets', 'days', 'legacyStable', 'missing', 'notes', 'reflects',
     'refutedAt', 'score', 'socialReflects', 'spanDays', 'stable',
   ])
   assert.ok(m.定型度.score >= 0 && m.定型度.score <= 1)
@@ -866,8 +868,11 @@ test('定型度来源：同一 session 最多计 1 条；受 social 影响的反
   assert.equal(w.stable, false)
   // core-044 r3 NOTE 3：全被判成转手来的时，提示不能只说「还没有一条算得上的」——
   // socialReflects 有值却不进提示，她会以为是自己没写，反复重写同一种反思。
+  // r5 BLOCK：这句说明只能进 notes。它曾经被塞进 missing，而 stable = missing 为空，
+  // 于是一条污染就把「干净 4 条全达标」的账本一票否决。
   assert.match(w.missing.join('；'), /还没有一条算得上的反思/)
-  assert.match(w.missing.join('；'), /4 条反思沾了外面的话，没算进去/)
+  assert.doesNotMatch(w.missing.join('；'), /沾了外面的话/, '说明句不是判据，不许进 missing')
+  assert.match(w.notes.join('；'), /4 条反思沾了外面的话，没算进去/)
   // 她自己的说法 / 边界也不从这些反思里取
   const model = deriveSelf([seedEv(), guest, ...washed], { now })
   assert.equal(model.她对自己的说法, '')
@@ -880,7 +885,49 @@ test('定型度来源：同一 session 最多计 1 条；受 social 影响的反
   ]
   const halfTyping = typingOf([guest, ...half], { now })
   assert.equal(halfTyping.reflects, 3)
-  assert.match(halfTyping.missing.join('；'), /1 条反思沾了外面的话/)
+  assert.match(halfTyping.notes.join('；'), /1 条反思沾了外面的话/)
+})
+
+test('定型度：受 social 影响的反思只提示、不一票否决（r5 BLOCK）', () => {
+  // 审查票复跑格：干净 4 条（4 条 / 4 个日子 / 19 天跨度 / 3 组边界 / 分数够）
+  // + 1 条引用了群友发言的反思。旧实现把「有 1 条反思沾了外面的话」塞进 missing，
+  // 而 stable = missing.length === 0 → 账本里只要有一条污染，定型永远不成立：
+  // 社会闸永久关死，已开闸的还会长期冻结。说明句必须只是说明。
+  const now = T0 + 20 * DAY_MS
+  const guest = ev('ev_guest_r5', 'utterance', 2, '群里说我太冲', {
+    origin: 'guest', influence: 'social', visibility: 'public', channel: 'qq',
+  })
+  const tainted = {
+    ...reflectEv('ev_r5', 12, '我不做那种让人难堪的玩笑，我要先把自己站稳再说。', { sessionId: 's5' }),
+    refs: [guest.id],
+  }
+  const evs = [guest, ...stableReflects(), tainted]
+  const m = typingOf(evs, { now })
+  assert.equal(m.stable, true, '干净 4 条全达标，不能因为另有一条污染就一票否决')
+  assert.equal(m.socialReflects, 1)
+  assert.equal(m.reflects, 4)
+  assert.deepEqual(m.missing, [], 'missing 里只能放判据')
+  assert.doesNotMatch(m.missing.join('；'), /沾了外面的话/, '说明句不许进判据数组')
+  assert.match(m.notes.join('；'), /1 条反思沾了外面的话/)
+
+  // 派生侧同一结论：社会闸读的就是 model.定型度.stable
+  const model = deriveSelf(evs, { now })
+  assert.equal(model.定型度.stable, true)
+  assert.match(model.定型度.notes.join('；'), /沾了外面的话/)
+
+  // 已开闸的账本不会因此长期冻结：socialFrozen 读的也是同一个 stable
+  const opened = deriveSelf([
+    ...evs,
+    ev('ev_open_r5', 'meta', 1, `${SOCIAL_OPEN_PREFIX}${new Date(T0).toISOString()}`, { source: 'system' }),
+  ], { now })
+  assert.equal(opened.influence.socialOpen, true, '开闸是真的开着')
+  assert.equal(opened.influence.socialFrozen, false, '定型成立时不该受 social 影响冻结')
+
+  // notes 也不替判据凑数：干净条数不够时照样不定型，missing 照旧说真话
+  const short = typingOf([guest, ...stableReflects().slice(0, 2), tainted], { now })
+  assert.equal(short.stable, false)
+  assert.match(short.missing.join('；'), /只有 2 条反思/)
+  assert.match(short.notes.join('；'), /沾了外面的话/)
 })
 
 test('定型度来源：受 social 影响沿 refs 链递归判定——两跳洗白也堵死（r2 BLOCK）', () => {
@@ -991,6 +1038,24 @@ test('旧判据搬进只读的 legacyMigrationOf：typingOf 主路径不再有�
   const legacyBody = src.slice(legacyStart, src.indexOf('\nexport function ', legacyStart + 10))
   assert.match(legacyBody, /TYPING_LEGACY_MIN/)
   assert.match(legacyBody, /TYPING_LEGACY_FALLBACK_REFLECTS/)
+})
+
+test('迁移报告按旧口径数边界组：同一句写四遍，旧判据给过、现役不给（r5 NOTE）', () => {
+  // legacyMigrationOf 回答的是「旧判据会不会已经判它定型」，所以边界那一条必须按
+  // 旧口径（抽得出边界的反思条数 = scoreTyping 的 reflectsWithBoundary）算，
+  // 不能拿现役判据去重后的边界句数。同一句「我不熬夜」写四遍：旧判据报 4 组 → 定型；
+  // 现役判据去重后只有 1 组 → 不定型。这一格正是 migration.changed 要报出来的
+  // （切换前那个人要重新评估一遍），以前两边同一口径就会漏报。
+  const evs = ['我不熬夜。', '我不熬夜。', '我不熬夜。', '我不熬夜。'].map((text, i) => (
+    reflectEv(`ev_lg${i}`, [1, 6, 11, 20][i], text, { sessionId: `lg${i}` })
+  ))
+  const legacy = legacyMigrationOf(evs)
+  assert.equal(legacy.boundarySets, 4, '旧口径数的是「抽得出边界的反思条数」')
+  assert.equal(legacy.stable, true, '旧判据会给过资格')
+  const m = typingOf(evs, { now: T0 + 20 * DAY_MS })
+  assert.equal(m.boundarySets, 1, '现役判据去重后只有 1 组')
+  assert.equal(m.stable, false, '现役判据不给过')
+  assert.equal(m.legacyStable, true, '迁移报告不能漏报这一格')
 })
 
 test('定型度来源：没有 sessionId 的反思按「同一自然日 + 同一写入方」最多计 1 条', () => {

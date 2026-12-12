@@ -138,6 +138,25 @@ test('为什么不过：把定型度差哪几条如实带出来（不出现字�
   }
 })
 
+test('定型度里的 notes 只是提示：不拦开闸，差着时并进 why（r5 BLOCK）', () => {
+  const note = '有 1 条反思沾了外面的话，没算进去'
+  // 定型度够了 + 有一条污染提示 → 闸门照开。旧实现把说明句塞进 missing，
+  // stable 恒 false，这里会是 ok:false（社会闸对这类账本永久关死）。
+  const okGate = evaluateSocialGate({ model: { 定型度: typing({ notes: [note] }) }, events: [], now: NOW })
+  assert.equal(okGate.ok, true, '提示不参与定型判定')
+  assert.equal(okGate.migration.stable, true)
+  // 差着的时候把提示并进 why（她看得出「不是没写，是写的那些不算她自己的」），
+  // 但 ok 仍然只看 stable。
+  const notYet = evaluateSocialGate({
+    model: { 定型度: typing({ stable: false, missing: ['只有 2 条反思（要 4 条）'], notes: [note] }) },
+    events: [],
+    now: NOW,
+  })
+  assert.equal(notYet.ok, false)
+  assert.match(notYet.why, /只有 2 条反思/)
+  assert.match(notYet.why, /沾了外面的话/)
+})
+
 test('开没开看 open，够不够格看 ok：开过之后定型度回落，资格也回落', () => {
   const open = ev('o', 'meta', 1, `${SOCIAL_OPEN_PREFIX}${new Date(T0).toISOString()}`)
 
