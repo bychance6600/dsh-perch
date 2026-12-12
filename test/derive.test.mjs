@@ -1147,7 +1147,7 @@ test('手上的东西：承诺与悬着的事，兑现/答复之后就不在手�
 })
 
 
-test('core-043：稳定度层已删（无引用守卫，反向保护）', () => {
+test('core-043：稳定度层已删（存在性守卫；残留 import 会在加载期红）', () => {
   const p = ['lib', 'quality'].join('/') + '.js'
   assert.equal(existsSync(new URL('../' + p, import.meta.url)), false)
 })
