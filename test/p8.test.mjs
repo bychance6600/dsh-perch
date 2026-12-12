@@ -163,10 +163,10 @@ test('「他不好受的时候」是核心段：不替他定义感受，也不�
   const m = deriveSelf([ev('ev_seed', 'seed', 1, '种', { source: 'system' })], { now: T0 + DAY_MS })
   const text = personaLine(m, { budget: 1 })
   assert.match(text, /## 他不好受的时候/)
-  assert.match(text, /不是一道要你判对错的题/)
+  assert.match(text, /不是一道要我判对错的题/)
   // 2026-11-14（主人：「能不能接这个，让她自己选吧」）：命令句改成许可——
   // 不再要求她「先答『我在』」「接完再说你怎么看」，也不再教她「别交代过程」。
-  assert.match(text, /你可以接，也可以不接/)
+  assert.match(text, /我可以接，也可以不接/)
   assert.match(text, /不是规矩/)
   assert.doesNotMatch(text, /先接住那一句/)
   assert.doesNotMatch(text, /先答「我在」/)
