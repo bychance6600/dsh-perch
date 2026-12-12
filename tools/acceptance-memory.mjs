@@ -23,7 +23,6 @@ import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import * as vm from 'node:vm'
 
-import { MEMORY_PAGE } from '../lib/memory-page.js'
 import { registerObserve } from '../lib/observe.js'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -54,7 +53,6 @@ export const BYTES_MAX = 1.3 * 1024 * 1024
 /** AGENTS.md 里的全量基线（2026-11-13）。 */
 export const BASELINE = Object.freeze({ tests: 1499, pass: 1488, fail: 9, skipped: 2 })
 
-const PERF_LIMIT_MS = 1000
 const REGRESSION_TIMEOUT_MS = 300000
 
 export function parseArgs(argv = process.argv.slice(2)) {
@@ -198,42 +196,6 @@ function makeElement(id, tagName = 'div') {
   }
 }
 
-function makeCanvasContext() {
-  const gradient = { addColorStop() {} }
-  const noop = () => {}
-  const ctx = {
-    setTransform: noop,
-    clearRect: noop,
-    createRadialGradient: () => gradient,
-    createLinearGradient: () => gradient,
-    fillRect: noop,
-    save: noop,
-    translate: noop,
-    scale: noop,
-    restore: noop,
-    beginPath: noop,
-    arc: noop,
-    quadraticCurveTo: noop,
-    bezierCurveTo: noop,
-    ellipse: noop,
-    rect: noop,
-    roundRect: noop,
-    clip: noop,
-    drawImage: noop,
-    putImageData: noop,
-    getImageData: () => ({ data: new Uint8ClampedArray(4) }),
-    createPattern: () => null,
-    fill: noop,
-    stroke: noop,
-    moveTo: noop,
-    lineTo: noop,
-    setLineDash: noop,
-    closePath: noop,
-    measureText: (text) => ({ width: String(text).length * 6 }),
-    fillText: noop,
-  }
-  return ctx
-}
 
 /**
  * 在 Node 里跑 lib/memory-page.js 的整段页面脚本：DOM / canvas / fetch 都用桩。

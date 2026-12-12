@@ -94,27 +94,30 @@ test('refs 摘录：找得到的原句给摘录，找不到的 / 私聊的不摆
   const item = panelPage(events).items[0]
   assert.equal(item.kind, 'replay')
   assert.deepEqual(item.refs.map((r) => r.id), ['ev_orig'])
-  assert.equal(Array.from(item.refs[0].text).length, PANEL_EXCERPT_MAX)
-  assert.notEqual(item.refs[0].text, long)
+  assert.equal(item.refs[0].text, long, 'refs 原句给全文（r3 N3：原句一栏要能看全）')
 })
 
 test('mismatch：字符相似度 < 0.35 才标红，换一种说法不误伤', () => {
   const events = [
     ev('u1', 'utterance', 50, '那天我说我不喜欢被催。'),
     ev('u2', 'utterance', 40, '今天食堂的排骨太咸了。'),
+    ev('u3', 'utterance', 45, '今天食堂的排骨太咸了，我不太想吃。'),
     ev('r_faithful', 'replay', 30, '我不喜欢被催，但我不躲了。', { refs: ['u1'] }),
     ev('r_paraphrase', 'replay', 20, '我现在会说我怕被催，但我不躲了。', { refs: ['u1'] }),
     ev('r_unrelated', 'replay', 10, '我打算明天早点睡。', { refs: ['u2'] }),
+    ev('r_prefix', 'replay', 15, '我今天不想吃饭，想早点睡。', { refs: ['u3'] }),
     ev('r_dangling', 'replay', 5, '我自己也说不太清。', { refs: ['ev_missing'] }),
   ]
   const page = panelPage(events)
   assert.equal(byText(page.items, '我不喜欢被催，但我不躲了。').mismatch, false)
   assert.equal(byText(page.items, '我现在会说我怕被催，但我不躲了。').mismatch, false, '正常换说法不能标成对不上')
   assert.equal(byText(page.items, '我打算明天早点睡。').mismatch, true)
+  assert.equal(byText(page.items, '我今天不想吃饭，想早点睡。').mismatch, true, '同前缀不同事要标红（r3 B2 反例）')
   assert.equal(byText(page.items, '我自己也说不太清。').mismatch, false, '没有原句可对照时不许指责')
 
   assert.ok(textSimilarity('我现在会说我怕被催，但我不躲了。', '那天我说我不喜欢被催。') >= PANEL_MISMATCH_THRESHOLD)
   assert.ok(textSimilarity('我打算明天早点睡。', '今天食堂的排骨太咸了。') < PANEL_MISMATCH_THRESHOLD)
+  assert.ok(textSimilarity('我今天不想吃饭，想早点睡。', '今天食堂的排骨太咸了，我不太想吃。') < PANEL_MISMATCH_THRESHOLD)
 })
 
 test('reflect 条目没有 mismatch 字段；被标红的只有 replay', () => {
