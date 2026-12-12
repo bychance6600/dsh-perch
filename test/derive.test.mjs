@@ -9,7 +9,7 @@ import {
   legacyMigrationOf, TYPING_QUIET_DAYS, SOCIAL_OPEN_PREFIX,
 } from '../lib/derive.js'
 import { newId } from '../lib/schema.js'
-import { existsSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 
 const T0 = Date.parse('2026-10-01T00:00:00Z')
 
@@ -1147,7 +1147,10 @@ test('手上的东西：承诺与悬着的事，兑现/答复之后就不在手�
 })
 
 
-test('core-043：稳定度层已删（存在性守卫；残留 import 会在加载期红）', () => {
-  const p = ['lib', 'quality'].join('/') + '.js'
-  assert.equal(existsSync(new URL('../' + p, import.meta.url)), false)
+test('core-043：稳定度层已删（无引用守卫：lib/test 里没有该模块说明符）', () => {
+  const spec = ['quality', 'js'].join('.')
+  const lib = readdirSync(new URL('../lib', import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => new URL('../lib/' + f, import.meta.url))
+  const tests = readdirSync(new URL('./', import.meta.url)).filter((f) => f.endsWith('.test.mjs')).map((f) => new URL('./' + f, import.meta.url))
+  const hits = [...lib, ...tests].filter((f) => readFileSync(f, 'utf8').includes(spec))
+  assert.deepEqual(hits.map(String), [], '仍有引用：' + hits.map(String).join(','))
 })
