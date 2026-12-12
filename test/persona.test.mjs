@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SCOPE_BRIEF, buildSections, personaLine } from '../lib/persona.js'
+import { SCOPE_BRIEF, buildSections, personaLine, BAN_VOICE } from '../lib/persona.js'
+import { promptBans } from '../lib/rules.js'
 import { deriveSelf } from '../lib/derive.js'
 import { renderSelfDoc } from '../lib/selfdoc.js'
 
@@ -95,4 +96,10 @@ test('提示词输出里没有可背诵的句式（块B-4，core-040）', () => 
     assert.ok(text.length > 0, `${where} 是空的，这条检查就没意义了`)
     for (const bad of bads) assert.ok(!text.includes(bad), `${where} 里还有可背诵句式：${bad}`)
   }
+})
+
+test('BAN_VOICE 覆盖所有进提示词的禁令（防新规则静默回落合同腔）', () => {
+  const ids = promptBans().map((b) => b.id)
+  const missing = ids.filter((id) => !(id in BAN_VOICE))
+  assert.deepEqual(missing, [], `这些规则没有她的说法：${missing.join(', ')}`)
 })
