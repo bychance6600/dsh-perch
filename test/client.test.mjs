@@ -436,38 +436,24 @@ test('状态页不再出现旧阶段 / 成长瓶颈 / 判断漂移', async () =>
   assert.ok(!txt.includes('null'), '不许把 null 渲染出来')
 })
 
-test('规则卡：没有待裁决的申请时不渲染空态行，有申请才出现两个按钮', async () => {
-  const idle = {
-    pending: null, offersOn: true,
+test('规则卡只读：没有待裁决的申请，也不出现裁决按钮（core-042）', async () => {
+  const rules = {
+    // 旧接口字段就算还带着，也不该被渲染——没有等批了。
+    pending: { why: '想自己决定要不要出门。' },
+    offersOn: false,
     layers: [{ name: '物理层', mutable: false, note: '代码保证。', rules: [{ id: 'r1', title: '不许打分', inPrompt: false }] }],
     status: [{ id: 'r1', active: true }],
   }
-
-  // 1) 有 pending 通道但没有申请：整行不渲染，也不该出现裁决按钮
-  //    rules 是组件里第 11 个 useState（0 基下标 10；数据来自 /rules，不在 /state 里）。
-  let react = fakeReact({ 0: stateWith(), 10: idle })
-  let loaded = await loadClient({ react })
+  const react = fakeReact({ 0: stateWith(), 10: rules })
+  const { exports } = await loadClient({ react })
   react.resetCursor()
-  let txt = textOf(openTab(loaded.exports, react, '状态')).join(' ')
+  const txt = textOf(openTab(exports, react, '状态')).join(' ')
   assert.ok(txt.includes('规则约束'), '规则卡要在')
+  assert.ok(txt.includes('已经可以了'), '已经长出来的能力要看得见')
+  assert.ok(!txt.includes('她提了一个申请'), '不该再有申请卡片')
+  assert.ok(!txt.includes('这次不行'), '不该再有裁决按钮')
+  assert.ok(!txt.includes('申请通道现在关着'), '申请通道这个说法随人批一起删')
   assert.ok(!txt.includes('目前没有待处理的申请'), '不该常驻一句空待办')
-  assert.ok(!txt.includes('这次不行'), '没有申请就不该有裁决按钮')
-
-  // 2) 有申请：卡片 + 两个按钮都要出来
-  react = fakeReact({ 0: stateWith(), 10: { ...idle, pending: { why: '想自己决定要不要出门。' } } })
-  loaded = await loadClient({ react })
-  react.resetCursor()
-  txt = textOf(openTab(loaded.exports, react, '状态')).join(' ')
-  assert.ok(txt.includes('她提了一个申请'), '有申请时要标出来')
-  assert.ok(txt.includes('可以') && txt.includes('这次不行'), '两个裁决按钮都要在')
-
-  // 3) 通道关着：并进卡片说明行，不单独占一行
-  react = fakeReact({ 0: stateWith(), 10: { ...idle, offersOn: false } })
-  loaded = await loadClient({ react })
-  react.resetCursor()
-  txt = textOf(openTab(loaded.exports, react, '状态')).join(' ')
-  assert.ok(txt.includes('申请通道现在关着'), '通道关着要说明')
-  assert.ok(!txt.includes('目前没有待处理的申请'), '仍然不该有那句空态')
 })
 
 test('用户改过的标签已固化：规则与流水（2026-10-24）', async () => {
