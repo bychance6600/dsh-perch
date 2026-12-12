@@ -22,6 +22,10 @@ import {
   logMigration, SOCIAL_GATE_VERSION,
 } from '../lib/socialgate.js'
 import { deriveSelf, SOCIAL_OPEN_PREFIX, SOCIAL_CLOSE_PREFIX, DAY_MS } from '../lib/derive.js'
+import {
+  TYPING_MIN_REFLECTS, TYPING_MIN_DAYS, TYPING_MIN_SPAN_DAYS, TYPING_MIN_BOUNDARY_SETS,
+  TYPING_STABLE_MIN,
+} from '../lib/derive.js'
 import { socialSection, renderSelfDoc, writeSelfDoc } from '../lib/selfdoc.js'
 import { appendEvent, readEvents } from '../lib/store.js'
 import { logFile } from '../lib/log.js'
@@ -180,6 +184,42 @@ test('开没开看 open，够不够格看 ok：开过之后定型度回落，资
   const offTyped = evaluateSocialGate({ model: { 定型度: typing() }, events: [open, close], now: NOW })
   assert.equal(offTyped.ok, true, '关了但定型度还在 → 可以再开')
 })
+
+test('开着但定型度回落：gateBrief 报「先搁着」，不报「还差」（r6 NOTE 4）', () => {
+  const open = ev('o', 'meta', 1, `${SOCIAL_OPEN_PREFIX}${new Date(T0).toISOString()}`)
+  const gate = evaluateSocialGate({
+    model: { 定型度: typing({ stable: false, missing: ['综合分 0.2（要 0.6）'] }) },
+    events: [open],
+    now: NOW,
+  })
+  assert.equal(gate.open, true, '开过的历史事实还在')
+  assert.equal(gate.ok, false, '当前定型度回落 → 影响冻结')
+  const line = gateBrief(gate)
+  assert.equal(line.includes('还差'), false, '已开过的账不能报成「还差……」')
+  assert.match(line, /先搁着/, '冻结要如实说：影响先搁着，不是资格重新排队')
+
+  // 对照：只传 open 的老调用 / 开着且定型度仍在 → 不出现「先搁着」
+  assert.equal(gateBrief({ open: true }), '外面的人已经在影响我了。')
+  const steady = evaluateSocialGate({ model: { 定型度: typing() }, events: [open], now: NOW })
+  assert.equal(gateBrief(steady), '外面的人已经在影响我了。')
+})
+
+test('gates[0].need 从 derive.js 的判据常量拼出来，不再手写一份（r6 NOTE 2）', async () => {
+  const gate = evaluateSocialGate({ model: { 定型度: typing() }, events: [], now: NOW })
+  assert.equal(gate.gates[0].need, [
+    `${TYPING_MIN_REFLECTS} 条`,
+    `${TYPING_MIN_DAYS} 个日子`,
+    `${TYPING_MIN_SPAN_DAYS} 天`,
+    `${TYPING_MIN_BOUNDARY_SETS} 组边界`,
+    TYPING_STABLE_MIN.toFixed(2),
+  ].join(' / '))
+  assert.equal(gate.gates[0].need, '4 条 / 3 个日子 / 14 天 / 2 组边界 / 0.60')
+  // 反向：回退成手写 `need: '4 条…'` 会红（源码定位，和 r4 legacy 那条同一个做法）。
+  const src = await fs.readFile(new URL('../lib/socialgate.js', import.meta.url), 'utf8')
+  assert.match(src, /need:\s*TYPING_NEED/)
+  assert.equal(/need:\s*'4 条/.test(src), false, 'need 不许再手写一份')
+})
+
 
 test('迁移报告：旧判据（含已删兜底）与现行判据分开报，只读不参与闸', () => {
   const legacyOnly = evaluateSocialGate({
@@ -469,6 +509,102 @@ test('socialSection 是纯函数：迁移日志由两个调用方各写一次，
     assert.ok(apiLog.includes(marker), `/social 的迁移日志缺 ${marker}`)
   }
 })
+
+test('/social 逐键摆出 typing.notes / migration / frozen / shelved / closedAt（r6 NOTE 3）', async () => {
+  // core-044 r6 NOTE 3：这些展示字段原来只断言了「整页 200」，删掉 notes / shelved /
+  // closedAt 也不会红。这里逐键钉住（含「notes 不许并进 missing」的反向断言）。
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-social-fields-'))
+  const at = (day) => new Date(T0 + (day - 1) * DAY_MS).toISOString()
+  const seed = await appendEvent(
+    { type: 'seed', text: '种', ts: at(1) },
+    { day: 1, stage: 1, source: 'system' },
+    root,
+  )
+  const a = '我不做那种让人难堪的玩笑。我要先把自己站稳。'
+  const b = '我不做那种让人难堪的玩笑，我要先把自己站稳再说。'
+  let n = 0
+  for (const day of [1, 6, 11, 20]) {
+    n += 1
+    await appendEvent(
+      { type: 'reflect', text: n % 2 ? a : b, refs: [seed.id], ts: at(day), sessionId: `s${n}` },
+      { day, stage: 1, source: 'system' },
+      root,
+    )
+  }
+  // 关过再开：closedAt 有值，open 仍是最后动作（历史事实）。
+  const closeIso = at(20)
+  const openIso = at(21)
+  await appendEvent(
+    { type: 'meta', text: `${SOCIAL_CLOSE_PREFIX}${closeIso}`, ts: closeIso },
+    { day: 20, stage: 1, source: 'system' },
+    root,
+  )
+  await appendEvent(
+    { type: 'meta', text: `${SOCIAL_OPEN_PREFIX}${openIso}`, ts: openIso },
+    { day: 21, stage: 1, source: 'system' },
+    root,
+  )
+  // 开闸之后的两条社会层事件（冻结时被整层搁置）。
+  const guest1 = await appendEvent(
+    {
+      type: 'utterance', text: '群里那个人说这样说话太冲。', origin: 'guest', influence: 'social',
+      channel: 'qq', person: 'u_1', ts: at(22),
+    },
+    { day: 22, stage: 1, source: 'system' },
+    root,
+  )
+  await appendEvent(
+    {
+      type: 'utterance', text: '另一个人说别急着回。', origin: 'guest', influence: 'social',
+      channel: 'qq', person: 'u_2', ts: at(22),
+    },
+    { day: 22, stage: 1, source: 'system' },
+    root,
+  )
+  // 一条引用了社会事件的反思 → typing.notes（提示，不是判据）。
+  await appendEvent(
+    { type: 'reflect', text: '群里那句话我又想了一遍。', refs: [guest1.id], ts: at(23) },
+    { day: 23, stage: 1, source: 'system' },
+    root,
+  )
+  // 整条推翻 → 定型度回落 → 影响冻结（shelved）。
+  await appendEvent(
+    { type: 'revise', text: '那句我说错了。', refs: [seed.id], verdict: 'refuted', ts: at(24) },
+    { day: 24, stage: 1, source: 'system' },
+    root,
+  )
+
+  const { events } = await readEvents(root)
+  const model = deriveSelf(events, { now: T0 + 25 * DAY_MS })
+  assert.equal(model.influence.socialFrozen, true, '前提：这份账本确实在冻结里')
+
+  const json = await getSocial(root)
+  // typing.notes：删字段 / 并进 missing 都会红。
+  assert.deepEqual(json.typing.notes, ['有 1 条反思沾了外面的话，没算进去'])
+  assert.equal(json.typing.missing.some((s) => String(s).includes('沾了外面')), false)
+  assert.equal(json.typing.stable, false)
+  assert.deepEqual(json.typing.missing, model.定型度.missing)
+  // migration：每个键都要在，值要和 derive 的结论对得上。
+  assert.equal(json.migration.version, SOCIAL_GATE_VERSION)
+  assert.equal(json.migration.legacyStable, true)
+  assert.equal(json.migration.stable, false)
+  assert.equal(json.migration.changed, true)
+  assert.equal(json.migration.at, openIso)
+  assert.equal(json.migration.closedAt, closeIso)
+  assert.equal(typeof json.migration.now, 'string')
+  assert.equal(Number.isNaN(Date.parse(json.migration.now)), false)
+  // 冻结 / 搁置 / 截断分开摆：truncated 仍是额度截断，shelved 才是被搁置的条数。
+  assert.equal(json.frozen, true)
+  assert.equal(json.count, 2)
+  assert.equal(json.kept, 0)
+  assert.equal(json.shelved, 2)
+  // truncated 还是额度截断（2 条里 1 条超过 30% 上限），不是被搁置的条数。
+  assert.equal(json.truncated, 1)
+  assert.equal(json.truncated, model.influence.social.truncated)
+  assert.equal(json.open, true)
+  assert.equal(json.closedAt, closeIso)
+})
+
 
 /** 用真路由打 /social，拿它返回的 JSON（只搭宿主给的最小子集）。 */
 async function getSocial(root) {

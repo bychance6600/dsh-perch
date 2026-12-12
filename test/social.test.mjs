@@ -24,6 +24,7 @@ import {
 } from '../lib/social.js'
 import { evaluateSocialGate } from '../lib/socialgate.js'
 import { renderSelfDoc } from '../lib/selfdoc.js'
+import { _resetExternalTurn, setExternalHeard } from '../lib/extturn.js'
 
 const NOW = Date.now()
 const MIN = 60 * 1000
@@ -312,6 +313,62 @@ test('数值 ts 的账本：冷却照样拦、关后重开照样过（r3 BLOCK�
   assert.equal(checkReopenRefs([{ id: 'r1', type: 'reflect', ts: now - 5000 }], ['r1'], now - 1000).ok, false)
   // 读不出时间的反思不冒充「关之后的」（口径不变）
   assert.equal(checkReopenRefs([{ id: 'r1', type: 'reflect', ts: 'not-a-time' }], ['r1'], now - 1000).ok, false)
+})
+
+test('原话旁路带时间：久远原文不触发冷却，本轮原文才触发（r6 NOTE 1）', async () => {
+  // 纯函数：同一句「开吧」，时间不同，结论不同。
+  assert.equal(
+    openCooldown([], {
+      now: NOW,
+      currentOwnerText: '开吧',
+      currentOwnerTextAt: NOW - SOCIAL_OPEN_COOLDOWN_MS - MIN,
+    }).blocked,
+    false,
+    '久远原文不是「他刚提到这件事」——30 分钟窗口对原话也生效',
+  )
+  const recent = openCooldown([], { now: NOW, currentOwnerText: '开吧', currentOwnerTextAt: NOW - MIN })
+  assert.equal(recent.blocked, true, '本轮原话照样拦')
+  assert.match(recent.why, /刚提到/)
+  // ISO 形态同样认（事件流里就是这么存的）
+  assert.equal(
+    openCooldown([], {
+      now: NOW,
+      currentOwnerText: '开吧',
+      currentOwnerTextAt: new Date(NOW - SOCIAL_OPEN_COOLDOWN_MS - MIN).toISOString(),
+    }).blocked,
+    false,
+  )
+  // 未来时间不算「刚说过」
+  assert.equal(
+    openCooldown([], { now: NOW, currentOwnerText: '开吧', currentOwnerTextAt: NOW + MIN }).blocked,
+    false,
+  )
+
+  // 执行侧：execute 真的把旁路的时间传下去了（只传文本时，久远原文会锁死闸门）。
+  try {
+    // 久远原文 → 不拦，闸够格就开得动
+    const root = await tmpRoot()
+    const { reflect } = await seedHome(root)
+    setExternalHeard('开吧', { at: Date.now() - SOCIAL_OPEN_COOLDOWN_MS - MIN })
+    const oldCtx = fakeCtx()
+    register(oldCtx, root)
+    const old = await oldCtx.toolsList[0].execute({ reason: OK_REASON, refs: [reflect.id] })
+    assert.equal(old.ok, true, '几轮前留下的原话不该把冷却一直锁着')
+
+    // 本轮原文 → 拦，且一个字节都不写
+    const root2 = await tmpRoot()
+    const home2 = await seedHome(root2)
+    setExternalHeard('开吧', { at: Date.now() })
+    const recentCtx = fakeCtx()
+    register(recentCtx, root2)
+    const before = (await readEvents(root2)).events.length
+    const recentOut = await recentCtx.toolsList[0].execute({ reason: OK_REASON, refs: [home2.reflect.id] })
+    assert.equal(recentOut.ok, false)
+    assert.match(recentOut.note, /刚提到/)
+    assert.equal((await readEvents(root2)).events.length, before, '被冷却拦住时一个字节都不写')
+  } finally {
+    _resetExternalTurn()
+  }
 })
 
 // ---------------------------------------------------------------- 开闸 / 幂等 / 关闸
