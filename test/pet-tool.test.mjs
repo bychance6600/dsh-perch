@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { PET_ACTIONS, registerPetAct } from '../lib/pet/tool.js'
-import { FISH_TOOLS } from '../lib/restrict.js'
+import { PERCH_TOOLS } from '../lib/restrict.js'
 
 function fakeCtx() {
   const list = []
@@ -13,7 +13,7 @@ function fakeCtx() {
 }
 
 test('pet_act 不在常驻白名单里；开着才由 extra 追加', () => {
-  assert.equal(FISH_TOOLS.includes('pet_act'), false)
+  assert.equal(PERCH_TOOLS.includes('pet_act'), false)
   assert.equal(PET_ACTIONS.length, 10)
 })
 

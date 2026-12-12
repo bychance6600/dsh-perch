@@ -18,7 +18,7 @@ import { autoUnlocked, disabledUnlocks, ruleStatus, GROWTH_DISABLE_PREFIX, GROWT
 import { registerGrowthSwitches } from '../lib/social.js'
 import { renderSelfDoc, writeSelfDoc, selfDocPath } from '../lib/selfdoc.js'
 import { registerObserve } from '../lib/observe.js'
-import { FISH_TOOLS, HER_TOOLS } from '../lib/restrict.js'
+import { PERCH_TOOLS, HER_TOOLS } from '../lib/restrict.js'
 
 const RULE = 'learn-affection'
 const ev = (type, day, extra = {}) => ({ id: `ev_${String(day).padStart(26, '0')}`, type, day, ts: `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`, text: extra.text ?? `${type}@${day}`, refs: [], flags: [], ...extra })
@@ -162,9 +162,9 @@ test('工具说明像人话；两个名字进了收窄白名单；index.js 仍�
     assert.equal(t.description.includes(RULE), false, `${t.name} 的说明里不该列规则名`)
     assert.equal(/禁止|不允许|清单|规则\d/.test(t.description), false, `${t.name} 的说明不该写成禁令清单`)
   }
-  // core-023 / core-037 同一条：插件工具不进 FISH_TOOLS 就会被 allow 从她的工具面摘掉
+  // core-023 / core-037 同一条：插件工具不进 PERCH_TOOLS 就会被 allow 从她的工具面摘掉
   for (const name of ['growth_disable', 'growth_enable']) {
-    assert.ok(FISH_TOOLS.includes(name), `${name} 不在 FISH_TOOLS 里`)
+    assert.ok(PERCH_TOOLS.includes(name), `${name} 不在 PERCH_TOOLS 里`)
     assert.ok(HER_TOOLS.includes(name), `${name} 不在 HER_TOOLS 里`)
   }
   // 挂载守卫：删掉 index.js 那一行工具就永远不注册（没有整机启动用例会红）

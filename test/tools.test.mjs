@@ -31,7 +31,7 @@ import { registerLook } from '../lib/look.js'
 import { registerRecall } from '../lib/recall.js'
 import { registerHerDiary } from '../lib/herdiary.js'
 import { registerWatch } from '../lib/watch.js'
-import { FISH_TOOLS, HER_TOOLS } from '../lib/restrict.js'
+import { PERCH_TOOLS, HER_TOOLS } from '../lib/restrict.js'
 import { runChecks } from '../lib/selfcheck.js'
 
 const LIB = fileURLToPath(new URL('../lib/', import.meta.url))
@@ -79,7 +79,7 @@ test('六个工具定义都长成宿主认的形状', () => {
 
   assert.equal(ctx.defs.length, 6, '我们自己的工具是 6 个（另加 read_image 是宿主的）')
   const names = ctx.defs.map((d) => d.name)
-  for (const n of names) assert.ok(FISH_TOOLS.includes(n), `${n} 不在 FISH_TOOLS 里`)
+  for (const n of names) assert.ok(PERCH_TOOLS.includes(n), `${n} 不在 PERCH_TOOLS 里`)
 
   for (const d of ctx.defs) {
     assert.equal(typeof d.name, 'string')
@@ -161,10 +161,10 @@ test('自检按 registry 里真的在不在判断，而不是配置名单', asyn
 })
 
 // 2026-11-06：`her_dream` 已随设计文档 §三 删除，自检不再需要区分
-// 「公开版 / .dev 开发副本」——FISH_TOOLS 就是任何一份安装里都该有的清单。
+// 「公开版 / .dev 开发副本」——PERCH_TOOLS 就是任何一份安装里都该有的清单。
 // 这一条守的是反面：清单里有、registry 里没有，必须报红，不能因为「名单就是它」
 // 就当成已装（2026-10-28 read_image 误报是同一类错误）。
-test('自检按 FISH_TOOLS 全量核对：缺 her_note 要报，不能拿清单当已装', async () => {
+test('自检按 PERCH_TOOLS 全量核对：缺 her_note 要报，不能拿清单当已装', async () => {
   const cfg = { stageSpanDays: 30, window: { start: '20:00', end: '23:00' }, tools: {} }
   const root = join(tmpdir(), `dsh-perch-sc-note-${process.pid}`)
   const missingNote = { get: (n) => (n === 'her_note' ? undefined : { name: n }) }

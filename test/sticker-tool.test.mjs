@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { registerSendSticker } from '../lib/sticker.js'
-import { FISH_TOOLS } from '../lib/restrict.js'
+import { PERCH_TOOLS } from '../lib/restrict.js'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52])
 const NAME = '0123456789abcdef_qq.png'
@@ -26,8 +26,8 @@ async function seed(root, name = NAME) {
   await fs.writeFile(path.join(day, name), PNG)
 }
 
-test('send_sticker 在 FISH_TOOLS 里（白名单不摘它）', () => {
-  assert.ok(FISH_TOOLS.includes('send_sticker'))
+test('send_sticker 在 PERCH_TOOLS 里（白名单不摘它）', () => {
+  assert.ok(PERCH_TOOLS.includes('send_sticker'))
 })
 
 test('不传参：从库里随手挑一张，输出一行 [表情]media/stickers/…，没配说明要明说', async () => {
