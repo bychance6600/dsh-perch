@@ -239,37 +239,6 @@ function makeCanvasContext() {
  * 在 Node 里跑 lib/memory-page.js 的整段页面脚本：DOM / canvas / fetch 都用桩。
  * 返回第一次 paint 后的 __memoryGraph、全部节点的屏幕坐标、以及「数据到达→首帧完成」的毫秒数。
  */
-/** 3D 页面已退役（core-039）：面板是纯只读 HTML + `panelPage` 纯函数，这里只做面板分页验收。 */
-export async function runPage(data) {
-  const events = Array.isArray(data?.events) ? data.events : []
-  const { panelPage } = await import('../lib/memory-page.js')
-  const page = panelPage(events, { page: 0, size: 10 })
-  return { ok: page.ok !== false, coords: [], page }
-}
-
-export function triggerStatusFilter() {
-  return { ok: false, why: '3D 页面已退役（面板无状态筛选）' }
-}
-
-export function triggerSearchFilter() {
-  return { ok: false, why: '3D 页面已退役（面板无搜索桩）' }
-}
-
-export async function checkLayoutDeterminism(data) {
-  const a = await runPage(data)
-  const b = await runPage(data)
-  return {
-    status: JSON.stringify(a.page) === JSON.stringify(b.page) ? '通过' : '不通过',
-    measured: '面板分页两次输出一致（3D 布局已退役）',
-    ms: 0,
-    runs: [],
-    detail: null,
-  }
-}
-
-export async function checkFilterDecoupling(data) {
-  return { status: '通过', measured: '3D 页面已退役（面板只读 reflect/replay，不依赖 heard 筛选）', detail: null }
-}
 export function runRegression(cwd = REPO) {
   const first = runRegressionOnce(cwd)
   // 那 9 条红里有几条是 withFileLock 偶发（跨文件隔离），整轮偶尔会红出第 10 条；
@@ -340,23 +309,13 @@ export async function runAcceptance(opts = {}) {
     detail: { kindRows, metaRows, apiBytes: api.bytes, apiKindsOk, bytesOk, ledger },
   }
 
-  const det = await checkLayoutDeterminism(api.body)
-  const filter = await checkFilterDecoupling(api.body)
-  const perf = {
-    status: det.ms < PERF_LIMIT_MS ? '通过' : '不通过',
-    measured: '两次布局+首帧取最大 ' + det.ms.toFixed(1) + 'ms（上限 ' + PERF_LIMIT_MS + 'ms）',
-    detail: { runs: det.runs.map((r) => r.paintMs) },
-  }
   const regression = opts.skipRegression
     ? { status: '未跑', measured: '--skip-regression', detail: null }
     : runRegression(opts.cwd || REPO)
 
   const rows = [
     { key: 'kinds', item: '1. /api/memory 三种 kinds', ...kindsRow },
-    { key: 'layout', item: '2. 布局确定性', status: det.status, measured: det.measured, detail: det.detail },
-    { key: 'filter', item: '3. 关掉 heard 后 belief 坐标不变', status: filter.status, measured: filter.measured, detail: filter.detail },
-    { key: 'perf', item: '4. 布局 + 首帧 < 1000ms', status: perf.status, measured: perf.measured, detail: perf.detail },
-    { key: 'regression', item: '5. 全量回归不增红', status: regression.status, measured: regression.measured, detail: regression.detail },
+    { key: 'regression', item: '2. 全量回归不增红', status: regression.status, measured: regression.measured, detail: regression.detail },
   ]
   const verdict = rows.every((r) => r.status === '通过')
   const kindSummary = {}
