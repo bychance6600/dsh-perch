@@ -12,12 +12,18 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 
 import {
   evaluateSocialGate, socialOpenAt, socialCloseAt, socialState, gateBrief,
-  SOCIAL_GATE_VERSION,
+  logMigration, SOCIAL_GATE_VERSION,
 } from '../lib/socialgate.js'
 import { deriveSelf, SOCIAL_OPEN_PREFIX, SOCIAL_CLOSE_PREFIX, DAY_MS } from '../lib/derive.js'
+import { socialSection, renderSelfDoc, writeSelfDoc } from '../lib/selfdoc.js'
+import { appendEvent, readEvents } from '../lib/store.js'
+import { logFile } from '../lib/log.js'
 
 const T0 = Date.parse('2026-12-01T00:00:00Z')
 
@@ -187,12 +193,21 @@ test('开闸之后社会层才进派生；冻结 / 不回溯 / 归属都在这�
   assert.equal(on.influence.socialFrozen, false)
   assert.equal(on.influence.social.count, 2)
 
-  // 主人名下、却被标成 social 的事件：归属算立宪，不在社会层重复计一次
-  const spoof = [ev('ev_owner1', 'utterance', 22, '主人：开闸吧', {
+  // 主人名下、却被标成 social 的事件：归属算「两层都不计」，不在社会层重复计一次
+  const spoofText = '我不怕外面的人怎么说。'
+  const spoof = [ev('ev_owner1', 'utterance', 22, spoofText, {
     origin: 'owner', influence: 'social', person: 'owner',
   })]
   const owned = deriveSelf([...base, ...after, ...spoof], { now: NOW })
   assert.equal(owned.influence.social.count, 2, '主人说的话不冒充社会层')
+  assert.equal(
+    owned.ranked.some((b) => String(b.text).includes('不怕外面的人')),
+    false,
+    '也不回填立宪层：事件自己盖了 social 章，两层都不计（留在账上可查）',
+  )
+  // 对照：同一句话不盖 social 章时，本来是会进立宪层的
+  const plain = deriveSelf([...base, ...after, { ...spoof[0], influence: undefined }], { now: NOW })
+  assert.equal(plain.ranked.some((b) => String(b.text).includes('不怕外面的人')), true)
 
   // 定型度回落后：冻结（记录还在账上，只是不生效）
   const refuted = ev('ev_c1', 'revise', 24, '那句我说错了', { verdict: 'refuted' })
@@ -220,4 +235,105 @@ test('30% 是全局累计上限，不是每条 / 每个渠道', () => {
   assert.equal(m.influence.social.kept, 3, '7 条立宪 × 3/7 = 3')
   assert.ok(m.influence.social.kept / (m.influence.social.kept + m.beliefCount) <= 0.3)
   assert.equal(m.influence.social.cap, 3)
+})
+
+// ---------------------------------------------------------------- 读点 / 隔离带 / 迁移日志
+
+test('定型度回落：open 仍是事实、ok 变 false，但冻结提示照样进身份文档（读点看 open，不看 ok）', () => {
+  const base = [ev('ev_seed', 'seed', 1, '种'), ...stableReflects(), openAt(21)]
+  const events = [
+    ...base,
+    guest('ev_g1', 22),
+    // 刚整条推翻过自己 → 当前定型度不稳 → 影响冻结
+    ev('ev_c1', 'revise', 24, '那句我说错了', { verdict: 'refuted' }),
+  ]
+  const model = deriveSelf(events, { now: NOW })
+  assert.equal(model.influence.socialOpen, true)
+  assert.equal(model.influence.socialFrozen, true)
+
+  const gate = evaluateSocialGate({ model, events, now: NOW })
+  assert.equal(gate.open, true, 'open 回答历史事实')
+  assert.equal(gate.ok, false, 'ok 回答当前定型度，会回落')
+
+  // 读点（core-044 r1 NOTE 4）：selfdoc 先看 open 决定渲染哪一段。
+  // 若改成按 ok 渲染，这段时间「外面的人」整节会消失，冻结那句就说不出来。
+  assert.equal(socialSection(model, events), 'open')
+  const doc = renderSelfDoc(model, { social: socialSection(model, events) })
+  assert.match(doc, /先搁着/, '冻结提示必须真的出现在身份文档里')
+})
+
+test('隔离带（influence:none）里的开关 meta：派生与闸门都不认，两边口径一致', () => {
+  const base = [ev('ev_seed', 'seed', 1, '种'), ...stableReflects()]
+  const beltOpen = ev(
+    'ev_belt0',
+    'meta',
+    5,
+    `${SOCIAL_OPEN_PREFIX}${new Date(T0 + 4 * DAY_MS).toISOString()}`,
+    { influence: 'none' },
+  )
+  const beltClose = ev(
+    'ev_belt1',
+    'meta',
+    9,
+    `${SOCIAL_CLOSE_PREFIX}${new Date(T0 + 8 * DAY_MS).toISOString()}`,
+    { influence: 'none' },
+  )
+  const events = [...base, beltOpen, beltClose]
+
+  // core-044 r1 NOTE 6：derive 的开 / 关读取与 socialgate 的 metaAt 都得先滤 none。
+  const model = deriveSelf(events, { now: NOW })
+  assert.equal(model.influence.socialOpen, false, '隔离带里的 meta 不算她按过')
+  assert.equal(model.influence.socialFrozen, false)
+  const gate = evaluateSocialGate({ model, events, now: NOW })
+  assert.equal(gate.open, false)
+  assert.equal(gate.at, null)
+  assert.equal(gate.closedAt, null)
+  assert.equal(socialState(events).open, false)
+})
+
+test('迁移日志：结论不同才写，每个家只写一行，写进日志文件而不是她的账本', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-social-mig-'))
+  // 旧判据算定型（3 条有边界、说法一致的反思 + 分数过线），现行判据不算（全挤在同一天）
+  const seed = await appendEvent({ type: 'seed', text: '种' }, { day: 1, stage: 1, source: 'system' }, root)
+  const said = '我不做那种让人难堪的玩笑。我要先把自己站稳。'
+  const sameDay = new Date(T0 + DAY_MS).toISOString()
+  for (let i = 0; i < 3; i += 1) {
+    await appendEvent(
+      { type: 'reflect', text: said, refs: [seed.id], ts: sameDay },
+      { day: 2, stage: 1, source: 'system' },
+      root,
+    )
+  }
+  const { events } = await readEvents(root)
+  const model = deriveSelf(events, { now: T0 + 20 * DAY_MS })
+  const gate = evaluateSocialGate({ model, events, now: T0 + 20 * DAY_MS })
+  assert.equal(gate.migration.legacyStable, true, '旧判据会判它定型')
+  assert.equal(gate.migration.stable, false, '现行判据不会')
+  assert.equal(gate.migration.changed, true)
+
+  // 真写：身份文档在启动时就会重写一遍，这就是「离开机最近」的读点
+  await writeSelfDoc(root)
+  await writeSelfDoc(root)
+  const log = await fs.readFile(logFile(root), 'utf8')
+  assert.equal(log.split('社会闸迁移').length - 1, 1, '每个家进程内只写一行')
+  assert.match(log, /legacyStable=true/)
+  assert.match(log, /stable=false/)
+  const after = await readEvents(root)
+  assert.equal(after.events.length, events.length, '迁移结论不进她的账本')
+
+  // 纯函数侧：结论一样就不写
+  const same = { migration: { version: SOCIAL_GATE_VERSION, changed: false } }
+  const lines = []
+  assert.equal(logMigration(same, root, { log: (...a) => lines.push(a) }), false)
+  assert.equal(lines.length, 0)
+  const hit = { migration: { version: SOCIAL_GATE_VERSION, changed: true, legacyStable: true, stable: false } }
+  assert.equal(logMigration(hit, `${root}-other`, { log: (...a) => lines.push(a) }), true)
+  assert.equal(logMigration(hit, `${root}-other`, { log: (...a) => lines.push(a) }), false, '同一个家只写一次')
+  assert.equal(lines.length, 1)
+
+  // 资格没变的账本一个字都不写（空账本：两层都是 false）
+  const root2 = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-social-mig2-'))
+  await writeSelfDoc(root2)
+  const log2 = await fs.readFile(logFile(root2), 'utf8').catch(() => '')
+  assert.equal(log2.includes('社会闸迁移'), false)
 })

@@ -813,6 +813,33 @@ test('定型度来源：同一 session 最多计 1 条；受 social 影响的反
   assert.equal(typingOf([guest, ...half], { now }).reflects, 3)
 })
 
+test('定型度来源：没有 sessionId 的反思按「同一自然日 + 同一写入方」最多计 1 条', () => {
+  // core-044 r1 NOTE 1：系统侧写入本来就不带 sessionId。真实账本里如果每条都单独计数，
+  // 「同一 session 最多 1 条」这道来源防线等于不存在。
+  const now = T0 + 20 * DAY_MS
+  const noSid = stableReflects().map(({ sessionId, ...rest }) => rest)
+  assert.equal(noSid.every((e) => e.sessionId === undefined), true)
+
+  // 四个不同日子 → 四条都算，定型照旧
+  const spread = typingOf(noSid, { now })
+  assert.equal(spread.reflects, 4)
+  assert.equal(spread.stable, true)
+
+  // 同一天连写四条（同来源）→ 只算最后一条，不定型
+  const sameDay = noSid.map((e) => ({ ...e, day: 2, ts: new Date(T0 + DAY_MS).toISOString() }))
+  const one = typingOf(sameDay, { now })
+  assert.equal(one.reflects, 1, '同一天同一个写入方写的一堆反思，不能当多次成长')
+  assert.equal(one.stable, false)
+
+  // 两天各写两条 → 计两条：按日去重不跨天，量尺本身还在
+  const twoDays = noSid.map((e, i) => ({
+    ...e,
+    day: i < 2 ? 5 : 19,
+    ts: new Date(T0 + (i < 2 ? 4 : 18) * DAY_MS).toISOString(),
+  }))
+  assert.equal(typingOf(twoDays, { now }).reflects, 2)
+})
+
 test('里程碑：最小集逐项可判（交心 / 和好 / 她拒绝过 / 记得旧事 / 主动找你）', () => {
   assert.deepEqual(MILESTONES, ['交心', '和好', '她拒绝过', '记得旧事', '主动找你'])
   // 每条都在「他刚说过话」之后，避免把「主动找你」顺带点亮

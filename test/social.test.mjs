@@ -19,7 +19,7 @@ import path from 'node:path'
 import { deriveSelf, SOCIAL_OPEN_PREFIX, SOCIAL_CLOSE_PREFIX } from '../lib/derive.js'
 import { appendEvent, readEvents } from '../lib/store.js'
 import {
-  registerSocialOpen, openCooldown, checkReasonRefs, SOCIAL_OPEN_COOLDOWN_MS,
+  registerSocialOpen, openCooldown, checkReasonRefs, checkReopenRefs, SOCIAL_OPEN_COOLDOWN_MS,
 } from '../lib/social.js'
 import { evaluateSocialGate } from '../lib/socialgate.js'
 import { renderSelfDoc } from '../lib/selfdoc.js'
@@ -193,9 +193,28 @@ test('闸门差着的时候调用 social_open：一个事件都不写', async ()
   assert.equal((await readEvents(root)).events.length, before)
 })
 
-test('四条齐了：写一条带 refs 的 meta；再调幂等；关掉之后能再开（都留日志）', async () => {
+test('校验顺序：定型度不够时先报「还差什么」，不是「没写清为什么」', async () => {
+  // core-044 r1 NOTE 3：reason/refs 的校验排在 gate.ok 之后。
+  // 理由和 refs 都给得乱七八糟时，她该看到的是挡着她的那道闸。
   const root = await tmpRoot()
   const { reflect } = await seedHome(root)
+  const ctx = fakeCtx()
+  register(ctx, root, false)
+  const out = await ctx.toolsList[0].execute({ reason: '', refs: [] })
+  assert.equal(out.ok, false)
+  assert.match(out.note, /反思|定型/, '先说的是闸门差什么')
+  assert.equal(out.note.includes('为什么'), false, '不该先说理由没写清')
+  assert.equal(out.note.includes('指回'), false, '不该先说 refs 空')
+  // 闸门够格了，才轮到理由的校验顺序
+  const okCtx = fakeCtx()
+  register(okCtx, root, true)
+  const noReason = await okCtx.toolsList[0].execute({ reason: '开', refs: [reflect.id] })
+  assert.match(noReason.note, /为什么/)
+})
+
+test('四条齐了：写一条带 refs 的 meta；再调幂等；关掉之后能再开（都留日志）', async () => {
+  const root = await tmpRoot()
+  const { seed, reflect } = await seedHome(root)
   const ctx = fakeCtx()
   register(ctx, root)
   const [open, close] = ctx.toolsList
@@ -241,8 +260,29 @@ test('四条齐了：写一条带 refs 的 meta；再调幂等；关掉之后能
     1,
   )
 
-  // 关了还能再开：新的开闸时间晚于关闸 → 生效
-  const reopen = await open.execute({ reason: OK_REASON, refs: [reflect.id] })
+  // 关了还能再开，但要有「关闸之后」的反思（core-044 r1 NOTE 2）：
+  // 原样拿上次那条反思重开 → 拒，一个字节都不写。
+  const stale = await open.execute({ reason: OK_REASON, refs: [reflect.id] })
+  assert.equal(stale.ok, false, '关过再开，不能拿上次那几条理由原样按第二遍')
+  assert.match(stale.note, /关闸之后/)
+  assert.equal(
+    (await readEvents(root)).events.filter((e) => String(e.text ?? '').startsWith(SOCIAL_OPEN_PREFIX)).length,
+    1,
+  )
+
+  // 关闸之后她又想过一次（新的一条反思）→ 再开生效
+  const closeAt = afterClose.events.find((e) => String(e.text ?? '').startsWith(SOCIAL_CLOSE_PREFIX)).text
+  const later = await appendEvent(
+    {
+      type: 'reflect',
+      text: '关掉之后我又想了一遍：外面的人可以教我怎么处世，但改不了我信什么。',
+      refs: [seed.id],
+      ts: new Date(Date.parse(closeAt.slice(SOCIAL_CLOSE_PREFIX.length)) + MIN).toISOString(),
+    },
+    { day: 4, stage: 1, source: 'system' },
+    root,
+  )
+  const reopen = await open.execute({ reason: OK_REASON, refs: [later.id] })
   assert.equal(reopen.ok, true)
   const re = await readEvents(root)
   assert.equal(deriveSelf(re.events).influence.socialOpen, true)
@@ -251,6 +291,11 @@ test('四条齐了：写一条带 refs 的 meta；再调幂等；关掉之后能
     2,
     '开关都留日志，不覆写',
   )
+
+  // 纯函数侧：只有关闸之后的反思才算新理由
+  assert.equal(checkReopenRefs(re.events, [reflect.id], closeAt.slice(SOCIAL_CLOSE_PREFIX.length)).ok, false)
+  assert.equal(checkReopenRefs(re.events, [seed.id, later.id], closeAt.slice(SOCIAL_CLOSE_PREFIX.length)).ok, true)
+  assert.equal(checkReopenRefs(re.events, [later.id], null).ok, true, '没关过就不管新旧')
 })
 
 // ---------------------------------------------------------------- 身份文档
