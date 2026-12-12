@@ -9,6 +9,7 @@ import {
   legacyMigrationOf, TYPING_QUIET_DAYS, SOCIAL_OPEN_PREFIX,
 } from '../lib/derive.js'
 import { newId } from '../lib/schema.js'
+import { existsSync } from 'node:fs'
 
 const T0 = Date.parse('2026-10-01T00:00:00Z')
 
@@ -529,7 +530,6 @@ test('语气词回话不成判断，也不靠累加固化（2026-11-25 真机）
   assert.ok(m.ranked.every((b) => b.text !== '嗯。'), '「嗯。」不该进判断')
   assert.equal(m.ranked.filter((b) => b.solid).length, 0, '没有一条该被固化')
 })
-
 
 // 0.5.0 M5b（issue #8）：他当面说定、她也答应下来的话钉在最前。
 // 事件流没有轮次 id，用「他开口之后她的第一句话」近似同一轮；30 分钟沿用近况窗口。
@@ -1146,3 +1146,8 @@ test('手上的东西：承诺与悬着的事，兑现/答复之后就不在手�
   assert.equal(deriveSelf(answered, { now }).手上的东西.some((x) => x.kind === '悬着的事'), false)
 })
 
+
+test('core-043：稳定度层已删（无引用守卫，反向保护）', () => {
+  const p = ['lib', 'quality'].join('/') + '.js'
+  assert.equal(existsSync(new URL('../' + p, import.meta.url)), false)
+})
