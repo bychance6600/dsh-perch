@@ -6,7 +6,7 @@ import {
   similarity, pickName, DAY_MS,
   // 块 B-1（core-036）：model 的新维度
   typingOf, pickBoundaries, milestonesOf, depthOf, moodOf, heldThings, MILESTONES,
-  legacyMigrationOf, TYPING_QUIET_DAYS, SOCIAL_OPEN_PREFIX,
+  legacyMigrationOf, TYPING_QUIET_DAYS, SOCIAL_OPEN_PREFIX, unawareOfSelf,
 } from '../lib/derive.js'
 import { newId } from '../lib/schema.js'
 
@@ -1186,4 +1186,19 @@ test('core-052：heldThings 读 behavior.promise（手上记着承诺），文�
   const evs = [ev('ev_p', 'utterance', 1, '好', { origin: 'self', behavior: { promise: true } })]
   const held = heldThings(evs, now)
   assert.ok(held.some((h) => h.kind === '承诺'), 'behavior.promise 应进「手上的东西」')
+})
+
+test('core-053：她没意识到的自己——材料不够时为空', () => {
+  const evs = [ev('ev_1', 'utterance', 1, '嗯', { origin: 'self' })]
+  assert.equal(unawareOfSelf(evs), '')
+})
+
+test('core-053：她没意识到的自己——最近总说累时给一句', () => {
+  const now = T0 + 6 * DAY_MS
+  const evs = [
+    ev('ev_1', 'utterance', 1, '今天好累', { origin: 'self' }),
+    ev('ev_2', 'utterance', 2, '有点烦', { origin: 'self' }),
+    ev('ev_3', 'utterance', 3, '心里闷', { origin: 'self' }),
+  ]
+  assert.ok(unawareOfSelf(evs, now).includes('累'))
 })
