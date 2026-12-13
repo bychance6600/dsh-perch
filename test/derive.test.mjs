@@ -1156,3 +1156,27 @@ test('core-043：稳定度层已删（无引用守卫：lib/test 里没有该模
   const hits = files.filter((f) => readFileSync(f, 'utf8').includes(spec))
   assert.deepEqual(hits.map(String), [], '仍有引用：' + hits.map(String).join(','))
 })
+
+// core-052 事实纯聚合：milestonesOf 读 behavior 字段，不靠正则（旧事件仍兼容）
+test('core-052：milestonesOf 读 behavior.opened（交心），文本不命中正则', () => {
+  const evs = [{ id: 'ev_x', type: 'utterance', text: '好', behavior: { opened: true }, ts: '2026-12-01T00:00:00Z' }]
+  assert.equal(milestonesOf(evs)['交心'], true)
+})
+
+test('core-052：milestonesOf 读 behavior.revisit（记得旧事），文本不命中正则', () => {
+  const evs = [{ id: 'ev_x', type: 'utterance', text: '好', behavior: { revisit: true }, ts: '2026-12-01T00:00:00Z' }]
+  assert.equal(milestonesOf(evs)['记得旧事'], true)
+})
+
+test('core-052：milestonesOf 读 behavior.retract（拒绝后让步 → 和好）', () => {
+  const evs = [
+    { id: 'ev_a', type: 'refusal', text: '不想去', ts: '2026-12-01T00:00:00Z' },
+    { id: 'ev_b', type: 'utterance', text: '好', behavior: { retract: true }, ts: '2026-12-01T00:01:00Z' },
+  ]
+  assert.equal(milestonesOf(evs)['和好'], true)
+})
+
+test('core-052：旧事件（无 behavior）仍靠正则，向后兼容', () => {
+  const evs = [{ id: 'ev_x', type: 'utterance', text: '我其实有点怕', ts: '2026-12-01T00:00:00Z' }]
+  assert.equal(milestonesOf(evs)['交心'], true)
+})
