@@ -1212,3 +1212,8 @@ test('core-053：烦闷但不提累时不说「累」（gpt r1 BLOCK）', () => 
   ]
   assert.equal(unawareOfSelf(evs, now), '')
 })
+
+test('core-053 补：milestonesOf 读 behavior.refuse（拒绝），文本不命中正则', () => {
+  const evs = [{ id: 'ev_x', type: 'utterance', text: '好', behavior: { refuse: true }, ts: '2026-12-01T00:00:00Z' }]
+  assert.equal(milestonesOf(evs)['她拒绝过'], true)
+})
