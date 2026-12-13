@@ -1197,8 +1197,18 @@ test('core-053：她没意识到的自己——最近总说累时给一句', () 
   const now = T0 + 6 * DAY_MS
   const evs = [
     ev('ev_1', 'utterance', 1, '今天好累', { origin: 'self' }),
-    ev('ev_2', 'utterance', 2, '有点烦', { origin: 'self' }),
-    ev('ev_3', 'utterance', 3, '心里闷', { origin: 'self' }),
+    ev('ev_2', 'utterance', 2, '有点累', { origin: 'self' }),
+    ev('ev_3', 'utterance', 3, '还行吧', { origin: 'self' }),
   ]
   assert.ok(unawareOfSelf(evs, now).includes('累'))
+})
+
+test('core-053：烦闷但不提累时不说「累」（gpt r1 BLOCK）', () => {
+  const now = T0 + 6 * DAY_MS
+  const evs = [
+    ev('ev_1', 'utterance', 1, '有点烦', { origin: 'self' }),
+    ev('ev_2', 'utterance', 2, '心里闷', { origin: 'self' }),
+    ev('ev_3', 'utterance', 3, '不太舒服', { origin: 'self' }),
+  ]
+  assert.equal(unawareOfSelf(evs, now), '')
 })
