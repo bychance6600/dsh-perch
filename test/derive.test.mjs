@@ -1180,3 +1180,10 @@ test('core-052：旧事件（无 behavior）仍靠正则，向后兼容', () => 
   const evs = [{ id: 'ev_x', type: 'utterance', text: '我其实有点怕', ts: '2026-12-01T00:00:00Z' }]
   assert.equal(milestonesOf(evs)['交心'], true)
 })
+
+test('core-052：heldThings 读 behavior.promise（手上记着承诺），文本不命中正则', () => {
+  const now = T0 + 2 * DAY_MS
+  const evs = [ev('ev_p', 'utterance', 1, '好', { origin: 'self', behavior: { promise: true } })]
+  const held = heldThings(evs, now)
+  assert.ok(held.some((h) => h.kind === '承诺'), 'behavior.promise 应进「手上的东西」')
+})
