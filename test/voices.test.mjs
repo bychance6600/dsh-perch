@@ -8,7 +8,7 @@ import { deriveSelf, DAY_MS } from '../lib/derive.js'
 import { personaLine } from '../lib/persona.js'
 import { CATALOG, availableFor } from '../lib/events.js'
 import { validateEvent } from '../lib/schema.js'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -197,4 +197,28 @@ test('一轮浏览只留一条；关掉开关就一条都不留', async () => {
   const root2 = await mkdtemp(join(tmpdir(), 'fish-voice-off-'))
   const off = await recordVoice({ packs, events: [], model: { day: 2, stage: 1 }, root: root2, cfg: { browse: { voices: false } }, rng: () => 0.99 })
   assert.equal(off, null)
+})
+
+test('关评论入账的环境变量：新名 PERCH_NO_VOICES 与旧名 FISH_NO_VOICES 都认', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'fish-voice-env-'))
+  const packs = [pack('BV1', [{ text: '这个剪辑真的绝了', like: 9999 }])]
+  const savedNew = process.env.PERCH_NO_VOICES
+  const savedOld = process.env.FISH_NO_VOICES
+  try {
+    delete process.env.FISH_NO_VOICES
+    process.env.PERCH_NO_VOICES = '1'
+    const withNew = await recordVoice({ packs, events: [], model: { day: 2, stage: 1 }, root, cfg: {}, rng: () => 0.99 })
+    assert.equal(withNew, null, '新名 PERCH_NO_VOICES 要认')
+
+    delete process.env.PERCH_NO_VOICES
+    process.env.FISH_NO_VOICES = '1'
+    const withOld = await recordVoice({ packs, events: [], model: { day: 2, stage: 1 }, root, cfg: {}, rng: () => 0.99 })
+    assert.equal(withOld, null, '旧名 FISH_NO_VOICES 仍要认')
+  } finally {
+    if (savedNew === undefined) delete process.env.PERCH_NO_VOICES
+    else process.env.PERCH_NO_VOICES = savedNew
+    if (savedOld === undefined) delete process.env.FISH_NO_VOICES
+    else process.env.FISH_NO_VOICES = savedOld
+    await rm(root, { recursive: true, force: true })
+  }
 })

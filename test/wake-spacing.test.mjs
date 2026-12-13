@@ -77,7 +77,6 @@ async function withRoot(fn) {
       wakesPerDay: 4,
       browse: { enabled: false },
       comment: { enabled: false },
-      rules: { offers: false },
       memory: { sleepEveryDays: 0 },
     }), root)
     // 今天的落点挪到 10 分钟前

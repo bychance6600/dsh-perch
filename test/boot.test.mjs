@@ -567,7 +567,7 @@ test('回归：手动唤醒的 dateKey 是纯日期，不污染 browse/日记/�
     // 「同一天复用 id → create 抛已存在 → cwd 不更新」的办法），但它必须以
     // 纯日期开头，不能把后缀混进日期本身。
     for (const id of sessions) {
-      assert.ok(id.startsWith(`fish-wake-${dk}`), `会话 id 应以纯日期开头：${id}`)
+      assert.ok(id.startsWith(`perch-wake-${dk}`), `会话 id 应以纯日期开头：${id}`)
     }
 
     // 真正的防线在落盘产物上：记账的日期键必须是纯日期。
@@ -661,7 +661,7 @@ test('她的会话 cwd 是她自己的空房间，不是状态库根目录', asy
 })
 
 // 回归（2026-10-26 用户 m00507「叫醒之后，对话到了未分组」）：
-// 手动唤醒原来每次都伪造一个 `fish-wake-<日期>-manual-<ts>` 当会话 id，
+// 手动唤醒原来每次都伪造一个 `perch-wake-<日期>-manual-<ts>` 当会话 id，
 // 宿主不认识它 → 按 cwd 新建一条 → 那条会话不在任何工作区的 sessionIds 里，
 // 侧栏只能把它丢进「未分组」，用户在「她的家」里根本看不见。
 // 现在只要有屋子，就落在屋子那条会话里，会话自然还在工作区名下。
@@ -695,7 +695,7 @@ test('手动唤醒落在屋子会话里，不再另造一条（否则会掉进�
     // 不许再顺手造一条新会话（那条就是会掉进未分组的东西）
     for (const c of creates) {
       assert.notEqual(c.sessionId, undefined)
-      assert.ok(!String(c.sessionId).startsWith('fish-wake-'), `不该再伪造 wake 会话：${c.sessionId}`)
+      assert.ok(!String(c.sessionId).startsWith('perch-wake-'), `不该再伪造 wake 会话：${c.sessionId}`)
     }
   })
 })
@@ -722,7 +722,7 @@ test('屋子会话没了：退回独立会话，并且把原因说出来', async
 
     const r = await wakeNow(ctx, { root, log: (m) => logs.push(String(m)) })
     assert.equal(r.ok, true, JSON.stringify(r))
-    assert.ok(String(r.sessionId).startsWith('fish-wake-'), '没有屋子时才该用独立会话 id')
+    assert.ok(String(r.sessionId).startsWith('perch-wake-'), '没有屋子时才该用独立会话 id')
     assert.equal(prompts.length, 1)
     assert.ok(logs.some((m) => m.includes('未分组')), `退回独立会话必须写明后果，实际日志：${JSON.stringify(logs)}`)
   })
