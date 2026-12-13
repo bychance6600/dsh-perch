@@ -32,3 +32,8 @@ test('depthOf：推断的 utterance 只算半条，观测版更高', () => {
   const d2 = depthOf(inferred);
   assert.ok(d2 < d1, `推断版 ${d2} 应低于观测版 ${d1}`);
 });
+
+test('她（source: tool）不能自带 provenance，防伪造观测', () => {
+  const ev = validateEvent({ type: 'reflect', text: 'x', refs: ['ev_X'], provenance: 'observed' }, { source: 'tool' });
+  assert.equal(ev.provenance, undefined);
+});

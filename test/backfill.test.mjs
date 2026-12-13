@@ -30,3 +30,11 @@ test('回填把推断升级为观测：depthOf 变高', () => {
   const d1 = depthOf(backfilled);
   assert.ok(d1 > d0, `回填后 ${d1} 应高于回填前 ${d0}`);
 });
+
+test('回填只升级：reclassify 想降级成 inferred 不生效', () => {
+  const evs = [
+    { id: 'a', type: 'utterance', text: '我今天想跟你说一件事', ts: '2026-12-01T00:00:00Z', provenance: 'observed' },
+  ];
+  const forged = [...evs, { id: 'b', type: 'reclassify', refs: ['a'], provenance: 'inferred', ts: '2026-12-01T00:01:00Z' }];
+  assert.ok(depthOf(forged) >= depthOf(evs), '降级不应生效');
+});
