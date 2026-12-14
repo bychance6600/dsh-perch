@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { isPerchError } from '../../src/errors.js';
+import { canonicalize } from '../../src/event.js';
 import { openLedger } from '../../src/ledger.js';
 import { checkAnchor, verifyLedger, writeAnchor } from '../../src/anchor.js';
 import { correctEvent, tombstoneEvent } from '../../src/amend.js';
@@ -46,7 +47,6 @@ function fixture(t) {
 
 const fixed = () => new Date('2026-12-14T08:00:00.000Z');
 const owner = { by: 'owner', confirm: true, reason: '主人要求删掉' };
-
 test('correctEvent：追加 correction（refs 指目标），原 3 条逐字节不变', (t) => {
   const { file, anchorFile, events } = fixture(t);
   const before = linesOf(file);
@@ -66,7 +66,6 @@ test('correctEvent：追加 correction（refs 指目标），原 3 条逐字节�
   assert.deepEqual(JSON.parse(lines[3]), JSON.parse(JSON.stringify(correction)));
   assert.equal(verifyLedger({ ledgerFile: file, anchorFile }).ok, true);
 });
-
 test('correctEvent：patch 含 source / audience / 其他不可更正字段 → E_BAD_ARGUMENT，账本不变', (t) => {
   const { file, events } = fixture(t);
   const raw = readFileSync(file, 'utf8');
@@ -84,7 +83,6 @@ test('correctEvent：patch 含 source / audience / 其他不可更正字段 → 
   assert.equal(parsed(file).length, 3);
   assert.equal(events.length, 3);
 });
-
 test('correctEvent：by 只收 system | owner，reason 必须非空', (t) => {
   const { file, events } = fixture(t);
   const raw = readFileSync(file, 'utf8');
@@ -100,7 +98,6 @@ test('correctEvent：by 只收 system | owner，reason 必须非空', (t) => {
   assert.equal(parsed(file).length, 4);
   assert.deepEqual(events[0].refs, []);
 });
-
 test('correctEvent：目标不存在 / 目标已墓碑 → E_BAD_ARGUMENT', (t) => {
   const { file } = fixture(t);
   expectCode(() => correctEvent({ file, targetSeq: 99, patch: { tags: [] }, reason: '试' }), 'E_BAD_ARGUMENT');
@@ -111,7 +108,6 @@ test('correctEvent：目标不存在 / 目标已墓碑 → E_BAD_ARGUMENT', (t) 
   expectCode(() => correctEvent({ file, targetSeq: 2, patch: { body: '复活' }, reason: '试' }), 'E_BAD_ARGUMENT');
   assert.equal(linesOf(file).length, lines);
 });
-
 test('tombstoneEvent：非主人 / confirm 不为 true / reason 空 → E_BAD_ARGUMENT，账本不变', (t) => {
   const { file } = fixture(t);
   const raw = readFileSync(file, 'utf8');
@@ -129,7 +125,6 @@ test('tombstoneEvent：非主人 / confirm 不为 true / reason 空 → E_BAD_AR
   for (const bad of bads) expectCode(() => tombstoneEvent({ file, targetSeq: 1, ...bad }), 'E_BAD_ARGUMENT');
   assert.equal(readFileSync(file, 'utf8'), raw);
 });
-
 test('tombstoneEvent：目标行只清 body、哈希留着，其它行逐字节不变，审计不含原正文', (t) => {
   const { file, anchorFile, events } = fixture(t);
   const beforeLines = linesOf(file);
@@ -162,7 +157,6 @@ test('tombstoneEvent：目标行只清 body、哈希留着，其它行逐字节�
   assert.equal(verifyLedger({ ledgerFile: file, anchorFile }).ok, true);
   assert.equal(events.length, 3);
 });
-
 test('tombstoneEvent：已有 anchor，墓碑后 checkAnchor / verifyLedger 仍 ok', (t) => {
   const { file, anchorFile } = fixture(t);
   const written = writeAnchor({ file: anchorFile, ledgerFile: file, now: fixed });
@@ -178,7 +172,6 @@ test('tombstoneEvent：已有 anchor，墓碑后 checkAnchor / verifyLedger 仍 
   const report = verifyLedger({ ledgerFile: file, anchorFile });
   assert.equal(report.ok, true, JSON.stringify(report.problems));
 });
-
 test('tombstoneEvent：只失效 refs 含目标的 derived，逐条追加 derived-invalidated', (t) => {
   const { file, anchorFile, events } = fixture(t);
   const target = events[0];
@@ -203,7 +196,6 @@ test('tombstoneEvent：只失效 refs 含目标的 derived，逐条追加 derive
   assert.equal(all.at(-3).type, 'deleted');
   assert.equal(verifyLedger({ ledgerFile: file, anchorFile }).ok, true);
 });
-
 test('tombstoneEvent：重复墓碑同一目标幂等，不再写 deleted 审计', (t) => {
   const { file, events } = fixture(t);
   const target = events[0];
@@ -218,17 +210,33 @@ test('tombstoneEvent：重复墓碑同一目标幂等，不再写 deleted 审计
   assert.equal(parsed(file).filter((e) => e.type === 'deleted').length, 1);
   assert.equal(parsed(file).filter((e) => e.type === 'derived-invalidated').length, 1);
 });
-
-test('tombstoneEvent：目标行非规范（行首多空格）→ E_LEDGER_PARSE，账本逐字节不变', (t) => {
+test('tombstoneEvent：目标行非规范（行首多空格）→ 墓碑成功，除 body 外逐字节不变', (t) => {
   const { file } = fixture(t);
   const lines = linesOf(file);
   lines[1] = ` ${lines[1]}`;
   writeFileSync(file, `${lines.join('\n')}\n`);
-  const raw = readFileSync(file, 'utf8');
-  expectCode(() => tombstoneEvent({ file, targetSeq: 2, now: fixed, ...owner }), 'E_LEDGER_PARSE');
-  assert.equal(readFileSync(file, 'utf8'), raw);
+  const before = linesOf(file)[1];
+  tombstoneEvent({ file, targetSeq: 2, now: fixed, ...owner });
+  const after = linesOf(file)[1];
+  assert.equal(after[0], ' ', '行首空格还在');
+  assert.equal(after, before.replace('"body":"主人说的原话二"', '"body":""'));
+  assert.equal(JSON.parse(after).body, '');
+  assert.equal(JSON.parse(after).body_hash, JSON.parse(before).body_hash);
+  assert.equal(linesOf(file).length, 4);
 });
-
+test('tombstoneEvent：正文 / 嵌套对象里有 "body": 字样，只替换顶层 body 值', (t) => {
+  const { file } = env(t);
+  const weird = '她说 "body":"不是键" 还有 {"body":"嵌的"}';
+  const written = openLedger({ file }).append(sample({ body: weird, source: { kind: 'her', person_id: null, body: '源里的' } }));
+  const lines = linesOf(file);
+  lines[0] = `  ${lines[0]}`;
+  writeFileSync(file, `${lines.join('\n')}\n`);
+  tombstoneEvent({ file, targetSeq: 1, now: fixed, ...owner });
+  const after = linesOf(file)[0];
+  assert.equal(after, `  ${canonicalize({ ...written, body: '' })}`);
+  assert.equal(JSON.parse(after).body, '');
+  assert.equal(JSON.parse(after).source.body, '源里的');
+});
 test('坏账本：correctEvent / tombstoneEvent 都抛 E_LEDGER_PARSE，文件不变', (t) => {
   const { file } = fixture(t);
   writeFileSync(file, `${linesOf(file)[0]}\n{oops\n`);
