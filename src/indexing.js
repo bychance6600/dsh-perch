@@ -45,7 +45,7 @@ export function indexTagProblems(tags) {
   const problems = [];
   for (const tag of tags) {
     if (typeof tag !== 'string') {
-      problems.push({ tag: tagText(tag), why: '标签必须是非空字符串' });
+      problems.push({ tag: tagText(tag), why: '标签必须是字符串' });
       continue;
     }
     if (tag.startsWith(EMOTION_PREFIX)) {
@@ -99,7 +99,6 @@ function nonEmptyString(value) {
 
 /** 事件的排序键：有限数字 seq 用原值，缺失 / 非数字排最后（稳定按原顺序）。 */
 function seqKey(event) {
-  if (event === null || typeof event !== 'object') return Number.POSITIVE_INFINITY;
   const { seq } = event;
   return typeof seq === 'number' && Number.isFinite(seq) ? seq : Number.POSITIVE_INFINITY;
 }
@@ -126,17 +125,19 @@ export function aliasTable(events) {
   const problems = [];
   if (!Array.isArray(events)) return { aliases, problems };
 
-  const ordered = events
-    .map((event, index) => ({ event, index }))
-    .sort((a, b) => {
-      const sa = seqKey(a.event);
-      const sb = seqKey(b.event);
-      if (sa !== sb) return sa < sb ? -1 : 1;
-      return a.index - b.index;
-    });
+  const list = [];
+  for (let i = 0; i < events.length; i += 1) {
+    const event = events[i];
+    if (event !== null && typeof event === 'object' && !Array.isArray(event)) list.push({ event, index: i });
+  }
+  list.sort((a, b) => {
+    const sa = seqKey(a.event);
+    const sb = seqKey(b.event);
+    if (sa !== sb) return sa < sb ? -1 : 1;
+    return a.index - b.index;
+  });
 
-  for (const { event } of ordered) {
-    if (event === null || typeof event !== 'object') continue;
+  for (const { event } of list) {
     const { type, body, seq } = event;
     if (type === 'entity-alias-confirmed') {
       const parsed = parseBody(body);
@@ -179,7 +180,7 @@ export function expandAliases(text, aliases) {
   if (typeof text !== 'string') return [];
   if (aliases === null || typeof aliases !== 'object' || Array.isArray(aliases)) return [];
   const matched = Object.keys(aliases)
-    .filter((alias) => text.includes(alias))
+    .filter((alias) => alias !== '' && text.includes(alias))
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const out = [];
   const seen = new Set();

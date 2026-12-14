@@ -93,6 +93,9 @@ test('aliasTable：空 / 非数组输入 → 空表', () => {
   assert.deepEqual(aliasTable([]), { aliases: {}, problems: [] });
   assert.deepEqual(aliasTable(null), { aliases: {}, problems: [] });
   assert.deepEqual(aliasTable('x'), { aliases: {}, problems: [] });
+  assert.doesNotThrow(() => aliasTable(new Array(1)));
+  assert.deepEqual(aliasTable(new Array(1)), { aliases: {}, problems: [] });
+  assert.deepEqual(aliasTable([null, undefined, 'x']), { aliases: {}, problems: [] });
 });
 
 test('aliasTable：confirmed 后写覆盖，rejected 删除，其它类型跳过', () => {
@@ -179,6 +182,7 @@ test('expandAliases：text 非字符串 / aliases 非对象 → []', () => {
   for (const bad of [null, undefined, 123, '阿狸', ['阿狸']]) {
     assert.deepEqual(expandAliases('阿狸', bad), []);
   }
+  assert.deepEqual(expandAliases('ab', { '': 'x', a: 'A' }), ['A'], '空 alias 不命中');
 });
 
 test('纯函数：不读时钟、不碰 fs、不改入参、同输入同输出', () => {
