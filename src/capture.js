@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { fail } from './errors.js';
+import { indexTagProblems } from './indexing.js';
 import { openLedger } from './ledger.js';
 
 export const DIARY_TAG = 'diary';
@@ -68,6 +69,41 @@ function rejectSource(fn, extra) {
   }
 }
 
+/** 实体名数组 → 去重后的 `entity:<trimmed>` 标签（按出现顺序）；undefined 不加，非数组 / 空元素拒。不改入参。 */
+function entityTags(fn, entities) {
+  if (entities === undefined) return [];
+  if (!Array.isArray(entities)) {
+    fail('E_BAD_ARGUMENT', `${fn}：entities 必须是字符串数组`, { context: { field: 'entities' } });
+  }
+  const out = [];
+  const seen = new Set();
+  for (const item of entities) {
+    if (typeof item !== 'string' || item.trim() === '') {
+      fail('E_BAD_ARGUMENT', `${fn}：entities 的每一项必须是非空字符串`, { context: { field: 'entities' } });
+    }
+    const name = item.trim();
+    if (seen.has(name)) continue;
+    seen.add(name);
+    out.push(`entity:${name}`);
+  }
+  return out;
+}
+
+/** 最终 tags：调用方 tags 之后追加实体标签，同名已有不重复；不改入参。 */
+function withEntityTags(tags, entityTagList) {
+  const merged = [...tags];
+  for (const tag of entityTagList) if (!merged.includes(tag)) merged.push(tag);
+  return merged;
+}
+
+/** 封闭词表闸：最终 tags 过 indexTagProblems，有问题就在写盘前拒（context 带 problems）。 */
+function checkTagVocab(fn, tags) {
+  const problems = indexTagProblems(tags);
+  if (problems.length > 0) {
+    fail('E_BAD_ARGUMENT', `${fn}：标签过不了封闭词表校验`, { context: { field: 'tags', problems } });
+  }
+}
+
 /** 是不是日记：tags 含 diary，且来源是她、audience 是主人（非对象 / 缺字段一律 false，不抛）。 */
 export function isDiary(event) {
   return isPlainObject(event)
@@ -78,7 +114,7 @@ export function isDiary(event) {
 
 /** 追加一条她自己的话：utterance / say / 来源 her；不接受调用方传 source。 */
 export function herSpeak({
-  file, body, refs = [], tags = [], audience = { kind: 'owner', id: null },
+  file, body, refs = [], tags = [], entities, audience = { kind: 'owner', id: null },
   taint = null, taint_refs = [], fidelity = 'original', now = () => new Date(), ...extra
 } = {}) {
   rejectSource('herSpeak', extra);
@@ -87,13 +123,15 @@ export function herSpeak({
     taint, taint_refs: snapArray(taint_refs), fidelity,
   };
   checkCommon('herSpeak', snap);
-  if (snap.tags.includes(DIARY_TAG)) {
+  const finalTags = withEntityTags(snap.tags, entityTags('herSpeak', entities));
+  if (finalTags.includes(DIARY_TAG)) {
     fail('E_BAD_ARGUMENT', 'herSpeak：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
   }
+  checkTagVocab('herSpeak', finalTags);
   const time = nowIso('herSpeak', now);
   return openLedger({ file: snap.file }).append({
     id: `ev-${randomUUID()}`, turn_id: CAPTURE_TURN, type: 'utterance', action: 'say',
-    ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: snap.tags, fidelity: snap.fidelity,
+    ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: finalTags, fidelity: snap.fidelity,
     source: { kind: 'her', person_id: null }, audience: snap.audience,
     taint: snap.taint, taint_refs: snap.taint_refs,
   });
@@ -101,7 +139,7 @@ export function herSpeak({
 
 /** 追加一条她看到/听到的内容：see / see / 来源按 from 落；from.kind 为 her 必须拒。 */
 export function observe({
-  file, from, body, refs = [], tags = [], audience = { kind: 'owner', id: null },
+  file, from, body, refs = [], tags = [], entities, audience = { kind: 'owner', id: null },
   taint = null, taint_refs = [], fidelity = 'original', now = () => new Date(), ...extra
 } = {}) {
   rejectSource('observe', extra);
@@ -112,9 +150,11 @@ export function observe({
     taint, taint_refs: snapArray(taint_refs), fidelity,
   };
   checkCommon('observe', snap);
-  if (snap.tags.includes(DIARY_TAG)) {
+  const finalTags = withEntityTags(snap.tags, entityTags('observe', entities));
+  if (finalTags.includes(DIARY_TAG)) {
     fail('E_BAD_ARGUMENT', 'observe：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
   }
+  checkTagVocab('observe', finalTags);
   if (!isPlainObject(fromSnap)) {
     fail('E_BAD_ARGUMENT', 'observe：from 必须是对象 { kind, person_id }', { context: { field: 'from' } });
   }
@@ -130,7 +170,7 @@ export function observe({
   const time = nowIso('observe', now);
   return openLedger({ file: snap.file }).append({
     id: `ev-${randomUUID()}`, turn_id: CAPTURE_TURN, type: 'see', action: 'see',
-    ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: snap.tags, fidelity: snap.fidelity,
+    ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: finalTags, fidelity: snap.fidelity,
     source: { kind: fromSnap.kind, person_id: fromSnap.person_id },
     audience: snap.audience,
     taint: snap.taint, taint_refs: snap.taint_refs,
@@ -146,11 +186,30 @@ export function writeDiary({ file, body, now = () => new Date(), ...extra } = {}
   if (typeof body !== 'string' || body.trim() === '') {
     fail('E_BAD_ARGUMENT', 'writeDiary：body 必须是非空字符串', { context: { field: 'body' } });
   }
+  const tags = [DIARY_TAG];
+  checkTagVocab('writeDiary', tags);
   const time = nowIso('writeDiary', now);
   return openLedger({ file }).append({
     id: `ev-${randomUUID()}`, turn_id: CAPTURE_TURN, type: 'think', action: 'think',
-    ts: time, recorded_at: time, body, refs: [], tags: [DIARY_TAG], fidelity: 'original',
+    ts: time, recorded_at: time, body, refs: [], tags, fidelity: 'original',
     source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
+    taint: null, taint_refs: [],
+  });
+}
+
+/** 追加一条 episode 边界：episode-split / do / 来源 system / audience owner / body = trim 后的 name。 */
+export function startEpisode({ file, name, now = () => new Date() } = {}) {
+  if (typeof file !== 'string' || file === '') {
+    fail('E_BAD_ARGUMENT', 'startEpisode：file 必须是账本文件的路径', { context: { field: 'file' } });
+  }
+  if (typeof name !== 'string' || name.trim() === '') {
+    fail('E_BAD_ARGUMENT', 'startEpisode：name 必须是非空字符串', { context: { field: 'name' } });
+  }
+  const time = nowIso('startEpisode', now);
+  return openLedger({ file }).append({
+    id: `ev-${randomUUID()}`, turn_id: CAPTURE_TURN, type: 'episode-split', action: 'do',
+    ts: time, recorded_at: time, body: name.trim(), refs: [], tags: [], fidelity: 'original',
+    source: { kind: 'system', person_id: null }, audience: { kind: 'owner', id: null },
     taint: null, taint_refs: [],
   });
 }
