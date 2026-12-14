@@ -118,9 +118,12 @@ export function tombstoneEvent({ file, targetSeq, reason, by, confirm, now = () 
   if (by !== 'owner' || confirm !== true) fail('E_BAD_ARGUMENT', "tombstoneEvent：只有主人能删（by:'owner' 且 confirm:true）");
   if (!isReason(reason)) fail('E_BAD_ARGUMENT', 'tombstoneEvent：reason 必须是非空字符串');
   const entries = readEntries(file);
-  const target = entries.find((entry) => entry.event.seq === targetSeq)?.event;
+  const found = entries.find((entry) => entry.event.seq === targetSeq);
+  const target = found?.event;
   if (!target) fail('E_BAD_ARGUMENT', `tombstoneEvent：账本里没有 seq=${targetSeq} 的事件`);
   if (target.body === '') return { targetSeq, audit: null, invalidated: [] }; // 已墓碑：幂等，不重复写审计
+  // 目标行必须本来就是规范格式（canonicalize 写出的），否则整行重写会连别的字节一起改；拒写、不碰文件。
+  if (canonicalize(target) !== found.text) fail('E_LEDGER_PARSE', `tombstoneEvent：seq=${targetSeq} 的目标行不是规范格式，先修账本再墓碑`);
   if (typeof target.id !== 'string') fail('E_LEDGER_PARSE', `账本事件 seq=${targetSeq} 缺少 id`);
   const time = nowIso(now);
   const auditInput = amendInput({ type: 'deleted', target, sourceKind: 'system', time, body: reason, refs: [target.id] });

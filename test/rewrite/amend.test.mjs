@@ -219,6 +219,16 @@ test('tombstoneEvent：重复墓碑同一目标幂等，不再写 deleted 审计
   assert.equal(parsed(file).filter((e) => e.type === 'derived-invalidated').length, 1);
 });
 
+test('tombstoneEvent：目标行非规范（行首多空格）→ E_LEDGER_PARSE，账本逐字节不变', (t) => {
+  const { file } = fixture(t);
+  const lines = linesOf(file);
+  lines[1] = ` ${lines[1]}`;
+  writeFileSync(file, `${lines.join('\n')}\n`);
+  const raw = readFileSync(file, 'utf8');
+  expectCode(() => tombstoneEvent({ file, targetSeq: 2, now: fixed, ...owner }), 'E_LEDGER_PARSE');
+  assert.equal(readFileSync(file, 'utf8'), raw);
+});
+
 test('坏账本：correctEvent / tombstoneEvent 都抛 E_LEDGER_PARSE，文件不变', (t) => {
   const { file } = fixture(t);
   writeFileSync(file, `${linesOf(file)[0]}\n{oops\n`);
