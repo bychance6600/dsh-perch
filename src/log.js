@@ -54,14 +54,17 @@ function leaf(value, depth) {
   try { return redactText(JSON.stringify(value) ?? 'null'); } catch { return '[unserializable]'; }
 }
 
-// ctx 只留一层：嵌套对象压成 k.v，数组转成一句字符串。
+// 普通对象才逐键展开；字符串/数组/Map 之类整体当叶子——否则 ctx 会被拆成逐字符，脱敏就漏了。
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+
+// ctx 只留一层：嵌套对象压成 k.v，数组转成一句字符串；键名也要过脱敏。
 function flatten(ctx) {
+  if (!isPlainObject(ctx)) return { value: leaf(ctx, 0) };
   const flat = {};
-  const entries = Array.isArray(ctx) ? ctx.map((value, index) => [String(index), value]) : Object.entries(Object(ctx));
-  for (const [key, value] of entries) {
-    const nested = value !== null && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Error);
-    if (!nested) { flat[key] = leaf(value, 0); continue; }
-    for (const [inner, innerValue] of Object.entries(value)) flat[`${key}.${inner}`] = leaf(innerValue, 1);
+  for (const [key, value] of Object.entries(ctx)) {
+    if (!isPlainObject(value)) { flat[redactText(key)] = leaf(value, 0); continue; }
+    for (const [inner, innerValue] of Object.entries(value)) flat[redactText(`${key}.${inner}`)] = leaf(innerValue, 1);
   }
   return flat;
 }

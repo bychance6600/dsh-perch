@@ -122,7 +122,7 @@ test('非法 component / event / code 抛 E_BAD_ARGUMENT 且不落盘；合法 c
 test('msg 与 ctx（含嵌套）里的秘密都不落盘', (t) => {
   const root = tmp(t);
   const logger = createLogger({ root, component: 'core.redact' });
-  const secrets = [FAKE.sk, FAKE.bearer, FAKE.cookie, FAKE.token, FAKE.digits];
+  const secrets = [FAKE.sk, FAKE.bearer, FAKE.cookie, FAKE.token, FAKE.base64, FAKE.digits];
   secrets.forEach((secret, index) => {
     logger.error(`leak.msg.${index}`, secret);
     logger.error(`leak.ctx.${index}`, '带上下文', { value: secret, nested: { deep: secret } });
@@ -153,6 +153,32 @@ test('ctx 只留一层：嵌套压 k.v、数组转字符串、长串截断，序
   const [, big] = recordsOf(file);
   assert.equal(big.ctx.ctxTruncated, true);
   assert.ok(Buffer.byteLength(JSON.stringify(big.ctx), 'utf8') <= 2048, 'ctx 序列化后超过 2KB');
+});
+
+test('字符串 / 数组 ctx 整体当叶子：拆不成逐字符，秘密照样脱掉', (t) => {
+  const root = tmp(t);
+  const logger = createLogger({ root, component: 'core.ctx.raw' });
+  logger.info('ctx.string', '字符串 ctx', '7'.repeat(15));
+  logger.info('ctx.array', '数组 ctx', [FAKE.sk, '7'.repeat(15)]);
+  const [asString, asArray] = recordsOf(fileOf(root));
+  assert.equal(asString.ctx['0'], undefined, '字符串 ctx 不许拆成逐字符');
+  assert.equal(asString.ctx.value, '***');
+  assert.ok(!JSON.stringify(asString.ctx).includes('7'.repeat(15)));
+  assert.equal(asArray.ctx['0'], undefined, '数组 ctx 不许展开成逐项');
+  assert.ok(!JSON.stringify(asArray.ctx).includes(FAKE.sk));
+  assert.ok(!JSON.stringify(asArray.ctx).includes('7'.repeat(15)));
+});
+
+test('ctx 的键名也要脱敏（含嵌套压平拼出的 k.v）', (t) => {
+  const root = tmp(t);
+  const logger = createLogger({ root, component: 'core.ctx.key' });
+  logger.info('ctx.key', '键名', { [FAKE.sk]: 'v', outer: { ['token=' + 'z'.repeat(24)]: 'v' } });
+  const raw = fs.readFileSync(fileOf(root), 'utf8');
+  assert.ok(!raw.includes('x'.repeat(24)), '键名里的 sk 原文落盘了');
+  assert.ok(!raw.includes('z'.repeat(24)), '嵌套键名里的 token 原文落盘了');
+  const [record] = recordsOf(fileOf(root));
+  assert.ok(Object.keys(record.ctx).includes('sk-***'));
+  assert.ok(Object.keys(record.ctx).includes('outer.token=***'));
 });
 
 test('滚动：只 rename、保新行、keep 守上限；maxBytes 够大就不滚', (t) => {
