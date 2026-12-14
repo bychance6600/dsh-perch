@@ -19,8 +19,10 @@ function safeRead(target, key) {
 }
 
 function hasTag(tags, tag) {
-  if (!Array.isArray(tags)) return false;
-  try { return tags.includes(tag); } catch { return false; }
+  try {
+    if (!Array.isArray(tags)) return false;
+    return tags.includes(tag);
+  } catch { return false; }
 }
 
 /** 一条料的分类：revise-refuted（重）> revise（轻）> conflict > promise > milestone；都不是 → null。 */

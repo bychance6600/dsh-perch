@@ -192,6 +192,19 @@ test('稀疏数组 / 坏条目 / 抛异常 getter 不抛', () => {
   assert.equal(reflectionTrigger([event(1, { type: 'revise', tags: trickyTags })]).problems.length, 0);
 });
 
+test('撤销 Proxy 的 tags / events 不抛（r1 BLOCK）', () => {
+  const p = Proxy.revocable([], {});
+  p.revoke();
+  assert.doesNotThrow(() => reflectionTrigger([{ seq: 1, type: 'revise', tags: p.proxy }]));
+  assert.equal(reflectionTrigger([{ seq: 1, type: 'revise', tags: p.proxy }]).need, false);
+  assert.doesNotThrow(() => classifyMaterial({ seq: 1, type: 'revise', tags: p.proxy }));
+  assert.deepEqual(classifyMaterial({ seq: 1, type: 'revise', tags: p.proxy }), { kind: 'revise', heavy: false });
+  assert.doesNotThrow(() => reflectionTrigger([{ seq: 2, tags: p.proxy }]));
+  const q = Proxy.revocable([], {});
+  q.revoke();
+  assert.doesNotThrow(() => reflectionTrigger([event(1, { type: 'revise', tags: ['refined'] }), event(2, { type: 'think', action: 'think', source: { kind: 'her' }, tags: q.proxy })]));
+});
+
 test('参数非法抛 E_BAD_ARGUMENT', () => {
   expectBadArgument(() => reflectionTrigger('nope'), 'events 非数组');
   expectBadArgument(() => reflectionTrigger(null), 'events null');
