@@ -203,6 +203,23 @@ test('L4 每条结果/猜测带 layer/viaTerm/score/seq/id/ts，score 为 rankL0
   }]);
 });
 
+test('L4 候选上限足够大：混入无效条目与重复 seq 也不漏候选', () => {
+  const events = [
+    null,
+    'not-an-event',
+    make({ seq: 1, id: 'e1', body: null }),
+    make({ seq: 1, id: 'e1b', body: 42 }),
+    make({ seq: 2, id: 'e2', body: '昨天去兔子的窝' }),
+    make({ seq: 2, id: 'e2b', body: '昨天去兔子的窝' }),
+    make({ seq: 3, id: 'e3', body: '' }),
+  ];
+  const out = runL4({ events, query: '兔子的窝', expand: () => ['兔子'] });
+  assert.equal(out.results.length, 1, '候选没被上限漏掉，且重复 seq 去重后只留一条');
+  assert.equal(out.results[0].seq, 2);
+  assert.equal(out.results[0].id, 'e2');
+  assert.deepEqual(out.guesses, []);
+});
+
 test('L4 没有候选 → 两个空数组、degraded:false，expandedTerms 保留实际用过的词', () => {
   for (const events of [[make({ seq: 2, id: 'e2', body: '今天吃了面' })], []]) {
     const out = runL4({ events, query: '兔子的窝', expand: () => ['兔子'] });

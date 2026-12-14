@@ -81,7 +81,8 @@ export function runL4(input = {}) {
   const results = [];
   const guesses = [];
   for (const term of expandedTerms) {
-    const out = rankL0(events, term, { limit: events.length });
+    // 上限取足够大（合法 ≥0 整数），不随 events 长度收紧；结果截断由本卡的 limit 做。
+    const out = rankL0(events, term, { limit: Number.MAX_SAFE_INTEGER });
     for (const hit of out.results) {
       if (seenSeq.has(hit.seq)) continue; // 按 seq 去重，先到先得
       seenSeq.add(hit.seq);
