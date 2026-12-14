@@ -46,12 +46,12 @@ test('peopleKnown：从 source.person_id 与 audience person 收集、去重、�
     { personId: 'p:c', lastSeq: 6, lastTs: TS },
   ]);
   assert.deepEqual(Object.keys(out.people[0]).sort(), ['lastSeq', 'lastTs', 'personId']);
-  // 同一人在同一条里 source 与 audience 各出现一次只算一个；乱序输入取 seq 更大的那条
+  // 同一人在同一条里 source 与 audience 各出现一次只算一个；乱序输入按出现顺序，后出现的那条赢（哪怕 seq 更小）
   const dup = peopleKnown([
     ledger(9, { source: { kind: 'owner', person_id: 'p:x' }, audience: { kind: 'person', id: 'p:x' }, ts: TS2 }),
     ledger(3, { source: { kind: 'owner', person_id: 'p:x' } }),
   ]);
-  assert.deepEqual(dup, { people: [{ personId: 'p:x', lastSeq: 9, lastTs: TS2 }], problems: [] });
+  assert.deepEqual(dup, { people: [{ personId: 'p:x', lastSeq: 3, lastTs: TS }], problems: [] });
 });
 
 test('peopleKnown：坏条目 / 稀疏 / 非数组 / getter 抛错 / 撤销 Proxy → 不抛，坏条目跳过或进 problems', () => {

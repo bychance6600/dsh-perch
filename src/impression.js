@@ -63,32 +63,20 @@ function personIdsOf(event) {
   return ids;
 }
 
-/** 同一人后来出现的那条是否算「最后一条」：两边都有整数 seq 就比 seq（同 seq 取后出现）；否则按出现先后。 */
-function isLaterOccurrence(seq, index, current) {
-  if (Number.isInteger(seq) && Number.isInteger(current.lastSeq)) {
-    if (seq !== current.lastSeq) return seq > current.lastSeq;
-    return index >= current.index;
-  }
-  return true;
-}
-
-/** 认得的人清单 `{ people: [{ personId, lastSeq, lastTs }], problems }`，永不抛；按 personId 升序。 */
+/** 认得的人清单 `{ people: [{ personId, lastSeq, lastTs }], problems }`，永不抛；按 personId 升序；同一人后出现的覆盖前面的（事件流顺序）。 */
 export function peopleKnown(events) {
   const problems = [];
   const byPerson = new Map();
-  for (const { event, index } of plainEvents(events, problems)) {
+  for (const { event } of plainEvents(events, problems)) {
     try {
       const seq = event.seq;
       const ts = event.ts;
       for (const personId of personIdsOf(event)) {
-        const current = byPerson.get(personId);
-        if (current !== undefined && !isLaterOccurrence(seq, index, current)) continue;
-        byPerson.set(personId, { personId, lastSeq: seq, lastTs: ts, index });
+        byPerson.set(personId, { personId, lastSeq: seq, lastTs: ts });
       }
     } catch (cause) { failed(problems, event, cause); }
   }
   const people = [...byPerson.values()]
-    .map(({ index, ...rest }) => rest)
     .sort((a, b) => (a.personId < b.personId ? -1 : a.personId > b.personId ? 1 : 0));
   return { people, problems };
 }
