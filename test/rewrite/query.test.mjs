@@ -29,10 +29,8 @@ function throwingArray() {
 test('常量：否定标记冻结；词表冻结、8+8 词都能对到封闭词表 slug', () => {
   assert.deepEqual([...NEGATION_MARKERS], ['不是', '除了', '不算']);
   assert.ok(Object.isFrozen(NEGATION_MARKERS));
-  assert.ok(Object.isFrozen(EMOTION_WORDS));
-  assert.ok(Object.isFrozen(SCENE_WORDS));
-  assert.ok(Object.keys(EMOTION_WORDS).length >= 8);
-  assert.ok(Object.keys(SCENE_WORDS).length >= 8);
+  assert.ok(Object.isFrozen(EMOTION_WORDS) && Object.isFrozen(SCENE_WORDS));
+  assert.ok(Object.keys(EMOTION_WORDS).length >= 8 && Object.keys(SCENE_WORDS).length >= 8);
   for (const [word, slug] of Object.entries(EMOTION_WORDS)) {
     assert.ok(EMOTION_TAGS.includes(slug), `${word} → ${slug} 在情绪词表内`);
     assert.ok(parseQuery(word).labels.emotion.includes(slug), `${word} 命中 ${slug}`);
@@ -45,17 +43,11 @@ test('常量：否定标记冻结；词表冻结、8+8 词都能对到封闭词�
 
 test('parseQuery 否定：不是/除了/不算、停顿符、指代停断、空白折叠、非字符串全空', () => {
   const a = parseQuery('不是兔子那次');
-  assert.equal(a.positive, '那次');
-  assert.equal(a.negated, '兔子');
-
+  assert.deepEqual([a.positive, a.negated], ['那次', '兔子']);
   const b = parseQuery('除了兔子，还说了骨头');
-  assert.equal(b.negated, '兔子');
-  assert.equal(b.positive, '还说了骨头');
-
+  assert.deepEqual([b.positive, b.negated], ['还说了骨头', '兔子']);
   const c = parseQuery('不算兔子。那次');
-  assert.equal(c.negated, '兔子');
-  assert.equal(c.positive, '那次');
-
+  assert.deepEqual([c.positive, c.negated], ['那次', '兔子']);
   assert.equal(parseQuery('上次那个事').negated, '');
   assert.equal(parseQuery('上次那个事').positive, '上次那个事');
   assert.equal(parseQuery('  上次   那个事 ').positive, '上次 那个事', 'trim + 空白折叠');
@@ -117,8 +109,7 @@ test('labelMatches：只按请求的封闭词表标签命中，matchedTags 升�
   assert.deepEqual(one.results[0], { seq: 9, id: 'e2', ts: 91, layer: 'label', matchedTags: ['emotion:angry'] });
   const onlyFirst = labelMatches([
     { seq: 2, id: 'm1', ts: 20, tags: ['emotion:angry', 'scene:meal'] },
-    { seq: 1, id: 'm2', ts: 10, tags: ['scene:meal'] },
-  ], { emotion: ['angry'], scene: [] });
+    { seq: 1, id: 'm2', ts: 10, tags: ['scene:meal'] }], { emotion: ['angry'], scene: [] });
   assert.equal(onlyFirst.count, 1);
   assert.deepEqual(onlyFirst.results, [{ seq: 2, id: 'm1', ts: 20, layer: 'label', matchedTags: ['emotion:angry'] }]);
   const both = labelMatches(
@@ -129,10 +120,20 @@ test('labelMatches：只按请求的封闭词表标签命中，matchedTags 升�
   assert.deepEqual(labelMatches(events, { emotion: ['xxx'], scene: ['party'] }), { results: [], count: 0 });
   assert.deepEqual(labelMatches(events, null), { results: [], count: 0 });
   const sameSeqBadId = labelMatches([
-    { seq: 1, id: 5, tags: ['emotion:angry'] },
-    { seq: 1, id: 3, tags: ['emotion:angry'] },
+    { seq: 1, id: 5, tags: ['emotion:angry'] }, { seq: 1, id: 3, tags: ['emotion:angry'] },
   ], { emotion: ['angry'] });
-  assert.deepEqual(sameSeqBadId.results.map((r) => r.id), [5, 3], '非字符串 id 按相等保序');
+  assert.deepEqual(sameSeqBadId.results.map((r) => r.id), [5, 3], '非字符串 id 同类按输入序');
+  const mixed = labelMatches([
+    { seq: 1, id: 'a', tags: ['emotion:angry'] }, { id: 'b', tags: ['emotion:angry'] },
+    { seq: 10, id: 'c', tags: ['emotion:angry'] },
+  ], { emotion: ['angry'] });
+  assert.deepEqual(mixed.results.map((r) => r.id), ['c', 'a', 'b'], '有限 seq 在前、非有限 seq 在后');
+  assert.deepEqual(mixed.results.filter((r) => Number.isFinite(r.seq)).map((r) => r.seq), [10, 1]);
+  const idOrder = labelMatches([
+    { seq: 1, id: 'b', tags: ['emotion:angry'] }, { seq: 1, id: 7, tags: ['emotion:angry'] },
+    { seq: 1, id: 'a', tags: ['emotion:angry'] },
+  ], { emotion: ['angry'] });
+  assert.deepEqual(idOrder.results.map((r) => r.id), ['a', 'b', 7], '同 seq：字符串 id 升序在前、非字符串在后');
 });
 
 test('纯函数与坏输入：深冻结、两次一致、稀疏/getter/撤销 Proxy 不抛', () => {

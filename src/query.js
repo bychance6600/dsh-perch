@@ -176,17 +176,19 @@ function requestedTags(labels) {
 }
 
 function compareLabelHits(a, b) {
-  const bySeq = isFiniteNumber(a.seq) && isFiniteNumber(b.seq) && a.seq !== b.seq ? b.seq - a.seq : 0;
-  if (bySeq !== 0) return bySeq;
-  const byId = typeof a.id === 'string' && typeof b.id === 'string' ? compareStrings(a.id, b.id) : 0;
-  if (byId !== 0) return byId;
-  return a._index - b._index;
+  const an = isFiniteNumber(a.seq), bn = isFiniteNumber(b.seq);
+  if (an !== bn) return an ? -1 : 1;
+  if (an && a.seq !== b.seq) return a.seq > b.seq ? -1 : 1;
+  const as = typeof a.id === 'string', bs = typeof b.id === 'string';
+  if (as !== bs) return as ? -1 : 1;
+  const byId = as ? compareStrings(a.id, b.id) : 0;
+  return byId !== 0 ? byId : a._index - b._index;
 }
 
 /**
  * 按封闭词表标签查事件：`{ results:[{ seq, id, ts, layer:'label', matchedTags }], count }`，永不抛。
  * 请求标签只收词表内；事件 tags 命中 ≥1 个即进结果；matchedTags 普通字符串升序；
- * 排序 seq 降序 → id 升序（非字符串 id / 非数字 seq 按相等保序）。
+ * 排序：有限 seq 降序在前、非有限 seq 在后；同 seq 字符串 id 升序在前、非字符串在后；同类按输入序。
  */
 export function labelMatches(events, labels) {
   const results = [];
