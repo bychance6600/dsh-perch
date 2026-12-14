@@ -12,10 +12,7 @@ const MILESTONE_TAG = 'milestone';
 
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object') return false;
-  try {
-    const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
-  } catch { return false; }
+  try { const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; } catch { return false; }
 }
 const nonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
 
@@ -27,11 +24,7 @@ function isStringArray(value) {
   } catch { return false; }
 }
 
-function copyStrings(value) {
-  const out = [];
-  for (let i = 0; i < value.length; i += 1) out.push(value[i]);
-  return out;
-}
+const copyStrings = (value) => { const out = []; for (let i = 0; i < value.length; i += 1) out.push(value[i]); return out; };
 
 function reasonOf(cause) {
   try {
@@ -52,15 +45,15 @@ function bySeqThenIndex(a, b) {
   return a.index - b.index;
 }
 
-/** 只留普通对象条目（稀疏数组 / null / 原始值跳过），永不抛。 */
-function plainEvents(events) {
+/** 只留普通对象条目（稀疏数组 / null / 原始值跳过）；索引读取 getter 抛错 → 记一条 problems，永不抛。 */
+function plainEvents(events, problems) {
   const list = [];
   try {
     if (!Array.isArray(events)) return list;
     const { length } = events;
     for (let i = 0; i < length; i += 1) {
       let event;
-      try { event = events[i]; } catch { continue; }
+      try { event = events[i]; } catch (cause) { problems.push({ seq: undefined, why: `事件属性读取失败：${reasonOf(cause)}` }); continue; }
       if (isPlainObject(event)) list.push({ event, index: i });
     }
   } catch { /* 读不动的账本视图当作空 */ }
@@ -83,7 +76,7 @@ export function selfStatements(events) {
   const statements = [];
   const problems = [];
   const revises = [];
-  for (const { event, index } of plainEvents(events)) {
+  for (const { event, index } of plainEvents(events, problems)) {
     try {
       const { id, seq, type, ts, body, refs, tags } = event;
       const kind = sourceKind(event);
@@ -118,7 +111,7 @@ export function selfStatements(events) {
 function buildItems(events, candidate, bodyWhy) {
   const items = [];
   const problems = [];
-  for (const { event, index } of plainEvents(events)) {
+  for (const { event, index } of plainEvents(events, problems)) {
     try {
       if (!candidate(event)) continue;
       const { id, seq, ts, body, refs } = event;

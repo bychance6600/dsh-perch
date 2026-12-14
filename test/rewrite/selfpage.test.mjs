@@ -207,16 +207,25 @@ test('getter 抛错 → 进 problems 不抛', () => {
   assert.ok(out.problems[1].why.includes('source 炸了'));
   assert.ok(out.problems[2].why.includes('body 炸了'));
   assert.ok(out.problems[3].why.includes('seq 炸了'));
-
   const bOut = boundaries([boom(refusal(7, 'b7'), 'body', '拒绝炸了')]);
   assert.deepEqual(bOut.items, []);
   assert.deepEqual(bOut.problems.map((p) => p.seq), [7]);
   assert.ok(bOut.problems[0].why.includes('拒绝炸了'));
-
   const mOut = milestones([boom(milestone(8, 'm8'), 'tags', '标签炸了')]);
   assert.deepEqual(mOut.items, []);
   assert.deepEqual(mOut.problems.map((p) => p.seq), [8]);
   assert.ok(mOut.problems[0].why.includes('标签炸了'));
+});
+
+test('数组索引 getter 抛错 → 三个清单都记 problems，不抛', () => {
+  const events = [];
+  Object.defineProperty(events, '0', { get() { throw new Error('entry getter failed'); } });
+  for (const fn of [selfStatements, boundaries, milestones]) {
+    const out = fn(events);
+    assert.equal(out.problems.length, 1, `${fn.name}: 索引 getter 失败必须进 problems`);
+    assert.equal(out.problems[0].seq, undefined);
+    assert.ok(out.problems[0].why.includes('entry getter failed'));
+  }
 });
 
 test('纯函数：深冻结入参不被改；连调两次结果相同；返回的 refs 是拷贝', () => {
