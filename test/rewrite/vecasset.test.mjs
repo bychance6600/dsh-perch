@@ -187,8 +187,54 @@ test('getter 抛错 / 撤销 Proxy：manifestProblems 与 verifyAsset 都不抛'
   assert.deepEqual(revoked.reasons, ['manifest 不是普通对象']);
 
   const weird = { ...validManifest(), get bytes() { throw new Error('boom'); } };
-  assert.equal(verifyAsset(weird, 'abc').ok, false);
+  const weirdOut = verifyAsset(weird, 'abc');
+  assert.equal(weirdOut.ok, false);
+  assert.ok(weirdOut.reasons.includes('bytes 读取失败'));
   const trap = new Proxy(validManifest(), { getPrototypeOf() { throw new Error('boom'); } });
   assert.deepEqual(manifestProblems(trap), ['manifest 不是普通对象']);
   assert.equal(verifyAsset(trap, 'abc').ok, false);
+});
+
+test('单次读取不 fail-open：有状态 getter / byteLength 抛错 → ok false、degraded true、reasons 非空、不抛', () => {
+  // 外部 manifestProblems 读到第一次（正常），verifyAsset 里的那次读取抛错 → 记读取失败，不得 ok:true。
+  let reads = 0;
+  const stateful = validManifest();
+  Object.defineProperty(stateful, 'sha256', {
+    enumerable: true,
+    get() { reads += 1; if (reads === 1) return ABC_SHA; throw new Error('boom'); },
+  });
+  assert.deepEqual(manifestProblems(stateful), []);
+  const out = verifyAsset(stateful, 'abc');
+  assert.equal(reads, 2);
+  assert.equal(out.ok, false);
+  assert.equal(out.degraded, true);
+  assert.deepEqual(out.reasons, ['sha256 读取失败']);
+
+  // 同一次 verifyAsset 内每个字段只读一次。
+  let calls = 0;
+  const single = validManifest();
+  Object.defineProperty(single, 'sha256', { enumerable: true, get() { calls += 1; return ABC_SHA; } });
+  assert.equal(verifyAsset(single, 'abc').ok, true);
+  assert.equal(calls, 1);
+
+  // bytes.byteLength 抛错 → 进 reasons，不得 ok:true。
+  class HostileBytes extends Uint8Array {
+    get byteLength() { throw new Error('boom'); }
+  }
+  const hostile = verifyAsset(validManifest(), new HostileBytes([97, 98, 99]));
+  assert.equal(hostile.ok, false);
+  assert.equal(hostile.degraded, true);
+  assert.ok(hostile.reasons.includes('字节数读取失败：无法得到 bytes 的字节长度'), JSON.stringify(hostile.reasons));
+  assert.doesNotThrow(() => verifyAsset(validManifest(), new HostileBytes([1])));
+});
+
+test('manifest 字段格式非法时不重复追加「不符」项', () => {
+  const badSha = verifyAsset(validManifest({ sha256: ABC_SHA.toUpperCase() }), 'abc');
+  assert.deepEqual(badSha.reasons, ['sha256 必须是 64 位小写十六进制']);
+  assert.equal(badSha.ok, false);
+  const badBytes = verifyAsset(validManifest({ bytes: 0 }), 'abc');
+  assert.deepEqual(badBytes.reasons, ['bytes 必须是正整数']);
+  const strBytes = verifyAsset(validManifest({ bytes: '3' }), 'abc');
+  assert.deepEqual(strBytes.reasons, ['bytes 必须是正整数']);
+  assert.equal(strBytes.ok, false);
 });
