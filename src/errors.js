@@ -36,6 +36,11 @@ const CODE_TABLE = {
     retryable: false,
     zh: '这块还没做，先别在它身上花时间。',
   },
+  E_CRASH: {
+    kind: 'internal',
+    retryable: false,
+    zh: '上次没正常结束，可能丢了最后一小段。',
+  },
 };
 
 /** 稳定码表。冻结，值也逐个冻结：运行期不许改码、不许改码的语义。 */
