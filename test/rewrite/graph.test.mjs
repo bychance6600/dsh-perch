@@ -163,7 +163,11 @@ test('纯函数 + 只读：两次 JSON 相同、深冻结入参不抛；稀疏 /
 
   assert.deepEqual(graphView(new Array(1)), graphView([]));
   assert.equal(graphView([null, ev(1), 'x', 7]).overview.events, 1);
-  for (const bad of [null, undefined, 'x', 7, {}]) assert.deepEqual(graphView(bad), graphView([]));
+  const nonArray = { ...graphView([]), problems: [{ from: 'graph', why: 'events 不是数组' }] };
+  for (const bad of [null, undefined, 'x', 7, {}]) {
+    assert.deepEqual(graphView(bad), nonArray);
+    assert.ok(graphView(bad).problems.length > 0);
+  }
 
   const revoked = Proxy.revocable([], {});
   revoked.revoke();

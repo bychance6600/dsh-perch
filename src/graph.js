@@ -153,7 +153,7 @@ export function graphView(events) {
       people: [],
       aliases: {},
       revisionLinks: [],
-      problems: [],
+      problems: [{ from: 'graph', why: 'events 不是数组' }],
     };
   }
   const problems = [];
