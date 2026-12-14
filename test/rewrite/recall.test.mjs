@@ -187,18 +187,30 @@ test('rankL0：limit 截断取排序前 k 条且不改排序；默认 10 条', (
   assert.equal(rankL0(many, '苹果').results.length, 10, '默认 limit = 10');
 });
 
-test('rankL0：limit 非法（0 / 负数 / 小数 / NaN / 非数字）→ 抛 E_BAD_ARGUMENT', () => {
+test('rankL0：limit 非法（负数 / 小数 / NaN / 非数字）→ 抛 E_BAD_ARGUMENT', () => {
   const events = [make({ body: '苹果' })];
   const isBadArgument = (error) => {
     assert.ok(isPerchError(error), `应抛 PerchError，实际 ${error}`);
     assert.equal(error.code, 'E_BAD_ARGUMENT');
     return true;
   };
-  for (const limit of [0, -1, 1.5, Number.NaN, '5', null]) {
+  for (const limit of [-1, 1.5, Number.NaN, '5', null]) {
     assert.throws(() => rankL0(events, '苹果', { limit }), isBadArgument, `limit=${String(limit)}`);
   }
   assert.doesNotThrow(() => rankL0(events, '苹果', { limit: 1 }), 'limit=1 合法');
   assert.doesNotThrow(() => rankL0(events, '苹果', { limit: 2 }), 'limit=2 合法');
+});
+
+test('rankL0：limit:0 合法 —— 有命中也回空 results + abstained:true + limit-zero', () => {
+  const events = [make({ seq: 1, id: 'e1', body: '苹果', ts: '2026-12-14T10:00:00.000Z' })];
+  const out = rankL0(events, '苹果', { limit: 0 });
+  assert.deepEqual(out.results, []);
+  assert.equal(out.abstained, true);
+  assert.equal(out.reason, 'limit-zero');
+  // 本来就没命中时，reason 仍用原来的那个（limit-zero 排在后）
+  assert.equal(rankL0(events, '香蕉', { limit: 0 }).reason, 'no-overlap');
+  assert.equal(rankL0(events, '', { limit: 0 }).reason, 'empty-query');
+  assert.equal(rankL0([], '苹果', { limit: 0 }).reason, 'no-events');
 });
 
 test('rankL0：每个结果带 layer/原始 score/ts/seq/id，字段不多不少', () => {

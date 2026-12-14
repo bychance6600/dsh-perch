@@ -51,10 +51,10 @@ function compareMatches(a, b) {
  * → { layer:'L0', abstained, reason, results:[{ seq, id, score, layer:'L0', ts }] }。
  */
 export function rankL0(events, query, { limit = 10 } = {}) {
-  // limit 必须是正整数（≥1 的整数）；0 / 负数 / 小数 / NaN / 非数字一律拒，
-  // 这样 results 为空 ⇔ abstained:true 恒成立（不允许“截断把结果截光”冒充 abstain）。
-  if (!Number.isInteger(limit) || limit < 1) {
-    fail('E_BAD_ARGUMENT', `rankL0：limit 必须是 ≥1 的正整数，收到 ${String(limit)}`);
+  // limit 必须是 ≥0 的整数；负数 / 小数 / NaN / 非数字一律拒。limit === 0 合法：
+  // 结果截光也算弃答（results 空 ⇔ abstained:true 恒成立，reason 为 'limit-zero'）。
+  if (!Number.isInteger(limit) || limit < 0) {
+    fail('E_BAD_ARGUMENT', `rankL0：limit 必须是 ≥0 的整数，收到 ${String(limit)}`);
   }
   const all = Array.isArray(events) ? events : [];
   const candidates = [];
@@ -89,6 +89,7 @@ export function rankL0(events, query, { limit = 10 } = {}) {
   if (queryBigrams.length === 0) reason = 'empty-query';
   else if (n === 0) reason = 'no-events';
   else if (matched.length === 0) reason = 'no-overlap';
+  else if (limit === 0) reason = 'limit-zero'; // 有命中但 limit 截光：仍是弃答，不冒充“有结果”
 
   const results = matched.slice(0, limit).map(({ event, score }) => ({
     seq: event.seq,
