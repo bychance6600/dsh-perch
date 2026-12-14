@@ -124,7 +124,7 @@ function collectWithdrawals(events) {
 const isWithdrawn = (statement, withdrawals) => withdrawals
   .some((w) => w.ref === statement.id && w.seq > statement.seq);
 
-/** 反单一叙事 `{ single, hasSupport, descriptions }`：留下的 trait/narrative 描述 id（seq 升序）、唯一提醒、有无 refs。永不抛。 */
+/** 反单一叙事 `{ single, hasSupport, descriptions }`：描述 id 按 seq 升序（同 seq 按 id 升序）、唯一提醒、有无 refs。永不抛。 */
 export function narrativeDiversity(events) {
   try {
     const { statements } = selfStatements(events);
@@ -135,6 +135,7 @@ export function narrativeDiversity(events) {
       const { kind } = classifyClaim(statement.body);
       if (kind === 'trait' || kind === 'narrative') described.push(statement);
     }
+    described.sort((a, b) => (a.seq === b.seq ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : (a.seq < b.seq ? -1 : 1)));
     return {
       single: described.length === 1,
       hasSupport: described.every((s) => Array.isArray(s.refs) && s.refs.length > 0),

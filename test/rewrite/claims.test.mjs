@@ -75,9 +75,7 @@ test('classifyClaim：状态 / 特质 / 叙事 / 无 / 优先级 / 非字符串'
   assert.deepEqual(classifyClaim('我一直很累'), { kind: 'narrative', markers: ['narrative'] });
   assert.deepEqual(classifyClaim('我很累但我一直这样'), { kind: 'narrative', markers: ['narrative', 'state'] });
   assert.deepEqual(classifyClaim('我是学舌的，我累了'), { kind: 'trait', markers: ['trait', 'state'] });
-  assert.deepEqual(classifyClaim('我是学舌的，我累了，我一直这样'), {
-    kind: 'narrative', markers: ['narrative', 'trait', 'state'],
-  });
+  assert.deepEqual(classifyClaim('我是学舌的，我累了，我一直这样'), { kind: 'narrative', markers: ['narrative', 'trait', 'state'] });
   assert.deepEqual(classifyClaim('我总是这样'), { kind: 'narrative', markers: ['narrative'] });
   assert.deepEqual(classifyClaim('我永远记得'), { kind: 'narrative', markers: ['narrative'] });
   assert.deepEqual(classifyClaim('我其实是一个容易紧张的人'), { kind: 'trait', markers: ['trait'] });
@@ -159,10 +157,10 @@ test('narrativeDiversity：两条描述 → single false；一条 → true；sta
     stmt(2, 's2', '我最近一直在硬撑'),
   ]);
   assert.deepEqual(two, { single: false, hasSupport: true, descriptions: ['s1', 's2'] });
-  assert.deepEqual(narrativeDiversity([
-    stmt(5, 'later', '我最近一直在硬撑'),
-    stmt(2, 'early', '我是学舌的'),
-  ]).descriptions, ['early', 'later']);
+  const shuffled = [stmt(5, 'later', '我最近一直在硬撑'), stmt(2, 'early', '我是学舌的')];
+  assert.deepEqual(narrativeDiversity(shuffled), { single: false, hasSupport: true, descriptions: ['early', 'later'] });
+  assert.deepEqual(narrativeDiversity([shuffled[1], shuffled[0]]), narrativeDiversity(shuffled));
+  assert.deepEqual(narrativeDiversity([stmt(2, 'b', '我是学舌的'), stmt(2, 'a', '我最近一直在硬撑')]).descriptions, ['a', 'b']);
   assert.deepEqual(narrativeDiversity([stmt(1, 'only', '我是学舌的')]), { single: true, hasSupport: true, descriptions: ['only'] });
   assert.deepEqual(narrativeDiversity([stmt(1, 'only', '我最近一直在硬撑')]), { single: true, hasSupport: true, descriptions: ['only'] });
   assert.deepEqual(narrativeDiversity([
