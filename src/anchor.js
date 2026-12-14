@@ -46,17 +46,23 @@ export function readAnchor({ file } = {}) {
   if (!Number.isInteger(format) || format < 1) badAnchor(file, `format 必须是 ≥1 的整数，收到 ${JSON.stringify(format)}`);
   if (!Number.isInteger(seq) || seq < 1) badAnchor(file, `seq 必须是 ≥1 的整数，收到 ${JSON.stringify(seq)}`);
   if (typeof rootHash !== 'string' || rootHash === '') badAnchor(file, 'root_hash 必须是非空字符串');
-  if (typeof createdAt !== 'string' || createdAt === '') badAnchor(file, 'created_at 必须是非空字符串');
+  if (typeof createdAt !== 'string' || createdAt === '' || Number.isNaN(Date.parse(createdAt))) {
+    badAnchor(file, `created_at 必须是能被 Date.parse 读出来的非空时间，收到 ${JSON.stringify(createdAt)}`);
+  }
   return { exists: true, format, seq, root_hash: rootHash, created_at: createdAt };
 }
 
-/** 写锚点：空账本拒锚；临时文件 → fsync → rename 覆盖，失败抛 E_LEDGER_APPEND（锚点写不进去也算账本写不进去）。 */
+/** 写锚点：空账本或账本末条坏了（partial / self_hash 不可用）都拒锚，且不碰已有锚点；临时文件 → fsync → rename 覆盖，失败抛 E_LEDGER_APPEND。 */
 export function writeAnchor({ file, ledgerFile, now = () => new Date(), format = ANCHOR_FORMAT } = {}) {
   if (!isFileArg(file)) fail('E_BAD_ARGUMENT', 'writeAnchor：file 必须是锚点文件的路径');
   if (!isFileArg(ledgerFile)) fail('E_BAD_ARGUMENT', 'writeAnchor：ledgerFile 必须是账本文件的路径');
   if (!Number.isInteger(format) || format < 1) fail('E_BAD_ARGUMENT', `writeAnchor：format 必须是 ≥1 的整数，收到 ${String(format)}`);
   const tail = openLedger({ file: ledgerFile }).tail();
   if (tail.seq === 0) fail('E_BAD_ARGUMENT', `账本还没有可锚的条目：${ledgerFile}`, { context: { ledgerFile } });
+  // 末行半截 / 末条 self_hash 不可用 = 账本坏了：拿它落锚点会写出一份 readAnchor 自己都读不回来的旁证，还覆盖掉旧锚点。
+  if (tail.partial || typeof tail.self_hash !== 'string' || tail.self_hash === '') {
+    fail('E_LEDGER_PARSE', `账本末条不完整或末条 self_hash 不可用，先修账本再落锚点：${ledgerFile}`, { context: { ledgerFile } });
+  }
   const anchor = { format, seq: tail.seq, root_hash: tail.self_hash, created_at: createdAtOf(now) };
   const text = `${JSON.stringify(anchor)}\n`;
   const temp = `${file}.tmp-${process.pid}`; // 同目录：rename 才是同卷的原子替换

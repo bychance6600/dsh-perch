@@ -24,17 +24,19 @@ function env(t) {
 }
 
 let counter = 0;
-function sample() {
-  counter += 1;
-  return {
-    id: `ev-${counter}`,
-    turn_id: 'turn-1',
-    type: 'utterance',
-    ts: '2026-12-14T16:00:00+08:00',
-    body: '今天有一点累',
-    source: { kind: 'her', person_id: null },
-    audience: { kind: 'owner', id: null },
-  };
+const sample = () => ({
+  id: `ev-${(counter += 1)}`, turn_id: 'turn-1', type: 'utterance', ts: '2026-12-14T16:00:00+08:00',
+  body: '今天有一点累', source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
+});
+
+/** 断言抛 PerchError 且码对得上（给 retryable 就顺带查它）。 */
+function expectCode(fn, code, retryable) {
+  assert.throws(fn, (error) => {
+    assert.ok(isPerchError(error));
+    assert.equal(error.code, code);
+    if (retryable !== undefined) assert.equal(error.retryable, retryable);
+    return true;
+  });
 }
 
 /** 追加 count 条，回末条（锚点要比对的 self_hash 来源）。 */
@@ -55,11 +57,7 @@ function rewriteLine(file, index, change) {
 
 test('空账本没有可锚的东西；写进去的锚点字段齐全，readAnchor 逐字段读回', (t) => {
   const { ledgerFile, anchorFile, ledger } = env(t);
-  assert.throws(() => writeAnchor({ file: anchorFile, ledgerFile }), (error) => {
-    assert.ok(isPerchError(error));
-    assert.equal(error.code, 'E_BAD_ARGUMENT');
-    return true;
-  });
+  expectCode(() => writeAnchor({ file: anchorFile, ledgerFile }), 'E_BAD_ARGUMENT');
   assert.equal(existsSync(anchorFile), false, '空账本不该留下锚点文件');
 
   const last = fill(ledger, 2);
@@ -145,11 +143,7 @@ test('坏锚点：readAnchor 抛 E_LEDGER_PARSE，checkAnchor 不抛、记成问
   const { anchorFile, ledgerFile, ledger } = env(t);
   fill(ledger, 2);
   writeFileSync(anchorFile, '{oops');
-  assert.throws(() => readAnchor({ file: anchorFile }), (error) => {
-    assert.ok(isPerchError(error));
-    assert.equal(error.code, 'E_LEDGER_PARSE');
-    return true;
-  });
+  expectCode(() => readAnchor({ file: anchorFile }), 'E_LEDGER_PARSE');
   const report = checkAnchor({ anchorFile, ledgerFile });
   assert.equal(report.ok, false);
   assert.ok(codesOf(report).includes('anchor-unreadable'), JSON.stringify(report.problems));
@@ -188,12 +182,7 @@ test('锚点目录不存在：writeAnchor 抛 E_LEDGER_APPEND，不建目录', (
   const { dir, anchorFile, ledgerFile, ledger } = env(t);
   fill(ledger, 1);
   const missingDir = join(dir, 'no-such-dir', 'anchor.json');
-  assert.throws(() => writeAnchor({ file: missingDir, ledgerFile }), (error) => {
-    assert.ok(isPerchError(error));
-    assert.equal(error.code, 'E_LEDGER_APPEND');
-    assert.equal(error.retryable, true);
-    return true;
-  });
+  expectCode(() => writeAnchor({ file: missingDir, ledgerFile }), 'E_LEDGER_APPEND', true);
   assert.equal(existsSync(join(dir, 'no-such-dir')), false);
   assert.equal(existsSync(anchorFile), false);
 });
@@ -203,11 +192,36 @@ test('改名这一步失败：抛 E_LEDGER_APPEND、临时文件清掉、目标�
   fill(ledger, 1);
   const occupied = join(dir, 'occupied'); // 目录占着锚点该在的位置：rename 换不过去
   mkdirSync(occupied);
-  assert.throws(() => writeAnchor({ file: occupied, ledgerFile }), (error) => {
-    assert.ok(isPerchError(error));
-    assert.equal(error.code, 'E_LEDGER_APPEND');
-    return true;
-  });
+  expectCode(() => writeAnchor({ file: occupied, ledgerFile }), 'E_LEDGER_APPEND');
   assert.deepEqual(readdirSync(dir).filter((name) => name.includes('.tmp-')), []);
   assert.equal(statSync(occupied).isDirectory(), true, '失败不该动目标');
+});
+
+test('末行半截：writeAnchor 拒锚（E_LEDGER_PARSE），旧锚点不动、也不落新锚点', (t) => {
+  const { dir, ledgerFile, anchorFile, ledger } = env(t);
+  fill(ledger, 2);
+  writeAnchor({ file: anchorFile, ledgerFile });
+  const before = readFileSync(anchorFile, 'utf8');
+  const fresh = join(dir, 'fresh-anchor.json');
+  appendFileSync(ledgerFile, '{"seq":3');
+  expectCode(() => writeAnchor({ file: anchorFile, ledgerFile }), 'E_LEDGER_PARSE');
+  expectCode(() => writeAnchor({ file: fresh, ledgerFile }), 'E_LEDGER_PARSE');
+  assert.equal(readFileSync(anchorFile, 'utf8'), before, '失败的 writeAnchor 不该动旧锚点');
+  assert.equal(existsSync(fresh), false, '失败的 writeAnchor 不该留下新锚点');
+});
+
+test('末条 self_hash 非字符串：writeAnchor 拒锚（E_LEDGER_PARSE），旧锚点不动', (t) => {
+  const { ledgerFile, anchorFile, ledger } = env(t);
+  fill(ledger, 2);
+  writeAnchor({ file: anchorFile, ledgerFile });
+  const before = readFileSync(anchorFile, 'utf8');
+  rewriteLine(ledgerFile, 1, (event) => { event.self_hash = 123; });
+  expectCode(() => writeAnchor({ file: anchorFile, ledgerFile }), 'E_LEDGER_PARSE');
+  assert.equal(readFileSync(anchorFile, 'utf8'), before);
+});
+
+test('坏锚点的 created_at 不是合法时间：readAnchor 抛 E_LEDGER_PARSE', (t) => {
+  const { anchorFile } = env(t);
+  writeFileSync(anchorFile, JSON.stringify({ format: 1, seq: 1, root_hash: 'sha256:x', created_at: 'not-a-date' }));
+  expectCode(() => readAnchor({ file: anchorFile }), 'E_LEDGER_PARSE');
 });
