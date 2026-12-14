@@ -2,7 +2,7 @@
  * 新实现的错误面：一张冻结的小码表 + 一个带码的 Error。
  *
  * 码表是唯一真相：加码必须同时改 src/errors.js 与 test/rewrite/errors.test.mjs。
- * 这里不预支账本类的码——真用到时再加（core-054 卡 §二）。
+ * 这里不预支账本类的码——真用到时再加（core-058 加了两个 E_LEDGER_*）。
  */
 
 const CODE_TABLE = {
@@ -30,6 +30,16 @@ const CODE_TABLE = {
     kind: 'io',
     retryable: true,
     zh: '日志写不进去，事儿还能继续，只是少了一条记录。',
+  },
+  E_LEDGER_PARSE: {
+    kind: 'io',
+    retryable: false,
+    zh: '账本读不出来或者末行写到一半，先修账本再往下走。',
+  },
+  E_LEDGER_APPEND: {
+    kind: 'io',
+    retryable: true,
+    zh: '账本这一条没写进去，等一下可以再试。',
   },
   E_NOT_IMPLEMENTED: {
     kind: 'internal',

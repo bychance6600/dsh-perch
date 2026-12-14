@@ -19,9 +19,11 @@ const EXPECTED = {
   E_LOG_WRITE: { kind: 'io', retryable: true },
   E_NOT_IMPLEMENTED: { kind: 'internal', retryable: false },
   E_CRASH: { kind: 'internal', retryable: false },
+  E_LEDGER_PARSE: { kind: 'io', retryable: false },
+  E_LEDGER_APPEND: { kind: 'io', retryable: true },
 };
 
-test('码表只放本卡定的 7 个码，键名合规且不重复', () => {
+test('码表只放本卡定的 9 个码，键名合规且不重复', () => {
   const codes = Object.keys(ERROR_CODES);
   assert.deepEqual(codes.sort(), Object.keys(EXPECTED).sort());
   assert.equal(new Set(codes).size, codes.length);
