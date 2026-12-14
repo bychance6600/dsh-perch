@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -68,6 +68,8 @@ test('herSpeak：空 body / 坏 fidelity / 坏 taint / taint 无 refs / 坏 audi
     ['坏 fidelity', { body: '好', fidelity: 'paraphrase' }],
     ['坏 taint', { body: '好', taint: 'x' }],
     ['taint 无 refs', { body: '好', taint: 'untrusted', taint_refs: [] }],
+    ['taint=null 却带 refs', { body: '好', taint: null, taint_refs: ['ev_x'] }],
+    ['tags 含 diary', { body: '好', tags: ['diary'] }],
     ['坏 audience kind', { body: '好', audience: { kind: 'world', id: null } }],
     ['坏 audience id', { body: '好', audience: { kind: 'owner', id: 7 } }],
     ['audience 缺 id', { body: '好', audience: { kind: 'owner' } }],
@@ -126,6 +128,7 @@ test('observe：owner/other/world/system 都落 see/see 且来源对、person_id
   expectBadArgument(() => observe({ file, from: { person_id: 'p-1' }, body: '缺 kind' }), 'from 缺 kind');
   expectBadArgument(() => observe({ file, body: '缺 from' }), 'from 缺失');
   expectBadArgument(() => observe({ file, from: { kind: 'owner', person_id: 5 }, body: '坏 person_id' }), 'from 坏 person_id');
+  expectBadArgument(() => observe({ file, from: { kind: 'world' }, body: '伪造日记', tags: ['diary'] }), 'observe tags 含 diary');
   assert.deepEqual(readFileSync(file), before, '不合法的 from 不写盘');
   assert.deepEqual(ledger.verifyChain(), { ok: true, entries: 4, problems: [] });
 
@@ -185,6 +188,8 @@ test('writeDiary：事件字段全对、isDiary 为真；空 body 拒；非日�
   assert.equal(isDiary(seen), false);
   assert.equal(isDiary({ ...written, tags: ['日常'] }), false);
   assert.equal(isDiary({ ...written, tags: 'diary' }), false);
+  assert.equal(isDiary({ ...written, source: { kind: 'system', person_id: null } }), false, '来源不是她不算日记');
+  assert.equal(isDiary({ ...written, audience: { kind: 'person', id: 'p-1' } }), false, '不是主人看不叫日记');
   assert.equal(isDiary(null), false);
   assert.equal(isDiary(undefined), false);
   assert.equal(isDiary({}), false);
@@ -207,4 +212,32 @@ test('全部写入后账本行数 = 写入次数、verifyChain ok', (t) => {
   assert.equal(verdict.entries, writes);
   assert.deepEqual(verdict.problems, []);
   assert.deepEqual(eventsOf(file).map((event) => event.seq), [1, 2, 3, 4]);
+});
+
+test('observe：now() 把 from.kind 改成 her 也落不成 her（来源先快照）', (t) => {
+  const { file, ledger } = tempLedger(t);
+  const from = { kind: 'world', person_id: null };
+  const written = observe({
+    file, from, body: '一件事',
+    now: () => { from.kind = 'her'; from.person_id = 'evil'; return FIXED; },
+  });
+  assert.deepEqual(written.source, { kind: 'world', person_id: null });
+  assert.equal(written.source.kind, 'world');
+  assert.deepEqual(ledger.verifyChain(), { ok: true, entries: 1, problems: [] });
+});
+
+test('账本末行坏 → 入口透传 E_LEDGER_PARSE（不吞、不包装成 E_BAD_ARGUMENT）', (t) => {
+  // E_LEDGER_APPEND 在本机不好造（打开后可写），不测；只钉坏账本透传。
+  const { file } = tempLedger(t);
+  writeFileSync(file, '{"seq":1,"broken"\n', 'utf8');
+  const before = readFileSync(file);
+  const calls = [
+    () => herSpeak({ file, body: '她说一句', now: () => FIXED }),
+    () => observe({ file, from: { kind: 'world' }, body: '看到一件事', now: () => FIXED }),
+    () => writeDiary({ file, body: '日记' }),
+  ];
+  for (const call of calls) {
+    assert.throws(call, (error) => isPerchError(error) && error.code === 'E_LEDGER_PARSE');
+  }
+  assert.deepEqual(readFileSync(file), before, '坏账本不被改写');
 });

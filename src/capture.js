@@ -18,6 +18,8 @@ const CAPTURE_TURN = 'capture';
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string');
+const snapArray = (value) => (Array.isArray(value) ? [...value] : value);
+const snapAudience = (value) => (isPlainObject(value) ? { kind: value.kind, id: value.id } : value);
 
 function nowIso(fn, now) {
   let raw;
@@ -46,6 +48,9 @@ function checkCommon(fn, { file, body, refs, tags, audience, taint, taint_refs, 
   if (taint !== null && taint_refs.length === 0) {
     fail('E_BAD_ARGUMENT', `${fn}：taint 非空时 taint_refs 必须非空`, { context: { field: 'taint_refs' } });
   }
+  if (taint === null && taint_refs.length > 0) {
+    fail('E_BAD_ARGUMENT', `${fn}：taint 为 null 时 taint_refs 必须为空`, { context: { field: 'taint_refs' } });
+  }
   if (!FIDELITIES.includes(fidelity)) {
     fail('E_BAD_ARGUMENT', `${fn}：fidelity 必须是 original | transcript | summary 之一`, { context: { field: 'fidelity' } });
   }
@@ -63,9 +68,12 @@ function rejectSource(fn, extra) {
   }
 }
 
-/** 事件标签里有没有 diary（非对象 / tags 非数组一律 false，不抛）。 */
+/** 是不是日记：tags 含 diary，且来源是她、audience 是主人（非对象 / 缺字段一律 false，不抛）。 */
 export function isDiary(event) {
-  return isPlainObject(event) && Array.isArray(event.tags) && event.tags.includes(DIARY_TAG);
+  return isPlainObject(event)
+    && Array.isArray(event.tags) && event.tags.includes(DIARY_TAG)
+    && isPlainObject(event.source) && event.source.kind === 'her'
+    && isPlainObject(event.audience) && event.audience.kind === 'owner';
 }
 
 /** 追加一条她自己的话：utterance / say / 来源 her；不接受调用方传 source。 */
@@ -74,13 +82,20 @@ export function herSpeak({
   taint = null, taint_refs = [], fidelity = 'original', now = () => new Date(), ...extra
 } = {}) {
   rejectSource('herSpeak', extra);
-  checkCommon('herSpeak', { file, body, refs, tags, audience, taint, taint_refs, fidelity });
+  const snap = {
+    file, body, refs: snapArray(refs), tags: snapArray(tags), audience: snapAudience(audience),
+    taint, taint_refs: snapArray(taint_refs), fidelity,
+  };
+  checkCommon('herSpeak', snap);
+  if (snap.tags.includes(DIARY_TAG)) {
+    fail('E_BAD_ARGUMENT', 'herSpeak：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
+  }
   const time = nowIso('herSpeak', now);
-  return openLedger({ file }).append({
+  return openLedger({ file: snap.file }).append({
     id: `ev-${randomUUID()}`, turn_id: CAPTURE_TURN, type: 'utterance', action: 'say',
-    ts: time, recorded_at: time, body, refs: [...refs], tags: [...tags], fidelity,
-    source: { kind: 'her', person_id: null }, audience: { kind: audience.kind, id: audience.id },
-    taint, taint_refs: [...taint_refs],
+    ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: snap.tags, fidelity: snap.fidelity,
+    source: { kind: 'her', person_id: null }, audience: snap.audience,
+    taint: snap.taint, taint_refs: snap.taint_refs,
   });
 }
 
@@ -90,27 +105,35 @@ export function observe({
   taint = null, taint_refs = [], fidelity = 'original', now = () => new Date(), ...extra
 } = {}) {
   rejectSource('observe', extra);
-  checkCommon('observe', { file, body, refs, tags, audience, taint, taint_refs, fidelity });
-  if (!isPlainObject(from)) {
+  // 来源快照：校验与落盘只用局部值，now() 之后再不改读调用方对象。
+  const fromSnap = isPlainObject(from) ? { kind: from.kind, person_id: from.person_id ?? null } : from;
+  const snap = {
+    file, body, refs: snapArray(refs), tags: snapArray(tags), audience: snapAudience(audience),
+    taint, taint_refs: snapArray(taint_refs), fidelity,
+  };
+  checkCommon('observe', snap);
+  if (snap.tags.includes(DIARY_TAG)) {
+    fail('E_BAD_ARGUMENT', 'observe：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
+  }
+  if (!isPlainObject(fromSnap)) {
     fail('E_BAD_ARGUMENT', 'observe：from 必须是对象 { kind, person_id }', { context: { field: 'from' } });
   }
-  if (from.kind === 'her') {
+  if (fromSnap.kind === 'her') {
     fail('E_BAD_ARGUMENT', 'observe：from.kind 不能是 her（她的话不能走观察入口）', { context: { field: 'from' } });
   }
-  if (!OBSERVE_KINDS.includes(from.kind)) {
+  if (!OBSERVE_KINDS.includes(fromSnap.kind)) {
     fail('E_BAD_ARGUMENT', 'observe：from.kind 必须是 owner | other | world | system 之一', { context: { field: 'from' } });
   }
-  const personId = from.person_id ?? null;
-  if (!(typeof personId === 'string' || personId === null)) {
+  if (!(typeof fromSnap.person_id === 'string' || fromSnap.person_id === null)) {
     fail('E_BAD_ARGUMENT', 'observe：from.person_id 只能是字符串或 null', { context: { field: 'from' } });
   }
   const time = nowIso('observe', now);
-  return openLedger({ file }).append({
+  return openLedger({ file: snap.file }).append({
     id: `ev-${randomUUID()}`, turn_id: CAPTURE_TURN, type: 'see', action: 'see',
-    ts: time, recorded_at: time, body, refs: [...refs], tags: [...tags], fidelity,
-    source: { kind: from.kind, person_id: personId },
-    audience: { kind: audience.kind, id: audience.id },
-    taint, taint_refs: [...taint_refs],
+    ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: snap.tags, fidelity: snap.fidelity,
+    source: { kind: fromSnap.kind, person_id: fromSnap.person_id },
+    audience: snap.audience,
+    taint: snap.taint, taint_refs: snap.taint_refs,
   });
 }
 
