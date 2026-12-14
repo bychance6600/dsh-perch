@@ -203,3 +203,12 @@ test('hasHerRepairExpression：her 的 proposed/accepted 且 refs 含 ruptId；�
   assert.equal(hasHerRepairExpression(null, 'r1'), false);
   assert.equal(hasHerRepairExpression([null, 'x', 3, {}, { type: 'repair-proposed', source: null, refs: ['r1'] }], 'r1'), false);
 });
+test('refs 二次读取抛错的 Proxy：只遍历一次，不抛', () => {
+  let reads = 0;
+  const refs = new Proxy(['r1'], { get(target, key) { if (key === '0') { reads += 1; if (reads > 1) throw new Error('refs 二次炸了'); } return target[key]; } });
+  const out = interactionTimeline([ev(1, 'r1', 'rupture-noted', { refs })]);
+  assert.deepEqual(out.items[0].refs, ['r1']);
+  assert.equal(out.problems.length, 0);
+  assert.equal(reads, 1);
+  assert.doesNotThrow(() => relationState([ev(1, 'r1', 'rupture-noted', { refs })]));
+});

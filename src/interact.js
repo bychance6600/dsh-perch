@@ -11,21 +11,22 @@ export const INTERACTION_TYPES = Object.freeze([
 const TYPE_SET = new Set(INTERACTION_TYPES);
 const safeIsArray = (value) => { try { return Array.isArray(value); } catch { return false; } };
 const nonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
-const copyStrings = (value) => { const out = []; for (let i = 0; i < value.length; i += 1) out.push(value[i]); return out; };
-
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object') return false;
   try { const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; } catch { return false; }
 }
 
-function isStringArray(value) {
-  if (!safeIsArray(value)) return false;
+/** 单次遍历校验 + 拷贝字符串数组；非数组 / 读不动 / 含非字符串 → null（永不抛）。 */
+function copyStringArray(value) {
+  if (!safeIsArray(value)) return null;
   try {
-    for (let i = 0; i < value.length; i += 1) if (typeof value[i] !== 'string') return false;
-    return true;
-  } catch { return false; }
+    const { length } = value;
+    if (!Number.isInteger(length) || length < 0) return null;
+    const out = [];
+    for (let i = 0; i < length; i += 1) { const item = value[i]; if (typeof item !== 'string') return null; out.push(item); }
+    return out;
+  } catch { return null; }
 }
-
 function reasonOf(cause) {
   try {
     if (cause !== null && (typeof cause === 'object' || typeof cause === 'function')) {
@@ -69,7 +70,8 @@ function readEntry(event, index, problems) {
   if (typeof type !== 'string' || !TYPE_SET.has(type)) return null;
   if (!Number.isInteger(seq)) { problems.push({ seq, why: 'seq 必须是整数' }); return null; }
   if (!nonEmptyString(id)) { problems.push({ seq, why: 'id 必须是非空字符串' }); return null; }
-  if (refs !== undefined && !isStringArray(refs)) { problems.push({ seq, why: 'refs 必须是字符串数组' }); return null; }
+  const copiedRefs = refs === undefined ? [] : copyStringArray(refs);
+  if (copiedRefs === null) { problems.push({ seq, why: 'refs 必须是字符串数组' }); return null; }
   try {
     const { source, audience } = event;
     if (source !== null && typeof source === 'object' && typeof source.kind === 'string') speaker = source.kind;
@@ -77,7 +79,7 @@ function readEntry(event, index, problems) {
   } catch (cause) { problems.push({ seq, why: whyOf(cause) }); return null; }
   return {
     id, seq, type, speaker, personId, body: typeof body === 'string' ? body : '',
-    refs: refs === undefined ? [] : copyStrings(refs), index,
+    refs: copiedRefs, index,
   };
 }
 
@@ -176,7 +178,7 @@ export function hasHerRepairExpression(events, ruptureId) {
       const { type, refs, source } = event;
       if (type !== 'repair-proposed' && type !== 'repair-accepted') continue;
       if (source === null || typeof source !== 'object' || source.kind !== 'her') continue;
-      if (isStringArray(refs) && refs.includes(ruptureId)) return true;
+      if (copyStringArray(refs)?.includes(ruptureId) === true) return true;
     } catch { /* 条目不完整 → 跳过 */ }
   }
   return false;
