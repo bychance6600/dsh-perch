@@ -7,6 +7,7 @@
  * - 每个结果带来源层 layer:'L0' 与原始分 score（不归一化），ts 原样带上。
  * - 排序：score 降序 → ts 降序（Date.parse，坏时间排最后）→ id 升序（普通 < / > 比较，不用 localeCompare）。
  */
+import { fail } from './errors.js';
 
 /** 规范化文本：NFKC → 小写 → 空白折叠为单空格 → trim。非字符串按空串处理。 */
 function normalizeText(text) {
@@ -50,6 +51,11 @@ function compareMatches(a, b) {
  * → { layer:'L0', abstained, reason, results:[{ seq, id, score, layer:'L0', ts }] }。
  */
 export function rankL0(events, query, { limit = 10 } = {}) {
+  // limit 必须是正整数（≥1 的整数）；0 / 负数 / 小数 / NaN / 非数字一律拒，
+  // 这样 results 为空 ⇔ abstained:true 恒成立（不允许“截断把结果截光”冒充 abstain）。
+  if (!Number.isInteger(limit) || limit < 1) {
+    fail('E_BAD_ARGUMENT', `rankL0：limit 必须是 ≥1 的正整数，收到 ${String(limit)}`);
+  }
   const all = Array.isArray(events) ? events : [];
   const candidates = [];
   for (const event of all) {
@@ -84,9 +90,7 @@ export function rankL0(events, query, { limit = 10 } = {}) {
   else if (n === 0) reason = 'no-events';
   else if (matched.length === 0) reason = 'no-overlap';
 
-  // limit 只做截断：非非负整数（负数 / 小数 / NaN 之类）回落默认 10。
-  const cap = Number.isInteger(limit) && limit >= 0 ? limit : 10;
-  const results = matched.slice(0, cap).map(({ event, score }) => ({
+  const results = matched.slice(0, limit).map(({ event, score }) => ({
     seq: event.seq,
     id: event.id,
     score,

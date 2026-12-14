@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { textBigrams, rankL0 } from '../../src/recall.js';
+import { isPerchError } from '../../src/errors.js';
 
 /** 手造一条形状合法的事件（字段齐、时间带时区；墓碑保留 body_hash）。 */
 function make(over = {}) {
@@ -184,6 +185,20 @@ test('rankL0：limit 截断取排序前 k 条且不改排序；默认 10 条', (
   assert.equal(two.reason, null);
   const many = Array.from({ length: 12 }, (_, i) => make({ id: `e${String(i).padStart(2, '0')}`, body: '苹果' }));
   assert.equal(rankL0(many, '苹果').results.length, 10, '默认 limit = 10');
+});
+
+test('rankL0：limit 非法（0 / 负数 / 小数 / NaN / 非数字）→ 抛 E_BAD_ARGUMENT', () => {
+  const events = [make({ body: '苹果' })];
+  const isBadArgument = (error) => {
+    assert.ok(isPerchError(error), `应抛 PerchError，实际 ${error}`);
+    assert.equal(error.code, 'E_BAD_ARGUMENT');
+    return true;
+  };
+  for (const limit of [0, -1, 1.5, Number.NaN, '5', null]) {
+    assert.throws(() => rankL0(events, '苹果', { limit }), isBadArgument, `limit=${String(limit)}`);
+  }
+  assert.doesNotThrow(() => rankL0(events, '苹果', { limit: 1 }), 'limit=1 合法');
+  assert.doesNotThrow(() => rankL0(events, '苹果', { limit: 2 }), 'limit=2 合法');
 });
 
 test('rankL0：每个结果带 layer/原始 score/ts/seq/id，字段不多不少', () => {
