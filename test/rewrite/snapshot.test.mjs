@@ -191,6 +191,19 @@ test('loadSnapshot：账本读不出来（坏行）→ 抛 E_LEDGER_PARSE，且�
   assert.equal(existsSync(snapshotFile(third.root)), false);
 });
 
+test('loadSnapshot：重建写回失败（snapshots 是文件）→ 不抛，返回内存快照并 writeFailed:true', (t) => {
+  const { root, paths, ledgerFile, ledger } = env(t);
+  const base = ledger.append(sample());
+  ledger.append(sample({ type: 'derived', body: derivedBody({ x: 1 }), refs: [base.id], source: { kind: 'system', person_id: null } }));
+  const events = readEvents(ledgerFile);
+  mkdirSync(paths.derived, { recursive: true });
+  writeFileSync(paths.snapshots, '不是目录');
+  const result = loadSnapshot({ root, ledgerFile, now: fixed });
+  assert.deepEqual([result.fresh, result.rebuilt, result.writeFailed], [true, true, true]);
+  assert.deepEqual(result.snapshot, buildSnapshot(events, { now: fixed }));
+  assert.equal(readFileSync(paths.snapshots, 'utf8'), '不是目录', '写不进去的原物也不动');
+});
+
 test('readEvents：文件不存在 []；跳空行；坏 JSON / 非事件行 → E_LEDGER_PARSE', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'perch-snapshot-ev-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -206,8 +219,8 @@ test('readEvents：文件不存在 []；跳空行；坏 JSON / 非事件行 → 
   expectCode(() => readEvents(file), 'E_LEDGER_PARSE');
 });
 
-test('isSnapshotFresh：对得上 true；seq 或 self_hash 任一不同 false；null 快照 false', () => {
-  const snapshot = { lastSeq: 5, lastSelfHash: 'sha256:abc' };
+test('isSnapshotFresh：对得上 true；seq / self_hash / 版本任一不同或 null 快照 false', () => {
+  const snapshot = { snapshotVersion: 1, lastSeq: 5, lastSelfHash: 'sha256:abc' };
   const tail = { seq: 5, self_hash: 'sha256:abc' };
   assert.equal(isSnapshotFresh(snapshot, tail), true);
   assert.equal(isSnapshotFresh(snapshot, { ...tail, seq: 6 }), false);
@@ -215,6 +228,9 @@ test('isSnapshotFresh：对得上 true；seq 或 self_hash 任一不同 false；
   assert.equal(isSnapshotFresh(null, tail), false);
   assert.equal(isSnapshotFresh(snapshot, null), false);
   assert.equal(isSnapshotFresh({}, tail), false);
-  assert.equal(isSnapshotFresh({ lastSeq: null, lastSelfHash: null }, { seq: 0, self_hash: null }), false,
+  assert.equal(isSnapshotFresh({ ...snapshot, snapshotVersion: 99 }, tail), false, '版本不对的快照直接 false');
+  assert.equal(isSnapshotFresh({ lastSeq: 5, lastSelfHash: 'sha256:abc' }, tail), false, '缺 snapshotVersion');
+  assert.equal(isSnapshotFresh({ snapshotVersion: 1, lastSeq: 5, lastSelfHash: null }, tail), false);
+  assert.equal(isSnapshotFresh({ snapshotVersion: 1, lastSeq: null, lastSelfHash: null }, { seq: 0, self_hash: null }), false,
     '空账本 tail 的 seq 是 0，和 null 严格不等 → 每次回账本重算');
 });

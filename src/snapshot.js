@@ -68,10 +68,8 @@ export function buildSnapshot(events, { now = () => new Date() } = {}) {
   };
 }
 
-/** 原子写快照：同目录 <file>.tmp-<pid> → fsync → rename；写不进抛 E_LEDGER_APPEND，返回快照对象。 */
-export function writeSnapshot({ root, events, now = () => new Date() } = {}) {
-  const dest = snapshotFile(root);
-  const snapshot = buildSnapshot(events, { now });
+/** 原子写快照文件：同目录 <file>.tmp-<pid> → fsync → rename；写不进抛 E_LEDGER_APPEND。 */
+function persistSnapshot(dest, snapshot) {
   const tmp = `${dest}.tmp-${process.pid}`;
   const line = `${JSON.stringify(snapshot)}\n`;
   let fd;
@@ -88,6 +86,12 @@ export function writeSnapshot({ root, events, now = () => new Date() } = {}) {
     try { fs.unlinkSync(tmp); } catch { /* 清不掉也不盖住原始错误 */ }
     fail('E_LEDGER_APPEND', `快照写不进去：${dest}`, { cause, context: { file: dest } });
   }
+}
+
+/** 原子写快照：同目录 <file>.tmp-<pid> → fsync → rename；写不进抛 E_LEDGER_APPEND，返回快照对象。 */
+export function writeSnapshot({ root, events, now = () => new Date() } = {}) {
+  const snapshot = buildSnapshot(events, { now });
+  persistSnapshot(snapshotFile(root), snapshot);
   return snapshot;
 }
 
@@ -128,7 +132,10 @@ export function readSnapshot({ root } = {}) {
 
 /** 快照是否还对得上账本末条：lastSeq / lastSelfHash 与 tail.seq / tail.self_hash 严格相等；无效快照 false。 */
 export function isSnapshotFresh(snapshot, tail) {
-  if (!isPlainObject(snapshot) || !isPlainObject(tail)) return false;
+  if (!isPlainObject(snapshot) || snapshot.snapshotVersion !== SNAPSHOT_VERSION) return false;
+  if (!isPlainObject(tail)) return false;
+  if (!(snapshot.lastSeq === null || (Number.isInteger(snapshot.lastSeq) && snapshot.lastSeq >= 1))) return false;
+  if (!(snapshot.lastSelfHash === null || (typeof snapshot.lastSelfHash === 'string' && snapshot.lastSelfHash !== ''))) return false;
   return snapshot.lastSeq === tail.seq && snapshot.lastSelfHash === tail.self_hash;
 }
 
@@ -145,6 +152,7 @@ export function loadSnapshot({ root, ledgerFile, now = () => new Date() } = {}) 
   const loaded = readSnapshot({ root });
   if (loaded.ok && isSnapshotFresh(loaded.snapshot, tail)) return { fresh: true, snapshot: loaded.snapshot, rebuilt: false };
   const events = readEvents(file); // 坏行在这里抛 E_LEDGER_PARSE，之后才写快照
-  const snapshot = writeSnapshot({ root, events, now });
+  const snapshot = buildSnapshot(events, { now });
+  try { persistSnapshot(snapshotFile(root), snapshot); } catch { return { fresh: true, snapshot, rebuilt: true, writeFailed: true }; } // 缓存写不进去不拖垮账本
   return { fresh: true, snapshot, rebuilt: true };
 }
