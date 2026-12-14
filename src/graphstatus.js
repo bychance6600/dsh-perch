@@ -1,6 +1,6 @@
 /**
  * 第 2 层 · 记忆图谱·状态类口径（冷 / 快固化 / 矛盾）——只有标签清单，不出分。
- * 冷：seq <= maxSeq - window 且没有被任何 seq 严格更大的事件在 refs 里提起（更早事件的 refs 不算）；
+ * 冷：seq <= maxSeq - window 且 seq < maxSeq，且没有被任何 seq 严格更大的事件在 refs 里提起（更早事件的 refs 不算）；
  * 快固化：被后续事件提到 mentionsNeeded - 1 次；矛盾：b.tags 含 `contradicts` 且 refs 指回存在的有效事件 a → { a, b: b.id }。
  * 只读、无分、纯函数：不写盘、不读时钟、不改入参；坏条目 / 稀疏 / getter 抛错 / 撤销 Proxy 只进 problems，永不抛。
  */
@@ -68,13 +68,19 @@ function bySeqThenIndex(a, b) {
   return a.index - b.index;
 }
 
-/** 每个有效 id 被 seq 严格更大的有效事件在 refs 里提到的条数（同 id 多条事件合并计）。 */
+/** 每个有效 id 被多少个 seq 严格更大的有效事件在 refs 里提到（同一事件 refs 去重；同 id 多事件合并后同一后续事件只算 1 次）。 */
 function countMentions(list) {
+  const minSeq = new Map();
   const counts = new Map();
-  for (const target of list) {
-    let n = 0;
-    for (const later of list) if (later.seq > target.seq && later.refs.includes(target.id)) n += 1;
-    counts.set(target.id, (counts.get(target.id) ?? 0) + n);
+  for (const event of list) {
+    if (!minSeq.has(event.id) || event.seq < minSeq.get(event.id)) minSeq.set(event.id, event.seq);
+    counts.set(event.id, 0);
+  }
+  for (const later of list) {
+    for (const id of new Set(later.refs)) {
+      const oldest = minSeq.get(id);
+      if (oldest !== undefined && later.seq > oldest) counts.set(id, counts.get(id) + 1);
+    }
   }
   return counts;
 }
@@ -130,7 +136,7 @@ export function graphStatus(events, options = {}) {
       const target = mentionsNeeded - 1;
       for (const event of sorted) {
         const count = countOf(event.id);
-        if (event.seq <= maxSeq - window && count === 0 && !coldSeen.has(event.id)) { coldSeen.add(event.id); cold.push(event.id); }
+        if (event.seq <= maxSeq - window && event.seq < maxSeq && count === 0 && !coldSeen.has(event.id)) { coldSeen.add(event.id); cold.push(event.id); }
         if (count === target && !almostSeen.has(event.id)) { almostSeen.add(event.id); almostSolidified.push(event.id); }
       }
     }

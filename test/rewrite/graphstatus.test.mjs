@@ -44,9 +44,10 @@ test('mentionCounts：只数 seq 严格更大的事件 refs 提及；同条只�
   // 更早事件指后面不算；同条 e3 refs 重复也只算 1 次
   const events = [ev(1, 'e1', { refs: ['e3'] }), ev(2, 'e2'), ev(3, 'e3', { refs: ['e2', 'e2'] })];
   assert.deepEqual(mentionCounts(events), { e1: 0, e2: 1, e3: 0 });
-  const merged = [ev(1, 'x'), ev(2, 'x'), ev(3, 'y', { refs: ['x'] })];
-  // 两条同 id 事件各被 y 提 1 次 → 合并 2
-  assert.deepEqual(mentionCounts(merged), { x: 2, y: 0 });
+  // gpt r1 复跑：同 id 两条事件 + 后续 y refs ['x'] → 同一后续事件只算 1 次
+  assert.deepEqual(mentionCounts([ev(1, 'x'), ev(2, 'x'), ev(3, 'y', { refs: ['x'] })]), { x: 1, y: 0 });
+  // 两个不同后续事件各提 1 次 → 合并计 2
+  assert.deepEqual(mentionCounts([ev(1, 'x'), ev(2, 'x'), ev(3, 'a', { refs: ['x'] }), ev(4, 'b', { refs: ['x'] })]), { x: 2, a: 0, b: 0 });
 });
 
 test('mentionCounts：非字符串数组 refs 不算、坏条目跳过、永不抛', () => {
@@ -76,20 +77,20 @@ test('冷：window=1 时 e1/e2 冷、e3 不冷；e3 refs e2 → e2 不冷只 e1'
 });
 
 test('冷：只有更早事件 refs 指（e1 refs e3）不算提起', () => {
-  const events = [ev(1, 'e1', { refs: ['e3'] }), ev(2, 'e2'), ev(3, 'e3')];
+  const events = [ev(1, 'e1', { refs: ['e3'] }), ev(2, 'e2'), ev(3, 'e3'), ev(4, 'e4')];
   assert.equal(mentionCounts(events).e3, 0);
   assert.ok(graphStatus(events, { window: 0 }).cold.includes('e3'));
-  assert.deepEqual(graphStatus(events, { window: 1 }).cold, ['e1', 'e2']);
+  assert.deepEqual(graphStatus(events, { window: 1 }).cold, ['e1', 'e2', 'e3']);
 });
 
-test('冷：window=0 → 除 maxSeq 外全算候选，有后续 refs 的排除', () => {
+test('冷：window=0 → 不含 maxSeq，有后续 refs 的排除', () => {
+  // gemini r1 复跑：window=0 时 maxSeq（e3）不算冷
+  assert.deepEqual(graphStatus([ev(1, 'e1'), ev(2, 'e2'), ev(3, 'e3')], { window: 0 }).cold, ['e1', 'e2']);
   const events = [ev(1, 'e1'), ev(2, 'e2', { refs: ['e1'] }), ev(3, 'e3', { refs: ['e1'] })];
-  // maxSeq 3；e1 被后续提 2 次 → 不冷；e2、e3 没有后续 refs → 冷
+  // maxSeq 3；e1 被后续提 2 次 → 不冷；e2 冷；e3 是 maxSeq 不冷
   const out = graphStatus(events, { window: 0 });
-  assert.deepEqual(out.cold, ['e2', 'e3']);
+  assert.deepEqual(out.cold, ['e2']);
   assert.deepEqual(out.almostSolidified, ['e1']);
-  // 全无人 refs → maxSeq 自己也冷
-  assert.deepEqual(graphStatus([ev(1, 'e1'), ev(2, 'e2'), ev(3, 'e3')], { window: 0 }).cold, ['e1', 'e2', 'e3']);
 });
 
 test('快固化：被后续提 2 次（默认 mentionsNeeded=3）→ 进清单；1 次 / 3 次不在', () => {
@@ -102,8 +103,8 @@ test('快固化：被后续提 2 次（默认 mentionsNeeded=3）→ 进清单�
 });
 
 test('快固化：同 id 只一次、按 seq 升序；mentionsNeeded 可调、非法值回落 3', () => {
-  // 两条同 id（seq 1、2）各被 e3 提 1 次 → 合并 2 次 → 只列一次
-  const dup = graphStatus([ev(1, 'e1'), ev(2, 'e1'), ev(3, 'e3', { refs: ['e1'] })]);
+  // 两条同 id（seq 1、2）+ 两个不同后续事件各提 1 次 → 合并 2 次 → 只列一次
+  const dup = graphStatus([ev(1, 'e1'), ev(2, 'e1'), ev(3, 'e3', { refs: ['e1'] }), ev(4, 'e4', { refs: ['e1'] })]);
   assert.deepEqual(dup.almostSolidified, ['e1']);
   const ordered = graphStatus([ev(2, 'second'), ev(1, 'first'), ev(3, 'b3', { refs: ['second', 'first'] }), ev(4, 'b4', { refs: ['second', 'first'] })]);
   assert.deepEqual(ordered.almostSolidified, ['first', 'second']);
@@ -186,7 +187,7 @@ test('纯函数：深冻结入参不抛、两次一致、不改入参、不读�
 test('坏输入：稀疏 / getter 抛错 / 撤销 Proxy / 非数组不抛；坏条目进 problems', () => {
   const sparse = [ev(1, 'e1'), , ev(3, 'e3')];
   let out = graphStatus(sparse, { window: 0 });
-  assert.deepEqual(out.cold, ['e1', 'e3']);
+  assert.deepEqual(out.cold, ['e1']);
   assert.equal(out.problems.length, 1);
   assert.equal(typeof out.problems[0].why, 'string');
 
@@ -205,8 +206,8 @@ test('坏输入：稀疏 / getter 抛错 / 撤销 Proxy / 非数组不抛；坏�
   const tagsBoom = boom(ev(3, 'e3'), 'tags');
   out = graphStatus([ev(1, 'e1'), refsBoom, tagsBoom], { window: 0 });
   assert.equal(out.problems.length, 2);
-  // refs 读不到按空处理 → e1 不被提起，仍冷；e2、e3 有效
-  assert.deepEqual(out.cold, ['e1', 'e2', 'e3']);
+  // refs 读不到按空处理 → e1 不被提起，仍冷；e2、e3 有效（e3 是 maxSeq 不进 cold）
+  assert.deepEqual(out.cold, ['e1', 'e2']);
 
   const optBoom = { get window() { throw new Error('w'); }, get mentionsNeeded() { throw new Error('m'); } };
   const events = [ev(1, 'e1'), ev(2, 'e2', { refs: ['e1'] }), ev(3, 'e3', { refs: ['e1'] })];
