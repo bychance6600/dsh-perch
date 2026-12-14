@@ -3,16 +3,34 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { PerchError, isPerchError } from '../../src/errors.js';
 import {
-  ACTION_TYPES, EVENT_FIELDS, EVENT_TYPES, LEDGER_FORMAT_VERSION, SCHEMA_FINGERPRINT,
-  canonicalize, checkFormatVersion, makeEvent, specFingerprint, validateEvent,
+  ACTION_TYPES, EVENT_FIELDS, EVENT_TYPES, LEDGER_FORMAT_VERSION, SCHEMA_FINGERPRINT, TYPES_FINGERPRINT,
+  canonicalize, checkFormatVersion, makeEvent, specFingerprint, typesFingerprint, validateEvent,
 } from '../../src/event.js';
 // 规格表的期望视图（硬编码一份，防止实现悄悄增删字段 / 改枚举）。
 const NOW = new Date('2026-12-14T04:00:00.000Z');
-const EXPECTED_TYPES = ['utterance', 'judgment', 'revise', 'correction', 'refusal', 'reunion', 'see', 'do', 'think', 'taint-cleared', 'rotation', 'derived', 'derived-invalidated', 'deleted'];
+// 76 个：原 14 个顺序不动在前，18 补丁新增 62 个按图纸分组顺序在后（硬编码，和实现各写一份）。
+const EXPECTED_TYPES = [
+  'utterance', 'judgment', 'revise', 'correction', 'refusal', 'reunion', 'see', 'do', 'think', 'taint-cleared', 'rotation', 'derived', 'derived-invalidated', 'deleted',
+  'judgment-revised', 'judgment-withdrawn', 'action-observed', 'outcome-observed', 'revision',
+  'intention-created', 'intention-updated', 'intention-suspended', 'intention-resumed', 'intention-withdrawn',
+  'interest-noted', 'interest-revisited', 'interest-paused', 'interest-ended',
+  'plan-proposed', 'plan-step-observed', 'plan-revised', 'plan-abandoned',
+  'affect-report', 'affect-revisited', 'regulation-action', 'affect-revised',
+  'interaction-observed', 'boundary-set', 'boundary-acknowledged', 'rupture-noted', 'repair-proposed', 'repair-accepted', 'repair-declined', 'contact-paused', 'contact-resumed',
+  'entity-alias-proposed', 'entity-alias-confirmed', 'entity-alias-rejected', 'episode-link', 'episode-split', 'index-correction',
+  'identity-configured', 'identity-corrected', 'reset-started', 'reset-completed', 'deletion-requested', 'deletion-completed',
+  'speech-intent', 'speech-suppressed', 'delivery-attempt', 'delivery-result',
+  'contact-consent', 'contact-stop-requested', 'delivery-corrected', 'interaction-repair-proposed', 'interaction-repair-response',
+  'perception-result', 'speaker-match',
+  'wake-opportunity', 'wake-context-selected', 'wake-outcome',
+  'rotation-proposed', 'rotation-started', 'rotation-completed', 'rotation-failed', 'continuity-issue',
+];
 const EXPECTED_FIELDS = ['seq', 'id', 'turn_id', 'type', 'ts', 'recorded_at', 'body', 'body_hash', 'refs', 'tags', 'fidelity', 'source', 'audience', 'inferred', 'taint', 'taint_refs', 'prev_hash', 'self_hash', 'action'];
 const REQUIRED_FIELDS = ['id', 'turn_id', 'type', 'ts', 'body', 'source', 'audience'];
-// 每个格式版本必须登记自己那份指纹：改规格不改这里 = 红（字段变了没升版 = 红）。
-const EXPECTED_FINGERPRINTS = { 1: '56a497c8a12ab1a758e98739a6349226b05c9b6df40a0c80b14e36776a0b33c1' };
+// 每个格式版本必须登记自己那份指纹：改规格不改这里 = 红（字段变了没升版 = 红）。结构指纹不含 type 枚举值。
+const EXPECTED_FINGERPRINTS = { 1: '918cd423add9f332b0018c34bceccc81514c68adb073e45ab959a8c7a75b20cd' };
+// 类型表指纹硬编码期望值：加/删类型的卡必须同步改它（开放动作表的守护；不升账本版本）。
+const EXPECTED_TYPES_FINGERPRINT = '8969ed52c1afb12fc996b9e28797966de273cc19e394d52cf121746081260abc';
 /** 最小必填输入；其余默认值由 makeEvent 补。 */
 const minimal = (over = {}) => ({
   id: 'ev_1', turn_id: 't_1', type: 'utterance', ts: '2026-12-14T13:00:00+08:00',
@@ -39,10 +57,14 @@ test('格式版本常量是 1；checkFormatVersion(1) 通过；v2 与非法值�
     assert.throws(() => checkFormatVersion(bad), isBadArgument, `版本 ${String(bad)} 应被拒`);
   }
 });
-test('类型/动作枚举：14 个 type 且逐个能 makeEvent，未知 type 报在 type 上；四值动作 + null 可用、feel 被报', () => {
+test('类型/动作枚举：76 个 type 无重复、全小写连字符、顺序一致且逐个能 makeEvent，未知 type 报在 type 上；四值动作 + null 可用、feel 被报', () => {
   assert.deepEqual([...EVENT_TYPES], EXPECTED_TYPES);
-  assert.equal(new Set(EVENT_TYPES).size, 14);
+  assert.equal(EVENT_TYPES.length, 76);
+  assert.equal(EXPECTED_TYPES.length, 76, '期望清单自己也得是 76 个');
+  assert.equal(new Set(EVENT_TYPES).size, 76);
+  for (const type of EXPECTED_TYPES) assert.match(type, /^[a-z][a-z0-9-]*$/, `类型名不合规：${type}`);
   assert.equal(Object.isFrozen(EVENT_TYPES), true);
+  assert.ok(!EVENT_TYPES.includes('step-observed') && !EVENT_TYPES.includes('continuity_issue'), '旧写法不许留在类型表里');
   assert.deepEqual([...ACTION_TYPES], ['say', 'do', 'see', 'think']);
   assert.equal(Object.isFrozen(ACTION_TYPES), true);
   for (const type of EXPECTED_TYPES) {
@@ -165,6 +187,10 @@ test('makeEvent 遇到不合法输入抛 E_BAD_ARGUMENT，message 带第一条 p
   assert.throws(() => makeEvent(minimal(), { now: () => new Date('nope') }), isBadArgument);
 });
 const fingerprintOf = (spec) => createHash('sha256').update(canonicalize(spec), 'utf8').digest('hex');
+// 结构指纹的期望视图：type 项摘掉枚举值，固定成 { name:'type', required:true, kind:'enum' }（开放动作表）。
+const structureFingerprintOf = (fields) => fingerprintOf(fields.map((field) => (
+  field.name === 'type' ? { name: 'type', required: true, kind: 'enum' } : field
+)));
 test('canonicalize：键序不同结果相同（嵌套也排序）、数组保序、undefined 被丢、非对象走 JSON.stringify', () => {
   assert.equal(canonicalize({ b: 1, a: 2 }), '{"a":2,"b":1}');
   assert.equal(canonicalize({ z: { y: 1, x: [{ q: 1, p: 2 }] }, a: null }), canonicalize({ a: null, z: { x: [{ p: 2, q: 1 }], y: 1 } }));
@@ -181,16 +207,35 @@ test('canonicalize 只收 JSON 值：Date / undefined / 函数 / symbol / bigint
   assert.equal(canonicalize({ b: 1, a: 2 }), '{"a":2,"b":1}');
   assert.equal(canonicalize([1, undefined, 2]), '[1,null,2]');
 });
-test('结构指纹防线：当前版本的指纹必须登记在案；字段规格变了却没升版，指纹必然对不上（红了 = 得升版并登记新指纹）', () => {
+test('结构指纹防线：当前版本的指纹必须登记在案；字段规格变了却没升版，指纹必然对不上（红了 = 得升版并登记新指纹）；type 枚举值不参与', () => {
   assert.ok(EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], `升了 LEDGER_FORMAT_VERSION 就必须在 EXPECTED_FINGERPRINTS 里登记 v${LEDGER_FORMAT_VERSION} 的指纹`);
   assert.deepEqual(EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], SCHEMA_FINGERPRINT, '硬编码的登记值必须等于常量');
   assert.equal(specFingerprint(), SCHEMA_FINGERPRINT);
-  assert.equal(fingerprintOf(EVENT_FIELDS), SCHEMA_FINGERPRINT, '常量必须是对规格表算出来的那个值');
+  assert.equal(structureFingerprintOf(EVENT_FIELDS), SCHEMA_FINGERPRINT, '常量必须是对去掉 type 枚举后的规格表算出来的那个值');
+  // 改 EVENT_TYPES 不影响结构指纹：EVENT_FIELDS 里 type 的枚举值仍是完整类型表（只是不参与指纹），换成假类型列表指纹照样相等。
+  const typeField = EVENT_FIELDS.find((field) => field.name === 'type');
+  assert.deepEqual([...typeField.values], EXPECTED_TYPES, 'EVENT_FIELDS 里 type 的枚举值仍应是完整类型表');
+  const fakeTypes = JSON.parse(JSON.stringify(EVENT_FIELDS));
+  fakeTypes.find((item) => item.name === 'type').values = ['fake-type', 'another-fake'];
+  assert.equal(structureFingerprintOf(fakeTypes), SCHEMA_FINGERPRINT, '改 EVENT_TYPES（type 枚举值）不该影响结构指纹');
   const copy = JSON.parse(JSON.stringify(EVENT_FIELDS));
   copy.find((item) => item.name === 'fidelity').values.push('paraphrase');
-  assert.notEqual(fingerprintOf(copy), EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], '加了 fidelity 值却没升版/没登记新指纹');
+  assert.notEqual(structureFingerprintOf(copy), EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], '加了 fidelity 值却没升版/没登记新指纹（fidelity 不是 type，仍参与结构指纹）');
   assert.equal(specFingerprint(), SCHEMA_FINGERPRINT, '现算的规格表必须还是硬编码那份');
   const copy2 = JSON.parse(JSON.stringify(EVENT_FIELDS));
   copy2.find((item) => item.name === 'action').required = true;
-  assert.notEqual(fingerprintOf(copy2), EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], '可空字段变必填也必须升版登记');
+  assert.notEqual(structureFingerprintOf(copy2), EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], '可空字段变必填也必须升版登记');
+  const copy3 = JSON.parse(JSON.stringify(EVENT_FIELDS));
+  copy3.find((item) => item.name === 'body').kind = 'number';
+  assert.notEqual(structureFingerprintOf(copy3), EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], '字段 kind 变了也必须升版登记');
+});
+test('类型表指纹防线：typesFingerprint() === TYPES_FINGERPRINT === 硬编码期望值；加/删类型不更新它 = 红', () => {
+  assert.match(TYPES_FINGERPRINT, /^[0-9a-f]{64}$/);
+  assert.equal(typesFingerprint(), TYPES_FINGERPRINT, '现算的类型表指纹必须等于常量');
+  assert.equal(TYPES_FINGERPRINT, EXPECTED_TYPES_FINGERPRINT, '类型表变了必须同步改 TYPES_FINGERPRINT 并在测试里登记新值');
+  assert.equal(fingerprintOf(EVENT_TYPES), TYPES_FINGERPRINT, '常量必须是对 EVENT_TYPES 算出来的那个值');
+  assert.equal(fingerprintOf(EXPECTED_TYPES), TYPES_FINGERPRINT, '测试硬编码的类型清单也必须对得上同一份指纹');
+  assert.notEqual(fingerprintOf(EXPECTED_TYPES.slice(0, -1)), TYPES_FINGERPRINT, '删一个类型不更新 TYPES_FINGERPRINT 必须红');
+  assert.notEqual(fingerprintOf([...EXPECTED_TYPES, 'fake-type']), TYPES_FINGERPRINT, '加一个类型不更新 TYPES_FINGERPRINT 必须红');
+  assert.notEqual(TYPES_FINGERPRINT, SCHEMA_FINGERPRINT, '类型表指纹与结构指纹各守一边，不该是同一个值');
 });

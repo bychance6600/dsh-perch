@@ -1,6 +1,7 @@
 /**
  * 第 1 层 · 事件模型：一条事件长什么样（账本格式 v1）。只钉形状——字段/类型/枚举/必填可空/时区/墓碑，
- * 外加格式版本（只认 v1）与结构指纹（字段变了没升版 → 测试红）两件守护。本卡不写盘：不算 body_hash /
+ * 外加格式版本（只认 v1）、结构指纹（字段/kind/必填/非 type 枚举变了没升版 → 测试红）与类型表指纹
+ * （开放动作表：加类型不升版，但类型表自己有守护）这几件守护。本卡不写盘：不算 body_hash /
  * self_hash、不分配 seq、不碰 fs，只给 core-058 提供 `canonicalize()`。`required` = makeEvent 不代填、
  * 调用方必须给的字段；validateEvent 要求每个字段都在场（可空 = 允许 null，不允许缺席），未知/派生字段一律拒。
  */
@@ -8,10 +9,28 @@ import { createHash } from 'node:crypto';
 import { fail } from './errors.js';
 /** 账本格式版本。改字段语义 / 删字段 / 可空变必填都必须升它。 */
 export const LEDGER_FORMAT_VERSION = 1;
-/** 事件种类：B1 §1 的 13 个 + `deleted`（§3 要求写删除审计事件，卡 §〇.4）。 */
+/**
+ * 事件种类：前 14 个是原 B1 §1 的 13 个 + `deleted`（§3 要求写删除审计事件，卡 §〇.4），顺序不动；
+ * 后 62 个是 18 补丁登记的新类型（按图纸分组顺序，只登记不加实现，语义归各层；
+ * `plan-step-observed` / `continuity-issue` 按主人 2026-12-14 拍板的写法）。
+ */
 export const EVENT_TYPES = Object.freeze([
   'utterance', 'judgment', 'revise', 'correction', 'refusal', 'reunion', 'see',
   'do', 'think', 'taint-cleared', 'rotation', 'derived', 'derived-invalidated', 'deleted',
+  'judgment-revised', 'judgment-withdrawn', 'action-observed', 'outcome-observed', 'revision',
+  'intention-created', 'intention-updated', 'intention-suspended', 'intention-resumed', 'intention-withdrawn',
+  'interest-noted', 'interest-revisited', 'interest-paused', 'interest-ended',
+  'plan-proposed', 'plan-step-observed', 'plan-revised', 'plan-abandoned',
+  'affect-report', 'affect-revisited', 'regulation-action', 'affect-revised',
+  'interaction-observed', 'boundary-set', 'boundary-acknowledged', 'rupture-noted', 'repair-proposed',
+  'repair-accepted', 'repair-declined', 'contact-paused', 'contact-resumed',
+  'entity-alias-proposed', 'entity-alias-confirmed', 'entity-alias-rejected', 'episode-link', 'episode-split', 'index-correction',
+  'identity-configured', 'identity-corrected', 'reset-started', 'reset-completed', 'deletion-requested', 'deletion-completed',
+  'speech-intent', 'speech-suppressed', 'delivery-attempt', 'delivery-result',
+  'contact-consent', 'contact-stop-requested', 'delivery-corrected', 'interaction-repair-proposed', 'interaction-repair-response',
+  'perception-result', 'speaker-match',
+  'wake-opportunity', 'wake-context-selected', 'wake-outcome',
+  'rotation-proposed', 'rotation-started', 'rotation-completed', 'rotation-failed', 'continuity-issue',
 ]);
 /** 她做了什么，与 `type`（事件种类）分开记（B1 §关键定义）。 */
 export const ACTION_TYPES = Object.freeze(['say', 'do', 'see', 'think']);
@@ -74,12 +93,27 @@ export function canonicalize(value) {
   rejectNonJson(value, '$');
   return JSON.stringify(sortValue(value));
 }
-/** 现算字段规格表指纹：字段 / 类型 / 枚举 / 必填任改一处，值就变。 */
-export function specFingerprint() {
-  return sha256Hex(canonicalize(EVENT_FIELDS));
+/**
+ * 结构指纹的输入视图：字段规格照抄，只把 `type` 项的枚举值摘掉
+ * （开放动作表：加类型不改结构指纹、不升账本版本；类型表另有 TYPES_FINGERPRINT 守护）。不改 EVENT_FIELDS 本身。
+ */
+function schemaSpecView() {
+  return EVENT_FIELDS.map((field) => (field.name === 'type'
+    ? { name: field.name, required: field.required, kind: field.kind }
+    : field));
 }
-/** 结构指纹常量 = `sha256(canonicalize(EVENT_FIELDS))`（裸 64 位十六进制）。 */
-export const SCHEMA_FINGERPRINT = '56a497c8a12ab1a758e98739a6349226b05c9b6df40a0c80b14e36776a0b33c1';
+/** 现算结构指纹：字段 / kind / 必填 / 非 type 字段的枚举值任改一处，值就变；`type` 的枚举值不参与。 */
+export function specFingerprint() {
+  return sha256Hex(canonicalize(schemaSpecView()));
+}
+/** 结构指纹常量 = `sha256(canonicalize(EVENT_FIELDS 去掉 type 枚举值的视图))`（裸 64 位十六进制）。 */
+export const SCHEMA_FINGERPRINT = '918cd423add9f332b0018c34bceccc81514c68adb073e45ab959a8c7a75b20cd';
+/** 现算类型表指纹：`sha256(canonicalize(EVENT_TYPES))`。 */
+export function typesFingerprint() {
+  return sha256Hex(canonicalize(EVENT_TYPES));
+}
+/** 类型表指纹常量 = `sha256(canonicalize(EVENT_TYPES))`（裸 64 位十六进制）；加类型要同步改它，不升账本版本。 */
+export const TYPES_FINGERPRINT = '8969ed52c1afb12fc996b9e28797966de273cc19e394d52cf121746081260abc';
 const TIME_ZONE_SUFFIX = /(?:Z|[+-]\d{2}:\d{2})$/;
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 function timeProblem(value) {
