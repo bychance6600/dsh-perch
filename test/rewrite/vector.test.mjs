@@ -49,6 +49,11 @@ test('cosine：正常值、零向量、长度不等、非数组/含非数字 →
   assert.equal(cosine([1, Infinity], [1, 1]), null);
   assert.equal(cosine([1, '2'], [1, 2]), null);
   assert.equal(cosine(undefined, undefined), null);
+  // 溢出/下溢回归：有限大数、有限小数都不能误判成零向量
+  assert.equal(cosine([1e308, 1e308], [1e308, 1e308]), 1);
+  assert.equal(cosine([1e-300, 1e-300], [1e-300, 1e-300]), 1);
+  assert.equal(cosine([1e308, 0], [0, 1e308]), 0);
+  assert.equal(cosine([1e308, 0], [1e308, 0]), 1);
 });
 
 test('rerankL1：按 cosine 降序重排；无事件 body 的排最后且 vectorScore 为 null', () => {
@@ -178,6 +183,21 @@ test('rerankL1：坏 events/hits 不抛，回空结果 + degraded + reason', () 
   assert.doesNotThrow(() => rerankL1());
   assert.deepEqual(rerankL1(undefined).results, []);
   assert.deepEqual(rerankL1('x').results, []);
+
+  // 读取入参属性就抛错的 getter：同样不抛，回空结果 + degraded + reason
+  const throwingInputs = [
+    { get hits() { throw new Error('hits getter'); } },
+    { get events() { throw new Error('events getter'); } },
+    { get query() { throw new Error('query getter'); } },
+    { get embed() { throw new Error('embed getter'); } },
+  ];
+  for (const input of throwingInputs) {
+    let out;
+    assert.doesNotThrow(() => { out = rerankL1(input); });
+    assert.deepEqual(out.results, []);
+    assert.equal(out.degraded, true);
+    assert.equal(typeof out.reason, 'string');
+  }
 });
 
 test('rerankL1：纯函数——深冻结入参不抛、两次一致、入参未被改', () => {

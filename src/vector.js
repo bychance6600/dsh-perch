@@ -23,13 +23,25 @@ function isVector(value) {
 export function cosine(a, b) {
   try {
     if (!isVector(a) || !isVector(b) || a.length !== b.length) return null;
+    // 先按各自最大绝对值缩放，避免大数平方溢出 / 小数平方下溢把非零向量误判成零。
+    let ma = 0;
+    let mb = 0;
+    for (let i = 0; i < a.length; i += 1) {
+      const ax = Math.abs(a[i]);
+      const bx = Math.abs(b[i]);
+      if (ax > ma) ma = ax;
+      if (bx > mb) mb = bx;
+    }
+    if (ma === 0 || mb === 0) return null;
     let dot = 0;
     let na = 0;
     let nb = 0;
     for (let i = 0; i < a.length; i += 1) {
-      dot += a[i] * b[i];
-      na += a[i] * a[i];
-      nb += b[i] * b[i];
+      const x = a[i] / ma;
+      const y = b[i] / mb;
+      dot += x * y;
+      na += x * x;
+      nb += y * y;
     }
     if (na === 0 || nb === 0) return null;
     const value = dot / Math.sqrt(na * nb);
@@ -59,13 +71,15 @@ function copyHits(hits) {
  * 失败降级时返回原 hits 的拷贝（原顺序）、degraded:true、reason 一句话；永不抛。
  */
 export function rerankL1(input) {
-  const hitsIn = input !== null && typeof input === 'object' ? input.hits : undefined;
-  const fallback = (reason) => ({ results: copyHits(hitsIn), degraded: true, reason });
   try {
     if (input === null || typeof input !== 'object') {
       return { results: [], degraded: true, reason: '参数不是对象' };
     }
-    const { events, hits, query, embed } = input;
+    const events = input.events;
+    const hits = input.hits;
+    const query = input.query;
+    const embed = input.embed;
+    const fallback = (reason) => ({ results: copyHits(hits), degraded: true, reason });
     if (!Array.isArray(events) || !Array.isArray(hits)) {
       return { results: [], degraded: true, reason: 'events 或 hits 不是数组' };
     }
@@ -118,6 +132,6 @@ export function rerankL1(input) {
     });
     return { results: decorated.map((d) => d.result), degraded: false, reason: null };
   } catch {
-    return fallback('处理入参时出错');
+    return { results: [], degraded: true, reason: '处理入参时出错' };
   }
 }
