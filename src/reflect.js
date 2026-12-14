@@ -86,6 +86,10 @@ export function recordReplay({
     fail('E_BAD_ARGUMENT', 'recordReplay：refs 必须是非空字符串数组（指向旧事）', { context: { field: 'refs' } });
   }
   if (!isStringArray(tags)) fail('E_BAD_ARGUMENT', 'recordReplay：tags 必须是字符串数组', { context: { field: 'tags' } });
+  const signal = SIGNAL_TAGS.find((tag) => tags.includes(tag));
+  if (signal !== undefined) {
+    fail('E_BAD_ARGUMENT', `recordReplay：tags 不能含 '${signal}'（重演不是有料信号）`, { context: { field: 'tags', tag: signal } });
+  }
   const replayTags = tags.includes('replay') ? [...tags] : [...tags, 'replay'];
   return appendThink({ fn: 'recordReplay', file, body, refs, tags: replayTags, audience, now });
 }

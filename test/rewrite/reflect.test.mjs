@@ -172,9 +172,13 @@ test('recordReplay：强制带 replay 标签、refs 必填非空、追加事件�
   expectBadArgument(() => recordReplay({ file, body: '空 refs', refs: [] }), 'refs=[]');
   expectBadArgument(() => recordReplay({ file, body: '缺 refs' }), 'refs 缺失');
   expectBadArgument(() => recordReplay({ file, body: '坏 refs', refs: [1] }), 'refs 非字符串');
+  for (const tag of ['conflict', 'promise', 'milestone']) {
+    expectBadArgument(() => recordReplay({ file, body: '不收有料标签', refs: [old.id], tags: [tag] }), `tags 含 ${tag}`);
+  }
   assert.equal(statSync(file).size, before, '不合法入参不写盘');
   const fresh = tempLedger(t);
   expectBadArgument(() => recordReplay({ file: fresh.file, body: '空 refs', refs: [] }), '新账本 refs=[]');
+  expectBadArgument(() => recordReplay({ file: fresh.file, body: '不收有料标签', refs: [old.id], tags: ['conflict'] }), '新账本有料标签');
   assert.equal(existsSync(fresh.file), false, '不合法的重演不该建文件');
   assert.deepEqual(ledger.verifyChain(), { ok: true, entries: 4, problems: [] });
 });
