@@ -102,6 +102,8 @@ test('禁止内容：每条都被 identityProblems 抓出，组装时抛 E_BAD_A
     ['Windows 路径', 'C:\\x'],
     ['Users 路径', '/Users/me/x'],
     ['反斜杠路径片段', 'foo\\bar'],
+    ['中文反斜杠路径', '资料' + String.fromCharCode(92) + '状态'],
+    ['数值', '这台电脑有16GB内存。'],
     ['字段 turn_id', 'turn_id=1'],
     ['字段 body_hash', 'body_hash'],
     ['字段 self_hash', 'self_hash'],
@@ -140,6 +142,7 @@ test('禁止内容：每条都被 identityProblems 抓出，组装时抛 E_BAD_A
       `${label}（brief）`,
     );
   }
+  assert.ok(identityProblems('32 分钟').length > 0 && identityProblems('一天醒２次').length > 0);
 });
 
 test('字段名按词边界匹配：普通英文单词里的片段不误报', () => {

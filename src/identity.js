@@ -26,7 +26,7 @@ const BOUNDED_FIELDS = FIELD_NAMES.map((name) => ({
 
 const PATH_TOKENS = ['~/.perch', '/.perch', '/.dsh-perch', '/Users/'];
 const DRIVE_PATH = /[A-Za-z]:[\\/]/;
-const BACKSLASH_PATH = /\\[A-Za-z0-9_.~-]/;
+const BACKSLASH_PATH = /\\\S/;
 const FORBIDDEN_WORDS = ['必须', '禁止', '不许', '不可以'];
 const PERSONA_ASSERTION = /你是[^。\n]*的人/;
 
@@ -57,6 +57,7 @@ export function identityProblems(text) {
     }
 
     if (text.includes('自动生成')) addProblem(problems, '含「自动生成」');
+    if (/[\d０-９]/.test(text)) addProblem(problems, '含数值');
 
     for (const word of FORBIDDEN_WORDS) {
       if (text.includes(word)) addProblem(problems, `含可背禁令词：${word}`);
