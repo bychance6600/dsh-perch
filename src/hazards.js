@@ -50,10 +50,10 @@ export function hazardsOf(event) {
   } catch { return []; }
 }
 
-/** 读 maxDepth：options 非对象按缺省；读取抛错 / 非 ≥1 整数 → E_BAD_ARGUMENT。 */
+/** 读 maxDepth：null/undefined 用缺省；options 非普通对象 / 读取抛错 / 非 ≥1 整数 → E_BAD_ARGUMENT。 */
 function readMaxDepth(options) {
   if (options === null || options === undefined) return 8;
-  if (typeof options !== 'object' && typeof options !== 'function') return 8;
+  if (!isPlainObject(options)) fail('E_BAD_ARGUMENT', `provenanceChain：options 必须是普通对象，收到 ${describeValue(options)}`);
   let raw;
   try { raw = options.maxDepth; } catch (cause) {
     fail('E_BAD_ARGUMENT', `provenanceChain：maxDepth 读取失败：${describeValue(cause?.message ?? cause)}`);

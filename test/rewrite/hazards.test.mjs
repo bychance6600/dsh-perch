@@ -151,17 +151,24 @@ test('provenanceChain：默认最多 8 跳', () => {
   assert.deepEqual(result.chain.map((x) => x.id), ['e12', 'e11', 'e10', 'e9', 'e8', 'e7', 'e6', 'e5']);
 });
 
-test('provenanceChain：maxDepth 非法抛 E_BAD_ARGUMENT', () => {
-  for (const bad of [0, -1, 1.5, NaN, Infinity, '2', null, {}, () => {}]) {
+test('provenanceChain：maxDepth/options 非法抛 E_BAD_ARGUMENT', () => {
+  const calls = [
+    ...[0, -1, 1.5, NaN, Infinity, '2', null, {}, () => {}].map((maxDepth) => () => provenanceChain([], 'e1', { maxDepth })),
+    ...[0, 'x', [], true, () => {}, new Date()].map((options) => () => provenanceChain([], 'e1', options)),
+  ];
+  for (const call of calls) {
     let caught = null;
-    try { provenanceChain([], 'e1', { maxDepth: bad }); } catch (error) { caught = error; }
-    assert.ok(caught !== null, `maxDepth=${String(bad)} 应抛 E_BAD_ARGUMENT`);
+    try { call(); } catch (error) { caught = error; }
+    assert.ok(caught !== null, '应抛 E_BAD_ARGUMENT');
     assert.ok(isPerchError(caught));
     assert.equal(caught.code, 'E_BAD_ARGUMENT');
   }
-  assert.deepEqual(provenanceChain([], 'e1', {}).chain, []);
-  assert.deepEqual(provenanceChain([], 'e1', { maxDepth: 1 }).chain, []);
-  assert.deepEqual(provenanceChain([], 'e1').chain, []);
+  const optsBoom = {};
+  Object.defineProperty(optsBoom, 'maxDepth', { get() { throw new Error('选项炸了'); }, enumerable: true });
+  assert.throws(() => provenanceChain([], 'e1', optsBoom), (error) => error?.code === 'E_BAD_ARGUMENT');
+  for (const options of [undefined, null, {}, { maxDepth: 2 }]) {
+    assert.deepEqual(provenanceChain([], 'e1', options).chain, []);
+  }
 });
 
 test('provenanceChain：provenanceOf 为 null 的事件跳过、记 problems 并停止', () => {
