@@ -100,6 +100,25 @@ test('reflectionMarker：没有反思是 0；写两条 recordReflection 后取�
   assert.equal(reflectionMarker(eventsOf(file)), second.seq);
 });
 
+test('reflectionMarker：重演不算反思标记（反思之后再重演仍指向那条反思；只有重演是 0）', (t) => {
+  const { file } = tempLedger(t);
+  const reflection = recordReflection({ file, body: '我把这件事想明白了', now: () => new Date('2026-12-14T12:00:00Z') });
+  const replay = recordReplay({
+    file, body: '我提一句旧事', refs: [reflection.id], now: () => new Date('2026-12-14T12:01:00Z'),
+  });
+  assert.equal(replay.seq, 2);
+  assert.deepEqual(replay.tags, ['replay']);
+  assert.equal(reflectionMarker(eventsOf(file)), reflection.seq, '重演不该推进反思标记');
+
+  const fresh = tempLedger(t);
+  const old = fresh.ledger.append({
+    id: 'ev-old', turn_id: 'turn-0', type: 'utterance', ts: '2026-12-14T09:00:00+08:00', body: '旧事',
+    source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
+  });
+  recordReplay({ file: fresh.file, body: '只提旧事', refs: [old.id], now: () => new Date('2026-12-14T12:02:00Z') });
+  assert.equal(reflectionMarker(eventsOf(fresh.file)), 0, '只有重演时 marker 为 0');
+});
+
 test('recordReflection：追加 think/think/来源=她；字段对、默认值对、旧行不改', (t) => {
   const { file, ledger } = tempLedger(t);
   const old = ledger.append({

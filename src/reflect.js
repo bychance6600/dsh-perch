@@ -41,13 +41,14 @@ export function wantsReflection(signals) {
   return SIGNAL_NAMES.some((name) => Number.isFinite(signals[name]) && signals[name] > 0);
 }
 
-/** 账本里最后一条反思（think / think / 来源=她）的 seq，没有则 0；给调用方算 sinceSeq。 */
+/** 账本里最后一条反思（think / think / 来源=她，且不含 'replay' 标签）的 seq，没有则 0；给调用方算 sinceSeq。 */
 export function reflectionMarker(events) {
   if (!Array.isArray(events)) fail('E_BAD_ARGUMENT', 'reflectionMarker：events 必须是事件数组');
   let marker = 0;
   for (const event of events) {
     if (!isPlainObject(event)) continue;
     if (event.type !== 'think' || event.action !== 'think' || event.source?.kind !== 'her') continue;
+    if (Array.isArray(event.tags) && event.tags.includes('replay')) continue;
     if (Number.isInteger(event.seq) && event.seq > marker) marker = event.seq;
   }
   return marker;
