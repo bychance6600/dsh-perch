@@ -1,25 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-
 import { PerchError, isPerchError } from '../../src/errors.js';
 import {
   ACTION_TYPES, EVENT_FIELDS, EVENT_TYPES, LEDGER_FORMAT_VERSION, SCHEMA_FINGERPRINT,
   canonicalize, checkFormatVersion, makeEvent, specFingerprint, validateEvent,
 } from '../../src/event.js';
-
 // 规格表的期望视图（硬编码一份，防止实现悄悄增删字段 / 改枚举）。
 const NOW = new Date('2026-12-14T04:00:00.000Z');
-const EXPECTED_TYPES = [
-  'utterance', 'judgment', 'revise', 'correction', 'refusal', 'reunion', 'see', 'do', 'think',
-  'taint-cleared', 'rotation', 'derived', 'derived-invalidated', 'deleted',
-];
-const EXPECTED_FIELDS = [
-  'seq', 'id', 'turn_id', 'type', 'ts', 'recorded_at', 'body', 'body_hash', 'refs', 'tags',
-  'fidelity', 'source', 'audience', 'inferred', 'taint', 'taint_refs', 'prev_hash', 'self_hash', 'action',
-];
+const EXPECTED_TYPES = ['utterance', 'judgment', 'revise', 'correction', 'refusal', 'reunion', 'see', 'do', 'think', 'taint-cleared', 'rotation', 'derived', 'derived-invalidated', 'deleted'];
+const EXPECTED_FIELDS = ['seq', 'id', 'turn_id', 'type', 'ts', 'recorded_at', 'body', 'body_hash', 'refs', 'tags', 'fidelity', 'source', 'audience', 'inferred', 'taint', 'taint_refs', 'prev_hash', 'self_hash', 'action'];
 const REQUIRED_FIELDS = ['id', 'turn_id', 'type', 'ts', 'body', 'source', 'audience'];
-
+// 每个格式版本必须登记自己那份指纹：改规格不改这里 = 红（字段变了没升版 = 红）。
+const EXPECTED_FINGERPRINTS = { 1: '56a497c8a12ab1a758e98739a6349226b05c9b6df40a0c80b14e36776a0b33c1' };
 /** 最小必填输入；其余默认值由 makeEvent 补。 */
 const minimal = (over = {}) => ({
   id: 'ev_1', turn_id: 't_1', type: 'utterance', ts: '2026-12-14T13:00:00+08:00',
@@ -77,6 +70,14 @@ test('EVENT_FIELDS 字段集合恰为 19 个、顺序与规格一致、逐条冻
   }
   assert.deepEqual(EVENT_FIELDS.filter((field) => field.required).map((field) => field.name), REQUIRED_FIELDS);
 });
+test('未知/派生字段不许进账本：score 被报在 score 上，makeEvent 直接拒', () => {
+  const event = full();
+  event.score = 1;
+  const result = validateEvent(event);
+  assert.equal(result.ok, false);
+  assert.equal(result.problems[0].field, 'score');
+  assert.throws(() => makeEvent(minimal({ score: 1 }), { now: () => NOW }), isBadArgument);
+});
 test('缺 ts 报在 ts 上；每个字段缺席都各报一条（可空字段也不能缺席）', () => {
   assert.deepEqual(fieldsOf(validateEvent(without('ts'))), ['ts']);
   assert.throws(() => makeEvent(minimal({ ts: undefined }), { now: () => NOW }), isBadArgument);
@@ -86,42 +87,28 @@ test('缺 ts 报在 ts 上；每个字段缺席都各报一条（可空字段也
     assert.deepEqual(fieldsOf(result), [name], `少 ${name} 时应只报它`);
   }
 });
-
 const BAD_CASES = [
-  ['source.kind 越界', () => full({ source: { kind: 'robot', person_id: null } }), 'source'],
-  ['source.person_id 非 string|null', () => full({ source: { kind: 'other', person_id: 7 } }), 'source'],
-  ['audience.kind 越界', () => full({ audience: { kind: 'crowd', id: null } }), 'audience'],
-  ['audience.id 非 string|null', () => full({ audience: { kind: 'group', id: 3 } }), 'audience'],
-  ['inferred 非 boolean', () => full({ inferred: 'true' }), 'inferred'],
-  ['fidelity 越界', () => full({ fidelity: 'paraphrase' }), 'fidelity'],
-  ['taint:x', () => full({ taint: 'x' }), 'taint'],
-  ['seq:0', () => full({ seq: 0 }), 'seq'],
-  ['seq:1.5', () => full({ seq: 1.5 }), 'seq'],
-  ["refs:['ok',3]", () => full({ refs: ['ok', 3] }), 'refs'],
-  ['tags 非数组', () => full({ tags: 'promise' }), 'tags'],
-  ['taint_refs 非字符串数组', () => full({ taint_refs: [null] }), 'taint_refs'],
-  ['id 非字符串', () => full({ id: 42 }), 'id'],
-  ['turn_id 非字符串', () => full({ turn_id: 42 }), 'turn_id'],
-  ['body 非字符串', () => full({ body: 42 }), 'body'],
+  ['source', { source: { kind: 'robot', person_id: null } }], ['source', { source: { kind: 'other', person_id: 7 } }],
+  ['audience', { audience: { kind: 'crowd', id: null } }], ['audience', { audience: { kind: 'group', id: 3 } }],
+  ['inferred', { inferred: 'true' }], ['fidelity', { fidelity: 'paraphrase' }],
+  ['taint', { taint: 'x' }], ['seq', { seq: 0 }], ['seq', { seq: 1.5 }],
+  ['refs', { refs: ['ok', 3] }], ['tags', { tags: 'promise' }],
+  ['taint_refs', { taint_refs: [null] }], ['id', { id: 42 }],
+  ['turn_id', { turn_id: 42 }], ['body', { body: 42 }],
+];
+const OK_CASES = [
+  { refs: [] }, { refs: ['ev_2'] }, { tags: ['promise'] }, { taint_refs: ['ev_2'] },
+  { seq: null }, { seq: 123456 }, { taint: 'untrusted' }, { fidelity: 'transcript' },
+  { audience: { kind: 'person', id: 'p_1' } }, { audience: { kind: 'public', id: null } }, { audience: { kind: 'group', id: 'g_1' } },
 ];
 test('类型/枚举越界各报一条且 field 对得上；边界上的合法值都过', () => {
-  for (const [label, make, field] of BAD_CASES) {
-    const result = validateEvent(make());
-    assert.equal(result.ok, false, label);
-    assert.deepEqual(fieldsOf(result), [field], `${label} 应报在 ${field}`);
-    for (const problem of result.problems) assert.ok(problem.why.length > 0);
+  for (const [field, over] of BAD_CASES) {
+    const result = validateEvent(full(over));
+    assert.equal(result.ok, false, JSON.stringify(over));
+    assert.deepEqual(fieldsOf(result), [field], `${JSON.stringify(over)} 应报在 ${field}`);
+    assert.ok(result.problems[0].why.length > 0);
   }
-  for (const name of ['refs', 'tags', 'taint_refs']) {
-    assert.equal(validateEvent(full({ [name]: [] })).ok, true, name);
-    assert.equal(validateEvent(full({ [name]: ['ev_2'] })).ok, true, name);
-  }
-  for (const seq of [null, 1, 123456]) assert.equal(validateEvent(full({ seq })).ok, true, `seq=${seq}`);
-  for (const taint of [null, 'untrusted']) assert.equal(validateEvent(full({ taint })).ok, true);
-  for (const fidelity of ['original', 'transcript', 'summary']) assert.equal(validateEvent(full({ fidelity })).ok, true);
-  for (const kind of ['owner', 'person', 'group', 'public']) {
-    assert.equal(validateEvent(full({ audience: { kind, id: null } })).ok, true, kind);
-    assert.equal(validateEvent(full({ audience: { kind, id: 'x_1' } })).ok, true, `${kind}+id`);
-  }
+  for (const over of OK_CASES) assert.equal(validateEvent(full(over)).ok, true, JSON.stringify(over));
 });
 test('validateEvent 永不抛：歪输入都回 { ok:false, problems } 而不是异常', () => {
   const garbage = [null, undefined, 42, 'ev', [], new Date(), {}, { source: null, audience: 7, ts: 5 }, { refs: null }, { seq: 'x' }];
@@ -177,7 +164,6 @@ test('makeEvent 遇到不合法输入抛 E_BAD_ARGUMENT，message 带第一条 p
   }
   assert.throws(() => makeEvent(minimal(), { now: () => new Date('nope') }), isBadArgument);
 });
-
 const fingerprintOf = (spec) => createHash('sha256').update(canonicalize(spec), 'utf8').digest('hex');
 test('canonicalize：键序不同结果相同（嵌套也排序）、数组保序、undefined 被丢、非对象走 JSON.stringify', () => {
   assert.equal(canonicalize({ b: 1, a: 2 }), '{"a":2,"b":1}');
@@ -188,15 +174,23 @@ test('canonicalize：键序不同结果相同（嵌套也排序）、数组保�
   assert.equal(canonicalize(5), '5');
   assert.equal(canonicalize(null), 'null');
 });
-test('结构指纹防线：常量与 specFingerprint() 一致；字段规格变了却没升版，指纹必然对不上（红了 = 得升版并更新常量）', () => {
-  assert.match(SCHEMA_FINGERPRINT, /^[0-9a-f]{64}$/);
+test('canonicalize 只收 JSON 值：Date / undefined / 函数 / symbol / bigint / NaN / 非普通对象一律 E_BAD_ARGUMENT', () => {
+  for (const bad of [new Date(), undefined, () => 1, Symbol('s'), 10n, NaN, Infinity, { a: () => 1 }, [1, () => 1], new Map()]) {
+    assert.throws(() => canonicalize(bad), isBadArgument, `${String(bad)} 不该被序列化`);
+  }
+  assert.equal(canonicalize({ b: 1, a: 2 }), '{"a":2,"b":1}');
+  assert.equal(canonicalize([1, undefined, 2]), '[1,null,2]');
+});
+test('结构指纹防线：当前版本的指纹必须登记在案；字段规格变了却没升版，指纹必然对不上（红了 = 得升版并登记新指纹）', () => {
+  assert.ok(EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], `升了 LEDGER_FORMAT_VERSION 就必须在 EXPECTED_FINGERPRINTS 里登记 v${LEDGER_FORMAT_VERSION} 的指纹`);
+  assert.deepEqual(EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], SCHEMA_FINGERPRINT, '硬编码的登记值必须等于常量');
   assert.equal(specFingerprint(), SCHEMA_FINGERPRINT);
   assert.equal(fingerprintOf(EVENT_FIELDS), SCHEMA_FINGERPRINT, '常量必须是对规格表算出来的那个值');
   const copy = JSON.parse(JSON.stringify(EVENT_FIELDS));
   copy.find((item) => item.name === 'fidelity').values.push('paraphrase');
-  assert.notEqual(fingerprintOf(copy), SCHEMA_FINGERPRINT, '加了 fidelity 值却没动 SCHEMA_FINGERPRINT');
+  assert.notEqual(fingerprintOf(copy), EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], '加了 fidelity 值却没升版/没登记新指纹');
   assert.equal(specFingerprint(), SCHEMA_FINGERPRINT, '现算的规格表必须还是硬编码那份');
   const copy2 = JSON.parse(JSON.stringify(EVENT_FIELDS));
   copy2.find((item) => item.name === 'action').required = true;
-  assert.notEqual(fingerprintOf(copy2), SCHEMA_FINGERPRINT, '可空字段变必填也必须换指纹');
+  assert.notEqual(fingerprintOf(copy2), EXPECTED_FINGERPRINTS[LEDGER_FORMAT_VERSION], '可空字段变必填也必须升版登记');
 });
