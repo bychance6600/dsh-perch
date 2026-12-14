@@ -90,6 +90,7 @@ test('缺必需项各自报；cleared_by 非法 / target_refs 元素为空 → �
   assert.match(clearProofProblems(cleared(5, 'c1', { scope: '' }))[0], /scope/);
   assert.match(clearProofProblems(cleared(5, 'c1', { evidence_refs: 'ev1' }))[0], /evidence_refs/);
   assert.match(clearProofProblems(cleared(5, 'c1', { evidence_refs: [1] }))[0], /evidence_refs/);
+  assert.match(clearProofProblems(cleared(5, 'c1', { evidence_refs: [''] }))[0], /evidence_refs/);
   assert.match(clearProofProblems(cleared(5, 'c1', { evidence_refs: undefined }))[0], /evidence_refs/);
 });
 
@@ -126,6 +127,25 @@ test('owner / system 合规 proof → review-only，不算判断层消解', () =
   const broken = cleared(5, 'c1', { cleared_by: 'owner', stance: undefined });
   assert.equal(clearEffect(broken), null);
   assert.equal(isRejudgedClear(broken), false);
+  // taint-cleared 但 body 缺项 → null
+  const incomplete = cleared(5, 'c1', { stance: undefined });
+  assert.equal(clearEffect(incomplete), null);
+  assert.equal(isRejudgedClear(incomplete), false);
+});
+
+test('r1 BLOCK 复跑：clearEffect 只认 type === taint-cleared（非 taint-cleared / type 抛错 → null）', () => {
+  const utterance = {
+    seq: 1, type: 'utterance', body: JSON.stringify({ cleared_by: 'her', target_refs: ['e1'] }),
+  };
+  assert.deepEqual(clearProofProblems(utterance), []);
+  assert.equal(clearEffect(utterance), null);
+  assert.equal(isRejudgedClear(utterance), false);
+  assert.deepEqual(rejudgedTargets([utterance]), []);
+
+  const typeBoom = boom(cleared(), 'type');
+  assert.equal(clearEffect(typeBoom), null);
+  assert.equal(isRejudgedClear(typeBoom), false);
+  assert.deepEqual(rejudgedTargets([typeBoom]), []);
 });
 
 test('rejudgedTargets：只收 her 合规事件的 target_refs，按 seq 升序保序去重；坏条目不抛', () => {

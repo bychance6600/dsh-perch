@@ -30,19 +30,14 @@ function isStringArray(value) {
   try {
     const { length } = value;
     if (!Number.isInteger(length) || length < 0) return false;
-    for (let i = 0; i < length; i += 1) if (typeof value[i] !== 'string') return false;
+    for (let i = 0; i < length; i += 1) if (!nonEmptyString(value[i])) return false;
     return true;
   } catch { return false; }
 }
 
 function isNonEmptyStringArray(value) {
   if (!safeIsArray(value)) return false;
-  try {
-    const { length } = value;
-    if (!Number.isInteger(length) || length <= 0) return false;
-    for (let i = 0; i < length; i += 1) if (!nonEmptyString(value[i])) return false;
-    return true;
-  } catch { return false; }
+  try { return value.length > 0 && isStringArray(value); } catch { return false; }
 }
 
 const copyStrings = (value) => { const out = []; for (let i = 0; i < value.length; i += 1) out.push(value[i]); return out; };
@@ -95,6 +90,8 @@ export function clearProofProblems(event) {
 /** 消解效果：'rejudged'（her 合规）/ 'review-only'（owner/system 合规）/ null（不合规或不归本条管）。永不抛。 */
 export function clearEffect(event) {
   try {
+    if (!isPlainObject(event)) return null;
+    if (readField(event, 'type') !== 'taint-cleared') return null;
     if (clearProofProblems(event).length !== 0) return null;
     const read = readProof(event);
     if (read.proof === null) return null;
