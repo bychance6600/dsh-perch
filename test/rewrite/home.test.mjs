@@ -72,6 +72,19 @@ test('新 root：建出全部目录 + config.json，created 记全（root、9 �
   assert.deepEqual(result.created, [p.root, ...DIRS.map((key) => p[key]), p.config]);
 });
 
+test('多级新 root（<tmp>/a/b，a 也不存在）：created 仍含 root 与全部 9 个目录 + config，第二次为空', (t) => {
+  const root = path.join(tmp(t), 'a', 'b');
+  const p = pathsFor(root);
+  const first = provisionHome({ root, now: NOW });
+  assert.equal(fs.existsSync(root), true);
+  assert.deepEqual(first.created, [p.root, ...DIRS.map((key) => p[key]), p.config]);
+  for (const key of DIRS) {
+    assert.equal(fs.statSync(p[key]).isDirectory(), true, `${key} 应是目录`);
+  }
+  const second = provisionHome({ root, now: NOW });
+  assert.deepEqual(second.created, []);
+});
+
 test('不预建空文件冒充记忆：profile / commitments / derivedState / events 都不存在', (t) => {
   const root = path.join(tmp(t), 'home');
   const { paths } = provisionHome({ root, now: NOW });

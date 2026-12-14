@@ -45,14 +45,14 @@ export function pathsFor(root) {
 }
 
 function ensureDir(dir, created) {
-  let made;
+  // 先记存在性再建：mkdirSync(recursive) 新建多级时只返回「最上层新建目录」，不能拿返回值判 dir 本身。
+  const existed = fs.existsSync(dir);
   try {
-    made = fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true });
   } catch (cause) {
     fail('E_IO', `数据目录建不出来：${dir}`, { cause, context: { dir } });
   }
-  // 已存在时 mkdirSync 返回 undefined；真建了才进 created（调用顺序保证这里每个 dir 都是单层新建）。
-  if (made !== undefined) created.push(dir);
+  if (!existed) created.push(dir);
 }
 
 /** now() 给出的时间转成 ISO 串；给不出合法时间就拒（和 anchor.js 的 createdAtOf 同一口径）。 */
