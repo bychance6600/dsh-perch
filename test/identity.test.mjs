@@ -272,6 +272,27 @@ test('attachAssembleFix：挂在 agent.ctx 上（不是全局），拿到 next()
   assert.deepEqual(out.sections.map((s) => s.name), [IDENTITY_SECTION])
 })
 
+test('attachAssembleFix：预取段必须带 order（DSH 0.3.0 把 section.order 写进 system/message，缺了会报非 JSON）', async () => {
+  clearWakeSection()
+  const handlers = {}
+  const agent = {
+    ctx: { on: (evt, fn) => { handlers[evt] = fn; return () => {} } },
+    session: {
+      id: 's1',
+      snapshotEvents: () => [
+        { seq: 1, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '你好' }] } },
+      ],
+    },
+  }
+  attachAssembleFix(agent, { root: '/tmp/fake-root', prefetch: async () => ({ text: '想起一件事', count: 1 }) })
+  const host = { sections: [{ name: IDENTITY_SECTION, order: IDENTITY_ORDER, text: '## 你是谁' }] }
+  const out = await handlers['system-prompt/assemble']({}, {}, async () => host)
+  const sec = out.sections.find((s) => s.name === 'perch:prefetch')
+  assert.ok(sec, '预取命中时要插入预取段')
+  assert.equal(typeof sec.order, 'number', '预取段必须有 order（0.3.0 写 system/message 会带 section.order）')
+  assert.ok(Number.isFinite(sec.order))
+})
+
 test('attachAssembleFix：老宿主没有 ctx.on 时返回 undefined，不抛', () => {
   assert.equal(attachAssembleFix({ ctx: {} }), undefined)
   assert.equal(attachAssembleFix({}), undefined)
