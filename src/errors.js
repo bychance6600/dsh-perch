@@ -48,7 +48,8 @@ export const ERROR_CODES = Object.freeze(
 /** 错误类。code 决定 kind / retryable，调用方不用自己编。 */
 export class PerchError extends Error {
   constructor(code, message, options) {
-    const spec = ERROR_CODES[code];
+    // 只认码表自己的键：toString / constructor / __proto__ 这些原型链上的名字不算码。
+    const spec = Object.hasOwn(ERROR_CODES, code) ? ERROR_CODES[code] : undefined;
     if (!spec) throw new TypeError(`unknown error code: ${String(code)}`);
     const opts = options !== null && typeof options === 'object' ? options : {};
     const text = message === undefined ? spec.zh : String(message);

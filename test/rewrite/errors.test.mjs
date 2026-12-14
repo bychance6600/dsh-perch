@@ -103,7 +103,9 @@ test('fail 抛 PerchError', () => {
 });
 
 test('未知码直接 TypeError，不兜底成 E_INTERNAL', () => {
-  for (const bad of ['E_LEDGER', 'E_io', '', 'NOPE', undefined, 42]) {
+  // 原型链上的名字不是码：码表是普通对象，按码查表必须用「自有键」判据。
+  const unknowns = ['E_LEDGER', 'E_io', '', 'NOPE', undefined, 42, 'toString', 'constructor', '__proto__', 'hasOwnProperty'];
+  for (const bad of unknowns) {
     assert.throws(
       () => fail(bad, '不该静默'),
       (error) => {
