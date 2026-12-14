@@ -181,6 +181,27 @@ test('50KB 以上的账本 tail 也只看尾部', (t) => {
   assert.deepEqual(ledger.verifyChain(), { ok: true, entries: 40, problems: [] });
 });
 
+test('末条 self_hash 不是字符串：tail 报 partial，append 不再接着写（不断链）', (t) => {
+  const { file, ledger } = tempLedger(t);
+  ledger.append(sample());
+  ledger.append(sample());
+  const lines = linesOf(file);
+  const last = JSON.parse(lines[1]);
+  last.self_hash = 123;
+  lines[1] = JSON.stringify(last);
+  writeFileSync(file, `${lines.join('\n')}\n`);
+  const tail = ledger.tail();
+  assert.equal(tail.partial, true);
+  assert.equal(tail.seq, 2);
+  assert.equal(tail.self_hash, null);
+  assert.throws(() => ledger.append(sample()), (error) => {
+    assert.ok(isPerchError(error));
+    assert.equal(error.code, 'E_LEDGER_PARSE');
+    return true;
+  });
+  assert.equal(linesOf(file).length, 2, '拒写不该往账本里留东西');
+});
+
 test('写不进去抛 E_LEDGER_APPEND，不建半行', (t) => {
   // 短写（writeSync 返回字节数不足）由 E_LEDGER_APPEND 兜住；真短写造不出来，只能测打不开的路径。
   const dir = mkdtempSync(join(tmpdir(), 'perch-ledger-'));

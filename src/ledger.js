@@ -96,8 +96,9 @@ export function openLedger({ file } = {}) {
       if (!isPlainObject(last) || !Number.isInteger(last.seq) || last.seq < 1) {
         return { exists: true, seq: 0, self_hash: null, bytes: size, partial: true };
       }
-      const selfHash = typeof last.self_hash === 'string' ? last.self_hash : null;
-      return { exists: true, seq: last.seq, self_hash: selfHash, bytes: size, partial };
+      // 末条 self_hash 不是非空字符串 = 链头坏了：跟末行半截一样算不完整，append 必须拒写（否则下一条 prev_hash 会续出断点）。
+      const selfHash = typeof last.self_hash === 'string' && last.self_hash !== '' ? last.self_hash : null;
+      return { exists: true, seq: last.seq, self_hash: selfHash, bytes: size, partial: partial || selfHash === null };
     } finally {
       closeSync(fd);
     }
