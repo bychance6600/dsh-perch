@@ -1,10 +1,7 @@
-/**
- * 第 1 层 · 账本追加器：一条事件 = 一行，一次 append + 单次 fsync。只追加（AGENTS §5）：不改写、不截断、
- * 不重排；`seq` / `prev_hash` 只从文件末条现读，不另存游标（账本是唯一真相）。哈希只经 event.js 的
- * `canonicalize`：`body_hash = sha256(body)`，`self_hash = sha256(canonicalize({...除 body/self_hash 外的
- * 全部字段, body_hash}))`；墓碑（`body: ''`）沿用调用方给的 body_hash，链不断。末行不完整拒写
- * （E_LEDGER_PARSE），修账本归 core-059/060；锚点、截尾、删改不在本卡。
- */
+/** 第 1 层 · 账本追加器：一条事件 = 一行，一次 append + 单次 fsync。只追加（AGENTS §5）：不改写、不截断、不重排；
+ * seq/prev_hash 只从文件末条现读，不另存游标。哈希只经 event.js 的 canonicalize：body_hash = sha256(body)，
+ * self_hash = sha256(canonicalize({...除 body/self_hash 外的全部字段, body_hash}))，墓碑沿用调用方给的 body_hash；
+ * 末行不完整拒写（E_LEDGER_PARSE），修账本归 059/060。锚点/截尾/删改不在本卡。 */
 import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, fsyncSync, openSync, readSync, writeSync } from 'node:fs';
 import { canonicalize, makeEvent, validateEvent } from './event.js';
@@ -14,7 +11,6 @@ const NL = 0x0a;
 const TAIL_CHUNK = 8 * 1024; // tail 的读块：只从尾部往前扩，不读全量
 const FILE_CHUNK = 64 * 1024; // verifyChain 的顺读块
 
-/** 账本里的哈希一律带 `sha256:` 前缀，裸十六进制不进账本。 */
 function sha256(text) {
   return `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
 }
@@ -112,7 +108,7 @@ export function openLedger({ file } = {}) {
     let fd;
     try {
       fd = openSync(file, 'a');
-      writeSync(fd, line);
+      if (writeSync(fd, line) !== Buffer.byteLength(line)) fail('E_LEDGER_APPEND', '写入字节数对不上（短写），账本可能留了半行');
       fsyncSync(fd);
     } catch (cause) {
       fail('E_LEDGER_APPEND', `账本写不进去：${file}`, { cause, context: { file } });
@@ -122,13 +118,14 @@ export function openLedger({ file } = {}) {
     }
   }
 
-  /** 追加一条：现读末条定 seq/prev_hash → makeEvent 补默认值 → 补两个哈希 → validateEvent → 落盘。 */
+  /** 追加一条：makeEvent 补默认值并校验（body 非字符串在算哈希前就拒）→ 补 seq/prev_hash/两个哈希 → 再校验 → 落盘。 */
   function append(input) {
     const last = tail();
     if (last.partial) fail('E_LEDGER_PARSE', `账本末行不完整，先修账本再写：${file}`, { context: { file } });
-    const draft = makeEvent({ ...(isPlainObject(input) ? input : {}), seq: last.seq + 1, prev_hash: last.self_hash });
+    const draft = makeEvent(input);
     const bodyHash = draft.body === '' ? draft.body_hash : sha256(draft.body); // 墓碑沿用调用方给的
-    const event = { ...draft, body_hash: bodyHash, self_hash: selfHashOf(draft, bodyHash) };
+    const event = { ...draft, seq: last.seq + 1, prev_hash: last.self_hash, body_hash: bodyHash };
+    event.self_hash = selfHashOf(event, bodyHash);
     const { ok, problems } = validateEvent(event);
     if (!ok) {
       const { field, why } = problems[0];
@@ -149,12 +146,10 @@ export function openLedger({ file } = {}) {
     }
     const problems = [];
     let entries = 0;
-    let lineNo = 0;
     let prevSeq = 0;
     let prevSelf = null;
     try {
       for (const line of iterateLines(fd)) {
-        lineNo += 1;
         if (!line.complete) {
           problems.push({ seq: prevSeq + 1, why: '末行没有以换行结尾（写到一半？）' });
           break;
@@ -166,13 +161,12 @@ export function openLedger({ file } = {}) {
         const whole = isPlainObject(event) && Number.isInteger(event.seq) && event.seq >= 1;
         const seq = whole ? event.seq : prevSeq + 1;
         if (!whole) {
-          problems.push({ seq, why: `第 ${lineNo} 行不是一条带 seq 的事件` });
+          problems.push({ seq, why: '不是一条带 seq 的事件（空行 / 坏对象 / 坏 JSON）' });
           continue;
         }
         entries += 1;
         if (event.seq !== prevSeq + 1) problems.push({ seq, why: `seq 不连续（上一条是 ${prevSeq}）` });
         if (event.body === '') {
-          // 墓碑没有原文可算，只校验「这条曾是什么」的 body_hash 还在。
           if (typeof event.body_hash !== 'string' || event.body_hash === '') problems.push({ seq, why: '正文为空却丢了 body_hash' });
         } else if (typeof event.body !== 'string') problems.push({ seq, why: 'body 不是字符串' });
         else if (event.body_hash !== sha256(event.body)) problems.push({ seq, why: 'body_hash 与正文对不上' });
