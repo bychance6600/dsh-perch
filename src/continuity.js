@@ -141,8 +141,8 @@ export function envelopeView(events, hit) {
       for (let i = 0; i < length; i += 1) {
         let item; try { item = events[i]; } catch { continue; }
         if (!isPlainObject(item) || get(item, 'seq', undefined) !== hitSeq || !nonEmptyString(get(item, 'body', undefined))) continue;
-        const raw = get(item, 'ts', null);
-        ts = typeof raw === 'string' ? raw : null;
+        const raw = get(item, 'ts', undefined);
+        ts = raw === undefined ? null : raw;
         break;
       }
     } catch { ts = null; }

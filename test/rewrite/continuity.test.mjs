@@ -137,9 +137,11 @@ test('envelopeView：099 信封 + ts，保留 kind/trust/降级文本；找不�
   assert.equal(noScore(out), true); assert.deepEqual(envelopeView(events, { seq: 1 }), out);
   const none = { ok: false, envelope: null };
   for (const [ev, hit] of [[events, { seq: 9 }], [null, { seq: 1 }], [undefined, { seq: 1 }], [events, null], [events, { seq: '1' }], [[], { seq: 1 }], [revoked([]), { seq: 1 }], [events, { get seq() { throw new Error('seq'); } }]]) assert.deepEqual(envelopeView(ev, hit), none);
-  assert.equal(envelopeView([event({ ts: 123 })], { seq: 1 }).envelope.ts, null);
+  assert.equal(envelopeView([event({ ts: 123 })], { seq: 1 }).envelope.ts, 123);
   assert.equal(envelopeView([event({ ts: null })], { seq: 1 }).envelope.ts, null);
   assert.equal(envelopeView([event({ ts: undefined })], { seq: 1 }).envelope.ts, null);
+  const noTs = event(); delete noTs.ts;
+  assert.equal(envelopeView([noTs], { seq: 1 }).envelope.ts, null);
   assert.deepEqual(envelopeView([boom(event(), 'ts')], { seq: 1 }), none);
   let tsReads = 0;
   const lateTs = event();
