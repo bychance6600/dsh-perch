@@ -12,20 +12,15 @@ function rd(obj, key) { try { return obj[key]; } catch { return undefined; } }
 const sourceOf = (ev) => { const s = rd(ev, 'source'); return isPlainObject(s) ? s : {}; };
 const isHer = (ev) => rd(sourceOf(ev), 'kind') === 'her';
 const cmpPersonId = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-/** ts → 毫秒数（有限数字或可解析字符串）；ts → 字符串（字符串原样，有限数字转字符串）。 */
+/** ts → 毫秒数（有限数字或可解析字符串，只用于排序）；ts 输出只认字符串，非字符串 → null。 */
 function tsValue(v) {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   if (typeof v !== 'string' || v.trim() === '') return null;
   const t = Date.parse(v);
   return Number.isFinite(t) ? t : null;
 }
-function tsString(v) {
-  if (typeof v === 'string') return v;
-  return typeof v === 'number' && Number.isFinite(v) ? String(v) : null;
-}
+function tsString(v) { return typeof v === 'string' ? v : null; }
 function seqValue(ev) { const s = rd(ev, 'seq'); return typeof s === 'number' && Number.isInteger(s) ? s : null; }
-
 /** 群事件筛选：普通对象、audience.kind==='group' 且 String(audience.id)===gid。 */
 function isGroupEvent(ev, gid) {
   if (!isPlainObject(ev)) return false;
@@ -43,19 +38,25 @@ function pickGroup(events, gid) {
   }
   return out;
 }
-
-/** 时间排序：双方 ts 可解析 → ts 升序；双方均不可解析且有整数 seq → seq 升序；否则保持原序（稳定）。 */
+/** 时间全序：有有效 ts 的在前按 ts 升序（同值原序）；无有效 ts 的在后按整数 seq 升序（缺 seq 排后，同值/同缺按原序）。 */
 function byTime(events) {
   return events
     .map((ev, i) => ({ ev, i, t: tsValue(rd(ev, 'ts')), s: seqValue(ev) }))
     .sort((a, b) => {
-      if (a.t !== null && b.t !== null) return a.t !== b.t ? a.t - b.t : a.i - b.i;
-      if (a.t === null && b.t === null && a.s !== null && b.s !== null && a.s !== b.s) return a.s - b.s;
+      if (a.t !== null || b.t !== null) {
+        if (a.t === null) return 1;
+        if (b.t === null) return -1;
+        return a.t !== b.t ? a.t - b.t : a.i - b.i;
+      }
+      if (a.s !== null || b.s !== null) {
+        if (a.s === null) return 1;
+        if (b.s === null) return -1;
+        if (a.s !== b.s) return a.s - b.s;
+      }
       return a.i - b.i;
     })
     .map((x) => x.ev);
 }
-
 /** addressedTo 或 mentions：保序去重非空字符串；坏输入 → []。 */
 function addressesOf(ev) {
   try {
@@ -71,7 +72,6 @@ function addressesOf(ev) {
     return out;
   } catch { return []; }
 }
-
 /** replyIds 首个非空字符串，否则 replyTo 非空字符串；否则 null。 */
 function replyToOf(ev) {
   try {
@@ -81,7 +81,6 @@ function replyToOf(ev) {
     return isNonEmptyString(r) ? r : null;
   } catch { return null; }
 }
-
 function senderOf(ev) {
   const src = sourceOf(ev), kind = rd(src, 'kind'), pid = rd(src, 'person_id');
   if (kind === 'her') return 'her';
@@ -100,7 +99,6 @@ function cmpSpeaker(a, b) {
   else if (tb !== null) return 1;
   return cmpPersonId(a.personId, b.personId);
 }
-
 /**
  * 群状态派生：{ ok, groupId, messages, topic, speakers, lastSpokeAt, aiStreak }。
  * 失败（events 非数组 / groupId 非非空串 / 顶层读抛）→ ok:false，其余字段 null。
@@ -114,7 +112,6 @@ export function groupState(events, groupId, opts) {
     let limit = rd(o, 'limit');
     if (!Number.isInteger(limit) || limit <= 0) limit = 50;
     const sorted = byTime(pickGroup(events, gid));
-
     const messages = sorted.slice(-limit).map((ev) => {
       const id = rd(ev, 'id'), body = rd(ev, 'body');
       return {
@@ -123,7 +120,6 @@ export function groupState(events, groupId, opts) {
         addressedTo: addressesOf(ev), replyTo: replyToOf(ev),
       };
     });
-
     let topic = null;
     for (const ev of sorted) {
       const t = rd(ev, 'topic');
@@ -131,7 +127,6 @@ export function groupState(events, groupId, opts) {
       const meta = rd(ev, 'meta');
       if (isPlainObject(meta)) { const mt = rd(meta, 'topic'); if (isNonEmptyString(mt)) topic = mt; }
     }
-
     const spk = new Map();
     let lastSpokeAt = null;
     for (const ev of sorted) {
@@ -145,7 +140,6 @@ export function groupState(events, groupId, opts) {
     return { ok: true, groupId: gid, messages, topic, speakers, lastSpokeAt, aiStreak };
   } catch { return fail; }
 }
-
 /**
  * 群名片派生：{ ok, cards }；只看群事件里的非她发送者（source.person_id 非空串）。
  * nickname/card/role 取最后见到的非空字符串（source 优先，其次 event 顶层）；按 personId 升序。
@@ -170,7 +164,6 @@ export function groupCards(events, groupId) {
     return { ok: true, cards: [...map.values()].sort((a, b) => cmpPersonId(a.personId, b.personId)) };
   } catch { return fail; }
 }
-
 /**
  * 群名片并入 people 副本：{ ok, people }；同 personId 命中 card 时写入 groupCards[groupId]，
  * 否则浅拷贝原样；不改入参；坏项跳过；非数组/groupId 坏/读抛 → ok:false people:null。
@@ -190,14 +183,12 @@ export function mergeGroupCards(people, groupId, cards) {
     const out = [];
     for (const p of people) {
       if (!isPlainObject(p)) continue;
-      const pid = rd(p, 'personId');
+      const pid = p.personId;
       if (!isNonEmptyString(pid)) continue;
-      let copy;
-      try { copy = { ...p }; } catch { continue; }
+      const copy = { ...p };
       if (byId.has(pid)) {
-        const old = rd(p, 'groupCards');
-        let base = {};
-        if (isPlainObject(old)) { try { base = { ...old }; } catch { base = {}; } }
+        const old = p.groupCards;
+        const base = isPlainObject(old) ? { ...old } : {};
         const c = byId.get(pid);
         copy.groupCards = { ...base, [gid]: { nickname: c.nickname, card: c.card, role: c.role } };
       }

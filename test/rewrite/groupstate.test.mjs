@@ -54,7 +54,6 @@ test('groupState：群筛选/消息映射/时间排序/speakers/topic/aiStreak/l
   }
   assert.deepEqual(groupState([], '100'), { ok: true, groupId: '100', messages: [], topic: null, speakers: [], lastSpokeAt: null, aiStreak: 0 });
 });
-
 test('groupState：topic 只取结构化 / 发送者回退 / 点名回复回退 / seq 排序 / aiStreak 重置', () => {
   const top = [
     ev('t1', '2026-12-15T11:00:00Z', { source: { kind: 'guest', person_id: 'p1' }, topic: '第一', body: 'a' }),
@@ -183,4 +182,19 @@ test('纯函数：深冻结不抛、getter 抛错/稀疏/撤销 Proxy 不抛、�
   assert.equal(/\bscore\b/i.test(src), false);
   for (const out of [s1, cards, merged, groupState([], '100')]) for (const k of Object.keys(out)) assert.equal(/score/i.test(k), false);
   assert.deepEqual(Object.keys(mod).sort(), ['groupCards', 'groupState', 'mergeGroupCards']);
+});
+test('r1：ts 输出不转串 / 混合排序全序 / merge 读抛 fail-closed', () => {
+  const n = groupState([{ audience: { kind: 'group', id: '100' }, source: { kind: 'her' }, ts: 1700000000000 }], '100');
+  assert.equal(n.ok, true); assert.equal(n.messages[0].ts, null); assert.equal(n.lastSpokeAt, null);
+  const ge = (pid, ts) => ({ audience: { kind: 'group', id: '100' }, source: { kind: 'guest', person_id: pid }, ts });
+  const sp = groupState([ge('p1', 1700000000000), ge('p2', 1700000000001)], '100');
+  assert.deepEqual(sp.messages.map((m) => m.sender), ['p1', 'p2']); assert.deepEqual(sp.speakers, [{ personId: 'p1', lastTs: null }, { personId: 'p2', lastTs: null }]);
+  const mixed = [ev('late', '2026-12-15T14:02:00Z', { source: { kind: 'guest', person_id: 'p1' } }), ev('none', 'not-a-time', { source: { kind: 'guest', person_id: 'p1' } }), ev('early', '2026-12-15T14:00:00Z', { source: { kind: 'guest', person_id: 'p1' } })];
+  assert.deepEqual(ids(groupState(mixed, '100')), ['early', 'late', 'none']);
+  const p = { personId: 'p1' }; Object.defineProperty(p, 'name', { enumerable: true, get() { throw new Error('boom'); } });
+  assert.deepEqual(mergeGroupCards([p], '100', []), { ok: false, people: null });
+  const p2 = { personId: 'p1' }; Object.defineProperty(p2, 'groupCards', { get() { throw new Error('boom'); } });
+  assert.deepEqual(mergeGroupCards([p2], '100', [{ personId: 'p1', nickname: 'a' }]), { ok: false, people: null });
+  const p3 = { personId: 'p1', groupCards: { get x() { throw new Error('boom'); } } };
+  assert.deepEqual(mergeGroupCards([p3], '100', [{ personId: 'p1', nickname: 'a' }]), { ok: false, people: null });
 });
