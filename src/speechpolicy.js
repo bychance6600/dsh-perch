@@ -67,10 +67,20 @@ export function resolvePolicy(overrides = {}) {
   return out;
 }
 
+function isPlainObject(v) {
+  if (!isObject(v)) return false;
+  try { const proto = Object.getPrototypeOf(v); return proto === Object.prototype || proto === null; } catch { return false; }
+}
+
 function policyForVerdict(policy) {
   if (policy === undefined) return DEFAULT_POLICY;
-  if (!isObject(policy)) return null;
-  try { return resolvePolicy(policy); } catch { return null; }
+  try {
+    if (!isPlainObject(policy)) return null;
+    const raw = {};
+    for (const key of Object.keys(INT_KEYS)) raw[key] = policy[key];
+    for (const key of BOOL_KEYS) raw[key] = policy[key];
+    return resolvePolicy(raw);
+  } catch { return null; }
 }
 
 /** hour 是否落在 [start, end) 的跨夜区间；start===end 视为空区间。 */
@@ -127,10 +137,11 @@ export function resolveSpeechOutcome(input) {
   } catch { return null; }
 }
 
-/** 陌生人私聊开关：policy.strangerDmEnabled === true；坏 policy → 默认（true）。永不抛。 */
+/** 陌生人私聊开关：仅普通对象且 policy.strangerDmEnabled === true 才放行；不传参用 DEFAULT_POLICY。永不抛。 */
 export function canAcceptStrangerDm(policy = DEFAULT_POLICY) {
   try {
-    if (!isObject(policy)) return DEFAULT_POLICY.strangerDmEnabled === true;
-    return resolvePolicy(policy).strangerDmEnabled === true;
-  } catch { return DEFAULT_POLICY.strangerDmEnabled === true; }
+    if (policy === DEFAULT_POLICY) return policy.strangerDmEnabled === true;
+    if (!isPlainObject(policy)) return false;
+    return policy.strangerDmEnabled === true;
+  } catch { return false; }
 }
