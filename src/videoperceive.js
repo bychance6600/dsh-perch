@@ -63,7 +63,7 @@ export function formatTimecode(seconds) {
 export function storyboardPlan(samples, options = {}) {
   try {
     if (!Array.isArray(samples)) return { ok: false, cells: null, covered: null, unsampled: null };
-    const cellsMax = readOption(options, 'cellsMax', DEFAULT_CELLS);
+    const cellsMax = Math.min(readOption(options, 'cellsMax', DEFAULT_CELLS), DEFAULT_CELLS);
     const valid = collectSamples(samples);
     if (valid.length === 0) return { ok: true, cells: [], covered: null, unsampled: [] };
     let picked;
@@ -89,7 +89,7 @@ export function storyboardPlan(samples, options = {}) {
 export function selectKeyframes(samples, options = {}) {
   try {
     if (!Array.isArray(samples)) return { ok: false, selected: null };
-    const max = readOption(options, 'max', DEFAULT_KEYFRAMES);
+    const max = Math.min(readOption(options, 'max', DEFAULT_KEYFRAMES), DEFAULT_KEYFRAMES);
     const valid = collectSamples(samples);
     const selected = [];
     for (const s of valid) {

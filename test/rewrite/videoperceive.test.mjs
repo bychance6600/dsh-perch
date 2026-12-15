@@ -63,7 +63,7 @@ test('selectKeyframes：三信号阈值、剔除 logo/片头片尾/黑场、排�
   assert.deepEqual(selectKeyframes(mixed), selectKeyframes(mixed));
   const many = Array.from({ length: 5 }, (_, i) => ({ t: i, frameNo: i + 1, audioVoiced: true }));
   for (const m of [0, -1, 1.5, 'x', NaN, null]) assert.equal(selectKeyframes(many, { max: m }).selected.length, 3);
-  assert.equal(selectKeyframes(many, { max: 2 }).selected.length, 2);
+  assert.equal(selectKeyframes(many, { max: 2 }).selected.length, 2); assert.equal(selectKeyframes(many, { max: 50 }).selected.length, 3);
   const dirty = [null, 'x', [], { t: -1, frameNo: 1, audioVoiced: true }, { t: 1, frameNo: 1.5, audioVoiced: true }, { t: 1 }, { t: 2, frameNo: 7, audioVoiced: true }];
   assert.deepEqual(selectKeyframes(dirty).selected.map((k) => k.frameNo), [7]);
   assert.deepEqual(selectKeyframes([]), { ok: true, selected: [] });
@@ -121,7 +121,7 @@ test('storyboardPlan：cellsMax 均布含首尾、回落 12、越界取全部、
   assert.deepEqual(five.covered, { from: 0, to: 200 });
   assert.equal(five.unsampled.length, 4);
   for (const m of [0, -1, 1.5, 'x', NaN, null, Infinity]) assert.equal(storyboardPlan(s21, { cellsMax: m }).cells.length, 12);
-  assert.equal(storyboardPlan(samples20(), { cellsMax: 50 }).cells.length, 20);
+  assert.deepEqual([storyboardPlan(samples20(), { cellsMax: 50 }).cells.length, storyboardPlan(samples20(), { cellsMax: 50 }).cells[11].frameNo], [12, 20]);
   const one = storyboardPlan(samples20(), { cellsMax: 1 });
   assert.deepEqual(one.cells.map((c) => c.frameNo), [1]);
   assert.deepEqual(one.covered, { from: 0, to: 0 });
