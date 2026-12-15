@@ -224,6 +224,9 @@ test('buildRoomDebug：换房原因 + 记忆包快照（JSON 安全拷贝、失�
   assert.deepEqual(arr.record.memoryBundle, [1, { x: 2 }]);
   assert.equal(arr.record.hasSnapshot, true);
   assert.deepEqual(buildRoomDebug({ rotationReason: 'r', memoryBundle: { a: 1, b: undefined } }).record.memoryBundle, { a: 1 });
+  for (const mb of [42, 0, true, false, new Date(), new Map(), new Set(), () => {}, 1n]) {
+    assert.deepEqual(buildRoomDebug({ rotationReason: 'r', memoryBundle: mb }), { ok: false, record: null, reason: 'bad-input' });
+  }
   for (const rr of [undefined, null, '', ' ', 5, {}, []]) {
     assert.deepEqual(buildRoomDebug({ rotationReason: rr, memoryBundle: { a: 1 } }), { ok: false, record: null, reason: 'bad-reason' });
   }

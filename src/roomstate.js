@@ -112,6 +112,9 @@ export function buildRoomDebug(input) {
     const rotationReason = input.rotationReason;
     if (!isStr(rotationReason)) return { ok: false, record: null, reason: 'bad-reason' };
     const raw = input.memoryBundle;
+    if (!(raw === undefined || raw === null || Array.isArray(raw) || isPlain(raw) || typeof raw === 'string')) {
+      return { ok: false, record: null, reason: 'bad-input' };
+    }
     let memoryBundle = null;
     if (raw !== undefined && raw !== null) {
       try {
