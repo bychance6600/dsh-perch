@@ -188,6 +188,11 @@ test('suppressedRecord：只出 speech-suppressed/deferred_by_policy', () => {
   const rNoG = suppressedRecord({ allowed: false, reason: 'x' }, { groupId: '  ', ts: 't' });
   assert.equal(rNoG.groupId, null);
   assert.equal(rNoG.ts, 't');
+  let reads = 0;
+  const stateful = suppressedRecord({ allowed: false, get reason() { reads += 1; return reads === 1 ? 'group-quota' : 7; } });
+  assert.equal(stateful.reasonCode, 'group-quota');
+  assert.equal(reads, 1);
+  assert.equal(suppressedRecord({ allowed: false, reason: '' }).reasonCode, 'bad-input');
   const r1 = suppressedRecord({ allowed: false, reason: 'per-round' }, { groupId: 'g' });
   const r2 = suppressedRecord({ allowed: false, reason: 'per-round' }, { groupId: 'g' });
   assert.deepEqual(r1, r2);

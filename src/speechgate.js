@@ -113,7 +113,10 @@ export function suppressedRecord(verdict, meta = {}) {
     if (!isObject(verdict)) return null;
     if (verdict.allowed !== false) return null;
     let reason = 'bad-input';
-    try { if (typeof verdict.reason === 'string') reason = verdict.reason; } catch { reason = 'bad-input'; }
+    try {
+      const r = verdict.reason;
+      if (typeof r === 'string' && r) reason = r;
+    } catch { reason = 'bad-input'; }
     let groupId = null;
     let ts = null;
     try {
