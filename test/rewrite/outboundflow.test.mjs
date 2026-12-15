@@ -156,6 +156,31 @@ test('crossAudience：hit → CROSS_REFUSAL、blockedBy=cross-audience、跳 out
   assert.equal(both.report.blockedBy, 'outgate');
 });
 
+test('core-175：outgate block + pool 组合——软拒文案仍进 crossAudience，命中时 blockedBy 保持 outgate', () => {
+  const otherPool = [{ text: '明天下午三点，在咖啡店见面', audience: 'person:A' }];
+  const passed = prepareOutbound(base({ text: '电话 13800138000', audience: 'group:1', pool: otherPool }));
+  assert.equal(passed.ok, true);
+  assert.equal(passed.text, SOFT_REFUSAL);
+  assert.deepEqual(passed.report.outgate, { action: 'block', reasons: ['phone'] });
+  assert.equal(passed.report.blockedBy, 'outgate');
+  assert.deepEqual(passed.report.crossAudience, { hit: false, action: 'pass', reasonCode: null });
+  assert.equal(passed.report.echo, null);
+  assert.equal(passed.report.outputCheck, null);
+  assert.equal(passed.adapter.params.message[0].data.text, SOFT_REFUSAL);
+
+  const hitPool = [{ text: SOFT_REFUSAL, audience: 'person:A' }];
+  const hit = prepareOutbound(base({ text: '电话 13800138000', audience: 'group:1', pool: hitPool }));
+  assert.equal(hit.ok, true);
+  assert.equal(hit.report.outgate.action, 'block');
+  assert.equal(hit.report.blockedBy, 'outgate');
+  assert.deepEqual(hit.report.crossAudience, { hit: true, action: 'block', reasonCode: 'cross-audience' });
+  assert.equal(hit.report.echo, null);
+  assert.equal(hit.report.outputCheck, null);
+  assert.equal(hit.text, CROSS_REFUSAL);
+  assert.equal(hit.adapter.params.message[0].data.text, CROSS_REFUSAL);
+  assert.ok(!JSON.stringify(hit).includes('13800138000'));
+});
+
 test('echo：非 block 文本剥回声片段记 stripped/used；超预算仍剥；fragments 非数组跳过', () => {
   const frag = '规则片段甲乙丙';
   const echo = { fragments: [frag], used: 0, budget: 100 };

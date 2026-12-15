@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as mod from '../../src/deliveryflow.js';
+import { CROSS_REFUSAL } from '../../src/crossaudience.js';
 
 const { planDelivery, DELIVERY_CHANNELS, SUPPRESSED_OUTCOME, PLAN_DELIVERY_DOES_NOT_RECORD_EVENTS } = mod;
 
@@ -260,6 +261,29 @@ test('纯函数：getter 抛错/稀疏/撤销 Proxy 不抛；深冻结不改入�
     assert.equal(/score/i.test(JSON.stringify(a)), false);
     assert.equal(Object.keys(a).some((k) => /score/i.test(k)), false);
   }
+});
+
+test('core-175：group 放行时有效 audience/pool 透传，跨受众命中改变出站结果', () => {
+  const POOL = [{ text: '明天下午三点，在咖啡店见面', audience: 'person:A' }];
+  const CONTENT = '提醒：明天下午三点在咖啡店见面';
+  const leaked = planDelivery(groupIn({ ...WITH_REFS, content: CONTENT, audience: 'owner', pool: POOL }));
+  assert.equal(leaked.ok, true);
+  assert.equal(leaked.allowed, true);
+  assert.equal(leaked.report.suppressed, null);
+  assert.equal(leaked.report.outbound.outgate.action, 'pass');
+  assert.deepEqual(leaked.report.outbound.crossAudience, { hit: true, action: 'block', reasonCode: 'cross-audience' });
+  assert.equal(leaked.report.outbound.blockedBy, 'cross-audience');
+  assert.equal(leaked.report.outbound.outputCheck, null);
+  assert.equal(leaked.adapter.params.message[0].data.text, CROSS_REFUSAL);
+
+  const control = planDelivery(groupIn({ ...WITH_REFS, content: CONTENT }));
+  assert.equal(control.ok, true);
+  assert.equal(control.allowed, true);
+  assert.deepEqual(control.report.outbound.crossAudience, { hit: false, action: 'skipped', reasonCode: null });
+  assert.equal(control.report.outbound.blockedBy, null);
+  assert.equal(control.adapter.params.message[0].data.text, CONTENT);
+  assert.notEqual(leaked.adapter.params.message[0].data.text, control.adapter.params.message[0].data.text);
+  assert.notEqual(leaked.report.outbound.blockedBy, control.report.outbound.blockedBy);
 });
 
 test('outbound-failed：放行后 adapter 失败 → ok false、adapter null、保留 verdict 与 outbound 报告', () => {

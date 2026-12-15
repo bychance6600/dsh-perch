@@ -398,6 +398,27 @@ test('canWithdraw：未终态 true、终态 false、坏 false', () => {
   assert.equal(canWithdraw(deepFreeze({ id: 'i1', status: 'open' })), true);
 });
 
+test('core-175：willState refs 稀疏洞 / 原型继承值 → 非自身字符串数组，进 problems 且不生效', () => {
+  const holeOut = willState([ev(1, 'h1', 'intention-created', { refs: ['a', , 'b'] })]);
+  assert.deepEqual(holeOut.items, []);
+  assert.deepEqual(holeOut.problems, [{ seq: 1, why: 'refs 必须是字符串数组' }]);
+  const proto = Object.create(Array.prototype);
+  proto[1] = 'inherited';
+  const inheritedRefs = ['a'];
+  inheritedRefs.length = 2;
+  Object.setPrototypeOf(inheritedRefs, proto);
+  assert.equal(inheritedRefs[1], 'inherited');
+  const inhOut = willState([ev(2, 'h2', 'intention-created', { refs: inheritedRefs })]);
+  assert.deepEqual(inhOut.items, []);
+  assert.deepEqual(inhOut.problems, [{ seq: 2, why: 'refs 必须是字符串数组' }]);
+  const ok = willState([
+    ev(3, 'h3', 'intention-created', { refs: ['a', 'b'] }),
+    ev(4, 'h4', 'intention-created', { refs: [] }),
+  ]);
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.items.map((it) => it.id), ['h3', 'h4']);
+});
+
 test('读层纯函数：深冻结不抛、两次一致、不改入参、无 score', () => {
   const raw = deepFreeze([{ id: 'i1', kind: 'intention', status: 'open', refs: ['r'] }]);
   const snap = JSON.stringify(raw);

@@ -36,7 +36,7 @@ function isPlainObject(value) {
 function isStringArray(value) {
   if (!Array.isArray(value)) return false;
   try {
-    for (let i = 0; i < value.length; i += 1) if (typeof value[i] !== 'string') return false;
+    for (let i = 0; i < value.length; i += 1) if (!hasOwn(value, i) || typeof value[i] !== 'string') return false;
     return true;
   } catch { return false; }
 }

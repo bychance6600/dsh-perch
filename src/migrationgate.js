@@ -102,6 +102,7 @@ const checkContinuity = (c) => {
   for (let i = 0; i < diffs.length; i++) {
     const item = diffs[i];
     if (!isPlainObject(item)) return false;
+    if (!isNonEmptyString(item.category)) return false;
     if (item.oldDefect === true || item.label === OLD_DEFECT_LABEL) continue;
     const lb = item.lowerBound;
     if (typeof lb !== 'number' || !Number.isFinite(lb) || lb < CI_LOWER_BOUND) return false;

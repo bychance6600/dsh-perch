@@ -197,6 +197,38 @@ test('evaluateMigrationGate：连续性阈值与旧版缺陷豁免', () => {
   assert.equal(cont([{ category: 'c1', lowerBound: -0.5, oldDefect: true }, { category: 'c2', lowerBound: -0.01 }]).pass, true);
 });
 
+test('core-175：pairedDiffs.category 必填（trim 非空字符串），oldDefect 项同样要 category', () => {
+  const cont = (pairedDiffs) => evaluateMigrationGate(allPass({ continuity: { pairedDiffs } }));
+  const badCat = [
+    [{ lowerBound: 0 }],
+    [{ category: '', lowerBound: 0 }],
+    [{ category: '   ', lowerBound: 0 }],
+    [{ category: 5, lowerBound: 0 }],
+    [{ category: null, lowerBound: 0 }],
+    [{ category: {}, lowerBound: 0 }],
+    [{ category: 'c1', lowerBound: 0 }, { lowerBound: 0 }],
+    [{ lowerBound: -0.5, oldDefect: true }],
+    [{ lowerBound: -0.5, label: 'old-defect' }],
+    [{ category: '', lowerBound: -0.5, oldDefect: true }],
+    [{ category: '   ', lowerBound: -0.5, label: 'old-defect' }],
+    [{ category: 5, lowerBound: -0.5, oldDefect: true }],
+    [{ lowerBound: -0.5, oldDefect: true }, { category: 'c2', lowerBound: 0 }],
+  ];
+  for (const paired of badCat) {
+    const out = cont(paired);
+    assert.equal(out.ok, true);
+    assert.equal(out.pass, false);
+    assert.deepEqual(out.failedCategories, ['continuity']);
+    assert.equal(out.reason, 'gate-blocked');
+  }
+  const catBoom = cont([withThrow({ lowerBound: 0, oldDefect: true }, 'category')]);
+  assert.equal(catBoom.ok, true);
+  assert.equal(catBoom.pass, false);
+  assert.deepEqual(catBoom.failedCategories, ['continuity']);
+  assert.equal(cont([{ category: 'c1', lowerBound: -0.5, oldDefect: true }]).pass, true);
+  assert.equal(cont([{ category: ' obs ', lowerBound: -0.02 }]).pass, true);
+});
+
 test('evaluateMigrationGate：高分不抵销（四类全过 + continuity fail）', () => {
   const out = evaluateMigrationGate(allPass({
     data: { sourceEvents: 100000, migratedEvents: 100000, hashMatches: 100000, hashTotal: 100000 },
