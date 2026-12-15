@@ -31,7 +31,8 @@ function isPlainObject(value) {
 function inList(list, value) { return typeof value === 'string' && list.includes(value); }
 function nonEmptyString(value) { return typeof value === 'string' && value.length > 0; }
 function confidentEnough(confidence) {
-  return typeof confidence === 'number' && Number.isFinite(confidence) && confidence >= LOW_CONFIDENCE_MAX;
+  return typeof confidence === 'number' && Number.isFinite(confidence)
+    && confidence >= LOW_CONFIDENCE_MAX && confidence <= 1;
 }
 function finiteFlag(value) { return value === true; }
 
@@ -74,7 +75,7 @@ export function replyFrame(input) {
   } catch { return bad; }
 }
 
-/** 看过分档：打不开 → 不算看过、写「别猜」、失败记账；开了截断 → partial；开了完整 → full。永不抛。 */
+/** 看过分档：打不开或只有分享卡片 → 不算看过、写「别猜」、失败记账；开了截断 → partial；开了完整 → full。永不抛。 */
 export function lookedStatus(input) {
   const fail = { looked: false, tier: 'none', failure: 'unreadable', replyHint: UNOPENED_HINT };
   try {
@@ -82,7 +83,8 @@ export function lookedStatus(input) {
     const opened = input.opened;
     const truncated = input.truncated;
     const failure = input.failure;
-    if (opened !== true) {
+    const sharedCardOnly = input.sharedCardOnly;
+    if (sharedCardOnly === true || opened !== true) {
       return {
         looked: false,
         tier: 'none',

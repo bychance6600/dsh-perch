@@ -58,6 +58,9 @@ test('evidenceGate：无 ref 不进长期证据、低置信不当亲眼、in-mat
   assert.deepEqual(evidenceGate({ level: 'in-material', hasMediaRef: false }), { allowed: false, reason: 'no-media-ref' });
   assert.deepEqual(evidenceGate({ level: 'in-material' }), { allowed: false, reason: 'no-media-ref' });
   assert.deepEqual(evidenceGate({ level: 'recognized', confidence: 0.6, hasMediaRef: true }), { allowed: true, reason: null });
+  assert.deepEqual(evidenceGate({ level: 'recognized', confidence: 1, hasMediaRef: true }), { allowed: true, reason: null });
+  assert.deepEqual(evidenceGate({ level: 'recognized', confidence: 1.5, hasMediaRef: true }), { allowed: false, reason: 'low-confidence' });
+  assert.deepEqual(evidenceGate({ level: 'inferred', confidence: -0.1, hasMediaRef: true }), { allowed: false, reason: 'low-confidence' });
   assert.deepEqual(evidenceGate({ level: 'recognized', confidence: Number.NaN, hasMediaRef: true }), { allowed: false, reason: 'low-confidence' });
   assert.deepEqual(evidenceGate({ level: 'recognized', confidence: 0.9, hasMediaRef: 'yes' }), { allowed: false, reason: 'no-media-ref' });
   assert.deepEqual(evidenceGate({ level: 'guess', confidence: 1, hasMediaRef: true }), { allowed: false, reason: 'bad-input' });
@@ -76,6 +79,8 @@ test('replyFrame：只有 in-material 用直接措辞；非素材级低置信加
   assert.equal(replyFrame({ level: 'recognized', confidence: 0.6 }).prefix, '系统识别到（非亲眼）：');
   assert.equal(replyFrame({ level: 'recognized' }).prefix, '（识别置信低，仅作参考）系统识别到（非亲眼）：');
   assert.equal(replyFrame({ level: 'inferred', confidence: Number.NaN }).prefix, '（识别置信低，仅作参考）根据内容推测：');
+  assert.equal(replyFrame({ level: 'recognized', confidence: 1.5 }).prefix, '（识别置信低，仅作参考）系统识别到（非亲眼）：');
+  assert.equal(replyFrame({ level: 'recognized', confidence: 1 }).prefix, '系统识别到（非亲眼）：');
   assert.deepEqual(replyFrame({ level: 'guess' }), { ok: false, level: null, label: null, prefix: null });
   for (const bad of [null, undefined, [], sparse(), {}]) {
     assert.deepEqual(replyFrame(bad), { ok: false, level: null, label: null, prefix: null });
@@ -91,6 +96,10 @@ test('lookedStatus：看过分档与失败记账', () => {
   assert.deepEqual(lookedStatus({ opened: true }), { looked: true, tier: 'full', failure: null, replyHint: null });
   assert.deepEqual(lookedStatus({ opened: true, truncated: false }), { looked: true, tier: 'full', failure: null, replyHint: null });
   assert.deepEqual(lookedStatus({ opened: true, truncated: true }), { looked: true, tier: 'partial', failure: null, replyHint: null });
+  assert.deepEqual(lookedStatus({ opened: true, sharedCardOnly: true }), { looked: false, tier: 'none', failure: 'unopenable', replyHint: '别猜' });
+  assert.deepEqual(lookedStatus({ opened: true, sharedCardOnly: true, failure: 'empty' }), { looked: false, tier: 'none', failure: 'empty', replyHint: '别猜' });
+  assert.deepEqual(lookedStatus({ opened: true, sharedCardOnly: false }), { looked: true, tier: 'full', failure: null, replyHint: null });
+  assert.deepEqual(lookedStatus({ opened: true, truncated: true, sharedCardOnly: false }), { looked: true, tier: 'partial', failure: null, replyHint: null });
   for (const bad of [null, undefined, 1, 'opened', [], sparse()]) {
     assert.deepEqual(lookedStatus(bad), { looked: false, tier: 'none', failure: 'unreadable', replyHint: '别猜' });
   }
