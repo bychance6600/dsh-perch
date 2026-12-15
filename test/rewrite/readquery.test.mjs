@@ -157,6 +157,17 @@ test('改口/出处/最短路径：refs 只留可见；missing 合流；最新�
   assert.deepEqual(readAmendmentPath(events, OWNER, { reviseId: 'hr' }), { ok: true, revision: null, sources: null, missing: ['hr'] });
   assert.deepEqual(readAmendmentPath(events, OWNER, { reviseId: 'nope' }), { ok: true, revision: null, sources: null, missing: ['nope'] });
   for (const v of [null, undefined, '', '  ', 5, {}]) assert.equal(readAmendmentPath(events, OWNER, { reviseId: v }).revision.id, 'r2');
+  // 空 reviseId 只在有有效 seq 的可见 revise 里取最大 seq；无有效 seq → revision null
+  const noSeq = { id: 'r_noseq', ts: TS, type: 'revise', action: 'say', source: HER, audience: PUB, refs: [] };
+  assert.equal(readAmendmentPath([pub(10, 'r1', { type: 'revise' }), noSeq], OWNER).revision.id, 'r1');
+  assert.deepEqual(readAmendmentPath([noSeq], OWNER), { ok: true, revision: null, sources: null, missing: [] });
+  // 重复 id：指定 reviseId 取首次出现的可见 revise，与 readSources 一致；无 reviseId 仍取有效 seq 最大者
+  const dupA = pub(3, 'dup', { type: 'revise', ts: TS, refs: ['e2'] });
+  const dupB = own(9, 'dup', { type: 'revise', ts: TS2, refs: ['e1'] });
+  const dup = readAmendmentPath([dupA, dupB, e1, e2], OWNER, { reviseId: 'dup' });
+  assert.equal(dup.revision.ts, TS); assert.deepEqual(dup.revision.refs, ['e2']);
+  assert.equal(dup.sources[0].ts, TS); assert.deepEqual(dup.sources[0].refs, ['e2']);
+  assert.equal(readAmendmentPath([dupA, dupB, e1, e2], OWNER).revision.ts, TS2);
   // 授予 person:p1 后 h1 / hr 可见，refs 随之放开
   assert.deepEqual(readRevisions(events, OWNER, OPT).revisions, [
     { id: 'r1', ts: TS, refs: ['e1', 'h1'] }, { id: 'hr', ts: TS, refs: ['e1'] }, { id: 'r2', ts: TS2, refs: ['e2', 'e1', 'h1'] },

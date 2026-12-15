@@ -120,20 +120,24 @@ export function readMemoryStatus(events, reader, options = {}) {
   } catch { return failStatus(); }
 }
 
+/** 可见 revise 行：rank = 有限 seq 或 null，index = 可见数组序；按 rank 升序、null 排后，同 rank 按 index；永不抛。 */
+function revisionRows(visible) {
+  const visibleIds = visibleIdSet(visible);
+  const rows = [];
+  for (let i = 0; i < visible.length; i += 1) {
+    const event = visible[i]; if (!isPlainObject(event) || readProp(event, 'type') !== 'revise') continue;
+    const id = readProp(event, 'id'); if (!nonEmptyString(id)) continue;
+    const seq = readProp(event, 'seq'); const ts = readProp(event, 'ts');
+    rows.push({ rank: Number.isFinite(seq) ? seq : null, index: i, item: { id, ts: ts === undefined ? null : ts, refs: refsVisible(readProp(event, 'refs'), visibleIds) } });
+  }
+  rows.sort((a, b) => (a.rank !== b.rank ? (a.rank === null ? 1 : b.rank === null ? -1 : a.rank < b.rank ? -1 : 1) : a.index - b.index));
+  return rows;
+}
 /** 可见修订 `{ ok, revisions }`：type==='revise' 且 id 非空串；refs 只留可见 id；按原 seq 升序（同 seq 原数组序）；无 seq/problems。 */
 export function readRevisions(events, reader, options = {}) {
   try {
     const f = filterResult(events, reader, options); if (!f.ok) return { ok: false, revisions: null };
-    const visible = f.events; const visibleIds = visibleIdSet(visible);
-    const rows = [];
-    for (let i = 0; i < visible.length; i += 1) {
-      const event = visible[i]; if (!isPlainObject(event) || readProp(event, 'type') !== 'revise') continue;
-      const id = readProp(event, 'id'); if (!nonEmptyString(id)) continue;
-      const seq = readProp(event, 'seq'); const ts = readProp(event, 'ts');
-      rows.push({ rank: Number.isFinite(seq) ? seq : null, index: i, item: { id, ts: ts === undefined ? null : ts, refs: refsVisible(readProp(event, 'refs'), visibleIds) } });
-    }
-    rows.sort((a, b) => (a.rank !== b.rank ? (a.rank === null ? 1 : b.rank === null ? -1 : a.rank < b.rank ? -1 : 1) : a.index - b.index));
-    return { ok: true, revisions: rows.map((row) => row.item) };
+    return { ok: true, revisions: revisionRows(f.events).map((row) => row.item) };
   } catch { return { ok: false, revisions: null }; }
 }
 
@@ -168,18 +172,23 @@ export function readSources(events, ids, reader, options = {}) {
   } catch { return { ok: false, items: null, missing: [] }; }
 }
 
-/** 改口最短查阅路径：reviseId 为空/非字符串 → 可见 revise 中 seq 最大者（无 → revision:null sources:null missing:[]）；给定但不是可见 revise → ok:true revision:null sources:null missing:[reviseId]；命中 → revision + readSources(events, [revision.id, ...revision.refs], reader, options)。 */
+/** 改口最短查阅路径：reviseId 为空/非字符串 → 可见 revise 中有有效 seq 的 seq 最大者（无 → revision:null sources:null missing:[]）；给定但不是可见 revise → ok:true revision:null sources:null missing:[reviseId]；重复 id 取首次出现的可见事件（与 readSources 一致）；命中 → revision + readSources(events, [revision.id, ...revision.refs], reader, options)。 */
 export function readAmendmentPath(events, reader, options = {}) {
   try {
-    const rev = readRevisions(events, reader, options); if (!rev.ok) return { ok: false, revision: null, sources: null, missing: [] };
-    const reviseId = readOption(options, 'reviseId'); let revision = null;
+    const f = filterResult(events, reader, options); if (!f.ok) return { ok: false, revision: null, sources: null, missing: [] };
+    const rows = revisionRows(f.events); const reviseId = readOption(options, 'reviseId');
+    let pick = null;
     if (nonEmptyString(reviseId)) {
-      for (let i = rev.revisions.length - 1; i >= 0; i -= 1) { if (rev.revisions[i].id === reviseId) { revision = rev.revisions[i]; break; } }
-      if (revision === null) return { ok: true, revision: null, sources: null, missing: [reviseId] };
+      for (let i = 0; i < rows.length; i += 1) if (rows[i].item.id === reviseId && (pick === null || rows[i].index < pick.index)) pick = rows[i];
+      if (pick === null) return { ok: true, revision: null, sources: null, missing: [reviseId] };
     } else {
-      revision = rev.revisions.length > 0 ? rev.revisions[rev.revisions.length - 1] : null;
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i]; if (row.rank === null) continue;
+        if (pick === null || row.rank > pick.rank || (row.rank === pick.rank && row.index > pick.index)) pick = row;
+      }
+      if (pick === null) return { ok: true, revision: null, sources: null, missing: [] };
     }
-    if (revision === null) return { ok: true, revision: null, sources: null, missing: [] };
+    const revision = pick.item;
     const src = readSources(events, [revision.id, ...revision.refs], reader, options); if (!src.ok) return { ok: false, revision: null, sources: null, missing: [] };
     return { ok: true, revision, sources: src.items, missing: src.missing };
   } catch { return { ok: false, revision: null, sources: null, missing: [] }; }
