@@ -9,6 +9,14 @@
  *
  * 纯函数：不读时钟、不碰 fs、不改入参；结果条目原样保留各层字段（不重写、不新增）。
  * 除 limit 非法抛 E_BAD_ARGUMENT 外永不抛。
+ *
+ * 接线（core-119，只调既有纯函数，不重写规则）：
+ * - options.readScopes 是非空字符串数组时生效：所有分支在出口统一对 results 调
+ *   acl.filterReadable（中间层照旧、不因 ACL 跳层；limit 先截断后过滤、不补）；
+ *   过滤前非空、过滤后为空 → { results: [], abstained: true, reason: 'acl-filtered', ... }。
+ * - options.withTaint === true 时输出额外带 tainted：最终 results 里仍 active 受污染
+ *   （taint.taintState(events).active 含其 id）的 id，保序去重；只标不删。
+ * - 两项都不生效 → 输出与旧行为一致（不新增字段）。
  */
 import { parseQuery, filterNegated, labelMatches } from './query.js';
 import { rankL0 } from './recall.js';
@@ -18,6 +26,8 @@ import { resolveL2 } from './l2.js';
 import { isDeixisOnly, resolveL3 } from './l3.js';
 import { runL4 } from './l4.js';
 import { fail } from './errors.js';
+import { filterReadable } from './acl.js';
+import { taintState } from './taint.js';
 
 const MAX = Number.MAX_SAFE_INTEGER;
 
@@ -31,9 +41,30 @@ function safeCall(fn, fallback) {
   try { return fn(); } catch { return fallback; }
 }
 
+/**
+ * readScopes 生效条件：非空且每个元素都是字符串的数组。生效时返回浅拷贝副本，
+ * 否则（未提供 / 非数组 / 空数组 / 含非字符串 / 读取抛错）返回 null（视为未提供）。永不抛。
+ */
+function readReadScopes(value) {
+  try {
+    if (!Array.isArray(value)) return null;
+    const { length } = value;
+    if (!Number.isInteger(length) || length <= 0) return null;
+    const out = [];
+    for (let i = 0; i < length; i += 1) {
+      const scope = value[i];
+      if (typeof scope !== 'string') return null;
+      out.push(scope);
+    }
+    return out;
+  } catch { return null; }
+}
+
 /** 读选项：options 非对象按全默认；limit 读取抛错 → E_BAD_ARGUMENT；其余读不出按缺省。 */
 function readOptions(options) {
-  const defaults = { limit: 10, embed: null, expand: null, aliases: null };
+  const defaults = {
+    limit: 10, embed: null, expand: null, aliases: null, readScopes: null, withTaint: false,
+  };
   if (options === null || (typeof options !== 'object' && typeof options !== 'function')) return defaults;
   let rawLimit;
   try {
@@ -49,21 +80,137 @@ function readOptions(options) {
     embed: typeof embed === 'function' ? embed : null,
     expand: typeof expand === 'function' ? expand : null,
     aliases: read('aliases'),
+    readScopes: readReadScopes(read('readScopes')),
+    withTaint: read('withTaint') === true,
   };
+}
+
+/**
+ * ACL 判定视图（core-119）：search 的 results 条目是 hit 投影，不带 audience，而
+ * acl.filterReadable 读事件上的 audience / source_audiences。按 seq 优先、id 其次把每个 hit
+ * 还原成 events 里的原事件（同 core-117 适配器口径），做成等长的轻量视图
+ * { __hitIndex, audience | source_audiences }；还原不到就只带索引（无受众 → 不可读）。
+ * 只用于判定，不改结果条目、不往结果里加字段。永不抛。
+ */
+function aclView(events, hits) {
+  const bySeq = new Map();
+  const byId = new Map();
+  if (safeIsArray(events)) {
+    let length = 0;
+    try { length = events.length; } catch { length = 0; }
+    for (let i = 0; i < length; i += 1) {
+      try {
+        const event = events[i];
+        if (event === null || typeof event !== 'object') continue;
+        const seq = event.seq;
+        if (seq !== undefined && seq !== null && !bySeq.has(seq)) bySeq.set(seq, event);
+        const id = event.id;
+        if (typeof id === 'string' && !byId.has(id)) byId.set(id, event);
+      } catch { /* 坏事件跳过 */ }
+    }
+  }
+  const view = [];
+  for (let i = 0; i < hits.length; i += 1) {
+    let item = { __hitIndex: i };
+    try {
+      const hit = hits[i];
+      let raw = null;
+      if (hit !== null && hit !== undefined && (typeof hit === 'object' || typeof hit === 'function')) {
+        const seq = hit.seq;
+        const id = hit.id;
+        if (seq !== undefined && seq !== null && bySeq.has(seq)) raw = bySeq.get(seq);
+        else if (typeof id === 'string' && byId.has(id)) raw = byId.get(id);
+        else raw = hit;
+      }
+      if (raw !== null && raw !== undefined && (typeof raw === 'object' || typeof raw === 'function')) {
+        const derived = raw.source_audiences;
+        if (derived !== undefined && derived !== null) item.source_audiences = derived;
+        else item.audience = raw.audience;
+      }
+    } catch { item = { __hitIndex: i }; }
+    view.push(item);
+  }
+  return view;
+}
+
+/**
+ * 出口统一处理（core-119）：
+ * - readScopes 生效：对分支最终 results 调 acl.filterReadable（入口是 aclView 还原后的视图，
+ *   返回可读索引映射回原 hit）；滤前非空、滤后为空 → acl-filtered（保留该分支原本的
+ *   layersUsed / guesses，不换层重查）；滤后非空 → 用过滤后的 results。
+ * - withTaint === true：额外加 tainted = 最终 results 里 taintState(events).active 含其 id 的 id（保序去重）。
+ * - 调用异常兜底（filterReadable / aclView 异常按原 results；taintState 异常按空），永不抛。不改入参。
+ */
+function finish(events, branch, readScopes, withTaint) {
+  if (readScopes === null && withTaint !== true) return branch;
+  let out = branch;
+  if (readScopes !== null) {
+    const original = safeIsArray(branch?.results) ? branch.results : [];
+    let filtered = null;
+    try {
+      const readable = filterReadable(aclView(events, original), readScopes);
+      if (safeIsArray(readable)) {
+        filtered = [];
+        for (let i = 0; i < readable.length; i += 1) {
+          const entry = readable[i];
+          const index = entry !== null && typeof entry === 'object' ? entry.__hitIndex : undefined;
+          if (Number.isInteger(index) && index >= 0 && index < original.length) filtered.push(original[index]);
+        }
+      }
+    } catch { filtered = null; }
+    if (filtered === null) filtered = original; // 兜底：异常时按原 results
+    if (original.length > 0 && filtered.length === 0) {
+      out = {
+        results: [],
+        abstained: true,
+        reason: 'acl-filtered',
+        layersUsed: branch.layersUsed,
+        guesses: branch.guesses,
+      };
+    } else {
+      out = { ...branch, results: filtered };
+    }
+  }
+  if (withTaint === true) {
+    let tainted = [];
+    try {
+      const state = taintState(events);
+      const active = safeIsArray(state?.active) ? state.active : [];
+      const activeSet = new Set();
+      for (let i = 0; i < active.length; i += 1) {
+        if (typeof active[i] === 'string') activeSet.add(active[i]);
+      }
+      const seen = new Set();
+      const list = [];
+      for (const item of out.results) {
+        let id;
+        try { id = item?.id; } catch { continue; }
+        if (typeof id !== 'string' || !activeSet.has(id) || seen.has(id)) continue;
+        seen.add(id);
+        list.push(id);
+      }
+      tainted = list;
+    } catch { tainted = []; }
+    out = { ...out, tainted };
+  }
+  return out;
 }
 
 const badInput = () => ({ results: [], abstained: true, reason: 'bad-input', layersUsed: [], guesses: [] });
 
 /**
- * 检索入口：search(events, query, { limit = 10, embed = null, expand = null, aliases = null })
- * → { results, abstained, reason, layersUsed, guesses }。
+ * 检索入口：search(events, query, { limit = 10, embed = null, expand = null, aliases = null,
+ *   readScopes = null, withTaint = false })
+ * → { results, abstained, reason, layersUsed, guesses }（withTaint 生效时多一个 tainted）。
  */
 export function search(events, query, options = {}) {
-  const { limit, embed, expand, aliases } = readOptions(options);
+  const { limit, embed, expand, aliases, readScopes, withTaint } = readOptions(options);
   if (!Number.isInteger(limit) || limit < 0) {
     fail('E_BAD_ARGUMENT', `search：limit 必须是 ≥0 的整数，收到 ${describeValue(limit)}`);
   }
-  if (!safeIsArray(events) || typeof query !== 'string') return badInput();
+  if (!safeIsArray(events) || typeof query !== 'string') {
+    return finish(events, badInput(), readScopes, withTaint);
+  }
 
   const parsed = parseQuery(query, { aliases });
   const attempts = [];
@@ -71,13 +218,13 @@ export function search(events, query, options = {}) {
   // L3 优先：纯指代查询（零内容词）不走词面/标签/图/换词。
   if (isDeixisOnly(query)) {
     const r3 = resolveL3(events, query, { limit });
-    return {
+    return finish(events, {
       results: safeIsArray(r3?.results) ? r3.results : [],
       abstained: r3?.abstained === true,
       reason: r3?.reason ?? null,
       layersUsed: ['L3'],
       guesses: [],
-    };
+    }, readScopes, withTaint);
   }
 
   // L0 级联：词面命中 → 否定过滤 → 去重 → 按 episode 聚合 → 可选 L1 重排。
@@ -110,13 +257,13 @@ export function search(events, query, options = {}) {
     if (l1Used) attempts.push('L1');
     const top = safeIsArray(ordered) ? ordered.slice(0, limit) : [];
     if (top.length > 0) {
-      return {
+      return finish(events, {
         results: top,
         abstained: false,
         reason: null,
         layersUsed: l1Used ? ['L0', 'L1'] : ['L0'],
         guesses: [],
-      };
+      }, readScopes, withTaint);
     }
   }
 
@@ -128,7 +275,9 @@ export function search(events, query, options = {}) {
     const lmResults = safeIsArray(lm?.results) ? lm.results : [];
     const top = safeCall(() => filterNegated(events, lmResults, parsed.negated), []).slice(0, limit);
     if (top.length > 0) {
-      return { results: top, abstained: false, reason: null, layersUsed: ['label'], guesses: [] };
+      return finish(events,
+        { results: top, abstained: false, reason: null, layersUsed: ['label'], guesses: [] },
+        readScopes, withTaint);
     }
   }
 
@@ -140,7 +289,9 @@ export function search(events, query, options = {}) {
   const r2Results = safeIsArray(r2?.results) ? r2.results : [];
   const top2 = safeCall(() => filterNegated(events, r2Results, parsed.negated), []).slice(0, limit);
   if (top2.length > 0) {
-    return { results: top2, abstained: false, reason: null, layersUsed: ['L2'], guesses: [] };
+    return finish(events,
+      { results: top2, abstained: false, reason: null, layersUsed: ['L2'], guesses: [] },
+      readScopes, withTaint);
   }
 
   // L4 换词查：仅在调用方注入 expand 时试；guesses 只回传、不进 results。
@@ -152,9 +303,13 @@ export function search(events, query, options = {}) {
     const r4Results = safeIsArray(r4?.results) ? r4.results : [];
     const top4 = safeCall(() => filterNegated(events, r4Results, parsed.negated), []).slice(0, limit);
     if (top4.length > 0) {
-      return { results: top4, abstained: false, reason: null, layersUsed: ['L4'], guesses };
+      return finish(events,
+        { results: top4, abstained: false, reason: null, layersUsed: ['L4'], guesses },
+        readScopes, withTaint);
     }
   }
 
-  return { results: [], abstained: true, reason: 'no-match', layersUsed: attempts, guesses };
+  return finish(events,
+    { results: [], abstained: true, reason: 'no-match', layersUsed: attempts, guesses },
+    readScopes, withTaint);
 }
