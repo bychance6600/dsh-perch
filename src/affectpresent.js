@@ -110,7 +110,7 @@ export function affectPresentation(events, reader, options = {}) {
         kind: item.kind,
         body: item.body,
         ts: typeof item.ts === 'string' ? item.ts : null,
-        target: typeof item.target === 'string' ? item.target : null,
+        target: typeof item.target === 'string' && ids.has(item.target) ? item.target : null,
         refs: keepRefs(item.refs, ids),
       });
     }
@@ -138,6 +138,8 @@ export function presentLine(item) {
     const body = item.body;
     if (!nonEmptyString(body)) return { ok: false, text: null };
     const ts = item.ts;
+    if (ts === undefined || ts === null) return { ok: true, text: body };
+    if (typeof ts !== 'string') return { ok: false, text: null };
     if (nonEmptyString(ts)) return { ok: true, text: `${body}（${ts}）` };
     return { ok: true, text: body };
   } catch { return { ok: false, text: null }; }

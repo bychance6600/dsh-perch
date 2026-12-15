@@ -109,6 +109,19 @@ test('坏 reader / 坏 events / 读抛 → ok false 全 null；稀疏与空数�
   assert.equal(affectPresentation(good, nullProtoReader).ok, true);
 });
 
+test('later.target 授权过滤：只指向隐藏 person 报告的不出现；可见 ref 的 target 保留', () => {
+  const hidden = report(1, 'p4', { audience: P1 });
+  const events = [hidden, seen(2, 'e1'), report(3, 'a3'), revisit(4, 'v4', ['p4']), revisit(5, 'v5', ['a3']), revisit(6, 'v6', ['p4', 'a3'])];
+  const no = affectPresentation(events, OWNER);
+  assert.deepEqual(no.later.map((l) => l.id), ['v5', 'v6'], '指向隐藏事件的 later 整个不出现（affectView 丢弃）');
+  assert.deepEqual(no.later.map((l) => l.target), ['a3', 'a3'], 'target 只留可见 id');
+  assert.ok(!JSON.stringify(no).includes('p4'), '输出不泄露隐藏事件 id');
+  const yes = affectPresentation(events, OWNER, OPT);
+  assert.deepEqual(yes.later.map((l) => [l.id, l.target]), [['v4', 'p4'], ['v5', 'a3'], ['v6', 'p4']], '授权后 p4 可见，target 保留');
+  // 有 grant 时 refs 里的 hidden 也不存在，只有 target 仍须在可见集合里
+  assert.ok(yes.later.every((l) => typeof l.target === 'string' && l.target !== ''));
+});
+
 test('options 读抛 / 撤销 Proxy / 稀疏 grants 不抛', () => {
   const events = [report(1, 'a1')];
   assert.doesNotThrow(() => affectPresentation(events, OWNER, boom({ grants: [], now: NOW }, 'grants')));
@@ -123,8 +136,11 @@ test('presentLine：只拼证词与时间，不追加标签；坏输入 ok false
   assert.deepEqual(presentLine({ body: '有点难过', ts: TS }), { ok: true, text: `有点难过（${TS}）` });
   assert.deepEqual(presentLine({ body: '有点难过' }), { ok: true, text: '有点难过' });
   assert.deepEqual(presentLine({ body: '有点难过', ts: null }), { ok: true, text: '有点难过' });
-  assert.deepEqual(presentLine({ body: '有点难过', ts: 123 }), { ok: true, text: '有点难过' });
+  assert.deepEqual(presentLine({ body: '有点难过', ts: '' }), { ok: true, text: '有点难过' });
   assert.deepEqual(presentLine({ body: '有点难过', ts: '  ' }), { ok: true, text: '有点难过' });
+  for (const badTs of [123, 0, true, {}, [], ['x']]) {
+    assert.deepEqual(presentLine({ body: '有点难过', ts: badTs }), { ok: false, text: null }, `非法 ts 类型：${String(badTs)}`);
+  }
   for (const bad of [null, undefined, 7, 'x', [], {}, { body: '' }, { body: '  ' }, { body: 42 }, { body: null }, { ts: TS }]) {
     assert.deepEqual(presentLine(bad), { ok: false, text: null }, `坏 item：${String(bad)}`);
   }
