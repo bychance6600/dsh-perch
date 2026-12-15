@@ -126,11 +126,28 @@ export function participationGate(input) {
   } catch { return false; }
 }
 
+/** 内部规则函数表：由 GROUP_RULES 按序驱动，返回 null 表示本条不命中（继续下一条规则）。 */
+const GROUP_RULE_FNS = Object.freeze({
+  whitelist: (input) => (input.access === 'ignore' ? { allowed: false, why: 'group-not-allowed' } : null),
+  'ai-chain': (input) => {
+    const chain = aiChainAllowed({ streak: input.aiStreak, sisters: input.sisters, humanAnchor: input.humanAnchor });
+    return chain.allowed ? null : { allowed: false, why: 'ai-chain-limit' };
+  },
+  addressed: (input) => (input.addressed === true ? { allowed: true, why: 'addressed' } : null),
+  participation: (input) => {
+    if (input.access === 'mention-only') return { allowed: false, why: 'mention-only' };
+    if (participationGate({ level: input.level, addressed: false, roll: input.roll })) {
+      return { allowed: true, why: 'participation' };
+    }
+    return { allowed: false, why: 'participation-declined' };
+  },
+});
+
 /**
- * 有序群规则（GROUP_RULES 顺序）：
- * ① access==='ignore' → group-not-allowed；② AI 链不通过 → ai-chain-limit；
- * ③ addressed === true → allowed/addressed；④ access==='mention-only' → mention-only；
- * ⑤ participationGate({level, addressed:false, roll}) → participation / participation-declined。
+ * 数据驱动有序群规则：严格按 GROUP_RULES 顺序查表逐条执行，命中即返回：
+ * ① whitelist：access==='ignore' → group-not-allowed；② ai-chain：AI 链不通过 → ai-chain-limit；
+ * ③ addressed：addressed === true → allowed/addressed；④ participation：access==='mention-only' → mention-only，
+ * 否则 participationGate({level, addressed:false, roll}) → participation / participation-declined。
  * 坏 input / access 非法 → bad-input。永不抛。
  */
 export function evaluateGroup(input) {
@@ -138,14 +155,12 @@ export function evaluateGroup(input) {
     if (!isPlainObject(input)) return { allowed: false, why: 'bad-input' };
     const access = input.access;
     if (!GROUP_ACCESS.includes(access)) return { allowed: false, why: 'bad-input' };
-    if (access === 'ignore') return { allowed: false, why: 'group-not-allowed' };
-    const chain = aiChainAllowed({ streak: input.aiStreak, sisters: input.sisters, humanAnchor: input.humanAnchor });
-    if (!chain.allowed) return { allowed: false, why: 'ai-chain-limit' };
-    if (input.addressed === true) return { allowed: true, why: 'addressed' };
-    if (access === 'mention-only') return { allowed: false, why: 'mention-only' };
-    if (participationGate({ level: input.level, addressed: false, roll: input.roll })) {
-      return { allowed: true, why: 'participation' };
+    for (const rule of GROUP_RULES) {
+      const decide = GROUP_RULE_FNS[rule];
+      if (typeof decide !== 'function') continue;
+      const out = decide(input);
+      if (out !== null) return out;
     }
-    return { allowed: false, why: 'participation-declined' };
+    return { allowed: false, why: 'bad-input' };
   } catch { return { allowed: false, why: 'bad-input' }; }
 }

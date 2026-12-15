@@ -85,6 +85,8 @@ test('groupMessage：归一消息模型，不改入参，缺 sender → null', (
   assert.equal(groupMessage({ fromId: '100', segments: 'no', text: 'hi' }).segment, 'hi');
   assert.deepEqual(groupMessage({ fromId: '100', segments: [], text: 'hi' }).segment, []);
   assert.equal(groupMessage({ fromId: '100' }).segment, null);
+  assert.deepEqual(groupMessage({ fromId: '100', segments: [{ type: 'text', text: 'hi' }] }).segment, [{ type: 'text', text: 'hi' }]);
+  assert.deepEqual(groupMessage({ fromId: '100', segments: [1, true] }).segment, [1, true]);
   for (const bad of [null, undefined, 1, 'x', [], () => {}, new Date(), revoked(), badProxy(), {}, { sender: '' }, { sender: 100 }, { fromId: 5, sender: null }, throwingProps('fromId')]) assert.equal(groupMessage(bad), null);
   for (const key of ['fromId', 'sender', 'addressedTo', 'mentions', 'replyIds', 'replyTo', 'topic', 'segments', 'text']) assert.doesNotThrow(() => groupMessage(withThrow({ fromId: '100', text: 'x' }, key)));
   const frozen = deepFreeze({ fromId: '100', mentions: ['100'], segments: [{ type: 'text', text: 'hi' }], topic: 't' });
@@ -172,6 +174,15 @@ test('evaluateGroup：有序规则表 whitelist → ai-chain → addressed → p
   assert.deepEqual(evaluateGroup({ get access() { throw new Error('boom'); } }), BAD);
   for (const key of ['aiStreak', 'sisters', 'humanAnchor', 'addressed']) assert.deepEqual(evaluateGroup(withThrow({ access: 'active', addressed: true, aiStreak: 0 }, key)), BAD);
   for (const key of ['level', 'roll']) assert.deepEqual(evaluateGroup(withThrow({ access: 'active', addressed: false, aiStreak: 0, level: 'balanced', roll: 0.1 }, key)), BAD);
+  // 数据驱动：执行顺序与 GROUP_RULES 逐项一致，命中即返回
+  assert.deepEqual([...GROUP_RULES], ['whitelist', 'ai-chain', 'addressed', 'participation']);
+  for (const [input, why] of [
+    [{ access: 'ignore', addressed: true, aiStreak: 3 }, 'group-not-allowed'],
+    [{ access: 'active', addressed: true, aiStreak: 3 }, 'ai-chain-limit'],
+    [{ access: 'active', addressed: true, aiStreak: 0 }, 'addressed'],
+    [{ access: 'mention-only', addressed: false, aiStreak: 0, level: 'lively', roll: 0 }, 'mention-only'],
+    [{ access: 'active', addressed: false, aiStreak: 0, level: 'balanced', roll: 0 }, 'participation'],
+  ]) assert.equal(evaluateGroup(input).why, why);
 });
 
 test('纯函数：不改入参、深冻结不抛、两次一致、结果每次新对象、why 均在 GROUP_WHY', () => {
