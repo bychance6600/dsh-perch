@@ -15,7 +15,7 @@ export const HARD_RULES = Object.freeze([
 ]);
 export const MECHANISM_NAMES = Object.freeze(['plugin_manager', 'subagent', 'workflow', 'send_message', 'her_recall', 'dsh-perch-plan']);
 export const SOFT_RULES = Object.freeze([
-  Object.freeze({ id: 'abs-path', re: /(?<![A-Za-z0-9._:/-])(?:[A-Za-z]:\\[A-Za-z0-9._\\/-]+|\/(?:Users|home|etc|var|root|tmp|opt|usr|mnt|private)(?:\/[A-Za-z0-9._-]+)+)/ }),
+  Object.freeze({ id: 'abs-path', re: /(?<![A-Za-z0-9._:/-])(?:[A-Za-z]:\\[^\s"'<>|，。；：、！？]+|\/(?:Users|home|etc|var|root|tmp|opt|usr|mnt|private)\/[^\s"'<>|，。；：、！？]+)/ }),
   Object.freeze({ id: 'state-file', re: /(?<![A-Za-z0-9_.-])(?:events\.jsonl|config\.json|state\.json|在飞\.json|台账\.jsonl|台账\.json|journal\.json|owner\.json)(?![A-Za-z0-9_.-])/i }),
 ]);
 export const INTERNAL_NAMES = Object.freeze(['outgate', 'acl.js', 'search.js', 'intake.js']);
@@ -150,7 +150,7 @@ export function scrubEcho(text, fragments, options = {}) {
     try { used = positiveNumber(options.used, 0); } catch { /* 0 */ }
     try { budget = positiveNumber(options.budget, 400); } catch { /* 400 */ }
   }
-  if (typeof text !== 'string') return { text: '', stripped: 0, used };
+  if (typeof text !== 'string') return { text, stripped: 0, used };
   if (!safeIsArray(fragments)) return { text, stripped: 0, used };
   let out = text;
   let stripped = 0;
@@ -191,7 +191,7 @@ export function outboundAudit(text, verdict) {
           }
         } catch { reasons = []; }
         if (a !== 'block') {
-          try { const t = verdict.text; if (typeof t === 'string') sample = t.slice(0, 40); } catch { sample = ''; }
+          try { const t = verdict.text; if (typeof t === 'string') { sample = t.slice(0, 40); if (classifyOutput(sample).action === 'block' || classifyOutput(t).action === 'block') sample = ''; } } catch { sample = ''; }
         }
       }
     }
