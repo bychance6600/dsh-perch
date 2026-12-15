@@ -4,7 +4,7 @@
  * 出处长在素材里；换渠道不改结构。纯函数、不改入参、不读时钟、无分数；永不抛。
  */
 import { createHash } from 'node:crypto';
-import { canRead, parseScope } from './acl.js';
+import { parseScope } from './acl.js';
 import { classifyIntake } from './intake.js';
 
 export const SOURCE_TRUSTS = Object.freeze(['owner', 'self', 'trusted', 'untrusted']);
@@ -20,6 +20,11 @@ const IMAGE_ALIASES = Object.freeze({ idCard: 'id-card', chatShot: 'chat-shot' }
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object') return false;
   try { const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; } catch { return false; }
+}
+
+function isStringArray(value) {
+  if (!Array.isArray(value)) return false;
+  try { for (let i = 0; i < value.length; i += 1) if (typeof value[i] !== 'string') return false; return true; } catch { return false; }
 }
 
 function inList(list, value) { return typeof value === 'string' && list.includes(value); }
@@ -166,13 +171,13 @@ export function gateMaterial(material) {
   } catch { return { ok: false, reason: 'bad-input', intake: null }; }
 }
 
-/** 可见性：material 普通对象 + visibility 非空串 + readScopes 数组 → acl.canRead；坏 → false。永不抛。 */
+/** 可见性：material 普通对象 + visibility 合法 scope + readScopes 字符串数组 → readScopes.includes(visibility)；坏 → false。永不抛。 */
 export function materialVisible(material, readScopes) {
   try {
     if (!isPlainObject(material)) return false;
     const visibility = material.visibility;
-    if (!nonEmptyString(visibility)) return false;
-    if (!Array.isArray(readScopes)) return false;
-    return canRead(readScopes, [visibility]);
+    if (typeof visibility !== 'string' || parseScope(visibility) === null) return false;
+    if (!isStringArray(readScopes)) return false;
+    return readScopes.includes(visibility);
   } catch { return false; }
 }

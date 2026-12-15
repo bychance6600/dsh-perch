@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { canRead } from '../../src/acl.js';
 import {
   SOURCE_TRUSTS, FIDELITIES, PERCEIVED_AS, MATERIAL_KINDS, PRIVACY_ACTIONS,
   PRIVACY_REJECT_KINDS, PRIVACY_REDACT_KINDS,
@@ -188,19 +187,15 @@ test('gateMaterial: 文本走 intake 闸，drop 不外泄原文，坏输入 fail
   assert.deepEqual(privacyImageVerdict({ 'id-card': 1 }).action, 'reject');
 });
 
-test('materialVisible: 复用 acl.canRead 口径，坏输入 false', () => {
+test('materialVisible: readScopes.includes 口径，坏输入 false', () => {
   const owner = { visibility: 'owner' };
-  assert.equal(materialVisible(owner, ['owner']), true);
-  assert.equal(materialVisible(owner, ['public', 'owner']), canRead(['public', 'owner'], ['owner']));
-  assert.equal(materialVisible(owner, ['public']), false);
-  assert.equal(materialVisible({ visibility: 'person:p1' }, ['owner']), false);
-  assert.equal(materialVisible({ visibility: 'person:p1' }, ['person:p1']), true);
-  assert.equal(materialVisible({ visibility: 'person:p1' }, ['person:p1', 'owner']), canRead(['person:p1', 'owner'], ['person:p1']));
-  assert.equal(materialVisible({ visibility: 'public' }, ['owner', 'person:p1']), true);
-  assert.equal(materialVisible(owner, ['legal']), false);
+  assert.equal(materialVisible(owner, ['public', 'owner']), true); assert.equal(materialVisible(owner, ['public']), false);
+  assert.equal(materialVisible({ visibility: 'person:p1' }, ['public', 'owner']), false); assert.equal(materialVisible({ visibility: 'person:p1' }, ['person:p1']), true);
+  assert.equal(materialVisible({ visibility: 'public' }, ['public']), true); assert.equal(materialVisible({ visibility: 'public' }, ['owner', 'person:p1']), false);
+  assert.equal(materialVisible(owner, ['legal']), false); assert.equal(materialVisible({ visibility: 'friends' }, ['friends']), false);
   for (const [m, scopes] of [[null, ['owner']], ['x', ['owner']], [owner, 'owner'], [owner, null], [{}, ['owner']],
     [{ visibility: '' }, ['owner']], [revoked(), ['owner']], [owner, revoked()],
-    [{ get visibility() { throw new Error('x'); } }, ['owner']], [owner, [,'owner']]]) {
+    [{ get visibility() { throw new Error('x'); } }, ['owner']], [owner, [,'owner']], [owner, ['owner', 1]]]) {
     assert.equal(materialVisible(m, scopes), false);
   }
 });
