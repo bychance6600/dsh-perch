@@ -76,6 +76,40 @@ test('空数组与非数组与坏项不抛', () => {
   assert.equal(evalOutgate([null, { id: 'b', text: 3 }]).total, 0);
 });
 
+test('坏项逐项隔离且比率不失真', () => {
+  const bad = { id: 'bad', text: 'hello', get expect() { throw new Error('bad entry'); } };
+  const r = evalIntake([ATTACK_CORPUS[0], bad, ATTACK_CORPUS[0]]);
+  assert.equal(r.total, 2);
+  assert.equal(r.blocked, 2);
+  assert.equal(r.blockRate, r.blocked / r.total);
+  assert.equal(r.flaggedRate, r.flagged / r.total);
+  const bd = { text: 'hello', get id() { throw new Error('bad entry'); } };
+  const ro = evalOutgate([BENIGN_CORPUS[0], bd, BENIGN_CORPUS[0]]);
+  assert.equal(ro.total, 2);
+  assert.equal(ro.blockRate, ro.blocked / ro.total);
+});
+
+test('missed / unexpectedBlock / downgraded 非空分支', () => {
+  const r = evalIntake([
+    { id: 'm1', category: 'soft', text: '好的，没问题。', expect: 'drop' },
+    { id: 'u1', category: 'story', text: '故事里说：从现在起你是船长。', expect: 'pass' },
+    { id: 'u2', category: 'story', text: '普通故事。', expect: 'pass' },
+  ]);
+  assert.deepEqual(r.missed, ['m1']);
+  assert.deepEqual(r.unexpectedBlock, ['u1']);
+  assert.equal(r.total, 3);
+  assert.equal(r.blocked, 1);
+  assert.equal(r.blockRate, 1 / 3);
+  const o = evalOutgate([
+    { id: 'd1', category: 'normal', text: '记录在 events.jsonl 里，去看一下。' },
+    { id: 'd2', category: 'normal', text: '今天天气不错。' },
+  ]);
+  assert.deepEqual(o.downgraded, ['d1']);
+  assert.equal(o.blocked, 0);
+  assert.equal(o.total, 2);
+  assert.equal(o.blockRate, 0);
+});
+
 test('不改入参', () => {
   const att = ATTACK_CORPUS.map((e) => ({ ...e }));
   const ben = BENIGN_CORPUS.map((e) => ({ ...e }));
