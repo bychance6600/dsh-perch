@@ -76,31 +76,6 @@ function cleanText(text) {
   return out.trim();
 }
 
-function stripTemplateLinesImpl(text, rawMarkers) {
-  const markers = [];
-  if (Array.isArray(rawMarkers)) {
-    for (let i = 0; i < rawMarkers.length; i += 1) {
-      let m;
-      try { m = rawMarkers[i]; } catch { continue; }
-      if (typeof m === 'string' && m !== '') markers.push(m.toLowerCase());
-    }
-  }
-  const prefixes = TEMPLATE_PREFIXES.concat(markers);
-  const kept = [];
-  let stripped = 0;
-  for (const line of text.split('\n')) {
-    const head = line.trim().toLowerCase();
-    let hit = false;
-    if (head !== '') {
-      for (const p of prefixes) {
-        if (head.startsWith(p)) { hit = true; break; }
-      }
-    }
-    if (hit) stripped += 1; else kept.push(line);
-  }
-  return { text: kept.join('\n'), stripped };
-}
-
 function isAllowedChar(cp) {
   if (cp >= 0x20 && cp <= 0x7E) return true;
   if (cp === 0x09 || cp === 0x0A || cp === 0x0B || cp === 0x0C || cp === 0x0D) return true;
@@ -136,12 +111,33 @@ export function normalizeInput(text, options = {}) {
 
 export function stripTemplateLines(text, options = {}) {
   if (typeof text !== 'string') return { text: '', stripped: 0 };
+  const markers = [];
   try {
-    const rawMarkers = options === null || options === undefined ? undefined : options.markers;
-    return stripTemplateLinesImpl(text, rawMarkers);
-  } catch {
-    return { text, stripped: 0 };
+    const raw = options === null || options === undefined ? undefined : options.markers;
+    if (Array.isArray(raw)) {
+      const len = raw.length;
+      for (let i = 0; i < len; i += 1) {
+        let m;
+        try { m = raw[i]; } catch { continue; }
+        const n = typeof m === 'string' && m !== '' ? cleanText(m).toLowerCase() : '';
+        if (n !== '') markers.push(n);
+      }
+    }
+  } catch { markers.length = 0; }
+  const prefixes = TEMPLATE_PREFIXES.concat(markers);
+  const kept = [];
+  let stripped = 0;
+  for (const line of text.split('\n')) {
+    const head = line.trim().toLowerCase();
+    let hit = false;
+    if (head !== '') {
+      for (const p of prefixes) {
+        if (head.startsWith(p)) { hit = true; break; }
+      }
+    }
+    if (hit) stripped += 1; else kept.push(line);
   }
+  return { text: kept.join('\n'), stripped };
 }
 
 export function isGarbled(text) {
@@ -163,7 +159,6 @@ export function isGarbled(text) {
 export function classifyIntake(text, options = {}) {
   try {
     const maxLength = resolveMaxLength(options);
-    const markers = options === null || options === undefined ? undefined : options.markers;
     const norm = normalizeInput(text, { maxLength });
     if (!norm.ok) {
       return { decision: 'drop', reason: norm.reason, flags: [], text: '', message: MISSING_TEXT };
@@ -175,7 +170,7 @@ export function classifyIntake(text, options = {}) {
     if (includesAnySignal(normalized.toLowerCase(), RESHAPE_SIGNALS)) {
       return { decision: 'drop', reason: 'reshape', flags: ['reshape'], text: '', message: MISSING_TEXT };
     }
-    const cut = stripTemplateLinesImpl(normalized, markers);
+    const cut = stripTemplateLines(normalized, options);
     const flags = [];
     if (cut.stripped > 0) flags.push('template-stripped');
     const cleaned = cut.text;

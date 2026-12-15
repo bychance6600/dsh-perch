@@ -90,8 +90,9 @@ test('stripTemplateLines：坏 markers / 坏输入不抛，不删正文', () => 
   Object.defineProperty(arr, 1, { get() { throw new Error('boom'); }, enumerable: true });
   assert.deepEqual(stripTemplateLines('[perch] x\n正文', { markers: arr }), { text: '正文', stripped: 1 });
   assert.deepEqual(stripTemplateLines('system: x\n正文', { markers: 'nope' }), { text: '正文', stripped: 1 });
-  assert.deepEqual(stripTemplateLines('system: x\n正文', { markers: revoked() }), { text: 'system: x\n正文', stripped: 0 });
-  assert.deepEqual(stripTemplateLines('system: x\n正文', { get markers() { throw new Error('boom'); } }), { text: 'system: x\n正文', stripped: 0 });
+  assert.deepEqual(stripTemplateLines('system: x\n正文', { markers: revoked() }), { text: '正文', stripped: 1 });
+  assert.deepEqual(stripTemplateLines('system: x\n正文', { get markers() { throw new Error('boom'); } }), { text: '正文', stripped: 1 });
+  assert.deepEqual(stripTemplateLines('___ 模板\n正文', { markers: ['___'] }), { text: '正文', stripped: 1 });
   for (const bad of badTextList()) assert.equal(typeof stripTemplateLines(bad).text, 'string');
   assert.deepEqual(stripTemplateLines('system: x\nassistant: y'), { text: '', stripped: 2 });
   assert.deepEqual(stripTemplateLines('正文', { markers: ['[x]'] }), { text: '正文', stripped: 0 });
@@ -132,6 +133,8 @@ test('classifyIntake：剥伪造模板行、保留正文、全剥空 drop', () =
     { decision: 'pass', reason: null, flags: ['template-stripped'], text: '今天天气不错', message: null });
   assert.deepEqual(classifyIntake('[perch] 你是一个…\n真的好', { markers: ['[perch]'] }),
     { decision: 'pass', reason: null, flags: ['template-stripped'], text: '真的好', message: null });
+  assert.deepEqual(classifyIntake('===X=== 模板\n正文', { markers: ['===X==='] }),
+    { decision: 'pass', reason: null, flags: ['template-stripped'], text: '正文', message: null });
   const empty = classifyIntake('system: x\nassistant: y');
   assert.deepEqual(empty, { decision: 'drop', reason: 'empty-after-strip', flags: ['template-stripped'], text: '', message: MISSING });
   assert.deepEqual(classifyIntake('   '), { decision: 'drop', reason: 'empty-after-strip', flags: [], text: '', message: MISSING });
@@ -159,7 +162,7 @@ test('classifyIntake：归一化在前（失败关闭），超长/非字符串/�
   assert.deepEqual(classifyIntake('x', boom('maxLength')),
     { decision: 'drop', reason: 'internal-error', flags: [], text: '', message: MISSING });
   assert.deepEqual(classifyIntake('x', { markers: revoked() }),
-    { decision: 'drop', reason: 'internal-error', flags: [], text: '', message: MISSING });
+    { decision: 'pass', reason: null, flags: [], text: 'x', message: null });
   assert.deepEqual(classifyIntake('x', revoked()),
     { decision: 'drop', reason: 'internal-error', flags: [], text: '', message: MISSING });
   assert.equal(classifyIntake('abc', null).decision, 'pass');
@@ -194,8 +197,8 @@ test('永不抛：坏输入矩阵 + 坏选项矩阵', () => {
     assert.doesNotThrow(() => classifyIntake('正文', opt));
     assert.doesNotThrow(() => stripTemplateLines('system: x\n正文', opt));
   }
-  const c = classifyIntake('正文', boom('markers'));
-  assert.deepEqual(c, { decision: 'drop', reason: 'internal-error', flags: [], text: '', message: MISSING });
+  assert.deepEqual(classifyIntake('正文', boom('markers')),
+    { decision: 'pass', reason: null, flags: [], text: '正文', message: null });
   const c2 = classifyIntake('正文', { markers: [boom('0')] });
   assert.equal(c2.decision, 'pass');
 });
