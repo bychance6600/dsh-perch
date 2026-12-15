@@ -61,7 +61,7 @@ export function contactStatus(records, audience) {
     for (const e of picked) {
       if (e.kind === 'stop') {
         stopped = true;
-        reason = STOP_REASONS.includes(e.reason) ? e.reason : 'stop-request';
+        if (!HARD_STOPS.includes(reason)) reason = STOP_REASONS.includes(e.reason) ? e.reason : 'stop-request';
       } else if (e.byOther === true && !HARD_STOPS.includes(reason)) {
         stopped = false;
         reason = null;

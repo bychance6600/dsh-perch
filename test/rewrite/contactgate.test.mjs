@@ -32,9 +32,7 @@ test('常量：四组枚举冻结且内容正确，导出固定，无 score', ()
   assert.deepEqual(Object.keys(mod).sort(), ['CONTACT_MODES', 'HARD_STOPS', 'REPAIR_STATUSES', 'STOP_REASONS', 'blockCategory', 'canContact', 'contactStatus', 'deliveryIssue', 'repairState'].sort());
   const src = readFileSync(new URL('../../src/contactgate.js', import.meta.url), 'utf8');
   assert.equal(/\bscore\b/i.test(src), false);
-  for (const out of [contactStatus([], A), deliveryIssue({ kind: 'duplicate' }), { r: repairState({}, undefined) }]) {
-    assert.equal(Object.keys(out).some((k) => /score/i.test(k)), false);
-  }
+  for (const out of [contactStatus([], A), deliveryIssue({ kind: 'duplicate' }), { r: repairState({}, undefined) }]) assert.equal(Object.keys(out).some((k) => /score/i.test(k)), false);
 });
 test('停止状态机：stop 优先于参与度和调度，被动回应仍可', () => {
   const stopped = [mk('stop', { reason: 'stop-request' })];
@@ -47,9 +45,7 @@ test('停止状态机：stop 优先于参与度和调度，被动回应仍可', 
   assert.equal(canContact(stopped, A, { mode: undefined }), true);
   assert.equal(canContact([], A, { mode: 'proactive' }), true);
   assert.equal(canContact([], A, { mode: 'scheduled' }), true);
-  for (const reason of ['stop-request', 'group-leave', 'muted']) {
-    assert.deepEqual(contactStatus([mk('stop', { reason })], A), { stopped: true, reason });
-  }
+  for (const reason of ['stop-request', 'group-leave', 'muted']) assert.deepEqual(contactStatus([mk('stop', { reason })], A), { stopped: true, reason });
   for (const reason of ['block', 'kicked']) {
     assert.deepEqual(contactStatus([mk('stop', { reason })], A), { stopped: true, reason });
     assert.equal(canContact([mk('stop', { reason })], A, { mode: 'proactive' }), false);
@@ -74,6 +70,11 @@ test('resume：仅 byOther===true 且非硬停可解，硬停解不开', () => {
     assert.equal(canContact(recs, A, { mode: 'scheduled' }), false);
     assert.equal(canContact(recs, A, { mode: 'passive' }), true);
   }
+  // 硬停不被后到的软 stop 覆盖 reason；软 stop 之间后续 stop 仍可更新 reason
+  const hardThenSoft = [mk('stop', { ts: 1, reason: 'block' }), mk('stop', { ts: 2, reason: 'stop-request' }), mk('resume', { ts: 3, byOther: true })];
+  assert.deepEqual(contactStatus(hardThenSoft, A), { stopped: true, reason: 'block' });
+  assert.equal(canContact(hardThenSoft, A, { mode: 'proactive' }), false);
+  assert.deepEqual(contactStatus([mk('stop', { ts: 1, reason: 'muted' }), mk('stop', { ts: 2, reason: 'group-leave' })], A), { stopped: true, reason: 'group-leave' });
   for (const extra of [{}, { byOther: false }, { byOther: 1 }, { byOther: 'true' }, { byOther: null }]) {
     const recs = [mk('stop', { reason: 'muted' }), mk('resume', { ts: 2, ...extra })];
     assert.deepEqual(contactStatus(recs, A), { stopped: true, reason: 'muted' });
