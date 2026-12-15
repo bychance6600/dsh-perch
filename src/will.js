@@ -182,6 +182,7 @@ function strictStrings(value) {
     const out = [];
     const { length } = value;
     for (let i = 0; i < length; i += 1) {
+      if (!hasOwn(value, i)) return null;
       const item = value[i];
       if (typeof item !== 'string') return null;
       out.push(item);

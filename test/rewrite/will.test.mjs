@@ -273,6 +273,8 @@ test('makeIntentionEvent：产出 will 形状事件，可直接喂 willState', (
 
 test('makeIntentionEvent：坏输入逐项拒绝，永不抛', () => {
   const sparseRefs = []; sparseRefs[1] = 'a';
+  const protoRefs = new Array(1); const proto = Object.create(Array.prototype);
+  proto[0] = 'inherited'; Object.setPrototypeOf(protoRefs, proto);
   const sparseCond = []; sparseCond[1] = 'c';
   const bad = [
     [input({ type: 'step-observed' }), 'bad-type'], [input({ type: 'intention-nope' }), 'bad-type'],
@@ -283,7 +285,7 @@ test('makeIntentionEvent：坏输入逐项拒绝，永不抛', () => {
     [input({ id: '' }), 'bad-id'], [input({ id: 3 }), 'bad-id'], [input({ id: undefined }), 'bad-id'],
     [input({ seq: 1.5 }), 'bad-seq'], [input({ seq: '1' }), 'bad-seq'], [input({ seq: undefined }), 'bad-seq'],
     [input({ refs: ['a', 1] }), 'bad-refs'], [input({ refs: 'a' }), 'bad-refs'], [input({ refs: undefined }), 'bad-refs'],
-    [input({ refs: sparseRefs }), 'bad-refs'],
+    [input({ refs: sparseRefs }), 'bad-refs'], [input({ refs: protoRefs }), 'bad-refs'],
     [input({ reviewAfter: 'x' }), 'bad-reviewAfter'], [input({ review_after: 3 }), 'bad-reviewAfter'],
     [input({ text: '' }), 'bad-text'], [input({ text: null }), 'bad-text'], [input({ text: undefined }), 'bad-text'],
     [input({ strength: 5 }), 'bad-strength'], [input({ strength: '' }), 'bad-strength'], [input({ strength: {} }), 'bad-strength'],
@@ -366,6 +368,8 @@ test('activeIntentions：终态过滤 / pending-reconfirm 保留 / 空标 / 坏�
   assert.deepEqual(kept.active.map((x) => x.status), ['suspended', 'paused', 'pending-reconfirm']);
   const okItem = { id: 'ok', kind: 'interest', status: 'open', refs: ['r'] };
   const sparseRefs = []; sparseRefs[1] = 'a';
+  const protoRefs = new Array(1); const proto = Object.create(Array.prototype);
+  proto[0] = 'inherited'; Object.setPrototypeOf(protoRefs, proto);
   const sparseItems = []; sparseItems[1] = okItem;
   const bads = [null, {}, 'x', 3, rv(),
     [null], [{}], [{ id: '', kind: 'intention', status: 'open', refs: [] }],
@@ -376,6 +380,7 @@ test('activeIntentions：终态过滤 / pending-reconfirm 保留 / 空标 / 坏�
     [{ id: 'x', kind: 'intention', status: 'open', refs: 'r' }],
     [{ id: 'x', kind: 'intention', status: 'open', refs: [1] }],
     [{ id: 'x', kind: 'intention', status: 'open', refs: sparseRefs }],
+    [{ id: 'x', kind: 'intention', status: 'open', refs: protoRefs }],
     [{ id: 'x', kind: 'intention', status: 'open' }],
     sparseItems, [okItem, null], [{ ...okItem, get refs() { throw new Error('boom'); } }]];
   for (const x of bads) assert.deepEqual(activeIntentions(x, T2), { ok: false, active: null, mark: null });
