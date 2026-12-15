@@ -94,17 +94,19 @@ function filterVisible(candidates, capabilities) {
 }
 
 /**
- * 可见宿主工具：baseTools 是数组时从它的字符串项起（实际注册的宿主工具），否则用 KNOWN_TOOL_NAMES。
+ * 可见宿主工具：baseTools 是「数组且每一项都是字符串」时从它起（实际注册的宿主工具），否则用 KNOWN_TOOL_NAMES。
  * 剔除 denied、未知（不在 TOOL_CAPABILITY）、能力不为 true 的；保序去重；结果 ⊆ base；永不抛。
+ * 读失败（options 属性 getter 抛错 / 撤销 Proxy）一律 fail-closed → []：能力读不到算关，base 读不到不给工具。
  */
 export function visibleHostTools(options = {}) {
   try {
     const capsOpt = readOption(options, 'capabilities');
-    const capabilities = capsOpt.ok && capsOpt.value !== undefined ? capsOpt.value : DEFAULT_CAPABILITIES;
+    if (!capsOpt.ok) return [];
+    const capabilities = capsOpt.value === undefined ? DEFAULT_CAPABILITIES : capsOpt.value;
     const baseOpt = readOption(options, 'baseTools');
-    const baseTools = baseOpt.ok ? baseOpt.value : null;
-    const candidates = isArraySafe(baseTools) ? stringEntries(baseTools) : KNOWN_TOOL_NAMES.slice();
-    return filterVisible(candidates, capabilities);
+    if (!baseOpt.ok) return [];
+    const base = readStringArray(baseOpt.value);
+    return filterVisible(base.ok ? base.items : KNOWN_TOOL_NAMES.slice(), capabilities);
   } catch { return []; }
 }
 

@@ -66,13 +66,21 @@ test('visibleHostTools：baseTools 只能减、保序去重；bad/稀疏/getter/
   assert.deepEqual(visibleHostTools({ baseTools: ['read', 'pwsh', 'subagent', 'job_x', 'write', 'bogus', 'toString', '__proto__', 'constructor'] }), ['read', 'write']);
   assert.deepEqual(visibleHostTools({ baseTools: ['schedule_list', 'read'], capabilities: cap({ schedule: true }) }), ['schedule_list', 'read']);
   for (const bad of [undefined, null, 'read', 7, {}, revoked(['read'])]) assert.deepEqual(visibleHostTools({ baseTools: bad }), ALLOWED_14);
+  // 混合数组（含非串 / 稀疏洞 / 索引 getter 抛错）不是字符串数组 → 当没给 base，回退 ALLOWED+SCHEDULE
   const sparse = ['read', , 7, 'write', null];
-  assert.deepEqual(visibleHostTools({ baseTools: sparse }), ['read', 'write']);
+  assert.deepEqual(visibleHostTools({ baseTools: ['read', 7] }), ALLOWED_14);
+  assert.deepEqual(visibleHostTools({ baseTools: sparse }), ALLOWED_14);
   const withGetter = ['read'];
   Object.defineProperty(withGetter, '1', { get() { throw new Error('entry'); }, enumerable: true, configurable: true });
   withGetter.push('write');
-  assert.deepEqual(visibleHostTools({ baseTools: withGetter }), ['read', 'write']);
-  for (const bad of [null, undefined, 5, 'x', revoked({ baseTools: ['read'] }), boom(['capabilities', 'baseTools'])]) assert.ok(Array.isArray(visibleHostTools(bad)));
+  assert.deepEqual(visibleHostTools({ baseTools: withGetter }), ALLOWED_14);
+  for (const bad of [null, undefined, 5, 'x']) assert.deepEqual(visibleHostTools(bad), ALLOWED_14);
+  // fail-closed：options 属性读取失败 → []（能力读不到算关；baseTools 读不到不给工具）
+  for (const bad of [revoked({ baseTools: ['read'] }), boom(['capabilities', 'baseTools'])]) assert.deepEqual(visibleHostTools(bad), []);
+  const capThrow = boom(['capabilities']); capThrow.baseTools = ['read', 'web_search'];
+  assert.deepEqual(visibleHostTools(capThrow), []);
+  const baseThrow = boom(['baseTools']); baseThrow.capabilities = cap();
+  assert.deepEqual(visibleHostTools(baseThrow), []);
   const webBoom = { ...DEFAULT_CAPABILITIES };
   Object.defineProperty(webBoom, 'web', { get() { throw new Error('boom'); }, enumerable: true, configurable: true });
   assert.deepEqual(visibleHostTools({ capabilities: webBoom }).filter((n) => n.startsWith('web_')), []);
