@@ -4,6 +4,7 @@
  * 纯函数：不读时钟、不碰 fs、不改入参、永不抛；没有总分，硬指标单项失败即拒绝。
  * 压缩事件（cache-compress）与成长事件（growth）分开，压缩产物不写回人格事实。
  */
+import { types } from 'node:util';
 
 export const PERSONA_PARTS = Object.freeze(['anchor', 'structured-state', 'style-profile']);
 export const COMPRESS_THRESHOLDS = Object.freeze({
@@ -36,7 +37,7 @@ export function makeCompressRecord(input) {
   try {
     if (!isPlain(input)) return recordBad('bad-input');
     const inputRefs = rd(input, 'inputRefs');
-    if (!isArray(inputRefs)) return recordBad('bad-inputRefs');
+    if (types.isProxy(inputRefs) || !isArray(inputRefs)) return recordBad('bad-inputRefs');
     const length = inputRefs.length;
     if (!Number.isInteger(length) || length <= 0) return recordBad('bad-inputRefs');
     const refs = [];
@@ -45,12 +46,9 @@ export function makeCompressRecord(input) {
       if (!isNonEmptyString(ref)) return recordBad('bad-inputRefs');
       refs.push(ref);
     }
-    const compressorModel = rd(input, 'compressorModel');
-    if (!isNonEmptyString(compressorModel)) return recordBad('bad-model');
-    const compressorVersion = rd(input, 'compressorVersion');
-    if (!isNonEmptyString(compressorVersion)) return recordBad('bad-version');
-    const taskSetVersion = rd(input, 'taskSetVersion');
-    if (!isNonEmptyString(taskSetVersion)) return recordBad('bad-taskSet');
+    const compressorModel = rd(input, 'compressorModel'); if (!isNonEmptyString(compressorModel)) return recordBad('bad-model');
+    const compressorVersion = rd(input, 'compressorVersion'); if (!isNonEmptyString(compressorVersion)) return recordBad('bad-version');
+    const taskSetVersion = rd(input, 'taskSetVersion'); if (!isNonEmptyString(taskSetVersion)) return recordBad('bad-taskSet');
     const scores = rd(input, 'scores');
     if (!isPlain(scores)) return recordBad('bad-evidenceTraceability');
     const evidenceTraceability = rd(scores, 'evidenceTraceability');
@@ -59,7 +57,6 @@ export function makeCompressRecord(input) {
     if (!Number.isInteger(unsupportedAssertions) || unsupportedAssertions < 0) return recordBad('bad-unsupportedAssertions');
     const counterEvidenceRetention = rd(scores, 'counterEvidenceRetention');
     if (!isUnit(counterEvidenceRetention)) return recordBad('bad-counterEvidenceRetention');
-
     const autoReview = rd(input, 'autoReview');
     if (autoReview !== null && autoReview !== undefined && !isPlain(autoReview)) return recordBad('bad-autoReview');
     const humanReview = rd(input, 'humanReview');
@@ -74,8 +71,8 @@ export function makeCompressRecord(input) {
         compressorVersion,
         taskSetVersion,
         scores: { evidenceTraceability, unsupportedAssertions, counterEvidenceRetention },
-        autoReview: autoReview === undefined ? null : autoReview,
-        humanReview: humanReview === undefined ? null : humanReview,
+        autoReview: autoReview == null ? null : { ...autoReview },
+        humanReview: humanReview == null ? null : { ...humanReview },
       },
       reason: null,
     };
@@ -100,7 +97,6 @@ export function compressVerdict(record) {
     if (scores.unsupportedAssertions > COMPRESS_THRESHOLDS.unsupportedAssertionsMax) hard.push('unsupported-assertions');
     if (scores.counterEvidenceRetention < COMPRESS_THRESHOLDS.counterEvidenceRetention) hard.push('counter-evidence-retention');
     if (hard.length > 0) return verdict('rejected', hard, false);
-
     const humanReject = human ? rd(human, 'reject') : undefined;
     if (humanReject === true) return verdict('rejected', ['human-rejected'], false);
 
@@ -108,13 +104,12 @@ export function compressVerdict(record) {
     const humanScore = human ? rd(human, 'score') : undefined;
     const reviewRequired = auto ? rd(auto, 'humanReviewRequired') === true : false;
 
-    if (isUnit(autoScore) && isUnit(humanScore) && Math.abs(autoScore - humanScore) > COMPRESS_THRESHOLDS.disagreementMax) {
+    if (isUnit(autoScore) && isUnit(humanScore) && Math.abs(autoScore - humanScore) > COMPRESS_THRESHOLDS.disagreementMax + 1e-9) {
       return humanReject === false ? verdict('accepted', [], true) : verdict('pending-human', ['model-disagreement'], false);
     }
 
     if (!isUnit(humanScore)) {
-      if (reviewRequired) return verdict('pending-human', ['human-review-required'], false);
-      return verdict('accepted', [], true);
+      return reviewRequired ? verdict('pending-human', ['human-review-required'], false) : verdict('accepted', [], true);
     }
     if (humanReject === false) return verdict('accepted', [], true);
     if (humanReject === undefined && !reviewRequired) return verdict('accepted', [], true);
@@ -158,14 +153,7 @@ export function rollbackProfile(state) {
     const base = readState(state);
     if (!base) return { ok: false, state: null, rolledBack: false, reason: 'bad-input' };
     const history = [...base.history];
-    if (history.length === 0) {
-      return {
-        ok: true,
-        state: { active: base.active === null ? null : { ...base.active }, history: [] },
-        rolledBack: false,
-        reason: 'no-history',
-      };
-    }
+    if (history.length === 0) return { ok: true, state: { active: base.active === null ? null : { ...base.active }, history: [] }, rolledBack: false, reason: 'no-history' };
     const previous = history.pop();
     if (!isPlain(previous)) return { ok: false, state: null, rolledBack: false, reason: 'bad-input' };
     return { ok: true, state: { active: { ...previous }, history }, rolledBack: true, reason: null };

@@ -46,6 +46,11 @@ test('makeCompressRecord：字段齐、新对象、无总分、不改入参、�
   assert.equal('score' in r.record, false);
   assert.equal(JSON.stringify(input), before);
   assert.deepEqual(makeCompressRecord(input), r);
+  const src = { ...base(), humanReview: { score: 0.8 } };
+  const kept = makeCompressRecord(src);
+  src.autoReview.score = 0.1; src.humanReview.score = 0.2;
+  assert.equal(kept.record.autoReview.score, 0.9); assert.equal(kept.record.humanReview.score, 0.8);
+  assert.notEqual(kept.record.autoReview, src.autoReview); assert.notEqual(kept.record.humanReview, src.humanReview);
 });
 
 test('makeCompressRecord：各类坏输入原因', () => {
@@ -68,6 +73,9 @@ test('makeCompressRecord：各类坏输入原因', () => {
   ];
   for (const [input, reason] of cases) assert.deepEqual(makeCompressRecord(input), { ok: false, record: null, reason });
   assert.equal(makeCompressRecord({ ...base(), inputRefs: new Array(2) }).reason, 'bad-inputRefs');
+  assert.equal(makeCompressRecord({ ...base(), inputRefs: new Proxy(['e1'], {}) }).reason, 'bad-inputRefs');
+  const rp = Proxy.revocable(['e1'], {}); rp.revoke();
+  assert.equal(makeCompressRecord({ ...base(), inputRefs: rp.proxy }).reason, 'bad-inputRefs');
 });
 
 test('compressVerdict：硬指标单项失败即拒，多项全列，无总分抵销', () => {
@@ -92,6 +100,10 @@ test('compressVerdict：人工复核优先于分歧，分歧 > 0.10 未复核不
     [{ autoReview: { score: 0.9 }, humanReview: { score: 0.85 } }, 'accepted', [], true],
     [{ autoReview: { score: 0.9 }, humanReview: { score: 0.8 } }, 'accepted', [], true],
     [{ autoReview: { score: 0.9 }, humanReview: { score: 0.79 } }, 'pending-human', ['model-disagreement'], false],
+    [{ autoReview: { score: 0.8 }, humanReview: { score: 0.7, reject: false } }, 'accepted', [], true],
+    [{ autoReview: { score: 0.4 }, humanReview: { score: 0.3, reject: false } }, 'accepted', [], true],
+    [{ autoReview: { score: 0.9 }, humanReview: { score: 0.79, reject: false } }, 'accepted', [], true],
+    [{ autoReview: { score: 0.9 }, humanReview: { score: 0.89 } }, 'accepted', [], true],
     [{ autoReview: null, humanReview: null }, 'accepted', [], true],
   ];
   for (const [patch, decision, reasons, gatePassed] of cases) assert.deepEqual(verdictOf({ ...base(), ...patch }), { ok: true, decision, reasons, gatePassed });
@@ -127,9 +139,9 @@ test('永不抛：getter 抛错、撤销 Proxy、稀疏、深冻结、两次一�
   assert.equal(applyCompress(okState, {}, proxy).reason, 'bad-verdict');
   assert.equal(rollbackProfile(proxy).ok, false);
   assert.equal(isCompressEvent(proxy), false);
-  const throwingAuto = makeCompressRecord({ ...base(), autoReview: { get score() { throw new Error('boom'); } } });
-  assert.equal(throwingAuto.ok, true);
-  assert.equal(compressVerdict(throwingAuto.record).decision, 'accepted');
+  const throwingAuto = { ...base(), autoReview: { get score() { throw new Error('boom'); } } };
+  assert.equal(makeCompressRecord(throwingAuto).reason, 'bad-input');
+  assert.equal(compressVerdict(throwingAuto).decision, 'rejected');
 
   const deepFreeze = (o) => {
     if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); }
