@@ -106,6 +106,9 @@ test('reduceIntentions bad inputs, immutability, determinism', () => {
   assert.deepEqual(reduceIntentions(rv()), { ok: false, items: null, problems: null });
   const throwingArr = [ev()]; Object.defineProperty(throwingArr, 0, { get() { throw new Error('boom'); } });
   assert.deepEqual(reduceIntentions(throwingArr), { ok: false, items: null, problems: null });
+  const sparseEv = []; sparseEv[1] = ev();
+  const sp = reduceIntentions(sparseEv);
+  assert.deepEqual(sp.problems, [{ index: 0, why: 'bad-input' }]); assert.equal(sp.items.length, 1);
   const raw = deepFreeze([
     ev({ scope: 'hobby', refs: ['exp:1'], conditions: ['c'], dependencies: ['d'] }),
     ev({ type: 'intention-updated', text: 't2', reviewAfter: T1, refs: ['exp:2'], strength: '中等', scope: 'hobby' }),
@@ -137,7 +140,8 @@ test('activeIntentions', () => {
   const kept = activeIntentions([{ id: 'i1', kind: 'intention', status: 'suspended', refs: [], text: '搁置' }, { id: 'in1', kind: 'interest', status: 'paused', refs: [], text: '兴趣' }, { id: 'i2', kind: 'intention', status: 'needs-reconfirm', refs: [], text: '待确认' }], now);
   assert.deepEqual(kept.active.map((x) => x.status), ['suspended', 'paused', 'needs-reconfirm']);
   const okItem = { id: 'ok', kind: 'interest', status: 'open', text: '留', refs: ['r'] };
-  for (const bad of [[null], [{}], [{ id: '', kind: 'intention', status: 'open', text: 't', refs: [] }], [{ id: 'x', kind: 'intention', status: 'bogus', text: 't', refs: [] }], [{ get id() { throw new Error('boom'); } }], [{ id: 'x', kind: 'intention', status: 'open', text: 't', refs: 'r' }], [{ id: 'x', kind: 'intention', status: 'open', text: 't', refs: [1] }], [{ ...okItem, text: 3 }], [{ ...okItem, kind: 'other' }], [okItem, null]]) assert.deepEqual(activeIntentions(bad, now), { ok: false, active: null, mark: null });
+  const sparseRefs = []; sparseRefs[1] = 'a';
+  for (const bad of [[null], [{}], [{ id: '', kind: 'intention', status: 'open', text: 't', refs: [] }], [{ id: 'x', kind: 'intention', status: 'bogus', text: 't', refs: [] }], [{ get id() { throw new Error('boom'); } }], [{ id: 'x', kind: 'intention', status: 'open', text: 't', refs: 'r' }], [{ id: 'x', kind: 'intention', status: 'open', text: 't', refs: [1] }], [{ id: 'x', kind: 'intention', status: 'open', text: 't', refs: sparseRefs }], [{ ...okItem, text: 3 }], [{ ...okItem, kind: 'other' }], [okItem, null]]) assert.deepEqual(activeIntentions(bad, now), { ok: false, active: null, mark: null });
   assert.deepEqual(activeIntentions([okItem], now), { ok: true, active: [{ id: 'ok', kind: 'interest', status: 'open', refs: ['r'], text: '留' }], mark: null });
   for (const x of [null, {}, 'x', 3, rv()]) assert.deepEqual(activeIntentions(x, now), { ok: false, active: null, mark: null });
   const arrThrow = []; Object.defineProperty(arrThrow, 0, { get() { throw new Error('boom'); } }); arrThrow.length = 1;

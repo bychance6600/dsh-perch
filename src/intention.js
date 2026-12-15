@@ -194,10 +194,10 @@ export function activeIntentions(items, now) {
         if (!isStr(text)) return badActive();
         const status = effectivePlanStatus(item, now);
         if (status === null) return badActive();
-        const rawRefs = item.refs;
-        if (!Array.isArray(rawRefs) || rawRefs.some((r) => !isStr(r))) return badActive();
+        const refs = strArray(item.refs, false);
+        if (!refs.ok) return badActive();
         if (TERMINAL_STATUSES.includes(status)) continue;
-        active.push({ id, kind, status, refs: [...rawRefs], text });
+        active.push({ id, kind, status, refs: refs.value, text });
       } catch { return badActive(); }
     }
     return { ok: true, active, mark: active.length ? null : EMPTY_ROUND_MARK };
