@@ -45,6 +45,7 @@ test('resolveSchedulePolicy：坏值/缺键/坏对象/抛错回落默认，新�
   for (const bad of BAD_INPUTS) { const r = resolveSchedulePolicy(bad); assert.deepEqual(r, DEF); assert.notEqual(r, DEFAULT_POLICY); }
   assert.deepEqual(resolveSchedulePolicy(throwingProps('window', 'wakesPerDay', 'minGapMin', 'ownerActiveWindowMin', 'eveningSummary')), DEF);
   assert.deepEqual(resolveSchedulePolicy({ window: throwingProps('start', 'end'), wakesPerDay: 6 }), { ...DEF, wakesPerDay: 6 });
+  let reads = 0; const once = resolveSchedulePolicy({ get wakesPerDay() { return ++reads === 1 ? 4 : 99; } }); assert.equal(once.wakesPerDay, 4); assert.equal(reads, 1);
   const input = deepFreeze({ window: deepFreeze({ start: 600, end: 780 }), wakesPerDay: 2, extra: 'x' });
   const snap = JSON.stringify(input); const out = resolveSchedulePolicy(input);
   assert.equal(JSON.stringify(input), snap); assert.equal(out.window.start, 600); assert.notEqual(out.window, input.window); assert.equal('extra' in out, false);
@@ -148,6 +149,7 @@ test('歇一天·isRestDay 读标记；三段闭环（批准→跳过，拒绝�
   assert.equal(isRestDay([{ day: '2026-12-16', rest: 'true' }], '2026-12-16'), false);
   assert.equal(isRestDay([{ day: '2026-12-16' }], '2026-12-16'), false);
   assert.equal(isRestDay([{ rest: true }], '2026-12-16'), false);
+  assert.equal(isRestDay([{ rest: true }], undefined), false); assert.equal(isRestDay([REST_MARKER], undefined), false); assert.equal(isRestDay([REST_MARKER], null), false); assert.equal(isRestDay([{ day: '2026-12-16', rest: true }], '2026-12-16'), true);
   assert.equal(isRestDay([null, 'x', 1, [], { day: '2026-12-16', rest: true }], '2026-12-16'), true);
   assert.equal(isRestDay([null, 'x', 1, [], {}], '2026-12-16'), false);
   for (const bad of [null, undefined, 'x', 42, {}, { day: '2026-12-16', rest: true }, revoked(), badProxy(), throwingProps('0')]) assert.equal(isRestDay(bad, '2026-12-16'), false);

@@ -32,10 +32,10 @@ export function resolveSchedulePolicy(overrides = {}) {
       if (isIntIn(start, 0, 1439) && isIntIn(end, 1, 1440) && start < end) out.window = { start, end };
     }
   } catch { /* 保持默认 */ }
-  try { if (isIntIn(overrides.wakesPerDay, 1, 24)) out.wakesPerDay = overrides.wakesPerDay; } catch { /* 默认 */ }
-  try { if (isIntIn(overrides.minGapMin, 1, 720)) out.minGapMin = overrides.minGapMin; } catch { /* 默认 */ }
-  try { if (isIntIn(overrides.ownerActiveWindowMin, 1, 240)) out.ownerActiveWindowMin = overrides.ownerActiveWindowMin; } catch { /* 默认 */ }
-  try { if (typeof overrides.eveningSummary === 'boolean') out.eveningSummary = overrides.eveningSummary; } catch { /* 默认 */ }
+  try { const v = overrides.wakesPerDay; if (isIntIn(v, 1, 24)) out.wakesPerDay = v; } catch { /* 默认 */ }
+  try { const v = overrides.minGapMin; if (isIntIn(v, 1, 720)) out.minGapMin = v; } catch { /* 默认 */ }
+  try { const v = overrides.ownerActiveWindowMin; if (isIntIn(v, 1, 240)) out.ownerActiveWindowMin = v; } catch { /* 默认 */ }
+  try { const v = overrides.eveningSummary; if (typeof v === 'boolean') out.eveningSummary = v; } catch { /* 默认 */ }
   return out;
 }
 /** FNV-1a 32 位字符串 hash。 */
@@ -124,11 +124,13 @@ export function decideRest(request, decision) {
 /** 歇一天·第三段：调度器每天读标记 → 任一 { day===day, rest===true } → true；坏 → false。永不抛。 */
 export function isRestDay(markers, day) {
   try {
-    if (!Array.isArray(markers)) return false;
+    if (typeof day !== 'string' || !DAY_RE.test(day) || !Array.isArray(markers)) return false;
     for (let i = 0; i < markers.length; i += 1) {
       try {
         const m = markers[i];
-        if (isObj(m) && m.day === day && m.rest === true) return true;
+        if (!isObj(m)) continue;
+        const md = m.day; const rest = m.rest;
+        if (typeof md === 'string' && DAY_RE.test(md) && md === day && rest === true) return true;
       } catch { /* 跳过坏项 */ }
     }
     return false;
