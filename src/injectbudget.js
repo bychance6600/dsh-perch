@@ -11,6 +11,10 @@ function isPlain(v) {
   } catch { return false; }
 }
 const cpLen = (s) => Array.from(s).length, nonEmpty = (s) => typeof s === 'string' && s.trim().length > 0;
+function guardTokens(n) {
+  if (!Number.isFinite(n) || n > Number.MAX_SAFE_INTEGER) throw new Error('token-overflow');
+  return n;
+}
 // 全角标点：CJK 符号标点段 + 全角形式里的标点段（全角空格属空白，先跳过）。
 const isFullPunct = (cp) => (cp >= 0x3000 && cp <= 0x303f) || (cp >= 0xff01 && cp <= 0xff0f)
   || (cp >= 0xff1a && cp <= 0xff20) || (cp >= 0xff3b && cp <= 0xff40) || (cp >= 0xff5b && cp <= 0xff65);
@@ -70,11 +74,9 @@ export function planBudget(blocks, options = {}) {
     if (!Array.isArray(blocks)) return { ok: false, kept: null, dropped: null, report: null };
     const len = blocks.length, items = [];
     for (let i = 0; i < len; i++) {
-      let block;
-      try { block = blocks[i]; } catch { continue; }
+      const block = blocks[i];
       if (!isPlain(block)) continue;
-      let copy;
-      try { copy = { ...block }; } catch { continue; }
+      const copy = { ...block };
       const id = copy.id, kind = copy.kind;
       if (!nonEmpty(id) || !TRACE_CHANNELS.includes(kind)) continue;
       const cls = copy.cls === undefined ? 'external' : copy.cls;
@@ -84,6 +86,9 @@ export function planBudget(blocks, options = {}) {
       copy.tokens = tokens;
       items.push({ id, kind, cls, tokens, explicit, copy, text: typeof copy.text === 'string' ? copy.text : undefined, alive: true });
     }
+    // 任一读取抛错或 token 累加溢出（超过 MAX_SAFE_INTEGER / 非 finite）→ 整个 fail-closed。
+    let allTokens = 0;
+    for (const it of items) allTokens = guardTokens(allTokens + it.tokens);
     const ordered = [];
     for (const cls of BLOCK_CLASSES) for (const it of items) if (it.cls === cls) ordered.push(it);
     const droppedList = [], truncated = [], audioSummarized = [], externalTrimmed = [];
@@ -124,7 +129,7 @@ export function planBudget(blocks, options = {}) {
     let internal = 0, external = 0;
     for (const it of items) {
       if (!it.alive) continue;
-      if (it.cls === 'external') external += it.tokens; else internal += it.tokens;
+      if (it.cls === 'external') external = guardTokens(external + it.tokens); else internal = guardTokens(internal + it.tokens);
     }
     if (external * 5 > (internal + external) * 2) {
       const allowed = Math.floor(internal * 2 / 3);
@@ -138,7 +143,7 @@ export function planBudget(blocks, options = {}) {
     }
     // 全局 6000：从最低优先级末尾整块丢（external → memory → own-request），owner/system 永不动。
     let total = 0;
-    for (const it of items) if (it.alive) total += it.tokens;
+    for (const it of items) if (it.alive) total = guardTokens(total + it.tokens);
     let overGlobal = false;
     if (total > GLOBAL_TOKEN_LIMIT) {
       for (const cls of ['external', 'memory', 'own-request']) {
@@ -161,7 +166,7 @@ export function planBudget(blocks, options = {}) {
       if (!it.alive) continue;
       it.copy.tokens = it.tokens;
       kept.push(it.copy);
-      byChannel[it.kind] += it.tokens; byClass[it.cls] += it.tokens; dynamic += it.tokens;
+      byChannel[it.kind] += it.tokens; byClass[it.cls] += it.tokens; dynamic = guardTokens(dynamic + it.tokens);
       if (it.cls === 'external') externalKept += it.tokens;
     }
     const copyDropped = () => droppedList.map((d) => ({ ...d }));

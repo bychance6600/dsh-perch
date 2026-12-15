@@ -92,14 +92,20 @@ test('planBudget：坏输入 fail-closed、无效块跳过、缺 cls 按 externa
   assert.deepEqual(ids(r), ['v', 'v2', 'v3', 'v4']);
   assert.deepEqual(r.kept.map((x) => x.tokens), [7, 2, 1, 0]);
   assert.deepEqual([r.report.by_class.external, r.report.by_channel.video, r.dropped], [1, 10, []]);
+  const FAIL = { ok: false, kept: null, dropped: null, report: null };
   const throwing = Object.defineProperty({ id: 't', kind: 'video' }, 'text', { get() { throw new Error('x'); }, enumerable: true });
-  const arr = [mk('gone', 'owner', 1), mk('a', 'owner', 1)];
+  assert.deepEqual(plan([throwing]), FAIL);
+  const arr = [mk('a', 'owner', 1)];
   Object.defineProperty(arr, 0, { get() { throw new Error('x'); }, enumerable: true });
-  assert.deepEqual(ids(plan([throwing, mk('z', 'owner', 1)])), ['z']);
-  assert.deepEqual(ids(plan(arr)), ['a']);
+  assert.deepEqual(plan(arr), FAIL);
+  assert.deepEqual(plan(new Proxy([], { get(t, k) { if (k === 'length') throw new Error('x'); return t[k]; } })), FAIL);
   const sparse = [mk('s1', 'owner', 1)];
   sparse[3] = mk('s2', 'owner', 2);
   assert.deepEqual(ids(plan(sparse)), ['s1', 's2']);
+  assert.deepEqual(plan(['a', 'b'].map((id) => mk(id, 'owner', Number.MAX_VALUE))), FAIL);
+  const big = plan([mk('big', 'owner', Number.MAX_SAFE_INTEGER)]);
+  assert.deepEqual([big.ok, big.report.dynamic_token_count, big.report.by_channel.video, big.report.by_class.owner, big.report.over_global],
+    [true, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, true]);
 });
 
 test('text：单条截 500、一轮截/丢 1000，截断后 tokens 按最终文本重估，不改入参', () => {
