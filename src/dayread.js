@@ -51,20 +51,23 @@ function parseDay(date) {
 function zoneFormatter(timeZone) {
   if (typeof timeZone !== 'string' || timeZone.trim() === '') return null;
   try {
-    return new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', era: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   } catch { return null; }
 }
 /** 某 UTC 毫秒时刻在该时区的偏移（本地墙钟 - UTC 毫秒）；按秒精度。 */
 function offsetAt(fmt, ms) {
   const parts = fmt.formatToParts(new Date(ms)); const v = {};
   for (let i = 0; i < parts.length; i += 1) v[parts[i].type] = parts[i].value;
-  const wall = utcMs(Number(v.year), Number(v.month), Number(v.day)) + (Number(v.hour) * 3600 + Number(v.minute) * 60 + Number(v.second)) * 1000;
+  // BC 纪元：Intl 的 year 是「公元前 N 年」，天文年 = 1 - N（0000 年 → 1 BC → 0）。
+  const yearNum = Number(v.year); const y = v.era === 'BC' ? 1 - yearNum : yearNum;
+  const wall = utcMs(y, Number(v.month), Number(v.day)) + (Number(v.hour) * 3600 + Number(v.minute) * 60 + Number(v.second)) * 1000;
   return wall - Math.floor(ms / 1000) * 1000;
 }
+/** 标称零点 → UTC 毫秒；不收敛（零点被 DST 跳过：两候选震荡）取较大者 = 进入该日的首个有效时刻。 */
 function localMidnightUtc(fmt, target) {
-  let guess = target;
-  for (let i = 0; i < 3; i += 1) guess = target - offsetAt(fmt, guess);
-  return guess;
+  let prev = target; let next = target - offsetAt(fmt, prev);
+  for (let i = 0; i < 3 && next !== prev; i += 1) { prev = next; next = target - offsetAt(fmt, prev); }
+  return next === prev ? next : (prev > next ? prev : next);
 }
 /** 本地日 [start, end) 的 UTC ISO；坏日期 / 坏时区 → ok:false 且 date/start/end 为 null。永不抛。 */
 export function dayRange(date, timeZone = 'UTC') {

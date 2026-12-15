@@ -29,6 +29,12 @@ test('dayRange：本地日 00:00 → 次日 00:00 的 UTC ISO；跨日、负偏�
   // 纽约 2026-03-08 春季调时：本地日 23 小时
   const dst = dayRange('2026-03-08', 'America/New_York');
   assert.equal(dst.ok, true); assert.equal(dst.start, '2026-03-08T05:00:00.000Z'); assert.equal(dst.end, '2026-03-09T04:00:00.000Z');
+  // 埃及 2026-04-24 零点被跳过（00:00→01:00）：start = 本地 01:00（22:00Z），整日 23 小时
+  assert.deepEqual(dayRange('2026-04-24', 'Africa/Cairo'), { ok: true, date: '2026-04-24', timeZone: 'Africa/Cairo', start: '2026-04-23T22:00:00.000Z', end: '2026-04-24T21:00:00.000Z' });
+  // 公元 0000 年（1 BC）/ 0001 年：真实日历日按天文年算；9999-12-31 次日越出 4 位年 → ok:false
+  assert.deepEqual(dayRange('0000-06-15', 'UTC'), { ok: true, date: '0000-06-15', timeZone: 'UTC', start: '0000-06-15T00:00:00.000Z', end: '0000-06-16T00:00:00.000Z' });
+  assert.deepEqual(dayRange('0001-01-01', 'UTC'), { ok: true, date: '0001-01-01', timeZone: 'UTC', start: '0001-01-01T00:00:00.000Z', end: '0001-01-02T00:00:00.000Z' });
+  assert.equal(dayRange('9999-12-31', 'UTC').ok, false);
   for (const [d, tz] of [['2024-02-29', 'Asia/Kolkata'], ['2026-12-15', 'Pacific/Kiritimati'], ['2026-12-15', 'Pacific/Pago_Pago']]) {
     const r = dayRange(d, tz);
     assert.equal(r.ok, true); assert.match(r.start, ISO24); assert.match(r.end, ISO24);
