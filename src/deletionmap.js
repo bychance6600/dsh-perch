@@ -41,8 +41,9 @@ const readScopes = (v) => {
     if (!Array.isArray(v) || v.length === 0) return null;
     const out = [];
     for (let i = 0; i < v.length; i++) {
-      if (!isStr(v[i]) || !DATA_SCOPES.includes(v[i])) return null;
-      out.push(v[i]);
+      const item = v[i];
+      if (!isStr(item) || !DATA_SCOPES.includes(item)) return null;
+      out.push(item);
     }
     return out;
   } catch { return null; }
@@ -65,13 +66,15 @@ export function makeLifecycleEvent(input) {
     const rawRefs = read(input, 'auditRefs');
     let auditRefs = [];
     if (rawRefs !== undefined) {
-      if (!isStrArr(rawRefs)) return bad('bad-auditRefs');
+      if (!Array.isArray(rawRefs)) return bad('bad-auditRefs');
       auditRefs = [];
-      for (let i = 0; i < rawRefs.length; i++) {
-        const ref = read(rawRefs, i);
-        if (!isStr(ref)) return bad('bad-auditRefs');
-        auditRefs.push(ref);
-      }
+      try {
+        for (let i = 0; i < rawRefs.length; i++) {
+          const ref = rawRefs[i];
+          if (!isStr(ref)) return bad('bad-auditRefs');
+          auditRefs.push(ref);
+        }
+      } catch { return bad('bad-auditRefs'); }
     }
     return { ok: true, event: { kind: type, type, operator, ts, scopes, epoch, auditRefs }, reason: null };
   } catch { return bad('bad-input'); }
@@ -84,7 +87,12 @@ export function deletionVerdict(input) {
     const residuals = read(input, 'residuals');
     if (!isObj(residuals)) return { ...bad };
     const failedScopes = [];
-    for (const scope of DATA_SCOPES) if (read(residuals, scope) !== 0) failedScopes.push(scope);
+    for (const scope of DATA_SCOPES) {
+      if (!Object.prototype.hasOwnProperty.call(residuals, scope)) { failedScopes.push(scope); continue; }
+      const n = read(residuals, scope);
+      if (!(typeof n === 'number' && Number.isFinite(n) && Number.isInteger(n) && n >= 0)) return { ...bad };
+      if (n !== 0) failedScopes.push(scope);
+    }
     const pass = failedScopes.length === 0;
     return { ok: true, pass, failedScopes, reason: pass ? null : 'residuals-nonzero' };
   } catch { return { ...bad }; }

@@ -94,32 +94,34 @@ test('makeLifecycleEvent 坏 input/稀疏/getter 抛错/撤销 Proxy/深冻结�
   assert.deepEqual(input.scopes, ['ledger', 'media']);
 });
 
-test('deletionVerdict 八项全 0 才通过，缺项/坏值/非零 fail-closed', () => {
+test('deletionVerdict 八项全 0 才通过，缺项 fail-closed、非法残余值整次 bad-input', () => {
   const pass = { ok: true, pass: true, failedScopes: [], reason: null };
+  const badOut = { ok: false, pass: false, failedScopes: null, reason: 'bad-input' };
   assert.deepEqual(deletionVerdict({ residuals: ZERO }), pass);
+  assert.deepEqual(deletionVerdict({ residuals: { ...ZERO, media: -0 } }), pass);
   assert.deepEqual(deletionVerdict({ residuals: { ...ZERO, extra: 5, content: 'x' } }), pass);
   for (const scope of SCOPES) assert.deepEqual(deletionVerdict({ residuals: { ...ZERO, [scope]: 1 } }), { ok: true, pass: false, failedScopes: [scope], reason: 'residuals-nonzero' }, scope);
   const miss = { ...ZERO };
   delete miss.logs;
   assert.deepEqual(deletionVerdict({ residuals: miss }), { ok: true, pass: false, failedScopes: ['logs'], reason: 'residuals-nonzero' });
-  for (const badVal of [-1, 0.5, NaN, Infinity, -Infinity, '0', null, undefined, true, {}]) {
-    const r = deletionVerdict({ residuals: { ...ZERO, media: badVal } });
-    assert.equal(r.ok, true);
-    assert.equal(r.pass, false);
-    assert.deepEqual(r.failedScopes, ['media']);
-  }
-  const multi = { ...ZERO, 'channel-residue': 2, keys: -1, logs: NaN };
+  const multi = { ...ZERO, 'channel-residue': 2, logs: 3 };
   delete multi.media;
-  assert.deepEqual(deletionVerdict({ residuals: multi }).failedScopes, ['media', 'logs', 'keys', 'channel-residue']);
+  delete multi.keys;
+  assert.deepEqual(deletionVerdict({ residuals: multi }), { ok: true, pass: false, failedScopes: ['media', 'logs', 'keys', 'channel-residue'], reason: 'residuals-nonzero' });
+  for (const badVal of [-1, 0.5, 1.5, NaN, Infinity, -Infinity, '0', null, undefined, true, {}, []]) {
+    assert.deepEqual(deletionVerdict({ residuals: { ...ZERO, media: badVal } }), badOut);
+  }
+  // 合法 >0 与非法值混在一起：整次 bad-input，不返回部分 failedScopes
+  assert.deepEqual(deletionVerdict({ residuals: { ...ZERO, media: 5, keys: -1, logs: NaN } }), badOut);
   const noProto = Object.assign(Object.create(null), ZERO);
   assert.deepEqual(deletionVerdict({ residuals: noProto }), pass);
-  assert.deepEqual(deletionVerdict({ residuals: { ...ZERO, get keys() { throw new Error('boom'); } } }).failedScopes, ['keys']);
-  const badOut = { ok: false, pass: false, failedScopes: null, reason: 'bad-input' };
+  assert.deepEqual(deletionVerdict({ residuals: { ...ZERO, get keys() { throw new Error('boom'); } } }), badOut);
   for (const v of [undefined, null, [], 'x', 1, true, () => {}, {}, { residuals: null }, { residuals: [] }, { residuals: 'x' }, { residuals: new Map() }, revoked()]) assert.deepEqual(deletionVerdict(v), badOut);
   assert.deepEqual(deletionVerdict(Object.freeze({ get residuals() { throw new Error('boom'); } })), badOut);
   const frozen = deepFreeze({ residuals: { ...ZERO } });
   const snap = JSON.stringify(frozen);
   assert.deepEqual(deletionVerdict(frozen), pass);
+  assert.deepEqual(deletionVerdict(frozen), deletionVerdict(frozen));
   assert.equal(JSON.stringify(frozen), snap);
   assert.equal('score' in deletionVerdict(frozen), false);
 });
