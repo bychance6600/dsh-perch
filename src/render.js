@@ -3,10 +3,14 @@
  * 排序：调用方注入 relevance 函数 → 相干度降序，并列 ts 降序 → id 升序；否则 seq 升序（绝不最新优先）。
  * 封顶按 budgetChars 逐行累加（含换行），超出就停，不切半行。
  * 撤回：seq 更大的 her 事件、tags 含 withdraw、refs 含陈述 id → 不进 lines，列进 withdrawn（seq 升序）。
- * 冷启动：没有任何非撤回陈述 → 那句话 + cold true；否则 cold false（因封顶为空 → text ''、cold false）。
+ * 话题门控：被 superseded（显式取代）的旧陈述默认不进 lines；仅当 options.topic 与该陈述 body 有共同 bigram
+ *   （visibleStatements 判定）时才出；withdraw 永不渲染（即便 topic 命中）。没有 topic / 非字符串 / 空白按无 topic。
+ * 冷启动：过滤（撤回 / 摘要拦截 / 话题门控）后 candidates 为空 → 那句话 + cold true；
+ *   否则 cold false（因封顶为空 → text ''、cold false）。
  * 结果无分数 / 无计数；矛盾陈述都留；不改入参、不读时钟、不碰 fs、不调模型；永不抛（budgetChars 非法除外）。
  */
 import { selfStatements } from './selfpage.js';
+import { statementFade, visibleStatements } from './fade.js';
 import { fail } from './errors.js';
 
 export const WITHDRAW_TAG = 'withdraw';
@@ -63,35 +67,76 @@ function lineOf(statement) {
   return line;
 }
 
+/**
+ * 话题门控所需的两堆 id：`{ superseded, visible }`；S 为空表示无需门控（返回 { superseded, visible:null }）。
+ * 坏输入 / 计算失败 → null（无门控，原样渲染）；永不抛。
+ */
+function collectGate(events, topic) {
+  let superseded;
+  try {
+    const fade = statementFade(events);
+    const faded = fade !== null && typeof fade === 'object' ? fade.faded : null;
+    if (!Array.isArray(faded)) return null;
+    superseded = new Set();
+    for (let i = 0; i < faded.length; i += 1) {
+      let entry;
+      try { entry = faded[i]; } catch { continue; }
+      if (entry === null || typeof entry !== 'object') continue;
+      try {
+        if (entry.reason === 'superseded' && typeof entry.id === 'string' && entry.id !== '') superseded.add(entry.id);
+      } catch { /* 坏条目跳过 */ }
+    }
+  } catch { return null; }
+  if (superseded.size === 0) return { superseded, visible: null };
+  try {
+    const vis = visibleStatements(events, { topic });
+    const list = vis !== null && typeof vis === 'object' ? vis.visible : null;
+    if (!Array.isArray(list)) return null;
+    const visible = new Set();
+    for (let i = 0; i < list.length; i += 1) {
+      let statement;
+      try { statement = list[i]; } catch { continue; }
+      if (statement === null || typeof statement !== 'object') continue;
+      try { if (typeof statement.id === 'string') visible.add(statement.id); } catch { /* 坏条目跳过 */ }
+    }
+    return { superseded, visible };
+  } catch { return null; }
+}
+
 /** 返回 `{ text, lines, cold, withdrawn, problems }`；永不抛，唯一例外是 budgetChars 非法（E_BAD_ARGUMENT）。 */
 export function renderSelfStatements(events, options = {}) {
   let budgetChars = 200;
   let relevance = null;
+  let topic = null;
   if (options !== null && (typeof options === 'object' || typeof options === 'function')) {
     try { if (options.budgetChars !== undefined) budgetChars = options.budgetChars; } catch { budgetChars = NaN; }
     try { if (options.relevance !== undefined) relevance = options.relevance; } catch { relevance = null; }
+    try { if (options.topic !== undefined) topic = options.topic; } catch { topic = null; }
   }
   if (!Number.isInteger(budgetChars) || budgetChars < 1) {
     fail('E_BAD_ARGUMENT', 'budgetChars 必须是 ≥1 的整数', { context: { budgetChars } });
   }
+  if (typeof topic !== 'string' || topic.trim() === '') topic = null;
 
   const base = selfStatements(events);
   const problems = base.problems.slice();
   const withdrawals = collectWithdrawals(events);
+  const gate = collectGate(events, topic);
   const withdrawn = [];
   const candidates = [];
-  let nonWithdrawn = 0;
   for (const statement of base.statements) {
     if (isWithdrawn(statement, withdrawals)) { withdrawn.push(statement.id); continue; }
-    nonWithdrawn += 1;
     if (SUMMARY_PATTERN.test(statement.body)) {
       problems.push({ seq: statement.seq, why: '自我陈述命中摘要句式（你是……的人），只渲染证词不渲染摘要' });
       continue;
     }
+    // 被取代的旧陈述默认隐藏；只有 topic 命中（visibleStatements 的 visible 含它）才出。
+    if (gate !== null && gate.superseded.has(statement.id)
+      && !(gate.visible !== null && gate.visible.has(statement.id))) continue;
     candidates.push(statement);
   }
 
-  if (nonWithdrawn === 0) return { text: COLD_TEXT, lines: [], cold: true, withdrawn, problems };
+  if (candidates.length === 0) return { text: COLD_TEXT, lines: [], cold: true, withdrawn, problems };
 
   let ordered = candidates;
   if (typeof relevance === 'function') {
