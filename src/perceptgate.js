@@ -45,8 +45,7 @@ export function gatePerception(input) {
       else pushAll(reasons, r.flags);
       if (kind !== 'text') {
         const findings = input.imageFindings;
-        if (findings !== undefined && findings !== null) {
-          if (!isPlainObject(findings)) return rejectBad();
+        if (findings !== undefined) {
           const pv = privacyImageVerdict(findings);
           pushAll(reasons, pv.kinds);
           if (pv.action === 'reject') { action = 'reject'; pushAll(reasons, ['image-reject']); }
