@@ -23,8 +23,7 @@ test('常量、stableHash、summarizeGraph', () => {
   const nodes = [{ kind: 'memory' }, { kind: 'memory' }, { kind: 'memory' }, { kind: 'person' }, { kind: 'person' }, { kind: 'entity' }, { kind: 'stardust' }, null];
   const edges = [{ kind: 'revision' }, { kind: 'revision' }, { kind: 'contradiction' }, { kind: 'source' }, { kind: 'source' }, { kind: 'source' }, { kind: 'other' }];
   assert.deepEqual(summarizeGraph({ nodes, edges }), { totalNodes: 6, totalEdges: 6, byKind: { memory: 3, person: 2, entity: 1 }, byEdgeKind: { revision: 2, contradiction: 1, source: 3 } });
-  for (const bad of [null, undefined, 7, 'x', [], revokedProxy(), new Array(3), { get nodes() { throw new Error('x'); }, edges: 1 }, { nodes: revokedProxy(nodes), edges: revokedProxy(edges) }]) assert.deepEqual(summarizeGraph(bad), ZERO);
-  assert.equal(summarizeGraph({ nodes: [revokedProxy({ kind: 'memory' })], edges: [] }).totalNodes, 0);
+  for (const bad of [null, undefined, 7, 'x', [], revokedProxy(), new Array(3), { get nodes() { throw new Error('x'); }, edges: 1 }, { nodes: revokedProxy(nodes), edges: revokedProxy(edges) }, { nodes: [revokedProxy({ kind: 'memory' })], edges: [] }, { nodes: [{ get kind() { throw new Error('x'); } }], edges: [] }]) assert.deepEqual(summarizeGraph(bad), ZERO);
 });
 test('selectGraphNodes：配额、余量给 memory、stableHash 升序、截断、坏输入', () => {
   const all = nodesOf(); const snap = JSON.stringify(all); const r = selectGraphNodes(all);
@@ -42,9 +41,10 @@ test('selectGraphNodes：配额、余量给 memory、stableHash 升序、截断�
   assert.equal(r2.nodes.filter((n) => n.kind === 'memory').length, 285); assert.equal(r2.nodes.filter((n) => n.kind === 'person').length, 10); assert.equal(r2.nodes.filter((n) => n.kind === 'entity').length, 5);
   const r3 = selectGraphNodes([...few.slice(0, 50), ...few.slice(300)]);
   assert.equal(r3.nodes.length, 65); assert.equal(r3.truncated, false);
-  const r4 = selectGraphNodes([{ id: 'a', kind: 'memory' }, { id: 'stardust', kind: 'decoration' }, null, { id: 'b', kind: 'entity' }]);
-  assert.deepEqual(r4.nodes.map((n) => n.id).sort(), ['a', 'b']); assert.equal(r4.nodes.some((n) => !['memory', 'person', 'entity'].includes(n.kind)), false);
+  const r4 = selectGraphNodes([{ id: 'a', kind: 'memory' }, { id: 'stardust', kind: 'decoration' }, null, { id: 'b', kind: 'entity' }, { kind: 'memory' }, { id: '', kind: 'memory' }, { id: 5, kind: 'memory' }, new Date()]);
+  assert.deepEqual(r4.nodes, sortIds(['a', 'b']).map((id) => ({ id, kind: id === 'a' ? 'memory' : 'entity' }))); assert.equal(r4.truncated, false);
   const r5 = selectGraphNodes(all, { nodeLimit: 100 }); assert.equal(r5.nodes.length, 100); assert.equal(r5.nodes.filter((n) => n.kind === 'memory').length, 40);
+  const r5b = selectGraphNodes([...mk('person', 50), ...mk('entity', 25)], { nodeLimit: 50 }); assert.equal(r5b.nodes.length, 50); assert.equal(r5b.nodes.filter((n) => n.kind === 'person').length, 40); assert.equal(r5b.nodes.filter((n) => n.kind === 'entity').length, 10); assert.equal(r5b.truncated, true);
   const r6 = selectGraphNodes(all, { quotas: { memory: 5, person: 2, entity: 1 } }); assert.equal(r6.nodes.filter((n) => n.kind === 'memory').length, 5);
   for (const bad of [null, undefined, 7, 'x', {}, revokedProxy(), { length: 1 }]) assert.deepEqual(selectGraphNodes(bad), { ok: false, nodes: null, truncated: false });
   assert.doesNotThrow(() => selectGraphNodes(all, revokedProxy())); assert.doesNotThrow(() => selectGraphNodes(all, { get quotas() { throw new Error('x'); }, get nodeLimit() { throw new Error('x'); } }));

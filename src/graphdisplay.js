@@ -6,12 +6,12 @@ export const GRAPH_EDGE_LIMIT = 600;
 export const GRAPH_QUOTAS = Object.freeze({ memory: 240, person: 40, entity: 20 });
 export const DECORATION_NOT_NODE = true;
 export const GRAPH_LIST_PATH = 'list';
-const NODE_KINDS = ['memory', 'person', 'entity'];
-const EDGE_KINDS = ['revision', 'contradiction', 'source'];
+const NODE_KINDS = ['memory', 'person', 'entity']; const EDGE_KINDS = ['revision', 'contradiction', 'source'];
 const isArray = (v) => { try { return Array.isArray(v); } catch { return false; } };
 const readProp = (o, k) => { try { return o[k]; } catch { return undefined; } };
 const isPlainObject = (v) => { if (v === null || typeof v !== 'object') return false; try { const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; } catch { return false; } };
 const nonNegInt = (v, f) => (Number.isInteger(v) && v >= 0 ? v : f);
+const nonEmptyString = (v) => typeof v === 'string' && v.trim() !== '';
 const optionOf = (o, k) => { try { if (o !== null && typeof o === 'object') return o[k]; } catch { return undefined; } return undefined; };
 const safeString = (v) => { try { return String(v); } catch { return ''; } };
 /** sha256(String(id)) 完整 64 位 hex；不可读（String 抛错）→ ''；永不抛。 */
@@ -27,16 +27,16 @@ function shallowCopy(item) {
   } catch { return null; }
 }
 const compareHash = (a, b) => (a.hash !== b.hash ? (a.hash < b.hash ? -1 : 1) : a.sid !== b.sid ? (a.sid < b.sid ? -1 : 1) : a.index - b.index);
-/** 对完整授权切片 nodes/edges 计数（不是选集；未知 kind 不进；零值键也在）；坏输入 → 零值计数；永不抛。 */
+const zeroStats = () => ({ totalNodes: 0, totalEdges: 0, byKind: { memory: 0, person: 0, entity: 0 }, byEdgeKind: { revision: 0, contradiction: 0, source: 0 } });
+/** 对完整授权切片 nodes/edges 计数（不是选集；未知 kind 不进；零值键也在）；坏输入/元素读抛 → 全零计数（fail-closed）；永不抛。 */
 export function summarizeGraph(slice) {
-  const byKind = { memory: 0, person: 0, entity: 0 };
-  const byEdgeKind = { revision: 0, contradiction: 0, source: 0 };
+  const byKind = { memory: 0, person: 0, entity: 0 }; const byEdgeKind = { revision: 0, contradiction: 0, source: 0 };
   try {
-    const nodes = readProp(slice, 'nodes');
-    if (isArray(nodes)) { const n = nodes.length; for (let i = 0; i < n; i += 1) { const kind = readProp(readProp(nodes, i), 'kind'); if (NODE_KINDS.includes(kind)) byKind[kind] += 1; } }
-    const edges = readProp(slice, 'edges');
-    if (isArray(edges)) { const n = edges.length; for (let i = 0; i < n; i += 1) { const kind = readProp(readProp(edges, i), 'kind'); if (EDGE_KINDS.includes(kind)) byEdgeKind[kind] += 1; } }
-  } catch { /* 坏输入按已计部分 */ }
+    const nodes = slice === null || slice === undefined ? undefined : slice.nodes; const edges = slice === null || slice === undefined ? undefined : slice.edges;
+    if (!isArray(nodes) || !isArray(edges)) return zeroStats();
+    for (let i = 0; i < nodes.length; i += 1) { const kind = nodes[i] === null || nodes[i] === undefined ? undefined : nodes[i].kind; if (NODE_KINDS.includes(kind)) byKind[kind] += 1; }
+    for (let i = 0; i < edges.length; i += 1) { const kind = edges[i] === null || edges[i] === undefined ? undefined : edges[i].kind; if (EDGE_KINDS.includes(kind)) byEdgeKind[kind] += 1; }
+  } catch { return zeroStats(); }
   return { totalNodes: byKind.memory + byKind.person + byKind.entity, totalEdges: byEdgeKind.revision + byEdgeKind.contradiction + byEdgeKind.source, byKind, byEdgeKind };
 }
 function quotasOf(options) {
@@ -47,27 +47,28 @@ function quotasOf(options) {
   }
   return q;
 }
-/** 配额 + stableHash(id) 升序选集：person ≤40、entity ≤20、memory 基准 ≤240 并吃余量，总 ≤ nodeLimit；三类合并后统一按 hash(id) 升序（同 hash 以 id 升序）；未知 kind 忽略；truncated = nodes.length > 选中数。 */
+/** 配额 + stableHash(id) 升序选集：person/entity/memory 均受 nodeLimit 约束，memory 吃 person/entity 余量；缺 id/空白 id/非普通对象跳过；未知 kind 忽略；truncated = 有效候选数 > 输出数。 */
 export function selectGraphNodes(nodes, options = {}) {
   try {
     if (!isArray(nodes)) return { ok: false, nodes: null, truncated: false };
     const q = quotasOf(options); const nodeLimit = nonNegInt(optionOf(options, 'nodeLimit'), GRAPH_NODE_LIMIT);
-    const buckets = { memory: [], person: [], entity: [] };
+    const buckets = { memory: [], person: [], entity: [] }; let candidates = 0;
     let length = 0; try { length = nodes.length; } catch { return { ok: false, nodes: null, truncated: false }; }
     for (let i = 0; i < length; i += 1) {
-      const node = readProp(nodes, i); const kind = readProp(node, 'kind');
-      if (!NODE_KINDS.includes(kind)) continue;
-      const id = readProp(node, 'id');
-      buckets[kind].push({ node, hash: stableHash(id), sid: safeString(id), index: i });
+      const node = readProp(nodes, i); if (!isPlainObject(node)) continue;
+      const kind = readProp(node, 'kind'); if (!NODE_KINDS.includes(kind)) continue;
+      const id = readProp(node, 'id'); if (!nonEmptyString(id)) continue;
+      buckets[kind].push({ node, hash: stableHash(id), sid: safeString(id), index: i }); candidates += 1;
     }
     for (const kind of NODE_KINDS) buckets[kind].sort(compareHash);
-    const person = buckets.person.slice(0, q.person); const entity = buckets.entity.slice(0, q.entity);
+    const person = buckets.person.slice(0, Math.min(q.person, nodeLimit));
+    const entity = buckets.entity.slice(0, Math.min(q.entity, nodeLimit - person.length));
     const unused = Math.max(0, q.person - person.length) + Math.max(0, q.entity - entity.length);
     const memCap = Math.max(0, Math.min(q.memory + unused, nodeLimit - person.length - entity.length));
     const selected = [...person, ...entity, ...buckets.memory.slice(0, memCap)].sort(compareHash);
     const out = [];
     for (let i = 0; i < selected.length; i += 1) { const copy = shallowCopy(selected[i].node); if (copy !== null) out.push(copy); }
-    return { ok: true, nodes: out, truncated: length > out.length };
+    return { ok: true, nodes: out, truncated: candidates > out.length };
   } catch { return { ok: false, nodes: null, truncated: false }; }
 }
 /** 边选集：两端 from/to 都在 nodeIds（Set）里；按 stableHash(from+'|'+kind+'|'+to) 升序（同 hash 原序）；取前 edgeLimit 条（≤600）；新对象 {from,to,kind}；truncated = kept > edgeLimit。 */
