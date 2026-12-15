@@ -16,6 +16,16 @@ function normSeg(seg) {
   if (type === 'reply') { const id = field('id'); return isId(id) ? { type: 'reply', id: String(id) } : null; }
   return { type: 'raw', typeName: type };
 }
+function outSeg(seg) {
+  if (!isObj(seg)) return null;
+  try {
+    const { type, data } = seg;
+    if (type === 'text' && typeof data.text === 'string') return { type: 'text', data: { text: data.text } };
+    if (type === 'at' && isId(data.qq)) return { type: 'at', data: { qq: String(data.qq) } };
+    if (type === 'reply' && isId(data.id)) return { type: 'reply', data: { id: String(data.id) } };
+  } catch {}
+  return null;
+}
 function parseCq(text) {
   const out = [], pushText = (s) => { if (s !== '') out.push({ type: 'text', text: unCq(s) }); };
   let pos = 0;
@@ -85,19 +95,23 @@ export function outbound(target, content) {
     try { scene = target.scene; peerId = target.peerId; } catch { return { ok: false, why: 'bad-target' }; }
     if ((scene !== 'private' && scene !== 'group') || !isId(peerId)) return { ok: false, why: 'bad-target' };
     try {
-      let segments;
+      let message;
       if (typeof content === 'string') {
         if (content === '') return { ok: false, why: 'empty' };
-        segments = [{ type: 'text', text: content }];
-      } else if (Array.isArray(content) && content.length === 0) return { ok: false, why: 'empty' };
-      else if (Array.isArray(content)) {
-        segments = parseSegments(content);
-        if (segments.length === 0 || segments.some((s) => s.type === 'raw')) return { ok: false, why: 'bad-content' };
+        message = [{ type: 'text', data: { text: content } }];
+      } else if (Array.isArray(content)) {
+        if (content.length === 0) return { ok: false, why: 'empty' };
+        message = [];
+        for (let i = 0; i < content.length; i += 1) {
+          const standard = outSeg(content[i]);
+          if (!standard) return { ok: false, why: 'bad-content' };
+          message.push(standard);
+        }
       } else return { ok: false, why: 'bad-content' };
       const pid = String(peerId);
       return scene === 'group'
-        ? { ok: true, action: 'send_group_msg', params: { group_id: pid, message: segments } }
-        : { ok: true, action: 'send_private_msg', params: { user_id: pid, message: segments } };
+        ? { ok: true, action: 'send_group_msg', params: { group_id: pid, message } }
+        : { ok: true, action: 'send_private_msg', params: { user_id: pid, message } };
     } catch { return { ok: false, why: 'bad-content' }; }
   } catch { return { ok: false, why: 'bad-target' }; }
 }
