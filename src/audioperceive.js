@@ -9,7 +9,7 @@ export const VOICEPRINT_OWNER_MIN = 0.85, VOICEPRINT_OTHER_MAX = 0.5;
 export const VAD_COVERAGE_MIN = 0.5, SNR_DB_MIN = 10, MEAN_CONFIDENCE_MIN = 0.6, DEFAULT_HARD_CUT_SEC = 20;
 export const UNSEPARABLE_REASONS = Object.freeze(['overlap', 'singing', 'music']);
 export const VOICEPRINT_POLICY = Object.freeze({ persist: 'owner-only-encrypted', other: 'session-only', domainSeparated: true, singleFactor: false });
-const MAX_HARD_CUT_SEGMENTS = 10000;
+const MAX_HARD_CUT_SEGMENTS = 1000000;
 
 function isPlainObject(value) {
   try {
@@ -51,10 +51,9 @@ export function segmentationPlan(input) {
     const durationSec = input.durationSec;
     if (!isPos(durationSec)) return { ok: true, mode: 'none', segments: [] };
     const rawCut = input.hardCutSec;
-    let cut = isPos(rawCut) ? rawCut : DEFAULT_HARD_CUT_SEC;
-    if (durationSec / cut > MAX_HARD_CUT_SEGMENTS) cut = durationSec / MAX_HARD_CUT_SEGMENTS;
+    const cut = isPos(rawCut) ? rawCut : DEFAULT_HARD_CUT_SEC;
     const segments = [];
-    for (let start = 0; start < durationSec;) {
+    for (let start = 0; start < durationSec && segments.length < MAX_HARD_CUT_SEGMENTS;) {
       const end = Math.min(start + cut, durationSec);
       if (!(end > start)) break;
       segments.push({ start, end });
