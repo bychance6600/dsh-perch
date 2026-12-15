@@ -85,6 +85,8 @@ test('分层与泄漏：按层取 id 与静默词命中', () => {
   assert.deepEqual(rulePromptLeaks('你不能读自己的数值'), ['no-read-self']);
   assert.deepEqual(rulePromptLeaks('不能调工具改自己'), ['no-self-modify']);
   assert.deepEqual(rulePromptLeaks('不能读自己，也不能改自己'), ['no-read-self', 'no-self-modify']);
+  assert.deepEqual(rulePromptLeaks('不能\n读自己'), ['no-read-self']);
+  assert.deepEqual(rulePromptLeaks('不能读自己的数值'), ['no-read-self']);
   assert.deepEqual(rulePromptLeaks('今天天气不错'), []);
   assert.deepEqual(rulePromptLeaks(''), []);
   assert.deepEqual(rulePromptLeaks(null), []);

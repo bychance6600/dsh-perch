@@ -16,7 +16,9 @@ export const RULES = Object.freeze([
   rule('external-not-overwrite-self', 'contract', false, true),
 ]);
 
-const REQUIRED_RULE_IDS = Object.freeze(RULES.map((r) => r.id));
+const REQUIRED_RULE_IDS = Object.freeze([
+  'no-read-self', 'no-self-modify', 'no-numeric-relationship', 'external-not-overwrite-self',
+]);
 
 /** 已删项：撒娇「还不会」、openq「欠着的话」识别、解锁、社会开闸。 */
 export const DELETED_RULES = Object.freeze([
@@ -158,10 +160,11 @@ export function rulePromptLeaks(text) {
   const leaked = [];
   try {
     if (!isString(text)) return leaked;
+    const normalized = normalize(text);
     for (const ruleId of Object.keys(SILENT_LEAK_TERMS)) {
       const terms = SILENT_LEAK_TERMS[ruleId];
       for (const term of terms) {
-        if (text.includes(term)) { leaked.push(ruleId); break; }
+        if (normalized.includes(term)) { leaked.push(ruleId); break; }
       }
     }
   } catch { /* 读不动就当作没有命中 */ }
