@@ -222,6 +222,10 @@ test('shouldEvict：pin/long 不淘汰，lru 按 TTL（默认 72）、坏输入 
   for (const bad of [...badInputs(), getterThrow('ageHours'), getterThrow('ttlHours'), getterThrow('pinned')]) {
     assert.doesNotThrow(() => shouldEvict(bad)); assert.equal(shouldEvict(bad), false);
   }
+  for (const key of ['pinned', 'hasPeople', 'referenced', 'fromOwner']) {
+    const item = Object.defineProperty({ ageHours: 80, ttlHours: 1 }, key, { enumerable: true, get() { throw new Error('boom'); } });
+    assert.equal(shouldEvict(item), false);
+  }
   const frozen = deepFreeze({ ageHours: 80, ttlHours: 72 });
   assert.equal(shouldEvict(frozen), true); assert.equal(shouldEvict(frozen), shouldEvict(frozen));
   assert.equal(typeof shouldEvict({ ageHours: 80 }), 'boolean');

@@ -102,12 +102,14 @@ export function retentionClass(item) {
   } catch { return 'lru'; }
 }
 
-/** 是否淘汰：pin/long 不淘汰；lru 且 ageHours 有限非负、ttlHours 有限正数（否则 72）、age >= ttl。永不抛。 */
+/** 是否淘汰：pin/long 不淘汰；lru 且 ageHours 有限非负、ttlHours 有限正数（否则 72）、age >= ttl。
+ * 不依赖 retentionClass（它吞错回 lru）：四个保留标志任一读抛 → false fail-closed，不淘汰。永不抛。 */
 export function shouldEvict(item) {
   try {
     if (!isPlain(item)) return false;
-    const cls = retentionClass(item);
-    if (cls === 'pin' || cls === 'long') return false;
+    const { pinned, hasPeople, referenced, fromOwner } = item;
+    if (pinned === true) return false;
+    if (hasPeople === true || referenced === true || fromOwner === true) return false;
     const ageHours = item.ageHours;
     if (typeof ageHours !== 'number' || !Number.isFinite(ageHours) || ageHours < 0) return false;
     const ttl = item.ttlHours;
