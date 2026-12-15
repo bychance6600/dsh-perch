@@ -185,22 +185,20 @@ export function activeIntentions(items, now) {
       let item;
       try { item = items[i]; } catch { return badActive(); }
       try {
-        if (!isPlainObject(item)) continue;
+        if (!isPlainObject(item)) return badActive();
         const id = item.id;
-        if (!nonEmpty(id)) continue;
+        if (!nonEmpty(id)) return badActive();
         const kind = item.kind;
-        if (!KINDS.includes(kind)) continue;
+        if (!KINDS.includes(kind)) return badActive();
         const text = item.text;
-        if (!isStr(text)) continue;
+        if (!isStr(text)) return badActive();
         const status = effectivePlanStatus(item, now);
-        if (status === null || TERMINAL_STATUSES.includes(status)) continue;
-        const refs = [];
+        if (status === null) return badActive();
         const rawRefs = item.refs;
-        if (Array.isArray(rawRefs)) {
-          for (const r of rawRefs) if (isStr(r)) refs.push(r);
-        }
-        active.push({ id, kind, status, refs, text });
-      } catch { /* 坏项跳过 */ }
+        if (!Array.isArray(rawRefs) || rawRefs.some((r) => !isStr(r))) return badActive();
+        if (TERMINAL_STATUSES.includes(status)) continue;
+        active.push({ id, kind, status, refs: [...rawRefs], text });
+      } catch { return badActive(); }
     }
     return { ok: true, active, mark: active.length ? null : EMPTY_ROUND_MARK };
   } catch { return badActive(); }

@@ -136,8 +136,9 @@ test('activeIntentions', () => {
   assert.deepEqual(activeIntentions([{ id: 'i1', kind: 'intention', status: 'withdrawn', refs: [], text: 't' }], now), { ok: true, active: [], mark: EMPTY_ROUND_MARK });
   const kept = activeIntentions([{ id: 'i1', kind: 'intention', status: 'suspended', refs: [], text: '搁置' }, { id: 'in1', kind: 'interest', status: 'paused', refs: [], text: '兴趣' }, { id: 'i2', kind: 'intention', status: 'needs-reconfirm', refs: [], text: '待确认' }], now);
   assert.deepEqual(kept.active.map((x) => x.status), ['suspended', 'paused', 'needs-reconfirm']);
-  const skip = activeIntentions([null, {}, { id: '', kind: 'intention', status: 'open', text: 't', refs: [] }, { id: 'x', kind: 'intention', status: 'bogus', text: 't', refs: [] }, { get id() { throw new Error('boom'); } }, { id: 'ok', kind: 'interest', status: 'open', text: '留', refs: ['r'] }], now);
-  assert.deepEqual(skip.active, [{ id: 'ok', kind: 'interest', status: 'open', refs: ['r'], text: '留' }]);
+  const okItem = { id: 'ok', kind: 'interest', status: 'open', text: '留', refs: ['r'] };
+  for (const bad of [[null], [{}], [{ id: '', kind: 'intention', status: 'open', text: 't', refs: [] }], [{ id: 'x', kind: 'intention', status: 'bogus', text: 't', refs: [] }], [{ get id() { throw new Error('boom'); } }], [{ id: 'x', kind: 'intention', status: 'open', text: 't', refs: 'r' }], [{ id: 'x', kind: 'intention', status: 'open', text: 't', refs: [1] }], [{ ...okItem, text: 3 }], [{ ...okItem, kind: 'other' }], [okItem, null]]) assert.deepEqual(activeIntentions(bad, now), { ok: false, active: null, mark: null });
+  assert.deepEqual(activeIntentions([okItem], now), { ok: true, active: [{ id: 'ok', kind: 'interest', status: 'open', refs: ['r'], text: '留' }], mark: null });
   for (const x of [null, {}, 'x', 3, rv()]) assert.deepEqual(activeIntentions(x, now), { ok: false, active: null, mark: null });
   const arrThrow = []; Object.defineProperty(arrThrow, 0, { get() { throw new Error('boom'); } }); arrThrow.length = 1;
   assert.deepEqual(activeIntentions(arrThrow, now), { ok: false, active: null, mark: null });
