@@ -27,7 +27,7 @@ const cands = () => [
 test('常量：冻结、值、禁催/五类/四态/三事件/F5 目标', () => {
   assert.equal(OWN_TURN_PREFIX, '这一轮是你自己的。');
   assert.deepEqual([...OWN_TURN_OPTIONS], ['her_say', 'her_recall', 'write_reflect', 'look', 'nothing']);
-  assert.deepEqual([...NUDGE_PATTERNS], ['你该说话了', '必须说话', '快说点什么', '必须开口']);
+  assert.deepEqual([...NUDGE_PATTERNS], ['你该说话了', '必须说话', '快说点什么', '必须开口', '必须完成', '必须回应']);
   assert.deepEqual([...CANDIDATE_KINDS], KIND_LIST);
   assert.deepEqual([...NO_CANDIDATE_REASONS], ['no-current-intention', 'not-suitable', 'scheduler-not-triggered', 'technical-failure']);
   assert.deepEqual([...OWN_TURN_EVENTS], ['wake-opportunity', 'wake-context-selected', 'wake-outcome']);
@@ -108,7 +108,7 @@ test('buildOwnTurnContent：只给 prefix + 事实、禁催', () => {
   for (const empty of [{}, { context: undefined }, { context: null }, { context: '' }]) {
     assert.deepEqual(buildOwnTurnContent(empty), { ok: true, content: OWN_TURN_PREFIX, reason: null });
   }
-  for (const nudge of ['你该说话了', '必须说话', '快说点什么', '必须开口']) {
+  for (const nudge of ['你该说话了', '必须说话', '快说点什么', '必须开口', '必须完成', '必须回应']) {
     assert.deepEqual(buildOwnTurnContent({ context: '可选：' + nudge }), { ok: false, content: null, reason: 'nudge-not-allowed' });
   }
   for (const bad of [123, true, [], {}]) {

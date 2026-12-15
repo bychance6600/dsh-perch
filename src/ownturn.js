@@ -7,7 +7,7 @@ import { leaveVerdict } from './speechgate.js';
 
 export const OWN_TURN_PREFIX = '这一轮是你自己的。';
 export const OWN_TURN_OPTIONS = Object.freeze(['her_say', 'her_recall', 'write_reflect', 'look', 'nothing']);
-export const NUDGE_PATTERNS = Object.freeze(['你该说话了', '必须说话', '快说点什么', '必须开口']);
+export const NUDGE_PATTERNS = Object.freeze(['你该说话了', '必须说话', '快说点什么', '必须开口', '必须完成', '必须回应']);
 export const CANDIDATE_KINDS = Object.freeze([
   'open-plan', 'ongoing-interest', 'open-question', 'recent-relationship-event', 'expressed-intention',
 ]);
