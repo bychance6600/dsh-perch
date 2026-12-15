@@ -115,6 +115,19 @@ test('隐藏事件等价 + 状态：可见同内容、隐藏数量/seq 不同 �
     assert.deepEqual(readOverview(bad, OWNER), { ok: false, overview: null });
     assert.deepEqual(readRevisions(bad, OWNER), { ok: false, revisions: null });
   }
+  // 过滤失败（数组属性访问抛错）≠ 真空态：ok:false 不拿 0 填空；正常空数组仍 ok:true
+  const unreadable = new Proxy([], { get() { throw new Error('unreadable events'); } });
+  const unreadableItem = new Proxy([pub(1, 'z1')], { get(t, p) { if (p === '0') throw new Error('unreadable item'); return Reflect.get(t, p); } });
+  for (const bad of [unreadable, unreadableItem]) {
+    assert.deepEqual(readOverview(bad, OWNER), { ok: false, overview: null });
+    assert.deepEqual(readMemoryStatus(bad, OWNER), { ok: false, status: null, summary: null, overview: null });
+    assert.deepEqual(readRevisions(bad, OWNER), { ok: false, revisions: null });
+    assert.deepEqual(readSources(bad, ['e1'], OWNER), { ok: false, items: null, missing: [] });
+    assert.deepEqual(readAmendmentPath(bad, OWNER), { ok: false, revision: null, sources: null, missing: [] });
+    assert.deepEqual(visibleEvents(bad, OWNER), []);
+  }
+  assert.equal(readOverview([], OWNER).ok, true);
+  assert.equal(readMemoryStatus([], OWNER).ok, true);
 });
 
 test('改口/出处/最短路径：refs 只留可见；missing 合流；最新可见 revise；纯函数与坏输入', () => {

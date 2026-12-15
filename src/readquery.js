@@ -1,6 +1,6 @@
 /**
  * 第 2 层 · 只读查询·第一批：总览 / 记忆状态 / 改口与出处（最短查阅路径）。
- * 先按可信 reader 过滤（visibility.filterVisible + authority 生效范围）再派生；身份不明停止读取。
+ * 先按可信 reader 过滤（visibility.filterVisible + authority 生效范围）再派生；身份不明或过滤失败停止读取。
  * 不输出 seq / problems / reason / why；未授权与不存在不可区分（missing 合流）；无分数键。纯函数、永不抛、不改入参。
  */
 import { filterVisible } from './visibility.js';
@@ -18,10 +18,7 @@ const readProp = (obj, key) => { try { return obj[key]; } catch { return undefin
 /** reader 合法 = 普通对象 && viewer ∈ owner/guest && instanceId 非空白字符串。 */
 function validReader(reader) {
   if (!isPlainObject(reader)) return false;
-  try {
-    const viewer = reader.viewer; const instanceId = reader.instanceId;
-    return (viewer === 'owner' || viewer === 'guest') && nonEmptyString(instanceId);
-  } catch { return false; }
+  try { const viewer = reader.viewer; const instanceId = reader.instanceId; return (viewer === 'owner' || viewer === 'guest') && nonEmptyString(instanceId); } catch { return false; }
 }
 function readOption(options, key) {
   try { if (options !== null && typeof options === 'object') return options[key]; } catch { /* 坏 options 按缺省 */ }
@@ -36,9 +33,7 @@ function shallowCopyPlain(item) {
   try {
     if (!isPlainObject(item)) return null;
     const copy = {}; const keys = Object.keys(item);
-    for (let i = 0; i < keys.length; i += 1) {
-      Object.defineProperty(copy, keys[i], { value: item[keys[i]], enumerable: true, writable: true, configurable: true });
-    }
+    for (let i = 0; i < keys.length; i += 1) Object.defineProperty(copy, keys[i], { value: item[keys[i]], enumerable: true, writable: true, configurable: true });
     return copy;
   } catch { return null; }
 }
@@ -58,8 +53,7 @@ function visibleIdSet(visible) {
   const set = new Set();
   for (let i = 0; i < visible.length; i += 1) {
     const event = visible[i]; if (!isPlainObject(event)) continue;
-    const id = readProp(event, 'id');
-    if (nonEmptyString(id)) set.add(id);
+    const id = readProp(event, 'id'); if (nonEmptyString(id)) set.add(id);
   }
   return set;
 }
@@ -74,87 +68,71 @@ function normalizeSeq(visible) {
   rows.sort((a, b) => (a.seq !== b.seq ? (a.seq < b.seq ? -1 : 1) : a.index - b.index));
   const out = [];
   for (let i = 0; i < rows.length; i += 1) {
-    const copy = shallowCopyPlain(rows[i].event);
-    if (copy === null) continue;
+    const copy = shallowCopyPlain(rows[i].event); if (copy === null) continue;
     Object.defineProperty(copy, 'seq', { value: out.length + 1, enumerable: true, writable: true, configurable: true });
     out.push(copy);
   }
   return out;
 }
 
-/** 可见事件（filterVisible 结果）；坏 reader / 坏 events → []。 */
-export function visibleEvents(events, reader, options = {}) {
+/**
+ * 过滤结果 `{ ok, events }`：reader 非法 / events 非数组 / 数组属性访问抛错 / filterVisible 异常 → ok:false；
+ * 正常 → ok:true（events 可以是空数组，那是真实空态）。用于区分「过滤失败」与「确实无可见事件」。
+ */
+function filterResult(events, reader, options) {
   try {
-    if (!validReader(reader) || !isArray(events)) return [];
+    if (!validReader(reader) || !isArray(events)) return { ok: false, events: [] };
     const { grants, now } = grantOptions(options);
+    let length = 0;
+    try { length = events.length; } catch { return { ok: false, events: [] }; }
+    for (let i = 0; i < length; i += 1) { try { events[i]; } catch { return { ok: false, events: [] }; } }
     const out = filterVisible(reader, events, { grants, now });
-    return isArray(out) ? out : [];
-  } catch { return []; }
+    return isArray(out) ? { ok: true, events: out } : { ok: false, events: [] };
+  } catch { return { ok: false, events: [] }; }
 }
 
-/** 只读总览 `{ ok, overview }`：overview = graphView(visible).overview；坏输入/异常 → ok:false, overview:null。 */
+/** 可见事件（filterVisible 结果）；过滤失败 / 坏 reader → []。 */
+export function visibleEvents(events, reader, options = {}) {
+  return filterResult(events, reader, options).events;
+}
+
+/** 只读总览 `{ ok, overview }`：overview = graphView(visible).overview；过滤失败/异常 → ok:false, overview:null。 */
 export function readOverview(events, reader, options = {}) {
   try {
-    if (!validReader(reader) || !isArray(events)) return { ok: false, overview: null };
-    const overview = graphView(visibleEvents(events, reader, options)).overview;
-    if (!isPlainObject(overview)) return { ok: false, overview: null };
-    return { ok: true, overview };
+    const f = filterResult(events, reader, options); if (!f.ok) return { ok: false, overview: null };
+    const overview = graphView(f.events).overview;
+    return isPlainObject(overview) ? { ok: true, overview } : { ok: false, overview: null };
   } catch { return { ok: false, overview: null }; }
 }
 
 const failStatus = () => ({ ok: false, status: null, summary: null, overview: null });
 
-/**
- * 记忆状态 + 总览统一组装：status = graphStatus(visibleNormalized, {window, mentionsNeeded}) 的三清单
- * （不输出 problems）；summary = 三清单长度；overview = graphView(visible).overview；坏输入/派生异常 → ok:false 三 null。
- */
+/** 记忆状态 + 总览统一组装：status = graphStatus(visibleNormalized, {window, mentionsNeeded}) 三清单（不输出 problems）；summary = 三清单长度；overview = graphView(visible).overview；过滤失败/异常 → ok:false 三 null。 */
 export function readMemoryStatus(events, reader, options = {}) {
   try {
-    if (!validReader(reader) || !isArray(events)) return failStatus();
-    const visible = visibleEvents(events, reader, options); const overview = graphView(visible).overview;
-    if (!isPlainObject(overview)) return failStatus();
-    const raw = graphStatus(normalizeSeq(visible), {
-      window: readOption(options, 'window'), mentionsNeeded: readOption(options, 'mentionsNeeded'),
-    });
+    const f = filterResult(events, reader, options); if (!f.ok) return failStatus();
+    const overview = graphView(f.events).overview; if (!isPlainObject(overview)) return failStatus();
+    const raw = graphStatus(normalizeSeq(f.events), { window: readOption(options, 'window'), mentionsNeeded: readOption(options, 'mentionsNeeded') });
     if (!isArray(raw.cold) || !isArray(raw.almostSolidified) || !isArray(raw.contradictions)) return failStatus();
-    const status = {
-      cold: raw.cold.slice(),
-      almostSolidified: raw.almostSolidified.slice(),
-      contradictions: raw.contradictions.map((pair) => ({ a: pair.a, b: pair.b })),
-    };
-    return {
-      ok: true, status,
-      summary: { cold: status.cold.length, almostSolidified: status.almostSolidified.length, contradictions: status.contradictions.length },
-      overview,
-    };
+    const status = { cold: raw.cold.slice(), almostSolidified: raw.almostSolidified.slice(), contradictions: raw.contradictions.map((pair) => ({ a: pair.a, b: pair.b })) };
+    const summary = { cold: status.cold.length, almostSolidified: status.almostSolidified.length, contradictions: status.contradictions.length };
+    return { ok: true, status, summary, overview };
   } catch { return failStatus(); }
 }
 
 /** 可见修订 `{ ok, revisions }`：type==='revise' 且 id 非空串；refs 只留可见 id；按原 seq 升序（同 seq 原数组序）；无 seq/problems。 */
 export function readRevisions(events, reader, options = {}) {
   try {
-    if (!validReader(reader) || !isArray(events)) return { ok: false, revisions: null };
-    const visible = visibleEvents(events, reader, options); const visibleIds = visibleIdSet(visible);
+    const f = filterResult(events, reader, options); if (!f.ok) return { ok: false, revisions: null };
+    const visible = f.events; const visibleIds = visibleIdSet(visible);
     const rows = [];
     for (let i = 0; i < visible.length; i += 1) {
-      const event = visible[i];
-      if (!isPlainObject(event) || readProp(event, 'type') !== 'revise') continue;
-      const id = readProp(event, 'id');
-      if (!nonEmptyString(id)) continue;
+      const event = visible[i]; if (!isPlainObject(event) || readProp(event, 'type') !== 'revise') continue;
+      const id = readProp(event, 'id'); if (!nonEmptyString(id)) continue;
       const seq = readProp(event, 'seq'); const ts = readProp(event, 'ts');
-      rows.push({
-        rank: Number.isFinite(seq) ? seq : null, index: i,
-        item: { id, ts: ts === undefined ? null : ts, refs: refsVisible(readProp(event, 'refs'), visibleIds) },
-      });
+      rows.push({ rank: Number.isFinite(seq) ? seq : null, index: i, item: { id, ts: ts === undefined ? null : ts, refs: refsVisible(readProp(event, 'refs'), visibleIds) } });
     }
-    rows.sort((a, b) => {
-      if (a.rank !== b.rank) {
-        if (a.rank === null) return 1;
-        if (b.rank === null) return -1;
-        return a.rank < b.rank ? -1 : 1;
-      }
-      return a.index - b.index;
-    });
+    rows.sort((a, b) => (a.rank !== b.rank ? (a.rank === null ? 1 : b.rank === null ? -1 : a.rank < b.rank ? -1 : 1) : a.index - b.index));
     return { ok: true, revisions: rows.map((row) => row.item) };
   } catch { return { ok: false, revisions: null }; }
 }
@@ -162,32 +140,26 @@ export function readRevisions(events, reader, options = {}) {
 /** 按 id 取可见出处 `{ ok, items, missing }`：id 去重保序（非字符串忽略）；item 仅 {id, ts, type, action, source(浅拷贝), refs(只留可见 id)}；找不到/未授权合并进 missing。 */
 export function readSources(events, ids, reader, options = {}) {
   try {
-    if (!validReader(reader) || !isArray(events) || !isArray(ids)) return { ok: false, items: null, missing: [] };
-    const visible = visibleEvents(events, reader, options); const visibleIds = visibleIdSet(visible);
-    const byId = new Map();
+    const f = filterResult(events, reader, options); if (!f.ok || !isArray(ids)) return { ok: false, items: null, missing: [] };
+    const visible = f.events; const visibleIds = visibleIdSet(visible); const byId = new Map();
     for (let i = 0; i < visible.length; i += 1) {
-      const event = visible[i];
-      if (!isPlainObject(event)) continue;
-      const id = readProp(event, 'id');
-      if (nonEmptyString(id) && !byId.has(id)) byId.set(id, event);
+      const event = visible[i]; if (!isPlainObject(event)) continue;
+      const id = readProp(event, 'id'); if (nonEmptyString(id) && !byId.has(id)) byId.set(id, event);
     }
-    const wanted = []; const seen = new Set();
-    let length = 0;
+    const wanted = []; const seen = new Set(); let length = 0;
     try { length = ids.length; } catch { length = 0; }
     for (let i = 0; i < length; i += 1) {
-      const id = readProp(ids, i);
-      if (typeof id !== 'string' || seen.has(id)) continue;
+      const id = readProp(ids, i); if (typeof id !== 'string' || seen.has(id)) continue;
       seen.add(id); wanted.push(id);
     }
     const items = []; const missing = [];
     for (let i = 0; i < wanted.length; i += 1) {
       const id = wanted[i]; const event = byId.get(id);
       if (event === undefined) { missing.push(id); continue; }
-      const ts = readProp(event, 'ts'); const type = readProp(event, 'type');
-      const action = readProp(event, 'action'); const sourceRaw = readProp(event, 'source');
+      const ts = readProp(event, 'ts'); const type = readProp(event, 'type'); const action = readProp(event, 'action');
+      const sourceRaw = readProp(event, 'source');
       items.push({
-        id, ts: ts === undefined ? null : ts, type: type === undefined ? null : type,
-        action: action === undefined ? null : action,
+        id, ts: ts === undefined ? null : ts, type: type === undefined ? null : type, action: action === undefined ? null : action,
         source: isPlainObject(sourceRaw) ? shallowCopyPlain(sourceRaw) : null,
         refs: refsVisible(readProp(event, 'refs'), visibleIds),
       });
@@ -196,29 +168,19 @@ export function readSources(events, ids, reader, options = {}) {
   } catch { return { ok: false, items: null, missing: [] }; }
 }
 
-/**
- * 改口最短查阅路径 `{ ok, revision, sources, missing }`：reviseId 为空/非字符串 → 可见 revise 中 seq 最大者
- * （无 → revision:null sources:null missing:[]）；给定但不是可见 revise → ok:true revision:null sources:null missing:[reviseId]；
- * 命中 → revision + readSources(events, [revision.id, ...revision.refs], reader, options)。
- */
+/** 改口最短查阅路径：reviseId 为空/非字符串 → 可见 revise 中 seq 最大者（无 → revision:null sources:null missing:[]）；给定但不是可见 revise → ok:true revision:null sources:null missing:[reviseId]；命中 → revision + readSources(events, [revision.id, ...revision.refs], reader, options)。 */
 export function readAmendmentPath(events, reader, options = {}) {
   try {
-    if (!validReader(reader) || !isArray(events)) return { ok: false, revision: null, sources: null, missing: [] };
-    const rev = readRevisions(events, reader, options);
-    if (!rev.ok) return { ok: false, revision: null, sources: null, missing: [] };
-    const reviseId = readOption(options, 'reviseId');
-    let revision = null;
+    const rev = readRevisions(events, reader, options); if (!rev.ok) return { ok: false, revision: null, sources: null, missing: [] };
+    const reviseId = readOption(options, 'reviseId'); let revision = null;
     if (nonEmptyString(reviseId)) {
-      for (let i = rev.revisions.length - 1; i >= 0; i -= 1) {
-        if (rev.revisions[i].id === reviseId) { revision = rev.revisions[i]; break; }
-      }
+      for (let i = rev.revisions.length - 1; i >= 0; i -= 1) { if (rev.revisions[i].id === reviseId) { revision = rev.revisions[i]; break; } }
       if (revision === null) return { ok: true, revision: null, sources: null, missing: [reviseId] };
     } else {
       revision = rev.revisions.length > 0 ? rev.revisions[rev.revisions.length - 1] : null;
     }
     if (revision === null) return { ok: true, revision: null, sources: null, missing: [] };
-    const src = readSources(events, [revision.id, ...revision.refs], reader, options);
-    if (!src.ok) return { ok: false, revision: null, sources: null, missing: [] };
+    const src = readSources(events, [revision.id, ...revision.refs], reader, options); if (!src.ok) return { ok: false, revision: null, sources: null, missing: [] };
     return { ok: true, revision, sources: src.items, missing: src.missing };
   } catch { return { ok: false, revision: null, sources: null, missing: [] }; }
 }
