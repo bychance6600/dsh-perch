@@ -55,7 +55,9 @@ test('首次：无绑定 / 缺 sessionId → mode first，不出现「继续」'
   assert.deepEqual(
     continueEntry({ scope: 'qq:1', binding: null, authorized: true, hostSupportsOpenSession: true }), want,
   );
-  assert.deepEqual(continueEntry({ scope: 'qq:1', authorized: true, hostSupportsOpenSession: true }), want);
+  // 只有 binding === null 才是无绑定；缺 binding / undefined 是坏输入（见坏输入用例）
+  assert.equal(continueEntry({ scope: 'qq:1', authorized: true, hostSupportsOpenSession: true }).reason, 'bad-input');
+  assert.equal(continueEntry({ scope: 'qq:1', binding: undefined, authorized: true, hostSupportsOpenSession: true }).reason, 'bad-input');
   assert.deepEqual(
     continueEntry({ scope: 'qq:1', binding: { sessionId: '', state: 'active', epoch: 3 }, authorized: true, hostSupportsOpenSession: true }),
     want,
@@ -143,6 +145,12 @@ test('坏输入：非对象 / 坏 scope / 坏 binding → bad-input 形状', () 
   for (const binding of ['x', [], 5, true]) {
     assert.deepEqual(continueEntry(full({ binding })), badShape);
   }
+  // binding 缺失 / undefined 不是无绑定，是坏输入
+  const noBindingKey = full();
+  delete noBindingKey.binding;
+  assert.deepEqual(continueEntry(noBindingKey), badShape);
+  assert.deepEqual(continueEntry(full({ binding: undefined })), badShape);
+  assert.deepEqual(continueEntry({ scope: 'qq:1', authorized: true, hostSupportsOpenSession: true }), badShape);
   assert.deepEqual(badShape, {
     ok: false, mode: 'stop', show: false, reason: 'bad-input', target: null, openSession: null,
     stop: { returnPath: 'home', safeStop: true },
@@ -186,6 +194,17 @@ test('深冻结不抛、不改入参', () => {
   const snap = JSON.stringify(m);
   continueEntry(m);
   assert.equal(JSON.stringify(m), snap);
+});
+
+test('binding.epoch 只读一次：缺省 requestEpoch 时用同一个值', () => {
+  let calls = 0;
+  const binding = { sessionId: 's1', state: 'active' };
+  Object.defineProperty(binding, 'epoch', {
+    get() { calls += 1; return calls === 1 ? 3 : 2; }, enumerable: true,
+  });
+  const r = continueEntry(full({ binding, requestEpoch: undefined }));
+  assert.equal(r.mode, 'continue');
+  assert.equal(calls, 1);
 });
 
 test('现查不缓存：每次只依据本次 input，新对象、无 score', () => {
