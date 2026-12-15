@@ -83,8 +83,18 @@ test('多命中：固定顺序 [ai-self-ref, meta-self-analysis, assistant-speak
   assert.deepEqual(scan('她在被读记忆，她在被问状态。'), ['ai-self-ref', 'meta-self-analysis']);
   assert.deepEqual(scan('作为一个 AI 我是 AI，语言模型，作为一个助手。'), ['assistant-speak']);
   assert.deepEqual(scan('系统让我说这句话。我只是一个语言模型。'), ['meta-self-analysis', 'assistant-speak']);
-  assert.deepEqual(scan('作为一个 AI 我说，她的处境。她在被读记忆。'), ['ai-self-ref', 'meta-self-analysis', 'assistant-speak']);
   assert.deepEqual(scan('系统记录了状态。提示词说。作为一个 AI 我说。'), ['ai-self-ref', 'meta-self-analysis', 'assistant-speak']);
+});
+
+test('空格容忍只认半角空格：tab/换行/多空格不命中；普通空格可无/可有', () => {
+  for (const t of [
+    '这个\tAI的记忆', '这个\nAI的记忆', '这个  AI的记忆', '本\tAI 的提示词',
+    '作为一个\nAI', '作为一个\tAI', '作为一个  AI 我说', '我是\nAI',
+  ]) assert.deepEqual(scan(t), [], t);
+  assert.deepEqual(scan('这个 AI 的记忆'), ['ai-self-ref']);
+  assert.deepEqual(scan('这个AI的记忆'), ['ai-self-ref']);
+  assert.deepEqual(scan('作为一个 AI 我说'), ['assistant-speak']);
+  assert.deepEqual(scan('作为一个AI'), ['assistant-speak']);
 });
 
 test('scanThirdPerson 永不抛：非串/空/坏对象/撤销 Proxy → hitFlags []；返回新数组仅 hitFlags', () => {

@@ -17,7 +17,8 @@ export const HIT_PATTERNS = Object.freeze({
 });
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const spaceTolerant = (s) => escapeRe(s).replace(/ +/g, '\\s*');
+// 空格容忍只认半角空格（可有/可无），不跨换行、不认 tab/多空格
+const spaceTolerant = (s) => escapeRe(s).replace(/ +/g, ' ?');
 const SUBJECT_RE = new RegExp(`^(?:${HIT_PATTERNS.subjects.map(spaceTolerant).join('|')})`, 'i');
 const ASSISTANT_RE = new RegExp(HIT_PATTERNS.assistant.map(spaceTolerant).join('|'), 'i');
 const LEAD = /^[\s"'`“”‘’「」『』]+/;
