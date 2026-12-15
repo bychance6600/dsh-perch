@@ -51,7 +51,7 @@ test('常量值正确且冻结；savingOrder 返回新数组、改返回值不�
   assert.notEqual(savingOrder(), savingOrder());
 });
 
-test('makeRawTurn：必填齐、content 缺省/null/空串、数字 ts、新对象、不改入参、两次一致、无 derived/score', () => {
+test('makeRawTurn：必填齐、content 缺省/空串、数字 ts、新对象、不改入参、两次一致、无 derived/score', () => {
   const input = clone(RAW_IN); const before = JSON.stringify(input);
   const out = makeRawTurn(input);
   assert.deepEqual(out, {
@@ -64,7 +64,7 @@ test('makeRawTurn：必填齐、content 缺省/null/空串、数字 ts、新对�
   assert.deepEqual(Object.keys(out.raw), ['turn_id', 'scope_id', 'speaker', 'channel', 'ts', 'content_hash', 'content', 'tombstone']);
   const noContent = makeRawTurn({ ...RAW_IN, content: undefined });
   assert.equal(noContent.ok, true); assert.equal(noContent.raw.content, null);
-  assert.equal(makeRawTurn({ ...RAW_IN, content: null }).raw.content, null);
+  assert.deepEqual(makeRawTurn({ ...RAW_IN, content: null }), { ok: false, raw: null, reason: 'bad-content' });
   assert.equal(makeRawTurn({ ...RAW_IN, content: '' }).raw.content, '');
   for (const ts of [123, 0, -1, 1.5]) assert.equal(makeRawTurn({ ...RAW_IN, ts }).raw.ts, ts);
   assert.deepEqual(makeRawTurn(input), out); assert.notEqual(makeRawTurn(input).raw, out.raw);
@@ -90,7 +90,7 @@ test('makeRawTurn：缺/空字段原因码、坏 ts/content、坏输入与 gette
   }
   for (const turn_id of [1, true, {}, [], new String('t1')]) assert.equal(makeRawTurn({ ...RAW_IN, turn_id }).reason, 'bad-turn_id');
   for (const ts of [NaN, Infinity, -Infinity, {}, [], true, new String('t')]) assert.equal(makeRawTurn({ ...RAW_IN, ts }).reason, 'bad-ts');
-  for (const content of [1, {}, [], true, ['x'], new String('你好')]) assert.equal(makeRawTurn({ ...RAW_IN, content }).reason, 'bad-content');
+  for (const content of [null, 1, {}, [], true, ['x'], new String('你好')]) assert.equal(makeRawTurn({ ...RAW_IN, content }).reason, 'bad-content');
   assert.equal(makeRawTurn({ ...RAW_IN, content: '   ' }).ok, true);
   for (const k of ['turn_id', 'scope_id', 'speaker', 'channel', 'content_hash', 'ts', 'content']) {
     const input = boom(RAW_IN, k);
@@ -192,9 +192,16 @@ test('applyTombstone：无法识别/坏输入/getter/撤销 Proxy 不抛', () =>
   for (const bad of [null, undefined, 'x', 1, true, [], () => {}, new Date(), revoked({})]) {
     assert.deepEqual(applyTombstone(bad), { ok: false, record: null, reason: 'bad-input' });
   }
-  for (const r of [{}, { foo: 1 }, { turn_id: '' }, { turn_id: '   ' }, { turn_id: 1 }, { content: 'x' }, { derived_from: undefined }]) {
+  for (const r of [{}, { foo: 1 }, { content: 'x' }]) {
     assert.deepEqual(applyTombstone(r), { ok: false, record: null, reason: 'bad-record' });
   }
+  const ex = { derived_from: undefined, turn_id: 't1', text: 'summary', content: 'raw' };
+  assert.deepEqual(applyTombstone(ex), { ok: true, record: { ...ex, text: null, tombstone: true }, reason: null });
+  assert.equal(applyTombstone(ex).record.content, 'raw');
+  assert.deepEqual(applyTombstone({ derived_from: undefined }), { ok: true, record: { derived_from: undefined, text: null, tombstone: true }, reason: null });
+  assert.deepEqual(applyTombstone({ turn_id: '' }), { ok: true, record: { turn_id: '', content: null, tombstone: true }, reason: null });
+  assert.equal(applyTombstone({ turn_id: 1 }).ok, true);
+  assert.equal(applyTombstone({ turn_id: undefined, text: 'x' }).record.content, null);
   const raw = makeRawTurn(clone(RAW_IN)).raw;
   for (const k of ['turn_id', 'content', 'store', 'derived_from', 'text']) {
     const rec = boom(raw, k);

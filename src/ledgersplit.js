@@ -35,7 +35,7 @@ export function makeRawTurn(input) {
     if (!isStr(channel)) return fail('raw', 'bad-channel');
     if (!isStr(content_hash)) return fail('raw', 'bad-content_hash');
     if (!isStr(ts) && !isNum(ts)) return fail('raw', 'bad-ts');
-    if (content !== undefined && content !== null && typeof content !== 'string') return fail('raw', 'bad-content');
+    if (content !== undefined && typeof content !== 'string') return fail('raw', 'bad-content');
     return {
       ok: true,
       raw: {
@@ -72,12 +72,11 @@ export function makeDerivedNote(input) {
 export function applyTombstone(record) {
   try {
     if (!isPlain(record)) return fail('record', 'bad-input');
-    const store = record.store;
-    const derivedFrom = record.derived_from;
-    if (store === DERIVED_STORE || derivedFrom !== undefined) {
+    const hasOwn = (key) => Object.prototype.hasOwnProperty.call(record, key);
+    if (record.store === DERIVED_STORE || hasOwn('derived_from')) {
       return { ok: true, record: { ...record, text: null, tombstone: true }, reason: null };
     }
-    if (isStr(record.turn_id)) {
+    if (hasOwn('turn_id')) {
       return { ok: true, record: { ...record, content: null, tombstone: true }, reason: null };
     }
     return fail('record', 'bad-record');
