@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   WILL_KINDS, STATUS_BY_TYPE, TERMINAL_STATUSES, willState, openWills, noContinuation,
+  EMPTY_ROUND_MARK, kindOf, makeIntentionEvent, effectivePlanStatus, activeIntentions, canWithdraw,
 } from '../../src/will.js';
 
 const TS = '2026-12-14T00:00:00.000Z';
@@ -218,4 +219,193 @@ test('纯函数：深冻结入参不抛、两次一致、不改入参、无 scor
   const snapshot = JSON.stringify(original);
   willState(original, { now: '2026-12-14T00:00:00.000Z' });
   assert.equal(JSON.stringify(original), snapshot);
+});
+
+// ── core-156：读层迁入 will.js（will 形状事件 / plan-step-observed / pending-reconfirm） ──
+const T0 = '2026-12-15T10:00:00Z', T1 = '2026-12-16T00:00:00Z', T2 = '2026-12-17T00:00:00Z';
+const rv = () => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; };
+const input = (o = {}) => ({
+  type: 'intention-created', id: 'i1', source: { kind: 'her' }, seq: 1, refs: [], review_after: null, text: '想学画画', ...o,
+});
+const mk = (o) => makeIntentionEvent(input(o));
+
+test('读层常量与 kindOf 精准映射：只认 STATUS_BY_TYPE 白名单', () => {
+  assert.equal(EMPTY_ROUND_MARK, '本轮无可继续事项');
+  assert.equal(kindOf('intention-created'), 'intention');
+  assert.equal(kindOf('interest-noted'), 'interest');
+  assert.equal(kindOf('plan-step-observed'), 'plan');
+  assert.equal(kindOf('step-observed'), null);
+  assert.equal(kindOf('intention-nope'), null);
+  for (const x of [null, undefined, 3, {}, 'other', rv()]) assert.equal(kindOf(x), null);
+  for (const t of Object.keys(STATUS_BY_TYPE)) assert.equal(kindOf(t), t.split('-')[0]);
+});
+
+test('makeIntentionEvent：产出 will 形状事件，可直接喂 willState', () => {
+  const made = makeIntentionEvent({
+    type: 'plan-step-observed', id: 'p1', by: 'her', source: { kind: 'her' }, seq: 2, refs: ['plan-1'],
+    reviewAfter: T1, text: '做完第一步', strength: '中等', scope: 'work', predecessor: 'p0',
+    conditions: ['c1'], dependencies: ['d1'], score: 9, sensitivity: 'x', createdAt: T0,
+  });
+  assert.deepEqual(made, { ok: true, reason: null, event: {
+    type: 'plan-step-observed', id: 'p1', source: { kind: 'her' }, seq: 2, refs: ['plan-1'],
+    review_after: T1, text: '做完第一步', strength: '中等', scope: 'work', predecessor: 'p0',
+    conditions: ['c1'], dependencies: ['d1'],
+  } });
+  assert.deepEqual(Object.keys(made.event), ['type', 'id', 'source', 'seq', 'refs', 'review_after', 'text', 'strength', 'scope', 'predecessor', 'conditions', 'dependencies']);
+  assert.equal(made.event.score, undefined); assert.equal(made.event.by, undefined); assert.equal(made.event.createdAt, undefined);
+  const refsIn = ['exp:1']; const condIn = ['c'];
+  const copied = makeIntentionEvent(input({ refs: refsIn, conditions: condIn, dependencies: ['d'] }));
+  refsIn.push('x'); condIn.push('y');
+  assert.deepEqual(copied.event.refs, ['exp:1']); assert.deepEqual(copied.event.conditions, ['c']); assert.deepEqual(copied.event.dependencies, ['d']);
+  assert.notEqual(copied.event.refs, refsIn);
+  const defaults = mk({ refs: [], conditions: undefined, dependencies: undefined, strength: undefined, scope: undefined, predecessor: undefined });
+  assert.deepEqual([defaults.event.strength, defaults.event.scope, defaults.event.predecessor, defaults.event.review_after, defaults.event.conditions, defaults.event.dependencies], [null, null, null, null, [], []]);
+  assert.equal(makeIntentionEvent(input({ source: undefined, by: 'her' })).ok, true);
+  assert.equal(mk({ review_after: T1 }).ok, true);
+  assert.equal(makeIntentionEvent(deepFreeze(input({ strength: '中等', reviewAfter: T1 }))).ok, true);
+  assert.deepEqual(mk().event.source, { kind: 'her' });
+  const it = willState([copied.event], { now: T2 });
+  assert.deepEqual(it.problems, []);
+  assert.equal(it.items[0].id, 'i1'); assert.equal(it.items[0].kind, 'intention'); assert.equal(it.items[0].status, 'open');
+  const planEv = mk({ type: 'plan-proposed', id: 'p1', seq: 2, reviewAfter: '2026-12-01T00:00:00Z' }).event;
+  assert.equal(willState([planEv], { now: T0 }).items[0].status, 'pending-reconfirm');
+});
+
+test('makeIntentionEvent：坏输入逐项拒绝，永不抛', () => {
+  const sparseRefs = []; sparseRefs[1] = 'a';
+  const sparseCond = []; sparseCond[1] = 'c';
+  const bad = [
+    [input({ type: 'step-observed' }), 'bad-type'], [input({ type: 'intention-nope' }), 'bad-type'],
+    [input({ type: 3 }), 'bad-type'], [input({ type: undefined }), 'bad-type'],
+    [input({ by: 'system' }), 'not-her'], [input({ by: 'her', source: { kind: 'system' } }), 'not-her'],
+    [input({ source: { kind: 'owner' } }), 'not-her'], [input({ source: undefined }), 'not-her'],
+    [input({ source: 'system' }), 'not-her'], [input({ source: null }), 'not-her'],
+    [input({ id: '' }), 'bad-id'], [input({ id: 3 }), 'bad-id'], [input({ id: undefined }), 'bad-id'],
+    [input({ seq: 1.5 }), 'bad-seq'], [input({ seq: '1' }), 'bad-seq'], [input({ seq: undefined }), 'bad-seq'],
+    [input({ refs: ['a', 1] }), 'bad-refs'], [input({ refs: 'a' }), 'bad-refs'], [input({ refs: undefined }), 'bad-refs'],
+    [input({ refs: sparseRefs }), 'bad-refs'],
+    [input({ reviewAfter: 'x' }), 'bad-reviewAfter'], [input({ review_after: 3 }), 'bad-reviewAfter'],
+    [input({ text: '' }), 'bad-text'], [input({ text: null }), 'bad-text'], [input({ text: undefined }), 'bad-text'],
+    [input({ strength: 5 }), 'bad-strength'], [input({ strength: '' }), 'bad-strength'], [input({ strength: {} }), 'bad-strength'],
+    [input({ scope: 123 }), 'bad-scope'], [input({ predecessor: 123 }), 'bad-predecessor'],
+    [input({ conditions: 123 }), 'bad-plan-fields'], [input({ dependencies: [1] }), 'bad-plan-fields'],
+    [input({ conditions: sparseCond }), 'bad-plan-fields'],
+  ];
+  for (const [x, why] of bad) assert.deepEqual(makeIntentionEvent(x), { ok: false, event: null, reason: why }, String(why));
+  for (const x of [null, undefined, 'x', 3, [], () => {}, rv()]) assert.deepEqual(makeIntentionEvent(x), { ok: false, event: null, reason: 'bad-input' });
+  assert.deepEqual(makeIntentionEvent({ get type() { throw new Error('boom'); } }), { ok: false, event: null, reason: 'bad-input' });
+  assert.deepEqual(makeIntentionEvent({ ...input(), get text() { throw new Error('boom'); } }), { ok: false, event: null, reason: 'bad-input' });
+  assert.deepEqual(makeIntentionEvent(input({ refs: [new Proxy({}, { get() { throw new Error('boom'); } })] })), { ok: false, event: null, reason: 'bad-refs' });
+});
+
+test('willState 迁移：intention / interest / plan 全链路，终止态不复活', () => {
+  const e = (seq, id, type, over = {}) => makeIntentionEvent(input({ seq, id, type, refs: [id], ...over })).event;
+  const i = [e(1, 'i1', 'intention-created'), e(2, 'i1', 'intention-updated'), e(3, 'i1', 'intention-suspended'),
+    e(4, 'i1', 'intention-resumed'), e(5, 'i1', 'intention-withdrawn'), e(6, 'i1', 'intention-updated')];
+  assert.equal(willState(i.slice(0, 1)).items[0].status, 'open');
+  assert.equal(willState(i.slice(0, 2)).items[0].status, 'open');
+  assert.equal(willState(i.slice(0, 3)).items[0].status, 'suspended');
+  assert.equal(willState(i.slice(0, 4)).items[0].status, 'open');
+  assert.equal(willState(i).items[0].status, 'withdrawn');
+  const n = [e(1, 'n1', 'interest-noted'), e(2, 'n1', 'interest-paused'), e(3, 'n1', 'interest-revisited'),
+    e(4, 'n1', 'interest-ended'), e(5, 'n1', 'interest-revisited')];
+  assert.equal(willState(n.slice(0, 2)).items[0].status, 'paused');
+  assert.equal(willState(n.slice(0, 3)).items[0].status, 'open');
+  assert.equal(willState(n).items[0].status, 'ended');
+  const p = [e(1, 'p1', 'plan-proposed'), e(2, 'p1', 'plan-step-observed'), e(3, 'p1', 'plan-revised'),
+    e(4, 'p1', 'plan-abandoned'), e(5, 'p1', 'plan-step-observed')];
+  assert.equal(willState(p.slice(0, 2)).items[0].status, 'active');
+  assert.equal(willState(p.slice(0, 3)).items[0].status, 'proposed');
+  assert.equal(willState(p).items[0].status, 'abandoned');
+  assert.equal(willState(p.slice(0, 2)).items[0].kind, 'plan');
+});
+
+test('effectivePlanStatus：plan 逾期 → pending-reconfirm；其余原样；坏 → null', () => {
+  const p1 = { id: 'p1', kind: 'plan', status: 'active', review_after: T1, refs: [] };
+  assert.equal(effectivePlanStatus(p1, T2), 'pending-reconfirm');
+  assert.equal(effectivePlanStatus(p1, T1), 'active');
+  assert.equal(effectivePlanStatus(p1, T0), 'active');
+  assert.equal(effectivePlanStatus({ ...p1, reviewAfter: T1, review_after: undefined }, T2), 'pending-reconfirm');
+  assert.equal(effectivePlanStatus({ ...p1, review_after: null }, T2), 'active');
+  assert.equal(effectivePlanStatus({ ...p1, review_after: 'x' }, T2), 'active');
+  assert.equal(effectivePlanStatus({ ...p1, kind: 'intention' }, T2), 'active');
+  assert.equal(effectivePlanStatus({ ...p1, status: 'abandoned' }, T2), 'abandoned');
+  assert.equal(effectivePlanStatus({ ...p1, status: 'pending-reconfirm' }, T2), 'pending-reconfirm');
+  assert.equal(effectivePlanStatus({ ...p1, status: 'weird' }, T0), 'weird');
+  assert.equal(effectivePlanStatus({ ...p1, status: 'weird' }, T2), 'pending-reconfirm');
+  assert.equal(effectivePlanStatus(p1, 'nope'), 'active');
+  assert.equal(effectivePlanStatus(p1, undefined), 'active');
+  assert.equal(effectivePlanStatus(p1, new Date(T2)), 'pending-reconfirm');
+  for (const x of [null, undefined, 'x', [], {}, { status: 3 }, rv()]) assert.equal(effectivePlanStatus(x, T2), null);
+  assert.equal(effectivePlanStatus({ get status() { throw new Error('boom'); } }, T2), null);
+  assert.equal(effectivePlanStatus({ ...p1, get review_after() { throw new Error('boom'); } }, T2), null);
+  assert.equal(effectivePlanStatus(deepFreeze({ ...p1 }), T2), 'pending-reconfirm');
+});
+
+test('activeIntentions：终态过滤 / pending-reconfirm 保留 / 空标 / 坏条目 fail-closed', () => {
+  const items = [
+    { id: 'i1', kind: 'intention', status: 'open', refs: ['e1'], text: 't' },
+    { id: 'i2', kind: 'intention', status: 'withdrawn', refs: [] },
+    { id: 'n1', kind: 'interest', status: 'ended', refs: [] },
+    { id: 'p1', kind: 'plan', status: 'active', review_after: T1, refs: ['e2'] },
+  ];
+  const frozen = deepFreeze(structuredClone(items));
+  const a = activeIntentions(frozen, T2);
+  assert.deepEqual(a, { ok: true, active: [
+    { id: 'i1', kind: 'intention', status: 'open', refs: ['e1'] },
+    { id: 'p1', kind: 'plan', status: 'pending-reconfirm', refs: ['e2'] },
+  ], mark: null });
+  assert.notEqual(a.active[0], frozen[0]); assert.notEqual(a.active[0].refs, frozen[0].refs);
+  assert.deepEqual(activeIntentions([], T2), { ok: true, active: [], mark: EMPTY_ROUND_MARK });
+  assert.deepEqual(activeIntentions([{ id: 'i1', kind: 'intention', status: 'withdrawn', refs: [] }], T2), { ok: true, active: [], mark: EMPTY_ROUND_MARK });
+  const kept = activeIntentions([
+    { id: 'i1', kind: 'intention', status: 'suspended', refs: [] },
+    { id: 'in1', kind: 'interest', status: 'paused', refs: [] },
+    { id: 'i2', kind: 'intention', status: 'pending-reconfirm', refs: [] },
+  ], T2);
+  assert.deepEqual(kept.active.map((x) => x.status), ['suspended', 'paused', 'pending-reconfirm']);
+  const okItem = { id: 'ok', kind: 'interest', status: 'open', refs: ['r'] };
+  const sparseRefs = []; sparseRefs[1] = 'a';
+  const sparseItems = []; sparseItems[1] = okItem;
+  const bads = [null, {}, 'x', 3, rv(),
+    [null], [{}], [{ id: '', kind: 'intention', status: 'open', refs: [] }],
+    [{ id: 'x', kind: 'other', status: 'open', refs: [] }],
+    [{ id: 'x', kind: 'intention', status: '', refs: [] }],
+    [{ id: 'x', kind: 'intention', status: 3, refs: [] }],
+    [{ get id() { throw new Error('boom'); } }],
+    [{ id: 'x', kind: 'intention', status: 'open', refs: 'r' }],
+    [{ id: 'x', kind: 'intention', status: 'open', refs: [1] }],
+    [{ id: 'x', kind: 'intention', status: 'open', refs: sparseRefs }],
+    [{ id: 'x', kind: 'intention', status: 'open' }],
+    sparseItems, [okItem, null], [{ ...okItem, get refs() { throw new Error('boom'); } }]];
+  for (const x of bads) assert.deepEqual(activeIntentions(x, T2), { ok: false, active: null, mark: null });
+  assert.deepEqual(activeIntentions([okItem], T2), { ok: true, active: [{ id: 'ok', kind: 'interest', status: 'open', refs: ['r'] }], mark: null });
+  const arrThrow = []; Object.defineProperty(arrThrow, 0, { get() { throw new Error('boom'); } }); arrThrow.length = 1;
+  assert.deepEqual(activeIntentions(arrThrow, T2), { ok: false, active: null, mark: null });
+});
+
+test('canWithdraw：未终态 true、终态 false、坏 false', () => {
+  for (const s of ['open', 'suspended', 'paused', 'pending-reconfirm', 'proposed', 'active']) assert.equal(canWithdraw({ id: 'i1', status: s }), true);
+  for (const s of TERMINAL_STATUSES) assert.equal(canWithdraw({ id: 'i1', status: s }), false);
+  for (const x of [null, undefined, 'x', [], {}, { id: 'i1' }, { id: '', status: 'open' }, { id: 3, status: 'open' },
+    { id: 'i1', status: 3 }, rv(), { get id() { throw new Error('boom'); } },
+    deepFreeze({ id: 'i1', status: 'withdrawn' })]) assert.equal(canWithdraw(x), false);
+  assert.equal(canWithdraw(deepFreeze({ id: 'i1', status: 'open' })), true);
+});
+
+test('读层纯函数：深冻结不抛、两次一致、不改入参、无 score', () => {
+  const raw = deepFreeze([{ id: 'i1', kind: 'intention', status: 'open', refs: ['r'] }]);
+  const snap = JSON.stringify(raw);
+  const first = activeIntentions(raw, T2);
+  assert.deepEqual(activeIntentions(raw, T2), first);
+  assert.equal(JSON.stringify(raw), snap);
+  assert.equal(JSON.stringify(first).includes('score'), false);
+  assert.deepEqual(Object.keys(first.active[0]), ['id', 'kind', 'status', 'refs']);
+  const inp = deepFreeze(input({ refs: ['a'], conditions: ['c'], dependencies: ['d'] }));
+  const inSnap = JSON.stringify(inp);
+  const made = makeIntentionEvent(inp);
+  assert.deepEqual(makeIntentionEvent(inp), made);
+  assert.equal(JSON.stringify(inp), inSnap);
+  assert.equal(JSON.stringify(made).includes('score'), false);
+  assert.equal(canWithdraw(deepFreeze({ id: 'i1', status: 'open' })), true);
 });

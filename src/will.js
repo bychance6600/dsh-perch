@@ -166,3 +166,142 @@ export function openWills(state) {
 export function noContinuation(state) {
   try { return openWills(state).length === 0; } catch { return true; }
 }
+
+/** 本轮无可继续事项的对外标记（与 noContinuation 文案一致）。 */
+export const EMPTY_ROUND_MARK = '本轮无可继续事项';
+
+const badEvent = (reason) => ({ ok: false, event: null, reason });
+const badActive = () => ({ ok: false, active: null, mark: null });
+const parseableString = (value) => {
+  try { return typeof value === 'string' && Number.isFinite(Date.parse(value)); } catch { return false; }
+};
+/** 严格字符串数组（含稀疏洞/非串/读取抛错 → null）；成功返回拷贝。 */
+function strictStrings(value) {
+  try {
+    if (!Array.isArray(value)) return null;
+    const out = [];
+    const { length } = value;
+    for (let i = 0; i < length; i += 1) {
+      const item = value[i];
+      if (typeof item !== 'string') return null;
+      out.push(item);
+    }
+    return out;
+  } catch { return null; }
+}
+
+/** 事件类型 → kind；只认 STATUS_BY_TYPE 白名单，其余（含旧写法）→ null。永不抛。 */
+export function kindOf(type) {
+  try {
+    if (typeof type !== 'string' || !hasOwn(STATUS_BY_TYPE, type)) return null;
+    if (type.startsWith('intention-')) return 'intention';
+    if (type.startsWith('interest-')) return 'interest';
+    if (type.startsWith('plan-')) return 'plan';
+    return null;
+  } catch { return null; }
+}
+
+/** 校验并收拢一条 will 形状的意愿 / 兴趣 / 计划事件；产出新对象，永不抛、不改入参、无分数。 */
+export function makeIntentionEvent(input) {
+  try {
+    if (!isPlainObject(input)) return badEvent('bad-input');
+    const type = input.type;
+    if (typeof type !== 'string' || !hasOwn(STATUS_BY_TYPE, type)) return badEvent('bad-type');
+    const rawBy = input.by;
+    const rawSource = input.source;
+    if (rawBy !== undefined && rawBy !== 'her') return badEvent('not-her');
+    let sourceHer = false;
+    if (rawSource !== undefined) {
+      if (rawSource === null || typeof rawSource !== 'object' || rawSource.kind !== 'her') return badEvent('not-her');
+      sourceHer = true;
+    }
+    if (rawBy !== 'her' && !sourceHer) return badEvent('not-her');
+    const id = input.id;
+    if (!nonEmptyString(id)) return badEvent('bad-id');
+    const seq = input.seq;
+    if (!Number.isInteger(seq)) return badEvent('bad-seq');
+    const refs = strictStrings(input.refs);
+    if (refs === null) return badEvent('bad-refs');
+    const rawReview = input.reviewAfter !== undefined ? input.reviewAfter : input.review_after;
+    let reviewAfter = null;
+    if (rawReview !== undefined && rawReview !== null) {
+      if (!parseableString(rawReview)) return badEvent('bad-reviewAfter');
+      reviewAfter = rawReview;
+    }
+    const text = input.text;
+    if (!nonEmptyString(text)) return badEvent('bad-text');
+    const rawStrength = input.strength;
+    let strength = null;
+    if (rawStrength !== undefined && rawStrength !== null) {
+      if (!nonEmptyString(rawStrength)) return badEvent('bad-strength');
+      strength = rawStrength;
+    }
+    const rawScope = input.scope;
+    if (rawScope !== undefined && rawScope !== null && typeof rawScope !== 'string') return badEvent('bad-scope');
+    const scope = typeof rawScope === 'string' ? rawScope : null;
+    const rawPred = input.predecessor;
+    if (rawPred !== undefined && rawPred !== null && typeof rawPred !== 'string') return badEvent('bad-predecessor');
+    const predecessor = typeof rawPred === 'string' ? rawPred : null;
+    const conditions = input.conditions === undefined || input.conditions === null ? [] : strictStrings(input.conditions);
+    if (conditions === null) return badEvent('bad-plan-fields');
+    const dependencies = input.dependencies === undefined || input.dependencies === null ? [] : strictStrings(input.dependencies);
+    if (dependencies === null) return badEvent('bad-plan-fields');
+    return {
+      ok: true,
+      event: {
+        type, id, source: { kind: 'her' }, seq, refs, review_after: reviewAfter, text,
+        strength, scope, predecessor, conditions, dependencies,
+      },
+      reason: null,
+    };
+  } catch { return badEvent('bad-input'); }
+}
+
+/** 计划逾期（review_after < now）且未终态 → 'pending-reconfirm'；其余原 status；坏 → null。永不抛。 */
+export function effectivePlanStatus(item, now) {
+  try {
+    if (!isPlainObject(item)) return null;
+    const status = item.status;
+    if (typeof status !== 'string') return null;
+    if (item.kind !== 'plan' || TERMINAL_STATUSES.includes(status) || status === 'pending-reconfirm') return status;
+    const rawReview = item.review_after !== undefined && item.review_after !== null ? item.review_after : item.reviewAfter;
+    if (!parseableString(rawReview)) return status;
+    const nowMs = toMillis(now);
+    if (nowMs === null) return status;
+    return Date.parse(rawReview) < nowMs ? 'pending-reconfirm' : status;
+  } catch { return null; }
+}
+
+/** 未结束条目视图：坏条目整体 fail-closed；过滤终态；空则给 mark。永不抛、不改入参。 */
+export function activeIntentions(items, now) {
+  try {
+    if (!Array.isArray(items)) return badActive();
+    const active = [];
+    const { length } = items;
+    for (let i = 0; i < length; i += 1) {
+      try {
+        const item = items[i];
+        if (!isPlainObject(item)) return badActive();
+        const { id, kind, status } = item;
+        if (!nonEmptyString(id) || !WILL_KINDS.includes(kind)) return badActive();
+        if (!nonEmptyString(status)) return badActive();
+        const refs = strictStrings(item.refs);
+        if (refs === null) return badActive();
+        const effective = effectivePlanStatus(item, now);
+        if (effective === null) return badActive();
+        if (TERMINAL_STATUSES.includes(effective)) continue;
+        active.push({ id, kind, status: effective, refs });
+      } catch { return badActive(); }
+    }
+    return { ok: true, active, mark: active.length ? null : EMPTY_ROUND_MARK };
+  } catch { return badActive(); }
+}
+
+/** 她可无责撤回：普通对象、id 非空串、status 为字符串且未终态。永不抛。 */
+export function canWithdraw(item) {
+  try {
+    if (!isPlainObject(item)) return false;
+    const { id, status } = item;
+    return nonEmptyString(id) && typeof status === 'string' && !TERMINAL_STATUSES.includes(status);
+  } catch { return false; }
+}
