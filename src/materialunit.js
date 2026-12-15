@@ -48,14 +48,14 @@ export function canonicalUrl(url) {
   } catch { return null; }
 }
 
-/** sha256 hex 前 16 位；字符串原样，非串 JSON.stringify 兜底 ''；永不抛。 */
+/** sha256 hex 前 16 位；字符串原样，非串基本类型 String，对象 JSON.stringify（失败/undefined → ''）；永不抛。 */
 export function contentHash(value) {
   let s = '';
   try {
     if (typeof value === 'string') s = value;
-    else {
-      try { const j = JSON.stringify(value); if (typeof j === 'string') s = j; } catch { s = ''; }
-    }
+    else if (value !== null && typeof value === 'object') {
+      try { const j = JSON.stringify(value); s = typeof j === 'string' ? j : ''; } catch { s = ''; }
+    } else s = String(value);
   } catch { s = ''; }
   return createHash('sha256').update(s).digest('hex').slice(0, 16);
 }

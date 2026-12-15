@@ -42,12 +42,11 @@ test('canonicalUrl: 规范化、追踪参数、非法协议/相对路径 → nul
 });
 
 test('contentHash: sha256 前 16 位、非串安全、永不抛', () => {
-  assert.equal(contentHash('abc'), h('abc'));
-  assert.equal(contentHash('abc').length, 16);
-  assert.equal(contentHash(123), h('123'));
-  assert.equal(contentHash([1, 'a']), h(JSON.stringify([1, 'a'])));
-  const circ = {}; circ.self = circ;
-  for (const v of [circ, revoked(), undefined, 10n, Symbol('x')]) assert.equal(contentHash(v), h(''));
+  assert.equal(contentHash('abc'), h('abc')); assert.equal(contentHash('abc').length, 16);
+  assert.equal(contentHash(123), h('123')); assert.equal(contentHash([1, 'a']), h(JSON.stringify([1, 'a'])));
+  const circ = {}; circ.self = circ; for (const v of [circ, revoked()]) assert.equal(contentHash(v), h(''));
+  for (const v of [undefined, 10n, Symbol('x'), NaN, Infinity, null]) assert.equal(contentHash(v), h(String(v)));
+  assert.equal(contentHash({}), h('{}'));
 });
 
 test('dedupeKey: h: 优先，其次 u:，否则 null', () => {
