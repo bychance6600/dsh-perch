@@ -107,12 +107,10 @@ test('sanitizeItem: 删除未授权键、refs 过滤、不改入参、坏输入 
   assert.equal(sanitizeItem({ refs: null }, ['e1']).refs, null);
   assert.equal(Object.hasOwn(sanitizeItem({ id: 'x' }, ['e1']), 'refs'), false);
   assert.deepEqual(sanitizeItem({ seq: 1, alias: 'a' }, []), {});
-  // 单次读 refs：有状态 getter 第一次返回未授权数组、之后 undefined，也须按第一次读到的值过滤
   let reads = 0;
   const shifting = { get refs() { return ++reads === 1 ? ['hidden-id'] : undefined; } };
-  const filtered = sanitizeItem(shifting, []);
+  assert.deepEqual(sanitizeItem(shifting, []).refs, []);
   assert.equal(reads, 1);
-  assert.deepEqual(filtered.refs, []);
   for (const bad of [undefined, 'x', 7, [], null, new Date(), new Map(), revokedProxy({ a: 1 }), boomGetter(['a'])]) {
     assert.equal(sanitizeItem(bad, ['e1']), null);
   }
