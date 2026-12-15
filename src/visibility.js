@@ -105,8 +105,7 @@ export function sanitizeItem(item, visibleIds) {
     for (let i = 0; i < STRIP_KEYS.length; i += 1) {
       try { delete copy[STRIP_KEYS[i]]; } catch { /* 删不动不抛 */ }
     }
-    let refs;
-    try { refs = item.refs; } catch { refs = undefined; }
+    const refs = copy.refs;
     if (Array.isArray(refs)) {
       const allowed = visibleSetOf(visibleIds);
       const out = [];
