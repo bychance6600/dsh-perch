@@ -180,9 +180,7 @@ test('effectiveScopes: 默认 ∪ 生效授权，guest 不含授权，坏 reader
   assert.deepEqual(effectiveScopes(GUEST, [g1], { now: NOW + 60_000 }), ['public']);
   const dup = grantReview(OWNER, req({ scopes: ['person:p1', 'person:p1', 'person:p2'] }), { now: NOW }).grant;
   assert.deepEqual(effectiveScopes(OWNER, [dup, g1], { now: NOW }), ['public', 'owner', 'person:p1', 'person:p2']);
-  for (const r of [null, undefined, 7, {}, { viewer: 'admin', instanceId: 'i' }, { viewer: 'owner' }, { viewer: 'owner', instanceId: '' }]) {
-    assert.deepEqual(effectiveScopes(r, [g1], { now: NOW }), []);
-  }
+  for (const r of [null, undefined, 7, {}, { viewer: 'admin', instanceId: 'i' }, { viewer: 'owner' }, { viewer: 'owner', instanceId: '' }]) assert.deepEqual(effectiveScopes(r, [g1], { now: NOW }), []);
 });
 test('永不抛：getter 抛错 / 撤销 Proxy / 稀疏数组 / 深冻结入参不改、两次一致、无分数键', () => {
   const e = evil();
@@ -222,7 +220,24 @@ test('永不抛：getter 抛错 / 撤销 Proxy / 稀疏数组 / 深冻结入参�
   const out = grantReview(OWNER, request, opts);
   assert.deepEqual(Object.keys(out).sort(), ['grant', 'ok', 'reason']);
   assert.deepEqual(Object.keys(out.grant).sort(), ['expiresAt', 'instanceId', 'purpose', 'scopes', 'viewer']);
-  for (const obj of [readerFromHost(host), out, out.grant]) {
-    for (const key of Object.keys(obj)) assert.equal(/score|分数/i.test(key), false);
-  }
+  for (const obj of [readerFromHost(host), out, out.grant]) for (const key of Object.keys(obj)) assert.equal(/score|分数/i.test(key), false);
+});
+test('r1: scopes 单次快照校验，不读迭代器/不重复读元素，effectiveScopes reader 只读一次', () => {
+  const iter = ['person:p1'];
+  iter[Symbol.iterator] = function* () { yield 'group:g1'; };
+  const g = grantReview(OWNER, req({ scopes: iter }), { now: NOW });
+  assert.equal(g.ok, true);
+  assert.deepEqual(g.grant.scopes, ['person:p1']);
+  const stateful = (first) => { let n = 0; const arr = ['x']; Object.defineProperty(arr, 0, { enumerable: true, get: () => (n++ === 0 ? first : 'owner') }); return arr; };
+  const ok = grantReview(OWNER, req({ scopes: stateful('person:p1') }), { now: NOW });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.grant.scopes, ['person:p1']);
+  assert.equal(grantReview(OWNER, req({ scopes: stateful('owner') }), { now: NOW }).ok, false);
+  const res = activeReviewScopes(OWNER, [{ viewer: 'owner', instanceId: 'inst-1', scopes: stateful('person:p1'), purpose: 'check', expiresAt: NOW + 1000 }], { now: NOW });
+  assert.deepEqual(res, ['person:p1']);
+  assert.equal(res.every((s) => s.startsWith('person:') && s.length > 7), true);
+  let k = 0;
+  const mutable = { instanceId: 'inst-1' };
+  Object.defineProperty(mutable, 'viewer', { get: () => (k++ === 0 ? 'guest' : 'owner') });
+  assert.deepEqual(effectiveScopes(mutable, [grant()], { now: NOW }), ['public']);
 });
