@@ -51,16 +51,12 @@ export function rotationAction(input) {
     if (turns >= TURN_FALLBACK) return { ok: true, action: 'rotate', reason: 'turn-limit', drain: true };
     if (ratio >= WATERMARKS.force) return { ok: true, action: 'rotate', reason: 'force', drain: true };
     if (ratio >= WATERMARKS.proactive) {
+      if (hysteresisArmed === false) return { ok: true, action: 'hold', reason: 'hysteresis-hold', drain: false };
       return naturalBoundary === true
         ? { ok: true, action: 'rotate', reason: 'proactive', drain: true }
         : { ok: true, action: 'defer', reason: 'await-boundary', drain: false };
     }
-    if (ratio >= WATERMARKS.prompt) return { ok: true, action: 'prompt', reason: 'prompt-once', drain: false };
-    if (ratio >= HYSTERESIS.trigger) {
-      return hysteresisArmed === false
-        ? { ok: true, action: 'hold', reason: 'hysteresis-hold', drain: false }
-        : { ok: true, action: 'prompt', reason: 'prompt-once', drain: false };
-    }
+    if (ratio >= HYSTERESIS.trigger) return { ok: true, action: 'prompt', reason: 'prompt-once', drain: false };
     return { ok: true, action: 'none', reason: 'silent', drain: false };
   } catch { return bad(); }
 }
