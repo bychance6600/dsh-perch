@@ -102,8 +102,8 @@ test('readGraphSlice：可见事件截至日切片、memory 节点、改口/矛�
     grants: [{ viewer: 'owner', instanceId: 'i1', scopes: ['person:p1'], purpose: 'x', expiresAt: GRANT_NOW + 1000 }],
   });
   assert.equal(granted.ok, true);
-  assert.deepEqual(granted.nodes.map((n) => n.id), ['e1', 'r1', 'e3', 'h1', 'p1']);
-  assert.deepEqual(granted.nodes[4], { id: 'p1', kind: 'person', lastTs: '2026-12-15T02:00:00.000Z' });
+  assert.deepEqual(granted.nodes.map((n) => n.id), ['e1', 'r1', 'e3', 'h1', 'person:p1']);
+  assert.deepEqual(granted.nodes[4], { id: 'person:p1', personId: 'p1', kind: 'person', lastTs: '2026-12-15T02:00:00.000Z' });
   assert.deepEqual(granted.edges, r.edges);
   const expired = readGraphSlice(events, OWNER, { date: '2026-12-15', now: GRANT_NOW, grants: [{ viewer: 'owner', instanceId: 'i1', scopes: ['person:p1'], purpose: 'x', expiresAt: GRANT_NOW }] });
   assert.deepEqual(expired.nodes.map((n) => n.id), ['e1', 'r1', 'e3']);
@@ -131,9 +131,10 @@ test('readGraphSlice：person 节点、同 id 去重、边端点必须在节点�
   const e4 = ev('e4', 8, { ts: '2026-12-16T00:00:00.000Z' });
   const r = readGraphSlice([pEv, imEv, dup, dup2, vr, r2, hx, e4], OWNER, { date: '2026-12-15' });
   assert.equal(r.ok, true);
-  assert.deepEqual(r.nodes.map((n) => n.id), ['pe', 'im2', 'e1', 'vr', 'r2', 'p2']);
-  assert.deepEqual(r.nodes[5], { id: 'p2', kind: 'person', lastTs: '2026-12-15T01:00:00.000Z' });
-  assert.equal(r.nodes.some((n) => n.kind === 'entity'), false); // im2 事件本身已是 memory 节点，同 id 留第一个
+  assert.deepEqual(r.nodes.map((n) => n.id), ['pe', 'im2', 'e1', 'vr', 'r2', 'person:p2', 'entity:im2']);
+  assert.deepEqual(r.nodes[5], { id: 'person:p2', personId: 'p2', kind: 'person', lastTs: '2026-12-15T01:00:00.000Z' });
+  assert.deepEqual(r.nodes[6], { id: 'entity:im2', ref: 'im2', ts: '2026-12-15T02:00:00.000Z', subject: 'p2', body: 'imp', refs: ['pe', 'pe'], status: 'stated', kind: 'entity' });
+  assert.equal('seq' in r.nodes[6], false);
   assert.deepEqual(r.edges, [{ from: 'pe', to: 'im2', kind: 'source' }, { from: 'pe', to: 'e1', kind: 'source' }]);
   assert.equal(r.edges.some((e) => e.from === 'hx' || e.to === 'hx' || e.from === 'e4' || e.to === 'e4'), false);
   assert.equal('lastSeq' in r.nodes[5], false);

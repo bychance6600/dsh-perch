@@ -187,12 +187,12 @@ export function readGraphSlice(events, reader, options = {}) {
       if (!isPlainObject(p)) return;
       const pid = readProp(p, 'personId'); if (!nonEmptyString(pid)) return;
       const lastTs = readProp(p, 'lastTs');
-      addNode(pid, { id: pid, kind: 'person', lastTs: lastTs === undefined ? null : lastTs });
+      addNode('person:' + pid, { id: 'person:' + pid, personId: pid, kind: 'person', lastTs: lastTs === undefined ? null : lastTs });
     });
     forEachSafe(readProp(view, 'impressions'), (item) => {
       const clean = sanitizeItem(item, sliceIds); if (clean === null) return;
       const id = readProp(clean, 'id'); if (!nonEmptyString(id)) return;
-      addNode(id, { ...clean, kind: 'entity' });
+      addNode('entity:' + id, { ...clean, id: 'entity:' + id, ref: id, kind: 'entity' });
     });
     const edges = []; const edgeSeen = new Set();
     const addEdge = (from, to, kind) => {
