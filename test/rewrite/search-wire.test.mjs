@@ -8,9 +8,7 @@ import { isPerchError } from '../../src/errors.js';
 const TS = '2026-12-14T10:00:00+08:00';
 const QUERY = '灯塔信号';
 
-function ev(seq, body, over = {}) {
-  return { seq, id: `e${seq}`, ts: TS, body, tags: [], source: { kind: 'her' }, ...over };
-}
+const ev = (seq, body, over = {}) => ({ seq, id: `e${seq}`, ts: TS, body, tags: [], source: { kind: 'her' }, ...over });
 
 /** 四类 audience 各 1 条，body 各不相同且都含查询词「灯塔信号」。 */
 function baseEvents() {
@@ -22,7 +20,6 @@ function baseEvents() {
   ];
 }
 
-/** 给 e2（owner）打上污染（taint.js 要求的字段齐：taint、taint_refs、整数 seq、非空字符串 id）。 */
 function taintE2(events) {
   Object.assign(events.find((e) => e.id === 'e2'), { taint: 'untrusted', taint_refs: ['src'] });
   return events;
@@ -67,7 +64,6 @@ test('滤空 → acl-filtered：保留该分支原 layersUsed/guesses，不换�
   assert.deepEqual(out.results, []);
   assert.equal(out.abstained, true);
   assert.equal(out.reason, 'acl-filtered');
-  assert.ok(Array.isArray(out.layersUsed) && out.layersUsed.length > 0);
   assert.deepEqual(out.layersUsed, ['L0']);
   assert.deepEqual(out.guesses, []);
   assert.equal(Object.hasOwn(out, 'tainted'), false);
@@ -83,7 +79,6 @@ test('limit 先截断后过滤、不补：不可读命中占满 top 时直接 ac
   assert.equal(limit1.abstained, true);
   assert.equal(limit1.reason, 'acl-filtered');
   assert.deepEqual(limit1.layersUsed, ['L0']);
-  // limit 2：先取 [e2, e1]，过滤掉 e2 后只剩 e1，不补回被 limit 截掉的 e3
   const events3 = baseEvents();
   events3[1].ts = '2026-12-14T11:00:00+08:00';
   const limit2 = search(events3, QUERY, { limit: 2, readScopes: ['public'] });
@@ -92,14 +87,27 @@ test('limit 先截断后过滤、不补：不可读命中占满 top 时直接 ac
   assert.equal(limit2.reason, null);
 });
 
+test('还原不到原事件 → 不可读：hit 的 seq/id 在出口与 events 对不上就滤空', () => {
+  let swapped = false;
+  const event = {
+    ts: TS, tags: [], body: '今晚的灯塔信号照在窗边', audience: { kind: 'public' },
+    get seq() { return swapped ? 99 : 1; }, get id() { return swapped ? 'ghost' : 'e1'; },
+  };
+  // embed 在 L0 聚合之后、出口过滤之前被调用：换掉事件的 seq/id，hit 固化的 seq=1/id=e1 就还原不到原事件。
+  const out = search([event], QUERY, { readScopes: ['public'], embed: () => { swapped = true; return [1, 0]; } });
+  assert.deepEqual(out.results, []);
+  assert.equal(out.abstained, true);
+  assert.equal(out.reason, 'acl-filtered');
+  assert.ok(out.layersUsed.includes('L0'));
+});
+
 test('withTaint:true → tainted 只含 results 里仍 active 受污染的 id（仅 e2）；非 true 不加字段', () => {
   const events = taintE2(baseEvents());
   const out = search(events, QUERY, { withTaint: true });
   assert.deepEqual(ids(out), ['e1', 'e2', 'e3', 'e4']); // 只标不删
   assert.deepEqual(out.tainted, ['e2']);
   for (const options of [{ withTaint: false }, {}, undefined]) {
-    const plain = options === undefined ? search(events, QUERY) : search(events, QUERY, options);
-    assert.equal(Object.hasOwn(plain, 'tainted'), false);
+    assert.equal(Object.hasOwn(options === undefined ? search(events, QUERY) : search(events, QUERY, options), 'tainted'), false);
   }
 });
 
@@ -133,9 +141,7 @@ test('组合：ACL 过滤后 tainted 只按最终 results 算；被滤掉的污�
   assert.deepEqual(out.tainted, []);
 
   const events2 = taintE2(baseEvents());
-  const e1 = events2.find((e) => e.id === 'e1');
-  e1.taint = 'untrusted';
-  e1.taint_refs = ['src'];
+  Object.assign(events2.find((e) => e.id === 'e1'), { taint: 'untrusted', taint_refs: ['src'] });
   const out2 = search(events2, QUERY, { readScopes: ['public'], withTaint: true });
   assert.deepEqual(ids(out2), ['e1']);
   assert.deepEqual(out2.tainted, ['e1']);
@@ -185,16 +191,13 @@ test('坏选项：坏 readScopes 不过滤；非 true withTaint 不加字段；g
   assert.deepEqual(ids(proxied), ['e1', 'e2', 'e3', 'e4']);
 
   const throwingOptions = {
-    limit: 10,
-    get readScopes() { throw new Error('readScopes getter boom'); },
+    limit: 10, get readScopes() { throw new Error('readScopes getter boom'); }, get topic() { throw new Error('topic getter boom'); },
     get withTaint() { throw new Error('withTaint getter boom'); },
-    get topic() { throw new Error('topic getter boom'); },
   };
   const out = search(events, QUERY, throwingOptions);
   assert.deepEqual(ids(out), ['e1', 'e2', 'e3', 'e4']);
   assert.equal(Object.hasOwn(out, 'tainted'), false);
 
-  // 既有行为：limit getter 抛错 / limit 非法仍抛 E_BAD_ARGUMENT
   assert.throws(() => search(events, QUERY, { get limit() { throw new Error('bad limit'); } }), isBadArg);
   assert.throws(() => search(events, QUERY, { limit: -1, readScopes: ['public'] }), isBadArg);
   assert.throws(() => search(null, QUERY, { limit: -1, withTaint: true }), isBadArg);

@@ -89,7 +89,8 @@ function readOptions(options) {
  * ACL 判定视图（core-119）：search 的 results 条目是 hit 投影，不带 audience，而
  * acl.filterReadable 读事件上的 audience / source_audiences。按 seq 优先、id 其次把每个 hit
  * 还原成 events 里的原事件（同 core-117 适配器口径），做成等长的轻量视图
- * { __hitIndex, audience | source_audiences }；还原不到就只带索引（无受众 → 不可读）。
+ * { __hitIndex, audience | source_audiences }；还原不到就只带索引（无受众 → 不可读；
+ * 不采信 hit 自身可能带的 audience / source_audiences，避免假 hit 绕过 ACL）。
  * 只用于判定，不改结果条目、不往结果里加字段。永不抛。
  */
 function aclView(events, hits) {
@@ -120,7 +121,6 @@ function aclView(events, hits) {
         const id = hit.id;
         if (seq !== undefined && seq !== null && bySeq.has(seq)) raw = bySeq.get(seq);
         else if (typeof id === 'string' && byId.has(id)) raw = byId.get(id);
-        else raw = hit;
       }
       if (raw !== null && raw !== undefined && (typeof raw === 'object' || typeof raw === 'function')) {
         const derived = raw.source_audiences;
@@ -139,26 +139,25 @@ function aclView(events, hits) {
  *   返回可读索引映射回原 hit）；滤前非空、滤后为空 → acl-filtered（保留该分支原本的
  *   layersUsed / guesses，不换层重查）；滤后非空 → 用过滤后的 results。
  * - withTaint === true：额外加 tainted = 最终 results 里 taintState(events).active 含其 id 的 id（保序去重）。
- * - 调用异常兜底（filterReadable / aclView 异常按原 results；taintState 异常按空），永不抛。不改入参。
+ * - fail-closed：filterReadable / aclView 调用异常或返回非数组 → 按滤空（原 results 非空即 acl-filtered）；
+ *   taintState 异常按空 tainted；永不抛。不改入参。
  */
 function finish(events, branch, readScopes, withTaint) {
   if (readScopes === null && withTaint !== true) return branch;
   let out = branch;
   if (readScopes !== null) {
     const original = safeIsArray(branch?.results) ? branch.results : [];
-    let filtered = null;
+    let filtered = [];
     try {
       const readable = filterReadable(aclView(events, original), readScopes);
       if (safeIsArray(readable)) {
-        filtered = [];
         for (let i = 0; i < readable.length; i += 1) {
           const entry = readable[i];
           const index = entry !== null && typeof entry === 'object' ? entry.__hitIndex : undefined;
           if (Number.isInteger(index) && index >= 0 && index < original.length) filtered.push(original[index]);
         }
       }
-    } catch { filtered = null; }
-    if (filtered === null) filtered = original; // 兜底：异常时按原 results
+    } catch { filtered = []; } // fail-closed：过滤异常按滤空
     if (original.length > 0 && filtered.length === 0) {
       out = {
         results: [],
