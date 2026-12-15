@@ -1,26 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  DEFAULT_POLICY,
-  SPEECH_OUTCOMES,
-  AUTO_RESEND,
-  resolvePolicy,
-  proactiveVerdict,
-  resolveSpeechOutcome,
-  canAcceptStrangerDm,
-} from '../../src/speechpolicy.js';
+import { DEFAULT_POLICY, SPEECH_OUTCOMES, AUTO_RESEND, resolvePolicy, proactiveVerdict, resolveSpeechOutcome, canAcceptStrangerDm } from '../../src/speechpolicy.js';
 
 const badProxy = () => new Proxy({}, { get() { throw new Error('boom'); }, ownKeys() { throw new Error('boom'); }, getPrototypeOf() { throw new Error('boom'); } });
 const deepFreeze = (o) => { Object.freeze(o); for (const v of Object.values(o)) if (v && typeof v === 'object') deepFreeze(v); return o; };
+const throwingProps = (...keys) => { const o = {}; for (const k of keys) Object.defineProperty(o, k, { get() { throw new Error('boom'); }, enumerable: true }); return o; };
 
 test('常量：DEFAULT_POLICY / SPEECH_OUTCOMES 冻结，AUTO_RESEND=false', () => {
-  assert.equal(Object.isFrozen(DEFAULT_POLICY), true);
-  assert.equal(Object.isFrozen(SPEECH_OUTCOMES), true);
-  assert.deepEqual({ ...DEFAULT_POLICY }, {
-    perRoundMax: 1, ownerCooldownMin: 15, othersCooldownMin: 60, groupDailyMax: 5,
-    quietStartHour: 23, quietEndHour: 8, acquaintanceEnabled: false, strangerProactive: false,
-    sisterEnabled: true, strangerDmEnabled: true, ownerExempt: true,
-  });
+  assert.equal(Object.isFrozen(DEFAULT_POLICY) && Object.isFrozen(SPEECH_OUTCOMES), true);
+  assert.deepEqual({ ...DEFAULT_POLICY }, { perRoundMax: 1, ownerCooldownMin: 15, othersCooldownMin: 60, groupDailyMax: 5, quietStartHour: 23, quietEndHour: 8, acquaintanceEnabled: false, strangerProactive: false, sisterEnabled: true, strangerDmEnabled: true, ownerExempt: true });
   assert.deepEqual([...SPEECH_OUTCOMES], ['chosen_silence', 'deferred_by_policy', 'blocked_by_platform', 'delivered', 'delivery_unknown']);
   assert.equal(AUTO_RESEND, false);
 });
@@ -59,18 +47,14 @@ test('resolvePolicy：区间与类型严格校验，不合法保持默认', () =
 
 test('resolvePolicy：缺键/坏对象/getter 抛/Proxy 不抛，返回新对象且不改入参', () => {
   const base = resolvePolicy();
-  assert.notEqual(base, DEFAULT_POLICY);
-  assert.deepEqual(base, { ...DEFAULT_POLICY });
+  assert.notEqual(base, DEFAULT_POLICY); assert.deepEqual(base, { ...DEFAULT_POLICY });
   for (const bad of [null, undefined, 'x', 42, true, badProxy(), [], () => {}]) {
     const r = resolvePolicy(bad);
     assert.deepEqual(r, { ...DEFAULT_POLICY });
     assert.notEqual(r, DEFAULT_POLICY);
     assert.equal(Object.getPrototypeOf(r), Object.prototype);
   }
-  const throwing = {};
-  Object.defineProperty(throwing, 'ownerCooldownMin', { get() { throw new Error('boom'); }, enumerable: true });
-  Object.defineProperty(throwing, 'acquaintanceEnabled', { get() { throw new Error('boom'); }, enumerable: true });
-  const r = resolvePolicy(throwing);
+  const r = resolvePolicy(throwingProps('ownerCooldownMin', 'acquaintanceEnabled'));
   assert.equal(r.ownerCooldownMin, 15);
   assert.equal(r.acquaintanceEnabled, false);
 
@@ -81,7 +65,6 @@ test('resolvePolicy：缺键/坏对象/getter 抛/Proxy 不抛，返回新对象
   assert.equal(out.groupDailyMax, 10);
   assert.equal('extra' in out, false);
   assert.equal(JSON.stringify(input), snap);
-  assert.equal(out.ownerCooldownMin, 21 - 1);
   out.ownerCooldownMin = 30;
   assert.equal(input.ownerCooldownMin, 20);
   assert.equal(DEFAULT_POLICY.ownerCooldownMin, 15);
@@ -166,12 +149,8 @@ test('proactiveVerdict：判定顺序与 bad-input', () => {
   for (const p of [null, 'x', 42, true, [], () => {}, badProxy()]) {
     assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0 }, p), { allowed: false, reason: 'bad-input' });
   }
-  const getterThrows = {};
-  Object.defineProperty(getterThrows, 'ownerCooldownMin', { get() { throw new Error('boom'); }, enumerable: true });
-  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0 }, getterThrows), { allowed: false, reason: 'bad-input' });
-  const partialThrows = {};
-  Object.defineProperty(partialThrows, 'acquaintanceEnabled', { get() { throw new Error('boom'); }, enumerable: true });
-  assert.deepEqual(proactiveVerdict({ targetKind: 'sister', sentThisRound: 0, hour: 10 }, partialThrows), { allowed: false, reason: 'bad-input' });
+  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0 }, throwingProps('ownerCooldownMin')), { allowed: false, reason: 'bad-input' });
+  assert.deepEqual(proactiveVerdict({ targetKind: 'sister', sentThisRound: 0, hour: 10 }, throwingProps('acquaintanceEnabled')), { allowed: false, reason: 'bad-input' });
   // 单个字段值不合法仍回落默认
   assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, sinceLastContactMin: 10 }, { ownerCooldownMin: 5 }), { allowed: false, reason: 'cooldown' });
   assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0 }, Object.create(null)), { allowed: true, reason: null });
@@ -188,9 +167,7 @@ test('proactiveVerdict：不改入参、两次一致、无 score、深冻结不�
   assert.deepEqual(r1, r2);
   assert.deepEqual(Object.keys(r1).sort(), ['allowed', 'reason']);
   assert.equal(JSON.stringify([input, policy]), snap);
-  const throwing = {};
-  Object.defineProperty(throwing, 'targetKind', { get() { throw new Error('boom'); }, enumerable: true });
-  assert.deepEqual(proactiveVerdict(throwing), { allowed: false, reason: 'bad-input' });
+  assert.deepEqual(proactiveVerdict(throwingProps('targetKind')), { allowed: false, reason: 'bad-input' });
   const r = proactiveVerdict(deepFreeze({ targetKind: 'sister', sentThisRound: 0, hour: 10 }), badProxy());
   assert.deepEqual(r, { allowed: false, reason: 'bad-input' });
 });
@@ -211,13 +188,7 @@ test('resolveSpeechOutcome：五态与优先级', () => {
   // 平台失败 ≠ 她选择沉默
   assert.notEqual(resolveSpeechOutcome({ verdict: { allowed: true }, send: { ok: false } }), 'chosen_silence');
   // 每个非 null 结果都在枚举里
-  const outs = [
-    { chosenSilence: true },
-    { verdict: { allowed: false } },
-    { verdict: { allowed: true }, platformBlocked: true },
-    { verdict: { allowed: true }, send: { ok: true, confirmed: true } },
-    { verdict: { allowed: true } },
-  ].map(resolveSpeechOutcome);
+  const outs = [{ chosenSilence: true }, { verdict: { allowed: false } }, { verdict: { allowed: true }, platformBlocked: true }, { verdict: { allowed: true }, send: { ok: true, confirmed: true } }, { verdict: { allowed: true } }].map(resolveSpeechOutcome);
   for (const o of outs) assert.equal(SPEECH_OUTCOMES.includes(o), true);
 });
 
@@ -225,18 +196,10 @@ test('resolveSpeechOutcome：坏 input / 缺 verdict → null，永不抛', () =
   for (const bad of [null, undefined, 'x', 42, {}, { verdict: null }, { verdict: 'x' }, { verdict: {} }, { verdict: { allowed: 'yes' } }, { send: { ok: true } }, badProxy()]) {
     assert.equal(resolveSpeechOutcome(bad), null);
   }
-  const throwing = {};
-  Object.defineProperty(throwing, 'chosenSilence', { get() { throw new Error('boom'); }, enumerable: true });
-  assert.equal(resolveSpeechOutcome(throwing), null);
-  const throwingVerdict = {};
-  Object.defineProperty(throwingVerdict, 'verdict', { get() { throw new Error('boom'); }, enumerable: true });
-  assert.equal(resolveSpeechOutcome(throwingVerdict), null);
-  const throwingSend = {};
-  Object.defineProperty(throwingSend, 'send', { get() { throw new Error('boom'); }, enumerable: true });
-  const throwingOk = {};
-  Object.defineProperty(throwingOk, 'ok', { get() { throw new Error('boom'); }, enumerable: true });
-  assert.equal(resolveSpeechOutcome({ verdict: { allowed: true }, send: throwingOk }), null);
-  assert.equal(resolveSpeechOutcome(throwingSend), null);
+  assert.equal(resolveSpeechOutcome(throwingProps('chosenSilence')), null);
+  assert.equal(resolveSpeechOutcome(throwingProps('verdict')), null);
+  assert.equal(resolveSpeechOutcome(throwingProps('send')), null);
+  assert.equal(resolveSpeechOutcome({ verdict: { allowed: true }, send: throwingProps('ok') }), null);
 });
 
 test('canAcceptStrangerDm：仅普通对象且严格 true 才开；坏 policy fail-closed', () => {
@@ -250,9 +213,7 @@ test('canAcceptStrangerDm：仅普通对象且严格 true 才开；坏 policy fa
   assert.equal(canAcceptStrangerDm({ strangerDmEnabled: 1 }), false);
   assert.equal(canAcceptStrangerDm({}), false);
   for (const bad of [null, 'x', 42, true, [], () => {}, badProxy()]) assert.equal(canAcceptStrangerDm(bad), false);
-  const getterThrows = {};
-  Object.defineProperty(getterThrows, 'strangerDmEnabled', { get() { throw new Error('boom'); }, enumerable: true });
-  assert.equal(canAcceptStrangerDm(getterThrows), false);
+  assert.equal(canAcceptStrangerDm(throwingProps('strangerDmEnabled')), false);
   const lieProxy = new Proxy({ strangerDmEnabled: true }, { get() { throw new Error('boom'); } });
   assert.equal(canAcceptStrangerDm(lieProxy), false);
 });
