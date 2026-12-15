@@ -54,7 +54,9 @@ export function validateOutbound(input) {
       let ok = Array.isArray(segments) && segments.length > 0;
       if (ok) {
         for (let i = 0; i < segments.length; i++) {
-          if (!(i in segments) || !isPlain(segments[i]) || !nonEmpty(segments[i].type)) { ok = false; break; }
+          if (!(i in segments)) { ok = false; break; }
+          const seg = segments[i];
+          if (!isPlain(seg) || !nonEmpty(seg.type)) { ok = false; break; }
         }
       }
       if (!ok) reasons.push('bad-segments');
@@ -72,13 +74,16 @@ export function deliveryResult(input) {
   try {
     const status = input.status;
     if (!DELIVERY_STATUSES.includes(status)) return { ok: false, result: null, reason: 'bad-status' };
-    if (status === 'sent' && !nonEmpty(input.messageId)) return { ok: false, result: null, reason: 'bad-messageId' };
-    if (status === 'failed' && !nonEmpty(input.error)) return { ok: false, result: null, reason: 'bad-error' };
+    const sent = status === 'sent';
+    const messageId = sent ? input.messageId : null;
+    const error = sent ? null : input.error;
+    if (sent && !nonEmpty(messageId)) return { ok: false, result: null, reason: 'bad-messageId' };
+    if (!sent && !nonEmpty(error)) return { ok: false, result: null, reason: 'bad-error' };
     const at = input.at;
     if (at !== undefined && at !== null && typeof at !== 'string' && !finite(at)) return { ok: false, result: null, reason: 'bad-at' };
     const atv = at === undefined ? null : at;
-    if (status === 'sent') return { ok: true, result: { status: 'sent', messageId: input.messageId, error: null, at: atv }, reason: null };
-    return { ok: true, result: { status: 'failed', messageId: null, error: input.error, at: atv }, reason: null };
+    if (sent) return { ok: true, result: { status: 'sent', messageId, error: null, at: atv }, reason: null };
+    return { ok: true, result: { status: 'failed', messageId: null, error, at: atv }, reason: null };
   } catch {
     return { ok: false, result: null, reason: 'bad-input' };
   }
@@ -125,8 +130,9 @@ export function normalizeInbound(input) {
     if (refsIn !== undefined) {
       if (!Array.isArray(refsIn)) return { ok: false, message: null, reason: 'bad-refs' };
       for (let i = 0; i < refsIn.length; i++) {
-        if (!(i in refsIn) || typeof refsIn[i] !== 'string') return { ok: false, message: null, reason: 'bad-refs' };
-        refs.push(refsIn[i]);
+        const ref = (i in refsIn) ? refsIn[i] : undefined;
+        if (typeof ref !== 'string') return { ok: false, message: null, reason: 'bad-refs' };
+        refs.push(ref);
       }
     }
     return {

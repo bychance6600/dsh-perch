@@ -240,3 +240,15 @@ test('normalizeInbound：统一字段、refs 拷贝、坏字段按序拒', () =>
   assert.notEqual(f1.message.refs, f2.message.refs);
   assert.deepEqual(frozen.refs, ['e1', 'e2']);
 });
+
+test('输入字段单次读取：deliveryResult 的 messageId/error、normalizeInbound 的 refs', () => {
+  const count = (base, key, val) => { let n = 0; const o = { ...base }; Object.defineProperty(o, key, { enumerable: true, get() { n++; return val; } }); return [o, () => n]; };
+  let [o, n] = count({ status: 'sent' }, 'messageId', 'm1');
+  Object.defineProperty(o, 'error', { enumerable: true, get() { throw new Error('不该读 error'); } });
+  assert.equal(deliveryResult(o).result.messageId, 'm1'); assert.equal(n(), 1);
+  [o, n] = count({ status: 'failed' }, 'error', 'timeout');
+  Object.defineProperty(o, 'messageId', { enumerable: true, get() { throw new Error('不该读 messageId'); } });
+  assert.equal(deliveryResult(o).result.error, 'timeout'); assert.equal(n(), 1);
+  [o, n] = count({ channel: 'qq', messageId: 'm', scope: 'qq:1', ts: 1, sender: 'p', text: 't' }, 'refs', ['e1']);
+  assert.deepEqual(normalizeInbound(o).message.refs, ['e1']); assert.equal(n(), 1);
+});
