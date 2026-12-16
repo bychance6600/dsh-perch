@@ -42,7 +42,7 @@ export function lookupIdem(indexFile, toolUseId, fingerprint) {
   let last = null;
   for (const e of readIdemIndex(indexFile)) if (e && typeof e === 'object' && e.toolUseId === toolUseId) last = e;
   if (!last) return { state: 'none' };
-  if (last.fingerprint !== fingerprint) return { state: 'conflict' };
+  if (last.fingerprint !== null && last.fingerprint !== fingerprint) return { state: 'conflict' }; // 账本重建条目无 fingerprint：视为匹配
   return IDEM_STATES.includes(last.state) ? { state: last.state, entry: last } : { state: 'conflict' };
 }
 export function appendIdem(indexFile, entry) {
