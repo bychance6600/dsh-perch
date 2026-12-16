@@ -48,17 +48,33 @@ export function buildRetrievalSet(events, { samples = 150 } = {}) {
     return { queries, goldIds: queries.map((q) => q.id), note: SAMPLE_NOTE };
   } catch { return { queries: [], goldIds: [], note: SAMPLE_NOTE }; }
 }
-/** core-219 负查询：从语料 body/tags 收集已出现字符，按序取私用区 U+E000..U+F8FF（BMP，避开代理对）未出现字符，两两组成 20 条确定性查询；收集失败/不足退回旧默认并记 gaps。永不抛。 */
+/** core-219 负查询：安全序列化整条事件收集已出现字符（覆盖 body/tags/refs/audience/source 等全部字段，坏项跳过），按序取私用区 U+E000..U+F8FF（BMP，避开代理对）未出现字符；每条候选经真实 search 双重验证（探针事件可查 + 语料 0 命中且 abstained）才收进，2–4 码点、不足换组合/加长，仍不足退回旧默认并记 gaps。永不抛。 */
 export function absentQueriesFor(events) {
   try {
     if (!Array.isArray(events)) return { queries: DEFAULT_ABSTAIN_QUERIES, gaps: ['未测：负查询字符收集失败（events 非数组），已退回旧默认'] };
     const used = new Set();
-    const add = (s) => { if (typeof s === 'string') for (const c of chars(s)) used.add(c); };
-    for (const e of events) if (isObj(e)) { add(e.body); if (Array.isArray(e.tags)) for (const t of e.tags) add(t); }
+    for (const e of events) { try { for (const c of chars(JSON.stringify(e))) used.add(c); } catch { /* 坏项跳过 */ } }
     const pool = [];
-    for (let cp = 0xE000; cp <= 0xF8FF && pool.length < 40; cp += 1) { const c = String.fromCodePoint(cp); if (!used.has(c)) pool.push(c); }
-    if (pool.length < 40) return { queries: DEFAULT_ABSTAIN_QUERIES, gaps: ['未测：语料未出现字符不足 40，负查询已退回旧默认（可能碰撞）'] };
-    return { queries: Array.from({ length: 20 }, (_, i) => pool[i * 2] + pool[i * 2 + 1]), gaps: [] };
+    for (let cp = 0xE000; cp <= 0xF8FF; cp += 1) { const c = String.fromCodePoint(cp); if (!used.has(c)) pool.push(c); }
+    if (pool.length < 2) return { queries: DEFAULT_ABSTAIN_QUERIES, gaps: ['未测：语料未出现字符不足 2，负查询已退回旧默认（可能碰撞）'] };
+    const probe = { seq: 1, id: '__absent_probe__', ts: '2000-01-01T00:00:00.000Z', type: 'utterance', body: '', tags: [], audience: { kind: 'public', id: null }, source: { kind: 'her', person_id: null } };
+    const verified = (q) => { try {
+      const pr = search([{ ...probe, body: q }], q, { limit: 5, readScopes: OWNER_SCOPES });
+      if (!(Array.isArray(pr?.results) && pr.results.length > 0 && pr.results[0]?.id === probe.id)) return false; // 可查性：探针必须被 search 返回
+      const cr = search(events, q, { limit: 5, readScopes: OWNER_SCOPES });
+      return Array.isArray(cr?.results) && cr.results.length === 0 && cr.abstained === true; // 不存在性：语料 0 命中且弃答
+    } catch { return false; } };
+    const queries = [];
+    let attempts = 0; // 验证尝试上限，防病态语料下无界扫描
+    for (let i = 0; i < pool.length && queries.length < 20 && attempts < 80; i += 1) {
+      for (let len = 2; len <= 4 && i + len <= pool.length && queries.length < 20 && attempts < 80; len += 1) {
+        attempts += 1;
+        const q = pool.slice(i, i + len).join('');
+        if (verified(q)) queries.push(q);
+      }
+    }
+    if (queries.length < 20) return { queries: DEFAULT_ABSTAIN_QUERIES, gaps: [`未测：通过探针/不存在验证的负查询仅 ${queries.length}/20，已退回旧默认（可能碰撞）`] };
+    return { queries, gaps: [] };
   } catch { return { queries: DEFAULT_ABSTAIN_QUERIES, gaps: ['未测：负查询字符收集异常，已退回旧默认'] }; }
 }
 /** 负样本 abstain：默认 20 条由 absentQueriesFor(语料) 生成的查询走同一 search + owner 读域；空结果 + abstained 才算正确弃答。永不抛。 */

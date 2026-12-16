@@ -42,12 +42,17 @@ test('负查询：语料未出现字符生成 20 条完整码点查询；含 zz/
   const auto = absentQueriesFor(evs);
   assert.equal(auto.queries.length, 20); assert.deepEqual(auto.gaps, []);
   assert.deepEqual(absentQueriesFor(evs), auto);
-  const used = new Set(evs.flatMap((e) => [...e.body]));
+  const serial = evs.map((e) => JSON.stringify(e)).join('');
   for (const q of auto.queries) {
     const cps = Array.from(q);
     assert.ok(cps.length >= 2 && cps.length <= 4);
     assert.equal(q.length, cps.length); // 无代理对半残：码点完整
-    assert.equal(cps.every((c) => c.codePointAt(0) >= 0xE000 && c.codePointAt(0) <= 0xF8FF && !used.has(c)), true);
+    assert.equal(cps.every((c) => c.codePointAt(0) >= 0xE000 && c.codePointAt(0) <= 0xF8FF && !serial.includes(c)), true);
+    const probe = { seq: 1, id: '__probe__', ts: '2000-01-01T00:00:00.000Z', type: 'utterance', tags: [], audience: { kind: 'public', id: null }, source: { kind: 'her', person_id: null }, body: q };
+    const pr = search([probe], q, { limit: 5, readScopes: ['owner'] });
+    assert.equal(pr.results.length, 1); assert.equal(pr.results[0].id, '__probe__'); // 可查性：真实 search 能返回探针
+    const cr = search(evs, q, { limit: 5, readScopes: ['owner'] });
+    assert.equal(cr.results.length, 0); assert.equal(cr.abstained, true); // 不存在性：语料 0 命中且 abstained
   }
   assert.equal(new Set(auto.queries).size, 20);
   const ab = evaluateAbstain(evs);
@@ -57,6 +62,15 @@ test('负查询：语料未出现字符生成 20 条完整码点查询；含 zz/
   const allPua = Array.from({ length: 6400 }, (_, i) => String.fromCodePoint(0xE000 + i)).join('');
   const fb = absentQueriesFor([{ body: allPua }]);
   assert.deepEqual(fb.queries, DEFAULT_ABSTAIN_QUERIES); assert.ok(fb.gaps.length >= 1);
+});
+test('absentQueriesFor：字符收集覆盖非 body 字段（tags/refs/audience/source）', () => {
+  const hidden = '\uE000', inRef = '\uE001', inAud = '\uE002';
+  const corpus = [{ seq: 1, id: 'h1', ts: '2026-12-17T00:00:00.000Z', type: 'see', tags: ['entity:丙丁' + hidden], refs: [inRef], audience: { kind: 'person', id: inAud }, source: { kind: 'other', person_id: hidden }, body: '甲乙丙丁戊己庚辛壬癸' }];
+  const r = absentQueriesFor(corpus);
+  const all = JSON.stringify(corpus[0]);
+  assert.equal(r.queries.length, 20); assert.deepEqual(r.gaps, []);
+  for (const q of r.queries) for (const c of q) assert.equal(all.includes(c), false);
+  assert.equal(r.queries.some((q) => [...q].some((c) => [hidden, inRef, inAud].includes(c))), false);
 });
 test('检索集去重与命中：重复 body 只留首个 canonical；同 body 其他 id 也算 hit', () => {
   const mk = (seq, id, body, type = 'see') => ({ seq, id, ts: `2026-12-17T00:00:0${seq}.000Z`, type, tags: [], audience: { kind: 'public', id: null }, source: { kind: 'her', person_id: null }, body });
