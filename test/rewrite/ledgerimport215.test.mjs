@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import fs, { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -9,20 +9,13 @@ import * as mod from '../../src/ledgerimport.js';
 import { openLedger } from '../../src/ledger.js';
 import { readEvents } from '../../src/snapshot.js';
 const { LEDGER_CONVERTER_VERSION, LEGACY_TYPE_MAP, convertLegacyEvent, parseLegacyLedger, planLegacyImport, assertCopyTarget, applyLegacyImport, rollbackImport } = mod;
-const EVAL = {
-  retrieval: { retrievalMeetsThreshold: true, keyEventCoverageMeets: true },
-  selfRelation: { selfEvidence: true, relationEvidence: true },
-  continuity: { pairedDiffs: [{ category: 'c', lowerBound: -0.02 }] },
-};
+const EVAL = { retrieval: { retrievalMeetsThreshold: true, keyEventCoverageMeets: true }, selfRelation: { selfEvidence: true, relationEvidence: true }, continuity: { pairedDiffs: [{ category: 'c', lowerBound: -0.02 }] } };
 const ev = (over = {}) => ({ id: 'ev_1', v: 1, ts: '2026-11-02T12:12:27.903Z', type: 'utterance', source: 'system', text: '原文', refs: [], ...over });
 const rawOf = (items) => items.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n');
 const cli = fileURLToPath(new URL('../../tools/migrate-legacy.mjs', import.meta.url));
 test('映射：16 旧类型全映射且冻结；正文原样；source/audience/action/tags/taint；旧派生不搬；坏参 why', () => {
   assert.equal(LEDGER_CONVERTER_VERSION, 'legacy-6.2-to-v1:1');
-  assert.deepEqual(LEGACY_TYPE_MAP, {
-    utterance: 'utterance', voice: 'utterance', heard: 'see', revise: 'revise', refusal: 'refusal', ask: 'utterance', answer: 'utterance',
-    narration: 'utterance', seed: 'utterance', meta: 'think', openq: 'think', absence: 'think', grant_offer: 'utterance', grant: 'utterance', named: 'utterance', reflect: 'judgment',
-  });
+  assert.deepEqual(LEGACY_TYPE_MAP, { utterance: 'utterance', voice: 'utterance', heard: 'see', revise: 'revise', refusal: 'refusal', ask: 'utterance', answer: 'utterance', narration: 'utterance', seed: 'utterance', meta: 'think', openq: 'think', absence: 'think', grant_offer: 'utterance', grant: 'utterance', named: 'utterance', reflect: 'judgment' });
   assert.equal(Object.isFrozen(LEGACY_TYPE_MAP), true); assert.equal(Object.keys(LEGACY_TYPE_MAP).length, 16);
   const actions = { utterance: 'say', voice: 'say', heard: 'see', revise: null, refusal: null, ask: 'say', answer: 'say', narration: 'say', seed: 'say', meta: 'think', openq: 'think', absence: 'think', grant_offer: 'say', grant: 'say', named: 'say', reflect: null };
   for (const [oldType, newType] of Object.entries(LEGACY_TYPE_MAP)) {
@@ -44,15 +37,12 @@ test('映射：16 旧类型全映射且冻结；正文原样；source/audience/a
   const tagged = convertLegacyEvent(ev({ tags: ['a', 7], refs: ['r1', 3], influence: 'untrusted' })).event;
   assert.deepEqual(tagged.refs, ['r1']); assert.deepEqual(tagged.tags, ['old-account']); assert.equal(tagged.taint, 'untrusted');
   assert.equal('taint' in convertLegacyEvent(ev()).event, false);
-  for (const [input, why] of [[null, 'bad-old'], [[], 'bad-old'], [ev({ id: '' }), 'bad-id'], [ev({ id: 7 }), 'bad-id'], [ev({ ts: '2026-11-02T12:12:27' }), 'bad-ts'], [ev({ ts: 'xZ' }), 'bad-ts'], [ev({ type: 'weird' }), 'unknown-type'], [ev({ text: 5 }), 'bad-body']]) assert.deepEqual(convertLegacyEvent(input), { ok: false, why });
+  for (const [input, why] of [[null, 'bad-old'], [[], 'bad-old'], [ev({ id: '' }), 'bad-id'], [ev({ id: 7 }), 'bad-id'], [ev({ ts: '2026-11-02T12:12:27' }), 'bad-ts'], [ev({ ts: 'xZ' }), 'bad-ts'], [ev({ type: 'weird' }), 'unknown-type'], [ev({ text: 5 }), 'bad-body'], [ev({ text: '' }), 'bad-body']]) assert.deepEqual(convertLegacyEvent(input), { ok: false, why });
 });
 test('parse/plan：源计数、坏行、pending/rejected、对账、哈希/权限自动算、五类门槛不造假', () => {
-  const raw = rawOf([
-    ev({ id: 'a', text: '一' }),
-    ev({ id: 'b', type: 'heard', origin: 'guest', person: 'p1', visibility: 'private', text: '二', refs: ['a'] }),
+  const raw = rawOf([ev({ id: 'a', text: '一' }), ev({ id: 'b', type: 'heard', origin: 'guest', person: 'p1', visibility: 'private', text: '二', refs: ['a'] }),
     ev({ id: 'c', type: 'weird', text: '三' }), ev({ id: 'd', ts: '2026-11-02 12:00:00', text: '四' }), ev({ id: 'e', text: 9 }),
-    JSON.stringify({ ts: 'x', text: 'no id' }), '{bad json', '', '42',
-  ]);
+    JSON.stringify({ ts: 'x', text: 'no id' }), '{bad json', '', '42']);
   const parsed = parseLegacyLedger(raw);
   assert.equal(parsed.events.length, 5); assert.equal(parsed.badLines.length, 3);
   assert.deepEqual(parsed.badLines, [{ line: 6, why: 'bad-id' }, { line: 7, why: 'bad-json' }, { line: 9, why: 'bad-old' }]);
@@ -74,7 +64,9 @@ test('parse/plan：源计数、坏行、pending/rejected、对账、哈希/权�
   assert.deepEqual(plan.summary.failedCategories, ['data-integrity', 'retrieval', 'self-relation-evidence', 'continuity']);
   const dangling = planLegacyImport({ rawText: rawOf([ev({ id: 'a', refs: ['nope'] })]) });
   assert.equal(dangling.gate.categories['provenance-access'], false); assert.equal(dangling.gate.categories['data-integrity'], true);
-  assert.ok(dangling.summary.failedCategories.includes('provenance-access'));
+  assert.ok(dangling.summary.failedCategories.includes('provenance-access')); assert.ok(dangling.summary.affectedIds.includes('a')); assert.deepEqual(dangling.gate.affectedIds, []);
+  const emptyBody = planLegacyImport({ rawText: rawOf([ev({ id: 'x', text: '' })]) });
+  assert.deepEqual(emptyBody.pending.map((x) => [x.sourceId, x.why]), [['x', 'bad-body']]); assert.equal(emptyBody.migratedEvents.length, 0); assert.equal(emptyBody.gate.pass, false);
   const goodRaw = rawOf([ev({ id: 'a' }), ev({ id: 'b', visibility: 'private' }), ev({ id: 'c', type: 'heard', origin: 'guest', person: 'p', visibility: 'private' })]);
   const noEval = planLegacyImport({ rawText: goodRaw });
   assert.equal(noEval.gate.pass, false); assert.equal(noEval.gate.categories.retrieval, false); assert.equal(noEval.gate.categories['self-relation-evidence'], false); assert.equal(noEval.gate.categories.continuity, false);
@@ -98,6 +90,10 @@ test('守卫/写盘/回滚：仅副本、gate 不过不写、备份字节一致�
   writeFileSync(src, raw);
   const target = join(root, 'ledger', 'events.jsonl'); mkdirSync(dirname(target), { recursive: true });
   const oldBytes = Buffer.from('old-target-bytes\n'); writeFileSync(target, oldBytes);
+  const sameOpts = { targetFile: target, copyRoot: root, evaluations: EVAL };
+  assert.deepEqual(applyLegacyImport({ ...sameOpts, sourceFile: target }), { ok: false, why: 'same-file' }); assert.deepEqual(readFileSync(target), oldBytes);
+  if (process.platform === 'win32') assert.deepEqual(applyLegacyImport({ ...sameOpts, sourceFile: target.toUpperCase() }), { ok: false, why: 'same-file' });
+  const sl = join(root, 'same-dir'); symlinkSync(dirname(target), sl, 'junction'); assert.deepEqual(applyLegacyImport({ ...sameOpts, sourceFile: join(sl, 'events.jsonl') }), { ok: false, why: 'same-file' });
   assert.deepEqual(assertCopyTarget({ targetFile: target, copyRoot: root }), { ok: true });
   assert.deepEqual(assertCopyTarget({ targetFile: join(root, '..', 'x'), copyRoot: root }), { ok: false, why: 'outside-copy' });
   assert.deepEqual(assertCopyTarget({ targetFile: join(root, 'a', '..', '..', 'x'), copyRoot: root }), { ok: false, why: 'outside-copy' });
@@ -105,9 +101,16 @@ test('守卫/写盘/回滚：仅副本、gate 不过不写、备份字节一致�
   assert.deepEqual(assertCopyTarget({ targetFile: 'C:/Users/by_ch/.dsh/e.jsonl', copyRoot: 'C:/Users/by_ch/.dsh' }), { ok: false, why: 'outside-copy' });
   assert.deepEqual(assertCopyTarget({ targetFile: join(root, '.dsh', 'e.jsonl'), copyRoot: join(root, '.dsh') }), { ok: false, why: 'outside-copy' });
   assert.deepEqual(assertCopyTarget({ targetFile: join(root, 'x'), copyRoot: '' }), { ok: false, why: 'outside-copy' });
+  assert.deepEqual(assertCopyTarget({ targetFile: join(root, '.dsh-notes.jsonl'), copyRoot: root }), { ok: true });
+  const sim = join(base, '.dsh-perch-sim'); mkdirSync(sim); const jl = join(root, 'escape'); symlinkSync(sim, jl, 'junction'); const jr = join(base, 'root-link'); symlinkSync(sim, jr, 'junction');
+  assert.deepEqual(assertCopyTarget({ targetFile: join(jl, 'events.jsonl'), copyRoot: root }), { ok: false, why: 'outside-copy' });
+  assert.deepEqual(assertCopyTarget({ targetFile: join(jr, 'events.jsonl'), copyRoot: jr }), { ok: false, why: 'outside-copy' });
   const blocked = applyLegacyImport({ sourceFile: src, targetFile: target, copyRoot: root });
   assert.equal(blocked.ok, false); assert.equal(blocked.why, 'gate-blocked'); assert.equal(blocked.gate.pass, false);
   assert.deepEqual(readFileSync(target), oldBytes); assert.equal(existsSync(`${target}.migration.json`), false); assert.deepEqual(readdirSync(dirname(target)), ['events.jsonl']);
+  const outSrc = join(base, 'outside.jsonl'); writeFileSync(outSrc, rawOf([ev({ id: 'z' })])); assert.deepEqual(applyLegacyImport({ sourceFile: outSrc, targetFile: target, copyRoot: root, evaluations: EVAL }), { ok: false, why: 'outside-copy' });
+  const escSrc = join(jl, 'legacy.jsonl'); writeFileSync(escSrc, rawOf([ev({ id: 'z' })])); assert.deepEqual(applyLegacyImport({ sourceFile: escSrc, targetFile: target, copyRoot: root, evaluations: EVAL }), { ok: false, why: 'outside-copy' });
+  assert.deepEqual(readFileSync(target), oldBytes);
   const res = applyLegacyImport({ sourceFile: src, targetFile: target, copyRoot: root, evaluations: EVAL, now: () => new Date('2026-12-16T15:00:00.000Z') });
   assert.equal(res.ok, true); assert.equal(res.written, 2); assert.equal(readFileSync(src, 'utf8'), raw);
   const events = readEvents(target);
@@ -130,10 +133,16 @@ test('守卫/写盘/回滚：仅副本、gate 不过不写、备份字节一致�
   assert.deepEqual(rollbackImport({ targetFile: t2, copyRoot: root }), { ok: true, restored: 'absent' });
   writeFileSync(`${t2}.migration.json`, '{bad'); assert.deepEqual(rollbackImport({ targetFile: t2, copyRoot: root }), { ok: false, why: 'bad-manifest' });
   writeFileSync(`${t2}.migration.json`, '{}'); assert.deepEqual(rollbackImport({ targetFile: t2, copyRoot: root }), { ok: false, why: 'bad-manifest' });
+  const mp = `${t2}.migration.json`, goodM = { targetFile: t2, converterVersion: LEDGER_CONVERTER_VERSION, records: [], gate: {}, backup: null };
+  for (const bad of [{ ...goodM, targetFile: join(root, 'other.jsonl') }, { ...goodM, converterVersion: '' }, { ...goodM, records: 'x' }, { ...goodM, gate: null }]) { writeFileSync(mp, JSON.stringify(bad)); assert.deepEqual(rollbackImport({ targetFile: t2, copyRoot: root }), { ok: false, why: 'bad-manifest' }); }
+  const t3 = join(root, 'ledger3', 'events.jsonl'); mkdirSync(dirname(t3), { recursive: true }); writeFileSync(t3, oldBytes);
+  const failFs = { ...fs, renameSync: (from, to) => { if (String(to).endsWith('.migration.json')) throw new Error('manifest-fail'); return fs.renameSync(from, to); } };
+  const f1 = applyLegacyImport({ sourceFile: src, targetFile: t3, copyRoot: root, evaluations: EVAL, fsImpl: failFs });
+  assert.equal(f1.ok, false); assert.equal(f1.why, 'io-error'); assert.deepEqual(readFileSync(t3), oldBytes); assert.equal(existsSync(`${t3}.migration.json`), false);
   assert.deepEqual(rollbackImport({ targetFile: join(base, 'x'), copyRoot: root }), { ok: false, why: 'outside-copy' });
   const out = applyLegacyImport({ sourceFile: src, targetFile: join(base, 'out.jsonl'), copyRoot: root, evaluations: EVAL });
   assert.deepEqual(out, { ok: false, why: 'outside-copy' }); assert.equal(existsSync(join(base, 'out.jsonl')), false);
-  const badMan = join(root, 'm.json'); writeFileSync(badMan, JSON.stringify({ backup: join(base, 'outside.bak') }));
+  const badMan = join(root, 'm.json'); writeFileSync(badMan, JSON.stringify({ ...goodM, backup: join(base, 'outside.bak') }));
   assert.deepEqual(rollbackImport({ targetFile: t2, manifestFile: badMan, copyRoot: root }), { ok: false, why: 'outside-copy' });
 });
 test('CLI：默认 dry-run 只读、apply gate-blocked 非 0 不写、apply 通过、rollback、exit 2/3', (t) => {
@@ -160,6 +169,9 @@ test('CLI：默认 dry-run 只读、apply gate-blocked 非 0 不写、apply 通�
   r = run('--bogus', 'x'); assert.equal(r.status, 2);
   r = run('--source', src, '--target', target, '--copy-root', root, '--mode', 'wat'); assert.equal(r.status, 2);
   r = run('--source', src, '--copy-root', root); assert.equal(r.status, 2);
+  const outSrc = join(base, 'out-src.jsonl'); writeFileSync(outSrc, rawOf([ev({ id: 'o' })]));
+  r = run('--source', outSrc, '--target', target, '--copy-root', root);
+  assert.equal(r.status, 3); assert.ok((r.stdout + r.stderr).includes('outside-copy'));
 });
 test('静态：无联网/子进程/console.log，只用相对或 node: 内置 import；导出齐全', () => {
   const src = readFileSync(new URL('../../src/ledgerimport.js', import.meta.url), 'utf8');

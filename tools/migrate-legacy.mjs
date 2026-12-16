@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 旧账迁移 CLI（仅副本）：--source F --target F --copy-root D [--mode dry-run|apply|rollback] [--manifest F] [--evaluations F]
 import fs from 'node:fs';
-import { assertCopyTarget, planLegacyImport, applyLegacyImport, rollbackImport } from '../src/ledgerimport.js';
+import { assertCopyTarget, assertCopySource, planLegacyImport, applyLegacyImport, rollbackImport } from '../src/ledgerimport.js';
 const FLAGS = { '--source': 'source', '--target': 'target', '--copy-root': 'copyRoot', '--mode': 'mode', '--manifest': 'manifest', '--evaluations': 'evaluations' };
 const opts = { mode: 'dry-run' };
 const argv = process.argv.slice(2);
@@ -13,7 +13,8 @@ for (let i = 0; i < argv.length; i += 2) {
 }
 if (!opts.target || !opts.copyRoot || !['dry-run', 'apply', 'rollback'].includes(opts.mode)) bail(2, 'bad-args');
 if (opts.mode !== 'rollback' && !opts.source) bail(2, 'bad-args');
-if (!assertCopyTarget({ targetFile: opts.target, copyRoot: opts.copyRoot }).ok) { console.log(JSON.stringify({ ok: false, why: 'outside-copy' })); process.exit(3); }
+const guardOk = assertCopyTarget({ targetFile: opts.target, copyRoot: opts.copyRoot }).ok && (opts.mode === 'rollback' || assertCopySource({ sourceFile: opts.source, copyRoot: opts.copyRoot }).ok);
+if (!guardOk) { console.log(JSON.stringify({ ok: false, why: 'outside-copy' })); process.exit(3); }
 let evaluations;
 if (opts.evaluations) {
   try { evaluations = JSON.parse(fs.readFileSync(opts.evaluations, 'utf8')); } catch { bail(2, 'bad-evaluations'); }
