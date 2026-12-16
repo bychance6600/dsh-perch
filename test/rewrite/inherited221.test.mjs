@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LEGACY_TYPE_MAP, convertLegacyEvent, isHerJudgment } from '../../src/ledgerimport.js';
-import { INHERITED_VERSION, isDirtyInheritedText, buildInheritedView, selfPageWithInherited } from '../../src/inheritedview.js';
+import { LEGACY_TYPE_MAP, convertLegacyEvent, isHerJudgment, assertCopyDir } from '../../src/ledgerimport.js';
+import { INHERITED_VERSION, isDirtyInheritedText, inheritedDirtyReason, buildInheritedView, selfPageWithInherited } from '../../src/inheritedview.js';
 import { buildEvaluations, evaluateSelfRelation, buildMigratedEvents, materializeLedger } from '../../src/migrateeval.js';
 const oldEv = (over = {}) => ({ id: 'ev_1', v: 1, ts: '2026-12-17T00:00:00.000Z', type: 'utterance', source: 'system', text: '这是她说过的一句话。', refs: [], ...over });
 const WB = { entries: Array.from({ length: 6 }, (_, i) => ({ id: 'w' + i, keys: ['云雀'], text: '云雀就是云湄，同一个人', enabled: true })) };
@@ -58,15 +58,16 @@ test('buildInheritedView：kept 如实、脏数据/世界书过滤并记 reason�
   assert.deepEqual(v.counts, { judgmentsKept: 2, impressionsKept: 1, impressionsPeople: 1, notesKept: 2, selfKept: 2, worldbookIgnored: 6,
     judgmentsTotal: 6, peopleTotal: 3, impressionsNonEmpty: 2, notesTotal: 3, selfTotal: 2, boundariesTotal: 2 });
   assert.deepEqual([v.filtered.beliefs, v.filtered.selfStatements, v.filtered.boundaries, v.filtered.impressions, v.filtered.notes, v.filtered.worldbookIgnored], [4, 0, 1, 1, 1, 6]);
-  assert.deepEqual(v.filtered.reasons.beliefs.map((r) => r.reason), ['name-mixed', 'wrong-name', 'same-person', 'same-person']);
-  assert.deepEqual(v.filtered.reasons.boundaries.map((r) => r.reason), ['same-person']);
+  assert.deepEqual(v.filtered.reasons.beliefs.map((r) => r.reason), ['name-mixed', 'wrong-name', 'mixed-identities', 'same-person']);
+  assert.deepEqual(v.filtered.reasons.boundaries.map((r) => r.reason), ['mixed-identities']);
   assert.deepEqual(v.filtered.reasons.impressions.map((r) => r.reason), ['name-mixed']);
   assert.deepEqual(v.filtered.reasons.notes.map((r) => r.reason), ['wrong-name']);
   const s = JSON.stringify(v);
   assert.equal(s.includes('把音量拧小'), false); assert.equal(s.includes('云雀就是云湄'), false); assert.equal(s.includes('同一个人'), false); // 错名/世界书正文都不进视图
   assert.equal(s.includes('"name":"'), false);
   assert.equal(JSON.stringify(SNAP), before); // 不改入参
-  for (const t of ['把音量拧小', '我叫云雀', '云雀就是云湄', '我是云雀', '同一个人', '云雀是我的名字']) assert.equal(isDirtyInheritedText(t), true, t);
+  for (const t of ['把音量拧小', '我叫云雀', '云雀就是云湄', '我是云雀', '同一个人', '云雀是我的名字', '云雀和云湄是姐妹', '云雀爱喝汤云湄也爱', '把音量拧小和云雀']) assert.equal(isDirtyInheritedText(t), true, t);
+  assert.equal(inheritedDirtyReason('云雀和云湄是姐妹'), 'mixed-identities'); assert.equal(inheritedDirtyReason('把音量拧小和云雀'), 'mixed-identities');
   for (const t of ['正常的一句话', '', null, 7, undefined]) assert.equal(isDirtyInheritedText(t), false, String(t));
   for (const bad of [undefined, null, 7, {}, { snapshot: null }, { snapshot: { model: { beliefs: 'x' } } }]) {
     assert.doesNotThrow(() => buildInheritedView(bad));
@@ -75,7 +76,7 @@ test('buildInheritedView：kept 如实、脏数据/世界书过滤并记 reason�
   }
   const boom = buildInheritedView({ snapshot: { get model() { throw new Error('boom'); } } });
   assert.deepEqual(boom.judgments, []); assert.deepEqual(boom.notes, []);
-  assert.ok(boom.filtered.reasons.beliefs.some((r) => r.reason === 'missing-input'));
+  assert.ok(boom.filtered.reasons.beliefs.some((r) => r.reason === 'bad-input'));
 });
 test('selfPageWithInherited：her judgment 事件 + inherited.judgments；impressions/notes 来自继承；坏输入不抛', () => {
   const v = buildInheritedView(SNAP);
@@ -120,12 +121,11 @@ test('CLI --inherited：默认副本内目录、坏 JSON 容忍、缺目录空�
   assert.equal(r.status, 0, r.stderr);
   let j = JSON.parse(readFileSync(out, 'utf8'));
   assert.equal(j.inherited.counts.judgmentsKept, 0);
-  assert.ok(j.gaps.some((g) => /inherited/.test(g) && /目录缺失/.test(g)));
+  assert.ok(j.gaps.includes('inherited：missing:inherited-6.2/derived-6.2（目录缺失，空继承）'));
+  assert.equal(j.inherited.filtered.reasons.beliefs[0].reason, 'missing:inherited-6.2/derived-6.2');
   const dd = join(dir, 'inherited-6.2', 'derived-6.2'); mkdirSync(dd, { recursive: true });
-  writeFileSync(join(dd, 'snapshot-6.2.json'), JSON.stringify(SNAP.snapshot));
-  writeFileSync(join(dd, 'people-6.2.json'), JSON.stringify(SNAP.people));
-  writeFileSync(join(dd, 'notes-6.2.json'), JSON.stringify(SNAP.notes));
-  writeFileSync(join(dd, 'worldbook-6.2.json'), JSON.stringify(SNAP.worldbook));
+  writeFileSync(join(dd, 'snapshot-6.2.json'), JSON.stringify(SNAP.snapshot)); writeFileSync(join(dd, 'people-6.2.json'), JSON.stringify(SNAP.people));
+  writeFileSync(join(dd, 'notes-6.2.json'), JSON.stringify(SNAP.notes)); writeFileSync(join(dd, 'worldbook-6.2.json'), JSON.stringify(SNAP.worldbook));
   r = run('--source', src, '--copy-root', dir, '--out', out);
   assert.equal(r.status, 0, r.stderr);
   j = JSON.parse(readFileSync(out, 'utf8'));
@@ -133,16 +133,33 @@ test('CLI --inherited：默认副本内目录、坏 JSON 容忍、缺目录空�
   assert.equal(j.inherited.counts.notesKept, 2); assert.equal(j.inherited.filtered.worldbookIgnored, 6);
   assert.equal(readFileSync(out, 'utf8').includes('同一个人'), false);
   assert.equal(r.stdout.includes('好判断一'), false);
-  writeFileSync(join(dd, 'notes-6.2.json'), '{bad');
+  writeFileSync(join(dd, 'notes-6.2.json'), '{bad'); rmSync(join(dd, 'people-6.2.json'));
   const out2 = join(dir, 'eval2.json');
   r = run('--source', src, '--copy-root', dir, '--out', out2, '--samples', '10');
   assert.equal(r.status, 0, r.stderr);
   j = JSON.parse(readFileSync(out2, 'utf8'));
-  assert.equal(j.inherited.counts.notesKept, 0);
-  assert.ok(j.gaps.some((g) => /inherited/.test(g) && /notes/.test(g)));
+  assert.equal(j.inherited.counts.notesKept, 0); assert.equal(j.inherited.counts.impressionsKept, 0);
+  assert.ok(j.gaps.includes('inherited：bad-json:notes-6.2.json（空处理）')); assert.ok(j.gaps.includes('inherited：missing:people-6.2.json（空处理）'));
+  assert.equal(j.inherited.filtered.reasons.notes[0].reason, 'bad-json:notes-6.2.json');
+  assert.equal(j.inherited.filtered.reasons.impressions[0].reason, 'missing:people-6.2.json');
   const outside = join(tmpdir(), `inh-outside-221-${process.pid}`); mkdirSync(join(outside, 'derived-6.2'), { recursive: true });
   try {
     r = run('--source', src, '--copy-root', dir, '--inherited', outside, '--out', join(dir, 'x.json'));
     assert.equal(r.status, 3); assert.equal(JSON.parse(r.stdout).why, 'outside-copy');
   } finally { rmSync(outside, { recursive: true, force: true }); }
+});
+test('审查 BLOCK：--inherited 目录/文件 junction 逃出 copyRoot 或真实链含 .dsh* → exit 3 不读外部内容', (t) => {
+  const cli = fileURLToPath(new URL('../../tools/migrate-eval.mjs', import.meta.url));
+  const base = mkdtempSync(join(tmpdir(), 'inherit221j-')); t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, 'copy'); mkdirSync(root);
+  const src = join(root, 'legacy.jsonl'); writeFileSync(src, JSON.stringify(oldEv({ id: 'a' })) + '\n');
+  const secret = JSON.stringify({ model: { beliefs: [{ text: '外部机密判断文本' }] } }), out = join(root, 'ev.json'), link = join(root, 'inherited-6.2');
+  for (const target of [join(base, 'outside'), join(root, '.dsh-secret')]) {
+    mkdirSync(join(target, 'derived-6.2'), { recursive: true }); writeFileSync(join(target, 'derived-6.2', 'snapshot-6.2.json'), secret);
+    rmSync(link, { recursive: true, force: true }); symlinkSync(target, link, 'junction');
+    const r = spawnSync(process.execPath, [cli, '--source', src, '--copy-root', root, '--out', out], { encoding: 'utf8' });
+    assert.equal(r.status, 3, r.stdout + r.stderr); assert.equal(JSON.parse(r.stdout).why, 'outside-copy');
+    assert.equal((r.stdout + r.stderr).includes('外部机密'), false); assert.equal(existsSync(out), false);
+    assert.deepEqual(assertCopyDir({ dir: link, copyRoot: root }), { ok: false, why: 'outside-copy' }); // 库函数同样拒绝
+  }
 });

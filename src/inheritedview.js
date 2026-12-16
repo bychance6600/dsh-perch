@@ -13,9 +13,11 @@ const DIRTY_RULES = Object.freeze([
 ]);
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const textOf = (v) => (typeof v === 'string' && v.trim() !== '' ? v : null);
-/** 脏文本的 reason；不脏（或非字符串）返回 null。 */
+/** 脏文本的 reason；不脏（或非字符串）返回 null。core-221 审查：同条同时含云雀+云湄（不用「就是」）或把音量拧小与任一名混写 → mixed-identities。 */
 export function inheritedDirtyReason(text) {
   if (typeof text !== 'string') return null;
+  const q = text.includes('云雀'), m = text.includes('云湄'), w = text.includes('把音量拧小');
+  if ((q && m) || (w && (q || m))) return 'mixed-identities';
   for (const [re, why] of DIRTY_RULES) if (re.test(text)) return why;
   return null;
 }
@@ -39,10 +41,12 @@ export function buildInheritedView(input) {
     const drop = (sect, reason, extra) => { out.filtered[sect] += 1; out.filtered.reasons[sect].push({ ...extra, reason }); };
     const fail = (sect, reason) => out.filtered.reasons[sect].push({ index: null, reason });
     const take = (sect, text, extra) => { const why = inheritedDirtyReason(text); if (why !== null) { drop(sect, why, extra); return false; } return true; };
+    // core-221 审查 NOTE2：具体来源/文件/坏因（missing:snapshot-6.2.json / bad-json:people-6.2.json）写进 reasons
+    const errOf = (key) => (isObj(args.errors) && typeof args.errors[key] === 'string' && args.errors[key] !== '' ? args.errors[key] : args[key] === undefined ? 'missing-input' : 'bad-input');
     // beliefs → judgments
     try {
       const list = model ? arrOf(model.beliefs) : null;
-      if (!list) { fail('beliefs', model ? 'bad-input' : 'missing-input'); } else {
+      if (!list) { fail('beliefs', model ? 'bad-input' : errOf('snapshot')); } else {
         out.counts.judgmentsTotal = list.length;
         for (let i = 0; i < list.length; i += 1) {
           try {
@@ -59,7 +63,7 @@ export function buildInheritedView(input) {
     } catch { fail('beliefs', 'bad-input'); }
     // seed / narrative / persona → selfStatements（不输出 name）
     try {
-      if (!model) { fail('selfStatements', 'missing-input'); } else {
+      if (!model) { fail('selfStatements', errOf('snapshot')); } else {
         const cand = [];
         const seed = textOf(model.seed); if (seed !== null) cand.push({ text: seed, from: 'seed' });
         let narr = null; try { narr = isObj(model.narrative) ? textOf(model.narrative.text) : textOf(model.narrative); } catch { narr = null; }
@@ -76,7 +80,7 @@ export function buildInheritedView(input) {
     // refusals → boundaries
     try {
       const list = model ? arrOf(model.refusals) : null;
-      if (!list) { fail('boundaries', model ? 'bad-input' : 'missing-input'); } else {
+      if (!list) { fail('boundaries', model ? 'bad-input' : errOf('snapshot')); } else {
         out.counts.boundariesTotal = list.length;
         for (let i = 0; i < list.length; i += 1) {
           try {
@@ -91,7 +95,7 @@ export function buildInheritedView(input) {
     // people.people → impressions
     try {
       const list = isObj(args.people) ? valuesOf(args.people.people) : arrOf(args.people);
-      if (!list) { fail('impressions', args.people === undefined ? 'missing-input' : 'bad-input'); } else {
+      if (!list) { fail('impressions', args.people === undefined ? errOf('people') : 'bad-input'); } else {
         out.counts.peopleTotal = list.length;
         for (let i = 0; i < list.length; i += 1) {
           try {
@@ -109,7 +113,7 @@ export function buildInheritedView(input) {
     // notes.notes → notes
     try {
       const list = isObj(args.notes) ? arrOf(args.notes.notes) : arrOf(args.notes);
-      if (!list) { fail('notes', args.notes === undefined ? 'missing-input' : 'bad-input'); } else {
+      if (!list) { fail('notes', args.notes === undefined ? errOf('notes') : 'bad-input'); } else {
         out.counts.notesTotal = list.length;
         for (let i = 0; i < list.length; i += 1) {
           try {

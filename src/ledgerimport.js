@@ -57,6 +57,16 @@ function guarded(copyRoot, files) {
 function sameFile(a, b) { try { return normCase(realish(a)) === normCase(realish(b)); } catch { return false; } }
 export function assertCopyTarget({ targetFile, copyRoot } = {}) { return guarded(copyRoot, [targetFile]) ? { ok: true } : { ok: false, why: 'outside-copy' }; }
 export function assertCopySource({ sourceFile, copyRoot } = {}) { return guarded(copyRoot, [sourceFile]) ? { ok: true } : { ok: false, why: 'outside-copy' }; }
+const sameOrIn = (root, p) => { const rel = path.relative(root, p); return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !rel.startsWith('../') && !path.isAbsolute(rel)); };
+/** core-221 审查 BLOCK：目录级真实路径守卫（软链接/junction 解析到最近存在祖先）；真实路径须在真实 copyRoot 内且真实链不含 .dsh* 段。永不抛。 */
+export function assertCopyDir({ dir, copyRoot } = {}) {
+  try {
+    if (!isNonEmpty(dir)) return { ok: false, why: 'outside-copy' };
+    const info = rootInfo(copyRoot); if (!info) return { ok: false, why: 'outside-copy' };
+    const abs = path.resolve(dir), real = realish(abs);
+    return sameOrIn(info.root, abs) && sameOrIn(info.rootReal, real) && !hasDataSeg(real) && !hasDataSeg(abs) ? { ok: true } : { ok: false, why: 'outside-copy' };
+  } catch { return { ok: false, why: 'outside-copy' }; }
+}
 export function convertLegacyEvent(oldEvent) {
   try {
     if (!isObj(oldEvent)) return { ok: false, why: 'bad-old' };
