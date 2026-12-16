@@ -146,7 +146,7 @@
 
 ## 五、装
 
-要求：**Node ≥ 22**，DSH `>=0.2.0-rc.1 <0.3.0-0`，零依赖。v0.6.1 已发布，release notes 在 [Releases](https://github.com/bychance6600/dsh-perch/releases/tag/v0.6.1)。
+要求：**Node ≥ 22**，DSH `>=0.2.0-rc.1 <0.5.0-0`，零依赖。v0.6.1 已发布，release notes 在 [Releases](https://github.com/bychance6600/dsh-perch/releases/tag/v0.6.1)。
 
 ### 手动装
 
