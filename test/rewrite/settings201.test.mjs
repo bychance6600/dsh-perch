@@ -91,9 +91,9 @@ test('store：config 0600 原子写无明文、secrets 加密、缺 key no-key �
   const ioFs = { readFileSync: fs.readFileSync.bind(fs), writeFileSync() { throw new Error('disk full'); }, mkdirSync: fs.mkdirSync.bind(fs), chmodSync: fs.chmodSync.bind(fs), renameSync: fs.renameSync.bind(fs), unlinkSync: fs.unlinkSync.bind(fs) };
   const io = writeSettingsStore({ root: path.join(dir, 'io'), fsImpl: ioFs, patch: { 'day.wakesPerDay': 1 } }); assert.equal(io.ok, false); assert.equal(io.why, 'io');
 });
-test('route：/perch/api/settings exact 第 13 条；GET/POST 身份、校验、限长、错误映射、no-store、全程无明文 token', async (t) => {
+test('route：/perch/api/settings exact 第 25 条；GET/POST 身份、校验、限长、错误映射、no-store、全程无明文 token', async (t) => {
   const dir = tmp(t); const key = 'c'.repeat(64);
-  const routes = routesOf({ settingsRoot: dir, secretKey: key }); assert.equal(routes.length, 13);
+  const routes = routesOf({ settingsRoot: dir, secretKey: key }); assert.equal(routes.length, 25);
   const rt = routes.find((r) => r.path === ROUTE); assert.equal(rt.kind, 'exact'); assert.equal(typeof rt.handler, 'function');
   const get = async (r, peer) => { const res = resOf(); await r.handler({ method: 'GET', url: ROUTE }, res, peer); return res; };
   const post = async (r, body, peer) => { const req = Readable.from([Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]); req.method = 'POST'; req.url = ROUTE; const res = resOf(); await r.handler(req, res, peer); return res; };

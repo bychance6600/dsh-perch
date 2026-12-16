@@ -20,6 +20,11 @@ import { ingestLookSeen } from '../src/lookintake.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
 import { readSettingsStore, writeSettingsStore } from '../src/settingsstore.js';
+import { readOwnerNotes, markNoteRead, listReadNoteIds, notesReadFile } from '../src/ownernotes.js';
+import { readOwnerDm, filtersForAudit } from '../src/ownerdm.js';
+import { appendOwnerReadAudit, readOwnerReadAudit, deleteOwnerReadAudit, viewRecordsFile } from '../src/readaudit.js';
+import { readHealth, restartChannel, readRestartStatus, readHelpSteps } from '../src/maintenance.js';
+import { aboutInfo, buildDiagnosticPreview, exportDiagnosticBundle, issueNewUrl } from '../src/aboutfeedback.js';
 
 export const inject = ['webServer', 'tools'];
 
@@ -178,6 +183,11 @@ const CATALOG_PATH = '/perch/api/catalog', CATALOG_REF_PATH = '/perch/api/catalo
 const QQ_STATUS_PATH = '/perch/api/qq-status';
 const ASSETS_PATH = '/perch/assets';
 const SETTINGS_PATH = '/perch/api/settings';
+const OWNER_NOTES_PATH = '/perch/api/owner-notes', OWNER_NOTES_READ_PATH = '/perch/api/owner-notes/read';
+const OWNER_DM_PATH = '/perch/api/owner-dm', OWNER_DM_AUDIT_PATH = '/perch/api/owner-dm/audit';
+const HEALTH_PATH = '/perch/api/health', RESTART_PATH = '/perch/api/restart', RESTART_STATUS_PATH = '/perch/api/restart-status';
+const HELP_PATH = '/perch/api/help', ABOUT_PATH = '/perch/api/about';
+const DIAG_PREVIEW_PATH = '/perch/api/diagnostic-preview', DIAG_EXPORT_PATH = '/perch/api/diagnostic-export', ISSUE_URL_PATH = '/perch/api/issue-url';
 const MAX_BODY = 64 * 1024;
 const ASSET_NAMES = new Set(['lake', 'window', 'feather', 'wordmark']);
 const SVG_TYPE = 'image/svg+xml; charset=utf-8';
@@ -416,6 +426,130 @@ function settingsHandler(config) {
     } catch { fail(res); }
   };
 }
+const reply = (status, body) => ({ status, body });
+const rootOf = (c) => (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '' ? c.settingsRoot : '');
+const ledgerEvents = (c) => (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? readEvents(c.ledgerFile) : []);
+/** owner-only 路由统一壳：先鉴权（401/403）再判方法（405+Allow），POST/DELETE 走 readBody ≤64KB；响应 no-store。 */
+function ownerRoute(config, allow, run) {
+  const methods = allow.split(', ');
+  return async function handler(req, res, peer) {
+    try {
+      const acc = readerForRequest(peer, config);
+      if (!acc) { sendJson(res, 401, { ok: false, reason: 'unauthenticated' }); return; }
+      if (!acc.reader || acc.reader.viewer !== 'owner') { sendJson(res, 403, { ok: false, reason: 'forbidden' }); return; }
+      const method = req && req.method;
+      if (!methods.includes(method)) { res.statusCode = 405; res.setHeader('Allow', allow); res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify({ ok: false, reason: 'method-not-allowed' })); return; }
+      let body = {};
+      if (method === 'POST' || method === 'DELETE') {
+        if (req && plainObj(req.body)) body = req.body;
+        else {
+          const b = await readBody(req);
+          if (!b.ok) { sendJson(res, b.why === 'too-large' ? 413 : 400, { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' }); return; }
+          if (b.raw.trim() === '') { if (method === 'POST') { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
+          else { try { body = JSON.parse(b.raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
+        }
+      }
+      const out = await run({ req, url: new URL(req.url, 'http://x'), reader: acc.reader, body, config });
+      if (out) sendJson(res, out.status, out.body); else fail(res);
+    } catch { fail(res); }
+  };
+}
+const cfgOf = (c) => (plainObj(c) ? c : {});
+function notesHandler(x) {
+  const c = cfgOf(x.config); const q = x.url.searchParams;
+  const limit = q.has('limit') ? Number(q.get('limit')) : undefined;
+  const r = readOwnerNotes({ events: ledgerEvents(c), reader: x.reader, allowedScopes: ['public', 'owner'], limit });
+  if (!r || r.ok !== true) return reply(r && r.why === 'forbidden' ? 403 : 400, { ok: false, reason: r && r.why === 'forbidden' ? 'forbidden' : 'bad-args' });
+  const root = rootOf(c);
+  return reply(200, { ok: true, notes: r.items, read: root ? listReadNoteIds({ file: notesReadFile(root), fsImpl: c.fsImpl }) : [] });
+}
+function noteReadHandler(x) {
+  const c = cfgOf(x.config); const root = rootOf(c);
+  if (!root) return reply(400, { ok: false, reason: 'no-store' });
+  const r = markNoteRead({ file: notesReadFile(root), id: plainObj(x.body) ? x.body.id : undefined, now: Date.now, fsImpl: c.fsImpl });
+  if (r && r.ok === true) return reply(200, { ok: true, read: r.read });
+  return reply(r && r.why === 'bad-args' ? 400 : 500, { ok: false, reason: r && r.why === 'bad-args' ? 'bad-args' : 'io' });
+}
+function ownerDmHandler(x) {
+  const c = cfgOf(x.config); const q = x.url.searchParams; const filters = {};
+  for (const k of ['from', 'to', 'person', 'keyword']) if (q.has(k)) filters[k] = q.get(k);
+  if (q.has('limit')) filters.limit = Number(q.get('limit'));
+  const cur = q.get('cursor');
+  if (cur !== null && cur !== '') filters.cursor = cur;
+  const now = new Date().toISOString();
+  const r = readOwnerDm({ events: ledgerEvents(c), reader: x.reader, filters, now });
+  if (!r || r.ok !== true) { const why = r && typeof r.why === 'string' ? r.why : 'forbidden'; return reply(why === 'forbidden' ? 403 : 400, { ok: false, reason: why }); }
+  if (!filters.cursor) {
+    const root = rootOf(c);
+    if (!root) return reply(500, { ok: false, reason: 'audit-failed' });
+    const a = appendOwnerReadAudit({ file: viewRecordsFile(root), at: now, filters: filtersForAudit(filters), resultCount: r.count, fsImpl: c.fsImpl });
+    if (!a || a.ok !== true) return reply(500, { ok: false, reason: 'audit-failed' });
+  }
+  return reply(200, { ok: true, items: r.items, count: r.count, cursor: r.cursor });
+}
+function ownerDmAuditHandler(x) {
+  const c = cfgOf(x.config); const root = rootOf(c); const now = new Date().toISOString();
+  if (!root) return reply(200, { ok: true, records: [], total: 0 });
+  const r = readOwnerReadAudit({ file: viewRecordsFile(root), now, fsImpl: c.fsImpl });
+  if (!r || r.ok !== true) return reply(500, { ok: false, reason: 'io' });
+  return reply(200, { ok: true, records: r.records, total: r.total });
+}
+function ownerDmAuditDeleteHandler(x) {
+  const c = cfgOf(x.config); const root = rootOf(c); const b = plainObj(x.body) ? x.body : {};
+  const all = b.all === true; const indexes = b.indexes;
+  if (!all && (!Array.isArray(indexes) || indexes.length === 0)) return reply(400, { ok: false, reason: 'bad-args' });
+  if (!root) return reply(500, { ok: false, reason: 'io' });
+  const r = deleteOwnerReadAudit({ file: viewRecordsFile(root), all, indexes, now: new Date().toISOString(), fsImpl: c.fsImpl });
+  if (r && r.ok === true) return reply(200, { ok: true, removed: r.removed, kept: r.kept });
+  return reply(r && r.why === 'bad-args' ? 400 : 500, { ok: false, reason: r && r.why === 'bad-args' ? 'bad-args' : 'io' });
+}
+function healthHandler(x) {
+  const c = cfgOf(x.config);
+  const r = readHealth({ checks: c.healthChecks ?? {}, now: new Date().toISOString() });
+  return reply(200, { ok: true, items: r.items, checkedAt: r.checkedAt });
+}
+async function restartHandler(x) {
+  const c = cfgOf(x.config); const h = plainObj(c.host) ? c.host : {};
+  const host = { restart: c.restartFn ?? h.restart, status: c.restartStatusFn ?? h.status };
+  const r = await restartChannel({ channelId: plainObj(x.body) ? x.body.channelId : undefined, reader: x.reader, host, now: Date.now() });
+  if (r && r.ok === true) return reply(200, { ok: true, jobId: r.jobId, channelId: r.channelId, status: r.status, startedAt: r.startedAt, message: r.message });
+  const why = r && typeof r.why === 'string' ? r.why : 'restart-failed';
+  if (why === 'restart-failed') return reply(500, { ok: false, why: 'restart-failed', message: '重启失败，稍后再试' });
+  return reply(why === 'forbidden' ? 403 : why === 'already-running' ? 409 : 400, { ok: false, reason: why });
+}
+function restartStatusHandler(x) {
+  const c = cfgOf(x.config);
+  const r = readRestartStatus({ jobId: x.url.searchParams.get('jobId'), jobs: c.restartJobs ?? {}, now: new Date().toISOString() });
+  if (r && r.ok === true) return reply(200, { ok: true, job: r.job });
+  const why = r && r.why === 'not-found' ? 'not-found' : 'bad-args';
+  return reply(why === 'not-found' ? 404 : 400, { ok: false, reason: why });
+}
+function aboutHandler(x) {
+  const c = cfgOf(x.config);
+  const r = aboutInfo({ version: c.version, system: c.system ?? { os: process.platform, arch: process.arch, node: process.version }, links: c.links ?? {}, now: new Date().toISOString() });
+  return reply(200, { ok: true, info: r.info });
+}
+function diagInputOf(c) {
+  return c.diagnosticInput ?? { version: c.version, os: process.platform, arch: process.arch, node: process.version, errorCodes: c.errorCodes ?? [], logLines: c.logLines ?? [], generatedAt: new Date().toISOString() };
+}
+function diagPreviewHandler(x) {
+  const c = cfgOf(x.config); const r = buildDiagnosticPreview(diagInputOf(c));
+  if (r && r.ok === true) return reply(200, { ok: true, preview: r.preview });
+  return reply(400, { ok: false, reason: 'bad-args' });
+}
+async function diagExportHandler(x) {
+  const c = cfgOf(x.config); const p = buildDiagnosticPreview(diagInputOf(c));
+  const ex = await exportDiagnosticBundle({ preview: p && p.ok === true ? p.preview : undefined, confirm: plainObj(x.body) ? x.body.confirm : undefined, writeFile: c.writeDiagnostic, now: new Date().toISOString() });
+  if (ex && ex.ok === true) return reply(200, { ok: true, saved: true, sizeBytes: ex.sizeBytes });
+  const why = ex && typeof ex.why === 'string' ? ex.why : 'bad-args';
+  return reply(why === 'io' ? 500 : 400, { ok: false, reason: why });
+}
+function issueUrlHandler(x) {
+  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {}; const links = plainObj(c.links) ? c.links : {};
+  const r = issueNewUrl({ repoUrl: links.repo ?? links.githubIssue, title: b.title, body: b.body, labels: b.labels });
+  if (r && r.ok === true) return reply(200, { ok: true, url: r.url });
+  return reply(400, { ok: false, reason: 'bad-args' });
+}
 export function apply(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
@@ -475,6 +609,19 @@ export function apply(ctx, config = {}) {
     ctx.effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqState)) }), 'perch: qq-status route');
     ctx.effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
     ctx.effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config) }), 'perch: settings route');
+    const add = (path, allow, run) => ctx.effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run) }), `perch: ${path.slice(11)} route`);
+    add(OWNER_NOTES_PATH, 'GET', notesHandler);
+    add(OWNER_NOTES_READ_PATH, 'POST', noteReadHandler);
+    add(OWNER_DM_PATH, 'GET', ownerDmHandler);
+    add(OWNER_DM_AUDIT_PATH, 'GET, DELETE', (x) => (x.req.method === 'DELETE' ? ownerDmAuditDeleteHandler(x) : ownerDmAuditHandler(x)));
+    add(HEALTH_PATH, 'GET', healthHandler);
+    add(RESTART_PATH, 'POST', restartHandler);
+    add(RESTART_STATUS_PATH, 'GET', restartStatusHandler);
+    add(HELP_PATH, 'GET', () => reply(200, { ok: true, steps: readHelpSteps() }));
+    add(ABOUT_PATH, 'GET', aboutHandler);
+    add(DIAG_PREVIEW_PATH, 'GET', diagPreviewHandler);
+    add(DIAG_EXPORT_PATH, 'POST', diagExportHandler);
+    add(ISSUE_URL_PATH, 'POST', issueUrlHandler);
   } catch { /* registration failure never propagates */ }
   let tools = null;
   try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }
