@@ -21,6 +21,8 @@ window.__ModuleLoader__.load({
       '@media (max-width:600px){.perch-app .perch-set-label{min-width:0;flex-basis:100%} .perch-app .perch-set-in{flex-basis:100%}}' +
       ' .perch-app .perch-notes-sec{margin:14px 0} .perch-app .perch-notes-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-notes-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-notes-item{margin:0 0 12px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-notes-ts{color:#C1D6E1;font-size:12px;margin:0 0 4px} .perch-app .perch-notes-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-notes-src{color:#C1D6E1;font-size:12px;margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-notes-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}' +
       '@media (max-width:600px){.perch-app .perch-notes-item{padding:10px 12px} .perch-app .perch-notes-act .perch-btn{flex:1 1 auto;margin-top:0}}' +
+      ' .perch-app .perch-dm-filter{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0} .perch-app .perch-dm-field{display:flex;flex-direction:column;gap:4px;flex:1 1 160px;min-width:0;color:#C1D6E1;font-size:13px} .perch-app .perch-dm-in{font:inherit;min-width:0;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid rgba(255,218,158,.35);border-radius:8px;background:#081729;color:#FFF3DC} .perch-app .perch-dm-card{margin:14px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-dm-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-dm-list,.perch-app .perch-dm-audit-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-dm-item,.perch-app .perch-dm-audit-item{margin:0 0 12px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px;overflow-wrap:anywhere} .perch-app .perch-dm-meta{color:#C1D6E1;font-size:12px;margin:0 0 4px} .perch-app .perch-dm-person{color:#FFDA9E;font-size:13px;margin:0 0 4px} .perch-app .perch-dm-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-dm-audit-filter,.perch-app .perch-dm-audit-count{margin:2px 0;font-size:13px;overflow-wrap:anywhere}' +
+      '@media (max-width:600px){.perch-app .perch-dm-field{flex-basis:100%} .perch-app .perch-dm-item,.perch-app .perch-dm-audit-item{padding:10px 12px}}' +
       '@media (prefers-reduced-motion:reduce){.perch-app .perch-art-feather{animation:none}}';
 
     const STOP_TEXT = {
@@ -107,6 +109,32 @@ window.__ModuleLoader__.load({
         return r && r.ok === true ? { ok: true, read: Array.isArray(r.read) ? r.read.filter((x) => typeof x === 'string') : null } : { ok: false };
       } catch { return { ok: false }; }
     }
+    function dmDenied(r) { return !!(r && (r.denied === true || r.reason === 'unauthenticated' || r.reason === 'forbidden')); }
+    async function dmReq(url, method, body) {
+      try {
+        if (typeof fetch !== 'function') return { ok: false };
+        const opt = method === 'GET' ? { cache: 'no-store' } : { method, headers: { 'Content-Type': 'application/json' }, cache: 'no-store', body: JSON.stringify(body == null ? {} : body) };
+        const res = await fetch(url, opt);
+        let data = null;
+        try { data = await res.json(); } catch { data = null; }
+        const st = res && typeof res.status === 'number' ? res.status : 200;
+        if (st === 401 || st === 403 || dmDenied(data)) return { ok: false, denied: true };
+        if (!res || res.ok === false || st !== 200 || !data || data.ok !== true) return { ok: false };
+        return data;
+      } catch { return { ok: false }; }
+    }
+    function dmQuery(filters, withCursor) {
+      const f = filters && typeof filters === 'object' ? filters : {}, parts = [];
+      for (const k of ['from', 'to', 'person', 'keyword']) {
+        const v = f[k];
+        if (typeof v === 'string' && v.trim() !== '') parts.push(k + '=' + encodeURIComponent(v.trim()));
+      }
+      if (withCursor && typeof f.cursor === 'string' && f.cursor !== '') parts.push('cursor=' + encodeURIComponent(f.cursor));
+      return parts.length > 0 ? '?' + parts.join('&') : '';
+    }
+    async function fetchOwnerDm(filters) { return dmReq('/perch/api/owner-dm' + dmQuery(filters, true), 'GET'); }
+    async function fetchOwnerDmAudit() { return dmReq('/perch/api/owner-dm/audit', 'GET'); }
+    async function deleteOwnerDmAudit(payload) { return dmReq('/perch/api/owner-dm/audit', 'DELETE', payload); }
 
     function greet(d) { const hr = d.getHours(); return hr < 6 ? '夜深了' : hr < 12 ? '早上好' : hr < 18 ? '下午好' : '晚上好'; }
 
@@ -1211,6 +1239,153 @@ window.__ModuleLoader__.load({
         content);
     }
 
+    const DM_FAIL = '没读出来，稍后再试', DM_DENY = '现在不能看这些', DM_EMPTY = '没找到符合条件的记录', DM_NO_AUDIT = '还没有查看记录', DM_NONE = '未筛选';
+    const DM_KEYS = ['from', 'to', 'person', 'keyword'], DM_LAB = { from: '从', to: '到', person: '人物', keyword: '关键词' };
+    function dmFiltersText(flt) {
+      const f = flt && typeof flt === 'object' ? flt : {}, out = [];
+      for (const k of DM_KEYS) if (typeof f[k] === 'string' && f[k] !== '') out.push(DM_LAB[k] + '：' + f[k]);
+      return out.length > 0 ? out.join('；') : DM_NONE;
+    }
+    function DmView(props) {
+      const api = props.api || {};
+      const alive = useRef(true), seq = useRef(0), aseq = useRef(0), dseq = useRef(0);
+      const [f, setF] = useState({ from: '', to: '', person: '', keyword: '' });
+      const [view, setView] = useState({ phase: 'idle', items: [], count: 0, cursor: null, filters: {}, paging: false, moreErr: false });
+      const [audit, setAudit] = useState({ phase: 'idle', records: [], total: 0 });
+      const [confirmAll, setConfirmAll] = useState(false);
+      const [auditBusy, setAuditBusy] = useState(false);
+      const [auditMsg, setAuditMsg] = useState('');
+      function deny() {
+        seq.current += 1; aseq.current += 1; dseq.current += 1;
+        setView({ phase: 'deny', items: [], count: 0, cursor: null, filters: {}, paging: false, moreErr: false });
+        setAudit({ phase: 'deny', records: [], total: 0 });
+        setConfirmAll(false); setAuditBusy(false); setAuditMsg('');
+      }
+      function loadAudit() {
+        const mine = (aseq.current += 1); setConfirmAll(false);
+        setAudit({ phase: 'busy', records: [], total: 0 });
+        (async () => {
+          let r; try { r = await api.fetchOwnerDmAudit(); } catch { r = null; }
+          if (!alive.current || aseq.current !== mine) return;
+          if (dmDenied(r)) { deny(); return; }
+          if (!r || r.ok !== true || !Array.isArray(r.records)) { setAudit({ phase: 'fail', records: [], total: 0 }); return; }
+          setAudit({ phase: 'ok', records: r.records, total: num(r.total) });
+        })();
+      }
+      function submit() {
+        const mine = (seq.current += 1);
+        const flt = {};
+        for (const k of DM_KEYS) { const v = f[k]; if (typeof v === 'string' && v.trim() !== '') flt[k] = v.trim(); }
+        setConfirmAll(false); setAuditMsg('');
+        setView({ phase: 'busy', items: [], count: 0, cursor: null, filters: flt, paging: false, moreErr: false });
+        (async () => {
+          let r; try { r = await api.fetchOwnerDm(flt); } catch { r = null; }
+          if (!alive.current || seq.current !== mine) return;
+          if (dmDenied(r)) { deny(); return; }
+          if (!r || r.ok !== true || !Array.isArray(r.items)) { setView({ phase: 'fail', items: [], count: 0, cursor: null, filters: flt, paging: false, moreErr: false }); return; }
+          const cur = typeof r.cursor === 'string' && r.cursor !== '' ? r.cursor : null;
+          setView({ phase: 'ok', items: r.items.slice(), count: num(r.count), cursor: cur, filters: flt, paging: false, moreErr: false });
+          loadAudit();
+        })();
+      }
+      function more() {
+        if (view.phase !== 'ok' || !view.cursor || view.paging) return;
+        const mine = (seq.current += 1), cursor = view.cursor, flt = view.filters;
+        setView((v) => Object.assign({}, v, { paging: true, moreErr: false }));
+        (async () => {
+          let r; try { r = await api.fetchOwnerDm(Object.assign({}, flt, { cursor })); } catch { r = null; }
+          if (!alive.current || seq.current !== mine) return;
+          if (dmDenied(r)) { deny(); return; }
+          if (!r || r.ok !== true || !Array.isArray(r.items)) { setView((v) => Object.assign({}, v, { paging: false, moreErr: true })); return; }
+          const cur = typeof r.cursor === 'string' && r.cursor !== '' ? r.cursor : null;
+          setView((v) => Object.assign({}, v, { phase: 'ok', items: v.items.concat(r.items), count: num(r.count), cursor: cur, paging: false, moreErr: false }));
+        })();
+      }
+      function del(payload) {
+        if (auditBusy) return;
+        const mine = (dseq.current += 1);
+        setAuditBusy(true); setAuditMsg('');
+        (async () => {
+          let r; try { r = await api.deleteOwnerDmAudit(payload); } catch { r = null; }
+          if (!alive.current || dseq.current !== mine) return;
+          if (dmDenied(r)) { deny(); return; }
+          if (!r || r.ok !== true) { setAuditBusy(false); setAuditMsg(DM_FAIL); return; }
+          setConfirmAll(false); setAuditBusy(false);
+          loadAudit();
+        })();
+      }
+      useEffect(() => { alive.current = true; loadAudit(); return () => { alive.current = false; seq.current += 1; aseq.current += 1; dseq.current += 1; }; }, []);
+      const input = (k, ph) => h('label', { className: 'perch-dm-field', key: k },
+        h('span', null, DM_LAB[k]),
+        h('input', { type: 'text', name: k, className: 'perch-dm-in', value: typeof f[k] === 'string' ? f[k] : '', placeholder: ph, onChange: (e) => { const v = e && e.target ? e.target.value : ''; setF((x) => Object.assign({}, x, { [k]: typeof v === 'string' ? v : '' })); } }));
+      let content;
+      if (view.phase === 'idle') content = h('p', { className: 'perch-note' }, '填好条件后点「查看」');
+      else if (view.phase === 'busy') content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.phase === 'deny') content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DM_DENY);
+      else if (view.phase === 'fail') content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DM_FAIL);
+      else {
+        const items = Array.isArray(view.items) ? view.items : [];
+        if (items.length === 0) content = h('p', { className: 'perch-note perch-dm-empty' }, DM_EMPTY);
+        else {
+          const rows = [];
+          for (let i = 0; i < items.length; i += 1) {
+            const it = items[i];
+            if (!it || typeof it !== 'object') continue;
+            rows.push(h('li', { className: 'perch-dm-item', key: 'dm-' + i },
+              h('p', { className: 'perch-dm-meta' }, noteTimeText(it.ts)),
+              h('p', { className: 'perch-dm-person' }, '人物：' + (typeof it.personRef === 'string' && it.personRef !== '' ? it.personRef : '—')),
+              h('p', { className: 'perch-dm-body' }, typeof it.body === 'string' ? it.body : '')));
+          }
+          content = h('div', null,
+            h('p', { className: 'perch-note perch-dm-count' }, '共 ' + num(view.count) + ' 条，已加载 ' + items.length + ' 条'),
+            h('ul', { className: 'perch-dm-list' }, rows),
+            view.moreErr ? h('p', { className: 'perch-note perch-error', role: 'alert' }, DM_FAIL) : null,
+            view.cursor ? h('button', { type: 'button', className: 'perch-btn perch-dm-more', disabled: view.paging === true, onClick: more }, view.paging ? '正在读…' : '下一页') : null);
+        }
+      }
+      let auditBody;
+      if (audit.phase === 'idle' || audit.phase === 'busy') auditBody = h('p', { className: 'perch-note' }, '正在读…');
+      else if (audit.phase === 'deny') auditBody = h('p', { className: 'perch-note perch-error', role: 'alert' }, DM_DENY);
+      else if (audit.phase === 'fail') auditBody = h('p', { className: 'perch-note perch-error', role: 'alert' }, DM_FAIL);
+      else {
+        const recs = Array.isArray(audit.records) ? audit.records : [];
+        if (recs.length === 0) auditBody = h('p', { className: 'perch-note perch-dm-audit-empty' }, DM_NO_AUDIT);
+        else {
+          const arows = [];
+          for (let i = 0; i < recs.length; i += 1) {
+            const rec = recs[i];
+            if (!rec || typeof rec !== 'object') continue;
+            const idx = typeof rec.index === 'number' ? rec.index : i;
+            arows.push(h('li', { className: 'perch-dm-audit-item', key: 'a-' + i },
+              h('p', { className: 'perch-dm-meta' }, noteTimeText(rec.at)),
+              h('p', { className: 'perch-dm-audit-filter' }, dmFiltersText(rec.filters)),
+              h('p', { className: 'perch-dm-audit-count' }, '结果 ' + num(rec.resultCount) + ' 条'),
+              h('button', { type: 'button', className: 'perch-btn perch-dm-audit-del', disabled: auditBusy, onClick: () => del({ indexes: [idx] }) }, '删除')));
+          }
+          auditBody = h('div', null,
+            h('ul', { className: 'perch-dm-audit-list' }, arows),
+            h('div', { className: 'perch-actions' },
+              h('button', { type: 'button', className: 'perch-btn perch-dm-audit-clear', disabled: auditBusy, onClick: () => { if (confirmAll) del({ all: true }); else setConfirmAll(true); } }, confirmAll ? '确认删除全部' : '删除全部'),
+              confirmAll ? h('button', { type: 'button', className: 'perch-btn perch-dm-audit-cancel', onClick: () => setConfirmAll(false) }, '取消') : null),
+            confirmAll ? h('p', { className: 'perch-note perch-warn' }, '再点一次确认删除全部查看记录') : null);
+        }
+      }
+      return h('div', { className: 'perch-app' },
+        h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
+        h('h1', { className: 'perch-title' }, '主动查阅私聊'),
+        h('p', { className: 'perch-note' }, '这里只读查看私聊记录，翻页不会重复记，查询会记下筛选条件、时间和条数。'),
+        h('div', { className: 'perch-dm-filter' }, input('from', '起始日期或时间'), input('to', '结束日期或时间'), input('person', '人物'), input('keyword', '搜索词')),
+        h('div', { className: 'perch-actions' },
+          h('button', { type: 'button', className: 'perch-btn perch-dm-query', onClick: submit }, '查看'),
+          h('button', { type: 'button', className: 'perch-btn perch-dm-reset', onClick: () => setF({ from: '', to: '', person: '', keyword: '' }) }, '清空')),
+        content,
+        h('section', { className: 'perch-dm-card perch-dm-audit' },
+          h('h2', { className: 'perch-dm-h' }, '查看记录'),
+          h('p', { className: 'perch-note' }, '记录保留 90 天，只记时间、筛选条件和结果条数。'),
+          auditBody,
+          auditMsg ? h('p', { className: 'perch-note perch-error', role: 'alert' }, auditMsg) : null));
+    }
+
     function PerchApp(props) {
       const api = (props && props.api) || {};
       const [page, setPage] = useState('home');
@@ -1244,6 +1419,7 @@ window.__ModuleLoader__.load({
       if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'settings') return h(SettingsView, { onHome: () => setPage('home'), onDm: () => setPage('dm') });
       if (page === 'notes') return h(NotesView, { api, onHome: () => setPage('home') });
+      if (page === 'dm') return h(DmView, { api, onHome: () => setPage('home') });
 
       const now = new Date();
       const dateText = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + '日一二三四五六'.charAt(now.getDay());
@@ -1277,7 +1453,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const api = {
-          fetchEntry, fetchToday, fetchBodies, fetchGraph, fetchOverview, fetchRevisions, fetchMemoryStatus, fetchSources, fetchCatalog, fetchCatalogRef, fetchOwnerNotes, markNoteRead,
+          fetchEntry, fetchToday, fetchBodies, fetchGraph, fetchOverview, fetchRevisions, fetchMemoryStatus, fetchSources, fetchCatalog, fetchCatalogRef, fetchOwnerNotes, markNoteRead, fetchOwnerDm, fetchOwnerDmAudit, deleteOwnerDmAudit,
           openSession(id) {
             try {
               const svc = ctx.get('uiWorkspace');

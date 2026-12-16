@@ -115,8 +115,8 @@ test('登录/QQ/表情/资产/数据/其它 + 自检/重启/求助', async () =>
   btn(section(el, 'stickers'), '导入').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.deepEqual(mf.calls.find((c) => c.url === '/perch/api/stickers/import' && c.method === 'POST').body, { bytesBase64: 'QQ==', mime: 'image/png', scope: 'public', label: '新表情' });
   const dSec = section(el, 'data'); assert.deepEqual(all(dSec, (e) => e.type === 'button' || e.type === 'a').map((e) => text(e.props.children)), ['保存', '主动查阅私聊']); assert.ok(!all(dSec, (e) => e.type === 'button' || e.type === 'a').some((e) => /备份|导出/.test(text(e.props.children))));
-  btn(dSec, '主动查阅私聊').props.onClick(); el = B.render(); assert.ok(btn(el, '看看今天') && !section(el, 'data'), '切到 dm 占位（回首页）');
-  btn(el, '设置').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  btn(dSec, '主动查阅私聊').props.onClick(); el = B.render(); assert.ok(btn(el, '查看') && text(el).includes('查看记录') && !section(el, 'data'), '切到 dm 页');
+  btn(el, '返回首页').props.onClick(); el = B.render(); btn(el, '设置').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   const at = text(section(el, 'assets')); for (const s of ['ffmpeg：可用', '随包', '语音转写：不可用', '听不了语音', '声纹：不可用', '认不出谁说的']) assert.ok(at.includes(s), s);
   const ot = text(section(el, 'other')); assert.ok(ot.includes('版本 0.2.0') && ot.includes('匿名月活心跳（只含随机安装 ID + 版本号）；默认开启，可关闭'));
   assert.equal(find(section(el, 'other'), (e) => e.type === 'a' && text(e.props.children) === '查看更新').props.href, ABOUT.links.repo); assert.equal(find(section(el, 'other'), (e) => e.type === 'a' && text(e.props.children) === '反馈').props.href, ABOUT.links.githubIssue);
