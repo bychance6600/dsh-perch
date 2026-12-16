@@ -16,6 +16,8 @@ export const SEGMENT_MAP = Object.freeze({
 });
 export const ADAPTER_CAPABILITIES = Object.freeze(Object.keys(SEGMENT_MAP));
 export const INBOUND_KINDS = Object.freeze(['message', 'notice', 'meta']);
+/** 已知 noticeType 枚举（qqadapter.NOTICE_TYPES 共用同一冻结表，单一来源）。 */
+export const KNOWN_NOTICE_TYPES = Object.freeze(['recall', 'ban', 'increase', 'decrease', 'admin', 'card', 'friend-add']);
 export const INBOUND_REQUIRED_FIELDS = Object.freeze([
   'kind', 'channel', 'messageId', 'ts', 'accountId', 'scope', 'sender', 'text', 'segments',
   'addressedTo', 'mentionedSelf', 'replyTo', 'raw',
@@ -45,6 +47,14 @@ function nonEmpty(v) {
 
 function finite(v) {
   return typeof v === 'number' && Number.isFinite(v);
+}
+
+/** 已知 notice 的 scope 形状：group:<id> / private:<id>，id 非空。 */
+const NOTICE_SCOPE_RE = /^(?:group|private):(.+)$/;
+function isNoticeScope(v) {
+  if (typeof v !== 'string') return false;
+  const m = NOTICE_SCOPE_RE.exec(v);
+  return m !== null && m[1].trim() !== '';
 }
 const isTs = (v) => nonEmpty(v) || finite(v);
 const isObj = (v) => v !== null && typeof v === 'object';
@@ -161,7 +171,20 @@ export function normalizeInbound(input) {
     if (!nonEmpty(input.channel)) return { ok: false, message: null, reason: 'bad-channel' };
     if (!isTs(input.ts)) return { ok: false, message: null, reason: 'bad-ts' };
     if (!nonEmpty(input.accountId)) return { ok: false, message: null, reason: 'bad-accountId' };
-    if (!nonEmpty(input.scope)) return { ok: false, message: null, reason: 'bad-scope' };
+    const scope = input.scope;
+    let noticeType;
+    let knownNotice = false;
+    if (kind === 'notice') {
+      noticeType = input.noticeType;
+      knownNotice = typeof noticeType === 'string' && KNOWN_NOTICE_TYPES.includes(noticeType);
+    }
+    if (kind === 'message') {
+      if (!nonEmpty(scope)) return { ok: false, message: null, reason: 'bad-scope' };
+    } else if (knownNotice) {
+      if (!isNoticeScope(scope)) return { ok: false, message: null, reason: 'bad-scope' };
+    } else if (scope !== undefined && scope !== null && !nonEmpty(scope)) {
+      return { ok: false, message: null, reason: 'bad-scope' };
+    }
     if (!isObj(input.raw)) return { ok: false, message: null, reason: 'bad-raw' };
     if (kind === 'message') {
       if (!nonEmpty(input.messageId)) return { ok: false, message: null, reason: 'bad-messageId' };
@@ -175,7 +198,7 @@ export function normalizeInbound(input) {
       if (replyTo !== null && !Array.isArray(replyTo)) return { ok: false, message: null, reason: 'bad-replyTo' };
       return { ok: true, message: { ...input }, reason: null };
     }
-    if (!nonEmpty(input.noticeType)) return { ok: false, message: null, reason: 'bad-noticeType' };
+    if (!nonEmpty(noticeType)) return { ok: false, message: null, reason: 'bad-noticeType' };
     const actorId = input.actorId, targetId = input.targetId;
     if (actorId !== null && !nonEmpty(actorId)) return { ok: false, message: null, reason: 'bad-actorId' };
     if (targetId !== null && !nonEmpty(targetId)) return { ok: false, message: null, reason: 'bad-targetId' };

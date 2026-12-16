@@ -7,6 +7,7 @@ import { normalizeInbound } from '../../src/adaptercontract.js';
 import { groupMessage } from '../../src/groupgate.js';
 const revoked = () => { const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); return proxy; };
 const deepFreeze = (o) => { if (o && typeof o === 'object') { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; };
+const withThrow = (base, key) => Object.defineProperty({ ...base }, key, { get() { throw new Error('boom'); }, enumerable: true });
 const C = (v) => JSON.parse(JSON.stringify(v));
 const T = (text) => ({ type: 'text', data: { text } });
 const notice = (over) => ({ post_type: 'notice', self_id: 999, time: 10, ...over });
@@ -149,6 +150,38 @@ test('inbound notice：各型形状 + 未知 noticeType→unknown 保 raw + kick
   assert.deepEqual(inbound(notice({ notice_type: 'group_ban' })), { ok: false, why: 'bad-event' });
 });
 
+test('未知 notice 缺 group/user：scope:null 且 normalizeInbound ok；有 group_id/只有 user_id 的未知与已知缺 scope', () => {
+  const raw = notice({ notice_type: 'group_upload' });
+  const u = inbound(raw);
+  assert.equal(u.ok, true);
+  assert.deepEqual([u.event.kind, u.event.noticeType, u.event.scope, u.event.actorId, u.event.targetId], ['notice', 'unknown', null, null, null]);
+  assert.equal(u.event.raw, raw);
+  const n = normalizeInbound(u.event);
+  assert.equal(n.ok, true);
+  assert.equal(n.message.noticeType, 'unknown');
+  assert.equal(n.message.scope, null);
+  assert.equal(n.message.raw, raw);
+  for (const nt of ['unknown', 'brand-new']) {
+    const r = inbound(notice({ notice_type: nt, user_id: undefined, group_id: undefined }));
+    assert.deepEqual([r.ok, r.event.noticeType, r.event.scope, r.event.actorId, r.event.targetId], [true, 'unknown', null, null, null]);
+    assert.equal(normalizeInbound(r.event).ok, true);
+    assert.equal(normalizeInbound({ ...r.event, scope: 42 }).reason, 'bad-scope');
+  }
+  const g = inbound(notice({ notice_type: 'group_upload', group_id: 42, user_id: 111 })).event;
+  assert.equal(g.scope, 'group:42');
+  assert.equal(g.noticeType, 'unknown');
+  assert.equal(normalizeInbound(g).ok, true);
+  const p = inbound(notice({ notice_type: 'group_upload', user_id: 111 })).event;
+  assert.equal(p.scope, 'private:111');
+  assert.equal(normalizeInbound(p).ok, true);
+  for (const nt of ['group_recall', 'group_ban']) {
+    assert.deepEqual(inbound(notice({ notice_type: nt, user_id: 111 })), { ok: false, why: 'bad-event' });
+  }
+  const known = inbound(notice({ notice_type: 'group_ban', group_id: 42, user_id: 111, duration: 0 })).event;
+  const nos = { ...known }; delete nos.scope;
+  assert.deepEqual(normalizeInbound(nos), { ok: false, message: null, reason: 'bad-scope' });
+});
+
 test('outbound：统一信封 {accountId,scope,segments}→OneBot action；旧 (target,content) 兼容', () => {
   const env = deepFreeze({ accountId: '999', scope: 'group:42', segments: [
     { type: 'text', data: { text: 'hi' } }, { type: 'audio', data: { file: 'a.amr' } }, { type: 'at', data: { qq: 111 } },
@@ -227,9 +260,59 @@ test('QQ 默认能力：receive 不含 file、send 不含 file/sticker、pull:fa
   }
 });
 
-test('backoffMs：指数退避、默认与非法值', () => {
+test('backoffMs：指数退避、默认与非法值（含坏 opts 回退默认）', () => {
   assert.deepEqual([0, 1, 5, 10, 999, Number.MAX_SAFE_INTEGER].map((x) => backoffMs(x)), [1000, 2000, 32000, 60000, 60000, 60000]);
   for (const bad of ['x', null, undefined, -1, 1.5, {}, NaN, Infinity, 0n]) assert.equal(backoffMs(bad), 1000);
   assert.equal(backoffMs(2, { base: 500, max: 3000 }), 2000);
   assert.equal(backoffMs(3, { base: 500, max: 3000 }), 3000);
+  assert.equal(backoffMs(1, { base: 0 }), 2000);
+  assert.equal(backoffMs(1, { base: -5 }), 2000);
+  assert.equal(backoffMs(10, { max: 0 }), 60000);
+  assert.equal(backoffMs(10, { max: -1 }), 60000);
+  for (const o of [null, { base: 'x', max: 'y' }, withThrow({}, 'base'), withThrow({}, 'max'), undefined]) assert.equal(backoffMs(0, o), 1000);
+});
+
+test('createQqAdapter 回归：connect-failed/no-config/no-transport/send-failed 与坏入参永不抛', () => {
+  const zero = { connected: false, bridge: false, accountOnline: false, identityMatch: false, canSend: false };
+  for (const config of [undefined, {}, { wsUrl: '' }, { wsUrl: '   ' }, { wsUrl: 42 }, null]) {
+    const a = createQqAdapter({ config });
+    assert.deepEqual(a.start(), { ok: false, why: 'no-config' });
+    assert.deepEqual(a.status(), zero);
+  }
+  const a1 = createQqAdapter({ config: { get wsUrl() { throw new Error('boom'); } } });
+  assert.deepEqual(a1.start(), { ok: false, why: 'connect-failed' });
+  let closeCalled = 0;
+  const a2 = createQqAdapter({ config: { wsUrl: 'ws://x' }, connect: () => { throw new Error('no'); }, close: () => { closeCalled += 1; throw new Error('no'); }, call: () => ({ status: 'ok' }) });
+  assert.deepEqual(a2.start(), { ok: false, why: 'connect-failed' });
+  assert.deepEqual(a2.status(), zero);
+  assert.deepEqual(a2.send({ scene: 'private', peerId: '1' }, 'hi'), { ok: false, why: 'not-connected' });
+  assert.deepEqual(a2.stop(), { ok: true, why: null });
+  assert.equal(closeCalled, 1);
+  assert.deepEqual(a2.status(), zero);
+  const a3 = createQqAdapter({ config: { wsUrl: 'ws://x' } });
+  assert.deepEqual(a3.start(), { ok: true, why: null });
+  assert.deepEqual(a3.send({ scene: 'private', peerId: '1' }, 'hi'), { ok: false, why: 'no-transport' });
+  assert.deepEqual(a3.status(), { connected: true, bridge: false, accountOnline: false, identityMatch: false, canSend: false });
+  const a4 = createQqAdapter({ config: { wsUrl: 'ws://x' }, call: () => { throw new Error('x'); } });
+  a4.start();
+  assert.deepEqual(a4.send({ scene: 'private', peerId: '1' }, 'hi'), { ok: false, why: 'send-failed' });
+  for (const res of [null, undefined, { status: 'failed' }, { status: 'async' }, { status: 'ok_but' }, revoked()]) {
+    const a = createQqAdapter({ config: { wsUrl: 'ws://x' }, call: () => res });
+    a.start();
+    assert.deepEqual(a.send({ scene: 'private', peerId: '1' }, 'hi'), { ok: false, why: 'send-failed' });
+  }
+  const a5 = createQqAdapter({ config: { wsUrl: 'ws://x' }, call: () => ({ status: 'ok' }) });
+  a5.start();
+  assert.deepEqual(a5.send({ scene: 'bad' }, 'hi'), { ok: false, why: 'bad-target' });
+  assert.deepEqual(a5.send({ scene: 'private', peerId: '1' }, ''), { ok: false, why: 'empty' });
+  assert.deepEqual(a5.send({ scene: 'private', peerId: '1' }, [T('hi'), null]), { ok: false, why: 'bad-content' });
+  assert.deepEqual(a5.send({ scene: 'private', peerId: '1' }, 'hi'), { ok: true, why: null });
+  for (const bad of [null, undefined, 42, 'x', revoked(), withThrow({}, 'call'), withThrow({}, 'config'), withThrow({}, 'connect'), withThrow({}, 'close')]) {
+    const a = createQqAdapter(bad);
+    assert.deepEqual(a.status(), zero);
+    assert.deepEqual(a.stop(), { ok: true, why: null });
+    assert.deepEqual(a.send({ scene: 'private', peerId: '1' }, 'hi'), { ok: false, why: 'not-connected' });
+    assert.equal(a.reconnectDelay(0), 1000);
+  }
+  assert.deepEqual([0, 1, 99, 'x'].map((x) => a5.reconnectDelay(x)), [1000, 2000, 60000, 1000]);
 });

@@ -2,7 +2,7 @@
  * 第 4 层 · QQ OneBot 11 适配器（OneBot 11 标准子集，纯函数 + 注入 transport）。
  * 永不抛、一律 {ok, why}；凭据不进 status；不联网不写盘不读时钟；不改入参。
  */
-import { SEGMENT_MAP } from './adaptercontract.js';
+import { SEGMENT_MAP, KNOWN_NOTICE_TYPES } from './adaptercontract.js';
 const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
 const isId = (v) => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v !== '');
 const isStr = (v) => typeof v === 'string' && v !== '';
@@ -12,7 +12,7 @@ const idStr = (v) => (isId(v) ? String(v) : null);
 const strOrNull = (v) => (typeof v === 'string' ? v : null);
 const REVERSE = {};
 for (const [cap, def] of Object.entries(SEGMENT_MAP)) if (def.segment) REVERSE[def.segment] = cap;
-export const NOTICE_TYPES = Object.freeze(['recall', 'ban', 'increase', 'decrease', 'admin', 'card', 'friend-add']);
+export const NOTICE_TYPES = KNOWN_NOTICE_TYPES;
 export const QQ_CAPABILITIES = Object.freeze({
   receive: Object.freeze(['text', 'at', 'reply', 'image', 'audio', 'video', 'face', 'forward', 'json', 'xml', 'share', 'sticker']),
   send: Object.freeze(['text', 'at', 'reply', 'image', 'audio', 'video', 'face', 'forward', 'json', 'xml', 'share']),

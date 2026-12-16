@@ -9,8 +9,10 @@ const withThrow = (base, key) => Object.defineProperty({ ...base }, key, { get()
 const deepFreeze = (o) => { if (o && typeof o === 'object') { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; };
 
 test('常量：冻结且内容正确，导出固定，无 score', () => {
-  for (const c of [PARTICIPATION_LEVELS, GROUP_ACCESS, GROUP_RULES, GROUP_WHY]) assert.equal(Object.isFrozen(c), true);
+  for (const c of [PARTICIPATION_LEVELS, PARTICIPATION_P, GROUP_ACCESS, AI_STREAK_LIMIT, GROUP_RULES, GROUP_WHY]) assert.equal(Object.isFrozen(c), true);
+  assert.deepEqual([...PARTICIPATION_LEVELS], ['quiet', 'balanced', 'lively']);
   assert.deepEqual({ ...PARTICIPATION_P }, { quiet: 0, balanced: 0.5, lively: 0.8 });
+  assert.deepEqual([...GROUP_ACCESS], ['ignore', 'mention-only', 'active']);
   assert.deepEqual({ ...AI_STREAK_LIMIT }, { sisters: 10, others: 3 });
   assert.deepEqual([...GROUP_RULES], ['whitelist', 'ai-chain', 'addressed', 'participation']);
   assert.deepEqual([...GROUP_WHY], ['addressed', 'participation', 'mention-only', 'participation-declined', 'group-not-allowed', 'ai-chain-limit', 'bad-input']);
@@ -40,6 +42,7 @@ test('isAddressedTo/mentionedSelfOf：QQ 号归属由 addressedTo + accountId �
   assert.equal(isAddressedTo({ addressedTo: [999] }, '999'), true);
   assert.equal(isAddressedTo({ mentions: ['999'] }, '999'), false);
   assert.equal(isAddressedTo({ addressedTo: ['100', '200'] }, ['999', '200']), true);
+  assert.equal(isAddressedTo({ addressedTo: ['100'] }, ['', null, '100']), true);
   assert.equal(isAddressedTo({ addressedTo: ['100'] }, []), false);
   assert.equal(isAddressedTo({ addressedTo: ['100'] }, 100), false);
   for (const ids of [null, undefined, 7, {}, true, revoked()]) assert.equal(isAddressedTo({ addressedTo: ['100'] }, ids), false);
@@ -62,7 +65,17 @@ test('groupMessage：归一消息模型带 mentionedSelf 派生，不改入参�
   assert.equal(groupMessage({ fromId: '100', mentions: ['100'] }).addressedTo.length, 0);
   assert.equal(groupMessage({ fromId: '100', text: '' }).segment, '');
   assert.equal(groupMessage({ fromId: '100', segments: 'no', text: 'hi' }).segment, 'hi');
-  for (const bad of [null, undefined, 1, 'x', [], revoked(), badProxy(), {}, { sender: '' }, { fromId: 5, sender: null }]) assert.equal(groupMessage(bad), null);
+  assert.equal(groupMessage({ fromId: '100', sender: '200' }).sender, '100');
+  assert.equal(groupMessage({ fromId: '', sender: '200', text: '' }).sender, '200');
+  assert.equal(groupMessage({ fromId: '100', replyIds: [], replyTo: 'r9' }).replyTo, 'r9');
+  assert.equal(groupMessage({ fromId: '100', replyIds: 'nope', replyTo: 'r9' }).replyTo, 'r9');
+  assert.equal(groupMessage({ fromId: '100', replyIds: ['', 5] }).replyTo, null);
+  assert.equal(groupMessage({ fromId: '100', replyTo: '' }).replyTo, null);
+  assert.equal(groupMessage({ fromId: '100', topic: '   ' }).topic, null);
+  assert.equal(groupMessage({ fromId: '100', topic: 7 }).topic, null);
+  assert.deepEqual(groupMessage({ fromId: '100', segments: [], text: 'hi' }).segment, []);
+  assert.equal(groupMessage({ fromId: '100' }).segment, null);
+  for (const bad of [null, undefined, 1, 'x', [], revoked(), badProxy(), {}, { sender: '' }, { sender: 100 }, { fromId: 5, sender: null }]) assert.equal(groupMessage(bad), null);
   for (const key of ['fromId', 'sender', 'addressedTo', 'mentions', 'accountId', 'replyIds', 'replyTo', 'topic', 'segments', 'text']) assert.doesNotThrow(() => groupMessage(withThrow({ fromId: '100', text: 'x' }, key)));
   const frozen = deepFreeze({ fromId: '100', accountId: '100', addressedTo: ['100'], segments: [{ type: 'text', text: 'hi' }], topic: 't' });
   const a = groupMessage(frozen), b = groupMessage(frozen);
@@ -77,10 +90,30 @@ test('aiChainAllowed：外人 3、姐妹 10、人类锚点重置；participation
   assert.deepEqual(aiChainAllowed({ streak: 7, sisters: true }), ok);
   assert.deepEqual(aiChainAllowed({ streak: 10, sisters: true }), { allowed: false, why: 'ai-chain-limit' });
   assert.deepEqual(aiChainAllowed({ streak: 99, humanAnchor: true }), ok);
-  for (const bad of [null, undefined, 1, 'x', [], revoked(), badProxy()]) assert.deepEqual(aiChainAllowed(bad), BAD);
+  assert.deepEqual(aiChainAllowed({ streak: 3 }), { allowed: false, why: 'ai-chain-limit' });
+  assert.deepEqual(aiChainAllowed({ streak: 10, sisters: 'true' }), { allowed: false, why: 'ai-chain-limit' });
+  assert.deepEqual(aiChainAllowed({ streak: 2, sisters: 1 }), ok);
+  for (const streak of [NaN, Infinity, -Infinity, -1, -0.1, '5', null, undefined, {}, true]) assert.deepEqual(aiChainAllowed({ streak, sisters: false }), ok);
+  assert.deepEqual(aiChainAllowed({ streak: 2.9 }), ok);
+  assert.deepEqual(aiChainAllowed({ streak: 3.1 }), { allowed: false, why: 'ai-chain-limit' });
+  assert.deepEqual(aiChainAllowed({ streak: 3, humanAnchor: 1 }), { allowed: false, why: 'ai-chain-limit' });
+  assert.deepEqual(aiChainAllowed(withThrow({ streak: 2 }, 'streak')), BAD);
+  assert.deepEqual(aiChainAllowed(withThrow({ streak: 2 }, 'sisters')), BAD);
+  assert.deepEqual(aiChainAllowed(Object.assign(Object.create(null), { streak: 10, sisters: true })), { allowed: false, why: 'ai-chain-limit' });
+  for (const bad of [null, undefined, 1, 'x', [], revoked(), badProxy(), withThrow({}, 'streak'), withThrow({}, 'humanAnchor')]) assert.deepEqual(aiChainAllowed(bad), BAD);
   assert.equal(participationGate({ level: 'balanced', addressed: false, roll: 0.49 }), true);
   assert.equal(participationGate({ level: 'balanced', addressed: false, roll: 0.5 }), false);
-  assert.equal(participationGate({ level: 'quiet', addressed: true, roll: 0 }), true);
+  for (const roll of [0, 0.1, 0.5, 0.99]) assert.equal(participationGate({ level: 'quiet', addressed: false, roll }), false);
+  assert.equal(participationGate({ level: 'lively', addressed: false, roll: 0.79 }), true);
+  assert.equal(participationGate({ level: 'lively', addressed: false, roll: 0.8 }), false);
+  for (const level of ['quiet', 'balanced', 'lively']) assert.equal(participationGate({ level, addressed: true, roll: 0 }), true);
+  assert.equal(participationGate({ level: 'bogus', addressed: true, roll: NaN }), true);
+  for (const level of ['BALANCED', 'loud', '', null, undefined, 1, true, {}]) assert.equal(participationGate({ level, addressed: false, roll: 0 }), false);
+  for (const roll of [NaN, Infinity, -Infinity, -0.01, 1, 1.5, '0.2', null, undefined, true, {}]) assert.equal(participationGate({ level: 'lively', addressed: false, roll }), false);
+  assert.equal(participationGate(withThrow({ level: 'balanced', roll: 0.1 }, 'addressed')), false);
+  assert.equal(participationGate(withThrow({ level: 'balanced', roll: 0.1 }, 'level')), false);
+  assert.equal(participationGate({ level: 'balanced', addressed: 'yes', roll: 0.1 }), true);
+  assert.equal(participationGate({ level: 'quiet', addressed: 1, roll: 0.1 }), false);
   assert.equal(participationGate({ level: 'bogus', addressed: false, roll: 0 }), false);
   const no = (why) => ({ allowed: false, why });
   assert.deepEqual(evaluateGroup({ access: 'ignore', addressed: true, aiStreak: 0 }), no('group-not-allowed'));
@@ -91,7 +124,29 @@ test('aiChainAllowed：外人 3、姐妹 10、人类锚点重置；participation
   assert.deepEqual(evaluateGroup({ access: 'active', addressed: false, level: 'balanced', roll: 0.3 }), { allowed: true, why: 'participation' });
   assert.deepEqual(evaluateGroup({ access: 'active', addressed: false, level: 'balanced', roll: 0.6 }), no('participation-declined'));
   assert.deepEqual(evaluateGroup({ access: 'active', addressed: false, aiStreak: 10, sisters: true, level: 'balanced', roll: 0.1 }), no('ai-chain-limit'));
-  for (const bad of [null, undefined, 'x', 1, [], revoked(), badProxy(), {}]) assert.deepEqual(evaluateGroup(bad), BAD);
+  assert.deepEqual(evaluateGroup({ access: 'mention-only' }), no('mention-only'));
+  assert.deepEqual(evaluateGroup({ access: 'active', addressed: false }), no('participation-declined'));
+  for (const access of ['IGNORE', 'ACTIVE', '', 'mentiononly', null, 1, true, {}]) assert.deepEqual(evaluateGroup({ access }), BAD);
+  for (const key of ['access', 'aiStreak', 'sisters', 'humanAnchor', 'addressed']) assert.deepEqual(evaluateGroup(withThrow({ access: 'active', addressed: true, aiStreak: 0 }, key)), BAD);
+  for (const key of ['level', 'roll']) assert.deepEqual(evaluateGroup(withThrow({ access: 'active', addressed: false, aiStreak: 0, level: 'balanced', roll: 0.1 }, key)), BAD);
+  for (const [input, why] of [
+    [{ access: 'ignore', addressed: true, aiStreak: 3 }, 'group-not-allowed'],
+    [{ access: 'active', addressed: true, aiStreak: 3 }, 'ai-chain-limit'],
+    [{ access: 'active', addressed: true, aiStreak: 0 }, 'addressed'],
+    [{ access: 'mention-only', addressed: false, aiStreak: 0, level: 'lively', roll: 0 }, 'mention-only'],
+    [{ access: 'active', addressed: false, aiStreak: 0, level: 'balanced', roll: 0 }, 'participation'],
+  ]) assert.equal(evaluateGroup(input).why, why);
+  for (const bad of [null, undefined, 'x', 1, [], revoked(), badProxy(), {}, withThrow({}, 'access')]) assert.deepEqual(evaluateGroup(bad), BAD);
+  const seen = new Set([
+    evaluateGroup({ access: 'ignore' }),
+    evaluateGroup({ access: 'active', addressed: true, aiStreak: 0 }),
+    evaluateGroup({ access: 'active', addressed: false, level: 'balanced', roll: 0 }),
+    evaluateGroup({ access: 'mention-only', addressed: false, aiStreak: 0 }),
+    evaluateGroup({ access: 'active', addressed: false, level: 'quiet', roll: 0 }),
+    evaluateGroup({ access: 'active', addressed: false, aiStreak: 3 }),
+    evaluateGroup(null),
+  ].map((r) => r.why));
+  assert.deepEqual([...seen].sort(), [...GROUP_WHY].sort());
   const cases = [{ access: 'active', addressed: true, aiStreak: 0 }, { access: 'active', addressed: false, level: 'balanced', roll: 0.1 }, { access: 'ignore' }];
   for (const inp of cases) { deepFreeze(inp); const r = evaluateGroup(inp); assert.equal(Object.keys(r).length, 2); assert.equal(GROUP_WHY.includes(r.why) || r.why === null, true); }
 });

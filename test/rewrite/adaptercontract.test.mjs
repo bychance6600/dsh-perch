@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ADAPTER_CAPABILITIES, SEGMENT_MAP, INBOUND_KINDS, DELIVERY_STATUSES, DELIVERY_OUTCOMES, PULL_KIND,
+  ADAPTER_CAPABILITIES, SEGMENT_MAP, INBOUND_KINDS, KNOWN_NOTICE_TYPES, DELIVERY_STATUSES, DELIVERY_OUTCOMES, PULL_KIND,
   adapterCapabilities, validateOutbound, deliveryResult, pullRequest, normalizeInbound, speechOutcomeOfDelivery,
 } from '../../src/adaptercontract.js';
 
@@ -123,6 +123,107 @@ test('normalizeInbound：按 kind 校验 message/notice/meta，原样返回保�
   assert.deepEqual(normalizeInbound({}), { ok: false, message: null, reason: 'bad-kind' });
   for (const bad of [undefined, null, [], 'x', 1, revoked()]) assert.deepEqual(normalizeInbound(bad), { ok: false, message: null, reason: 'bad-input' });
   assert.deepEqual(normalizeInbound(throwGet(MSG, 'text')), { ok: false, message: null, reason: 'bad-input' });
+});
+
+test('normalizeInbound notice scope：已知类型必填 group:/private:，未知类型允许 null/缺省/非空串，raw 原样', () => {
+  assert.equal(Object.isFrozen(KNOWN_NOTICE_TYPES), true);
+  assert.deepEqual([...KNOWN_NOTICE_TYPES], ['recall', 'ban', 'increase', 'decrease', 'admin', 'card', 'friend-add']);
+  const N = { kind: 'notice', channel: 'qq', accountId: '999', ts: 1, scope: 'group:42', noticeType: 'recall', actorId: null, targetId: null, payload: {}, raw: { k: 1 } };
+  for (const nt of KNOWN_NOTICE_TYPES) {
+    assert.equal(normalizeInbound({ ...N, noticeType: nt }).ok, true, nt);
+    assert.equal(normalizeInbound({ ...N, noticeType: nt, scope: 'private:7' }).ok, true, nt);
+    assert.equal(normalizeInbound({ ...N, noticeType: nt, scope: undefined }).reason, 'bad-scope', nt);
+    assert.equal(normalizeInbound({ ...N, noticeType: nt, scope: null }).reason, 'bad-scope', nt);
+    for (const bad of ['', '  ', 'qq:1', 'group:', 'group:  ', 42, {}, ['group:1']]) {
+      assert.equal(normalizeInbound({ ...N, noticeType: nt, scope: bad }).reason, 'bad-scope', nt + ' ' + JSON.stringify(bad));
+    }
+  }
+  for (const nt of ['unknown', 'brand-new', 'group_upload']) {
+    const r0 = normalizeInbound({ ...N, noticeType: nt, scope: null });
+    assert.equal(r0.ok, true, nt);
+    assert.equal(r0.message.scope, null);
+    assert.equal(r0.message.raw, N.raw);
+    const o = { ...N, noticeType: nt }; delete o.scope;
+    assert.equal(normalizeInbound(o).ok, true, nt);
+    assert.equal(normalizeInbound({ ...N, noticeType: nt, scope: 'group:42' }).ok, true, nt);
+    assert.equal(normalizeInbound({ ...N, noticeType: nt, scope: 'custom-any' }).ok, true, nt);
+    for (const bad of ['', '  ', 42, {}, true, []]) {
+      assert.equal(normalizeInbound({ ...N, noticeType: nt, scope: bad }).reason, 'bad-scope', nt + ' ' + JSON.stringify(bad));
+    }
+  }
+  const raw = { post_type: 'notice', keep: 'yes' };
+  const r = normalizeInbound({ kind: 'notice', channel: 'qq', accountId: '999', ts: 1, noticeType: 'brand-new', actorId: null, targetId: null, payload: {}, raw });
+  assert.equal(r.ok, true);
+  assert.equal(r.message.raw, raw);
+  assert.equal(Object.prototype.hasOwnProperty.call(r.message, 'scope'), false);
+});
+
+test('pullRequest 回归：字段归一/坏字段按序拒/坏入参/不改入参', () => {
+  const r = pullRequest({ channel: 'qq' });
+  assert.deepEqual(r, { ok: true, request: { kind: 'pull', channel: 'qq', scope: null, since: null }, reason: null });
+  assert.deepEqual(Object.keys(r.request), ['kind', 'channel', 'scope', 'since']);
+  assert.equal(r.request.kind, PULL_KIND);
+  assert.deepEqual(pullRequest({ channel: 'qq', scope: 'qq:1', since: '2026-12-15' }), { ok: true, request: { kind: 'pull', channel: 'qq', scope: 'qq:1', since: '2026-12-15' }, reason: null });
+  assert.equal(pullRequest({ channel: 'qq', since: 1700000000 }).request.since, 1700000000);
+  assert.deepEqual(pullRequest({ channel: 'qq', scope: 'qq:1' }).request, { kind: 'pull', channel: 'qq', scope: 'qq:1', since: null });
+  for (const channel of ['', '  ', undefined, null, 1]) assert.deepEqual(pullRequest({ channel }), { ok: false, request: null, reason: 'bad-channel' });
+  for (const scope of ['', ' ', null, 0, {}]) assert.deepEqual(pullRequest({ channel: 'qq', scope }), { ok: false, request: null, reason: 'bad-scope' });
+  for (const since of [{}, [], null, NaN, Infinity, true]) assert.deepEqual(pullRequest({ channel: 'qq', since }), { ok: false, request: null, reason: 'bad-since' });
+  assert.deepEqual(pullRequest({ channel: '', scope: 1, since: {} }), { ok: false, request: null, reason: 'bad-channel' });
+  assert.deepEqual(pullRequest({ channel: 'qq', scope: 1, since: {} }), { ok: false, request: null, reason: 'bad-scope' });
+  for (const bad of [undefined, null, [], 'x', 1, revoked()]) assert.deepEqual(pullRequest(bad), { ok: false, request: null, reason: 'bad-input' });
+  const frozen = deepFreeze({ channel: 'qq', scope: 'qq:1', since: 5 });
+  assert.equal(pullRequest(frozen).ok, true);
+  assert.deepEqual(frozen, { channel: 'qq', scope: 'qq:1', since: 5 });
+  assert.deepEqual(pullRequest(frozen), pullRequest(frozen));
+  assert.deepEqual(pullRequest(throwGet({ channel: 'qq' }, 'channel')), { ok: false, request: null, reason: 'bad-input' });
+  assert.notEqual(pullRequest({ channel: 'qq' }).request, pullRequest({ channel: 'qq' }).request);
+});
+
+test('输入字段单次读取：deliveryResult 的 messageId/error 各读一次；normalizeInbound 不读 kind 无关字段', () => {
+  const count = (base, key, val) => { let n = 0; const o = { ...base }; Object.defineProperty(o, key, { enumerable: true, get() { n++; return val; } }); return [o, () => n]; };
+  let [o, n] = count({ status: 'sent' }, 'messageId', 'm1');
+  Object.defineProperty(o, 'error', { enumerable: true, get() { throw new Error('不该读 error'); } });
+  assert.equal(deliveryResult(o).result.messageId, 'm1'); assert.equal(n(), 1);
+  [o, n] = count({ status: 'failed' }, 'error', 'timeout');
+  Object.defineProperty(o, 'messageId', { enumerable: true, get() { throw new Error('不该读 messageId'); } });
+  assert.equal(deliveryResult(o).result.error, 'timeout'); assert.equal(n(), 1);
+  const MSG = { kind: 'message', channel: 'qq', messageId: 'm1', ts: 1, accountId: '999', scope: 'private:1', sender: { id: '1' }, text: 'hi', segments: [], addressedTo: [], mentionedSelf: false, replyTo: null, raw: {} };
+  Object.defineProperty(MSG, 'noticeType', { enumerable: false, get() { throw new Error('不该读 noticeType'); } });
+  assert.equal(normalizeInbound(MSG).ok, true);
+  const NOT = { kind: 'notice', channel: 'qq', accountId: '999', ts: 1, scope: 'group:42', noticeType: 'recall', actorId: null, targetId: null, payload: {}, raw: {} };
+  for (const k of ['messageId', 'sender', 'text', 'segments', 'addressedTo', 'mentionedSelf', 'replyTo']) {
+    Object.defineProperty(NOT, k, { enumerable: false, get() { throw new Error('不该读 ' + k); } });
+  }
+  assert.equal(normalizeInbound(NOT).ok, true);
+});
+
+test('回归补漏：validateOutbound 全量坏字段与多原因、adapterCapabilities 原型/冻结', () => {
+  const good = { channel: 'qq', scope: 'group:1', text: '你好' };
+  assert.deepEqual(validateOutbound({ ...good, channel: '  ' }), { ok: true, valid: false, reasons: ['bad-channel'] });
+  assert.deepEqual(validateOutbound({ ...good, channel: 1 }), { ok: true, valid: false, reasons: ['bad-channel'] });
+  assert.deepEqual(validateOutbound({ ...good, scope: ' ' }), { ok: true, valid: false, reasons: ['bad-scope'] });
+  assert.deepEqual(validateOutbound({ ...good, scope: undefined }), { ok: true, valid: false, reasons: ['bad-scope'] });
+  assert.deepEqual(validateOutbound({ ...good, text: '   ' }), { ok: true, valid: false, reasons: ['empty-text'] });
+  assert.deepEqual(validateOutbound({ channel: '', scope: ' ', text: '' }), { ok: true, valid: false, reasons: ['bad-channel', 'bad-scope', 'empty-text'] });
+  assert.deepEqual(validateOutbound({ channel: 'qq', scope: 'group:1', text: '', segments: [{ type: 'image', url: 'u' }] }), { ok: true, valid: true, reasons: [] });
+  for (const segments of [[{ type: '' }], [{ type: ' ' }], [{ type: 1 }], ['x'], [null], [[]], [{}], 'x', null, 1, {}]) {
+    assert.deepEqual(validateOutbound({ channel: 'qq', scope: 'group:1', segments }), { ok: true, valid: false, reasons: ['bad-segments'] }, `segments=${JSON.stringify(segments)}`);
+  }
+  const sparse = [{ type: 'text' }]; sparse[2] = { type: 'at' };
+  assert.deepEqual(validateOutbound({ channel: 'qq', scope: 'group:1', segments: sparse }), { ok: true, valid: false, reasons: ['bad-segments'] });
+  assert.deepEqual(validateOutbound(throwGet(good, 'channel')), { ok: false, valid: false, reasons: ['bad-input'] });
+  const frozen = deepFreeze({ ...good, segments: [{ type: 'text' }] });
+  assert.equal(validateOutbound(frozen).valid, true);
+  assert.deepEqual(frozen.segments, [{ type: 'text' }]);
+  assert.notEqual(validateOutbound(good).reasons, validateOutbound(good).reasons);
+  const proto = Object.create(null); proto.receive = ['text'];
+  assert.deepEqual(adapterCapabilities(proto).capabilities.receive, ['text']);
+  assert.deepEqual(adapterCapabilities(Object.create({ receive: ['text'] })), { ok: false, capabilities: null });
+  assert.deepEqual(adapterCapabilities(throwGet({ send: ['text'] }, 'send')), { ok: false, capabilities: null });
+  const af = deepFreeze({ receive: ['text'] });
+  assert.equal(adapterCapabilities(af).capabilities.receive[0], 'text');
+  assert.deepEqual(af, { receive: ['text'] });
 });
 
 test('speechOutcomeOfDelivery：唯一三态→五态转换点，永不抛', () => {

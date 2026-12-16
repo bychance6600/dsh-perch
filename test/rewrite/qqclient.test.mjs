@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ALLOWED_ACTIONS, createOneBotClient } from '../../src/qqclient.js';
-import { deliveryResult } from '../../src/adaptercontract.js';
+import { deliveryResult, normalizeInbound } from '../../src/adaptercontract.js';
 import { qqCapabilities } from '../../src/qqadapter.js';
 const ZERO5 = { connected: false, bridge: false, accountOnline: false, identityMatch: false, canSend: false };
 const AT = new Date(1700000000000).toISOString();
@@ -237,6 +237,30 @@ test('重连：close/error→backoff 指数重连，open 重置；挂起 call �
   ws3.emit('close');
   assert.equal(FakeWS.inst.length, 3);
 });
+test('未知 notice 缺 group/user：假 WS → onEvent 收到 noticeType unknown / scope null，归一 ok 且 raw 原样', () => {
+  const t = started();
+  const raw = { post_type: 'notice', notice_type: 'group_upload', self_id: 999, time: 10, extra: { keep: true } };
+  t.ws.emit('message', raw);
+  const ev = t.events[0];
+  assert.equal(t.events.length, 1);
+  assert.deepEqual([ev.kind, ev.channel, ev.accountId, ev.noticeType, ev.scope, ev.actorId, ev.targetId, ev.ts], ['notice', 'qq', '999', 'unknown', null, null, null, 10000]);
+  assert.deepEqual(ev.raw, raw);
+  const norm = normalizeInbound(ev);
+  assert.equal(norm.ok, true);
+  assert.equal(norm.message.noticeType, 'unknown');
+  assert.equal(norm.message.scope, null);
+  assert.equal(norm.message.raw, ev.raw);
+  assert.deepEqual(norm.message.raw, raw);
+  t.ws.emit('message', { post_type: 'notice', notice_type: 'group_upload', self_id: 999, time: 10, group_id: 42, user_id: 111 });
+  const g = t.events[1];
+  assert.deepEqual([g.noticeType, g.scope], ['unknown', 'group:42']);
+  assert.equal(normalizeInbound(g).ok, true);
+  assert.equal(normalizeInbound({ ...ev, noticeType: 'recall' }).reason, 'bad-scope');
+  assert.equal(normalizeInbound({ ...ev, scope: 42 }).reason, 'bad-scope');
+  assert.equal(t.events.length, 2);
+  t.client.stop();
+});
+
 test('健壮：WS 构造抛→connect-failed 不抛；onEvent/onStatus 抛不炸；响应缺口也不抛；无凭据外泄', async () => {
   const ft = mkTimers();
   const Boom = class { constructor() { throw new Error('secret ws://bridge?access_token=sec'); } };

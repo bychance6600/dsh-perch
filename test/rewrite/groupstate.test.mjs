@@ -36,7 +36,11 @@ test('groupState：筛选/映射/排序/speakers/topic/limit/坏输入，结果�
   assert.equal(s.lastSpokeAt, '2026-12-15T10:03:00Z'); assert.equal(s.aiStreak, 1);
   assert.equal(s.aiStreakKind, 'others'); assert.equal(s.sisters, false);
   assert.deepEqual(ids(groupState(events, '100', { limit: 2 })), ['m3', 'm4']);
+  assert.deepEqual(ids(groupState(events, '100', { limit: 1 })), ['m4']);
+  for (const lim of [0, -1, 1.5, '2', null, NaN, Infinity]) assert.deepEqual(ids(groupState(events, '100', { limit: lim })), ['m1', 'm2', 'm3', 'm4']);
   assert.deepEqual(ids(groupState([...events].reverse(), '100')), ['m1', 'm2', 'm3', 'm4']);
+  const num = ev('n1', '2026-12-15T10:00:00Z', { audience: { kind: 'group', id: 100 }, source: { kind: 'guest', person_id: 'p1' } });
+  assert.equal(groupState([num], '100').ok, true);
   assert.deepEqual(ids(groupState(events, '200')), ['x1']);
   const failKeys = ['ok', 'groupId', 'messages', 'topic', 'speakers', 'lastSpokeAt', 'aiStreak', 'aiStreakKind', 'sisters'];
   for (const bad of [null, undefined, 'x', {}, 0, revoked(), badProxy()]) {
@@ -59,6 +63,23 @@ test('groupState：topic/seq/点名回退/ts 原样与时间全序', () => {
   assert.deepEqual(ids(groupState(seq, '100')), ['q1', 'q2', 'q3']);
   const n = groupState([ev('tsn', 1700000000000, { source: { kind: 'her' } })], '100');
   assert.equal(n.messages[0].ts, null);
+  const t4 = groupState([ev('t3', '2026-12-15T11:02:00Z', { source: { kind: 'guest', person_id: 'p1' }, topic: '   ', meta: { topic: '第三' }, body: 'c' }),
+    ev('t4', '2026-12-15T11:03:00Z', { source: { kind: 'guest', person_id: 'p1' }, body: '话题：正文猜的' })], '100');
+  assert.equal(t4.topic, '第三');
+  const sr = groupState([
+    ev('s1', '2026-12-15T12:00:00Z', { source: { kind: 'guest' }, body: 'hi' }),
+    ev('s2', '2026-12-15T12:01:00Z', { source: { kind: 'her' }, body: 'x' }),
+    ev('s3', '2026-12-15T12:02:00Z', { source: {}, body: 'y' }),
+  ], '100');
+  assert.deepEqual(sr.messages.map((m) => m.sender), ['guest', 'her', null]);
+  assert.deepEqual(sr.speakers, [{ personId: 'guest', lastTs: '2026-12-15T12:00:00Z' }]);
+  const a2 = groupState([ev('a2', '2026-12-15T13:00:00Z', { source: { kind: 'guest', person_id: 'p1' }, mentions: ['x', 'x', 'y'], replyTo: 'r0' })], '100').messages[0];
+  assert.deepEqual(a2.addressedTo, ['x', 'y']); assert.equal(a2.replyTo, 'r0');
+  const herEv = (k) => ev(`h${k}`, `2026-12-15T13:0${k}:00Z`, { source: { kind: 'her' } });
+  const guestEv = ev('g1', '2026-12-15T13:03:00Z', { source: { kind: 'guest', person_id: 'p1' } });
+  const st = groupState([herEv(0), herEv(1), guestEv, herEv(4), herEv(5)], '100');
+  assert.equal(st.aiStreak, 2); assert.equal(st.lastSpokeAt, '2026-12-15T13:05:00Z');
+  assert.equal(groupState([guestEv], '100').lastSpokeAt, null);
 });
 
 test('aiStreak：opts.accountId+姐妹集识别 bot，只有人类重置，自己/回流计一次', () => {
@@ -107,6 +128,16 @@ test('groupCards/mergeGroupCards：派生与并入 people 不变，纯函数不�
   const r = groupCards(events, '100');
   assert.equal(r.ok, true); assert.deepEqual(r.cards, [{ personId: 'p1', nickname: '小A2', card: '组内名', role: 'admin' }]);
   assert.deepEqual(groupCards([], '100'), { ok: true, cards: [] });
+  const more = [
+    ev('c4', '2026-12-15T10:03:00Z', { source: { kind: 'her', person_id: 'p1', nickname: '不应入' }, body: 'd' }),
+    ev('c5', '2026-12-15T10:04:00Z', { source: { kind: 'guest', nickname: '无号' }, body: 'f' }),
+    ev('c6', '2026-12-15T10:05:00Z', { source: { kind: 'guest', person_id: 'p3' }, nickname: '顶层B', role: 'member', body: 'g' }),
+    ev('c7', '2026-12-15T10:06:00Z', { source: { kind: 'guest', person_id: 'p2', nickname: '小B' }, body: 'h' }),
+  ];
+  assert.deepEqual(groupCards(more, '100').cards, [
+    { personId: 'p2', nickname: '小B', card: null, role: null },
+    { personId: 'p3', nickname: '顶层B', card: null, role: 'member' },
+  ]);
   for (const bad of [null, undefined, 'x', {}, 0, revoked(), badProxy()]) assert.deepEqual(groupCards(bad, '100'), { ok: false, cards: null });
   const people = [{ personId: 'p1', lastTs: 'x', groupCards: { '200': { nickname: '旧' }, keep: 1 } }, { personId: 'p9' }, null, 'x'];
   const snap = JSON.stringify(people);
@@ -116,6 +147,10 @@ test('groupCards/mergeGroupCards：派生与并入 people 不变，纯函数不�
   assert.equal('groupCards' in merged.people[1], false);
   assert.equal(JSON.stringify(people), snap);
   for (const [pp, gg, cc] of [[null, '100', r.cards], [people, null, r.cards], [people, '100', null], [people, '', r.cards]]) assert.deepEqual(mergeGroupCards(pp, gg, cc), { ok: false, people: null });
+  const r2 = mergeGroupCards([{ personId: 'p1' }], 'g', [{ personId: 'p1', nickname: 'a' }, { personId: 'p1', nickname: 'b', card: 'c', role: 'r' }, { bad: 1 }, null, { personId: '' }]);
+  assert.deepEqual(r2.people[0].groupCards, { g: { nickname: 'b', card: 'c', role: 'r' } });
+  const r3 = mergeGroupCards([{ personId: 'p1' }], '100', []);
+  assert.equal(r3.ok, true); assert.equal('groupCards' in r3.people[0], false);
 });
 
 test('纯函数：深冻结/getter 抛/稀疏/撤销 Proxy 不抛、不改入参、无 score', () => {
@@ -135,4 +170,23 @@ test('纯函数：深冻结/getter 抛/稀疏/撤销 Proxy 不抛、不改入参
   const badArr = new Proxy([], { get() { throw new Error('boom'); } });
   assert.equal(groupState(badArr, '100').ok, false);
   assert.equal(groupCards(badArr, '100').ok, false);
+  assert.equal(mergeGroupCards(badArr, '100', []).ok, false);
+  assert.deepEqual(ids(groupState(sparse, '100')), ['m1']);
+});
+
+test('r1 回归：ts 输出不转串 / 混合排序全序 / speakers 兜底 / merge 读抛 fail-closed', () => {
+  const n = groupState([{ audience: { kind: 'group', id: '100' }, source: { kind: 'her' }, ts: 1700000000000 }], '100');
+  assert.equal(n.ok, true); assert.equal(n.messages[0].ts, null); assert.equal(n.lastSpokeAt, null);
+  const ge = (pid, ts) => ({ audience: { kind: 'group', id: '100' }, source: { kind: 'guest', person_id: pid }, ts });
+  const sp = groupState([ge('p1', 1700000000000), ge('p2', 1700000000001)], '100');
+  assert.deepEqual(sp.messages.map((m) => m.sender), ['p1', 'p2']);
+  assert.deepEqual(sp.speakers, [{ personId: 'p1', lastTs: null }, { personId: 'p2', lastTs: null }]);
+  const mixed = [ev('late', '2026-12-15T14:02:00Z', { source: { kind: 'guest', person_id: 'p1' } }), ev('none', 'not-a-time', { source: { kind: 'guest', person_id: 'p1' } }), ev('early', '2026-12-15T14:00:00Z', { source: { kind: 'guest', person_id: 'p1' } })];
+  assert.deepEqual(ids(groupState(mixed, '100')), ['early', 'late', 'none']);
+  const p = { personId: 'p1' }; Object.defineProperty(p, 'name', { enumerable: true, get() { throw new Error('boom'); } });
+  assert.deepEqual(mergeGroupCards([p], '100', []), { ok: false, people: null });
+  const p2 = { personId: 'p1' }; Object.defineProperty(p2, 'groupCards', { get() { throw new Error('boom'); } });
+  assert.deepEqual(mergeGroupCards([p2], '100', [{ personId: 'p1', nickname: 'a' }]), { ok: false, people: null });
+  const p3 = { personId: 'p1', groupCards: { get x() { throw new Error('boom'); } } };
+  assert.deepEqual(mergeGroupCards([p3], '100', [{ personId: 'p1', nickname: 'a' }]), { ok: false, people: null });
 });
