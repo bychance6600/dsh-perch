@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
     const CSS = '.perch-app{box-sizing:border-box;height:100%;overflow:auto;padding:28px 24px;background:linear-gradient(165deg,#081729 0%,#071727 58%,#081729 100%);color:#FFF3DC;font-family:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei UI",sans-serif;line-height:1.78}' +
       '.perch-app .perch-title{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-weight:500;letter-spacing:.045em;font-size:28px;margin:0 0 8px;color:#FFF3DC} .perch-app .perch-date{margin:0;color:#C1D6E1;font-size:13px} .perch-app .perch-art{max-width:360px;margin:10px 0 12px} .perch-app .perch-art svg{display:block;width:100%;height:auto}' +
       '.perch-app .perch-note{margin:8px 0;color:#C1D6E1;font-size:14px} .perch-app .perch-error{color:#FFDA9E} .perch-app .perch-btn{font:inherit;line-height:1.78;margin-top:8px;padding:8px 22px;border:0;border-radius:10px;background:#FFDA9E;color:#081729;cursor:pointer} .perch-app .perch-btn:disabled{opacity:.6;cursor:default}' +
+      ' .perch-app .perch-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-entry{font:inherit;text-align:left;margin:8px 0;padding:14px 16px;border:1px solid #FFDA9E;border-radius:10px;background:rgba(255,218,158,.06);color:#FFF3DC;cursor:pointer} .perch-app .perch-stats{list-style:none;padding:0;margin:12px 0;display:flex;flex-wrap:wrap;gap:10px} .perch-app .perch-stat{padding:8px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-stat b{margin-left:8px;color:#FFDA9E;font-weight:600}' +
       ' .perch-app .perch-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-day-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px} .perch-app .perch-day-list{list-style:none;padding:0;margin:12px 0} .perch-app .perch-day-item{margin:0 0 12px;padding:12px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-day-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-day-ep{color:#FFDA9E;font-size:12px} .perch-app .perch-day-body{margin:6px 0 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-warn{color:#FFDA9E}';
 
     const STOP_TEXT = {
@@ -29,6 +30,10 @@ window.__ModuleLoader__.load({
       const data = await getJson('/perch/api/today?date=' + encodeURIComponent(date == null ? '' : date) + '&tz=' + encodeURIComponent(tz == null ? '' : tz));
       if (data && data.ok === true) return data;
       return { ok: false, reason: data && typeof data.reason === 'string' ? data.reason : '' };
+    }
+    async function fetchOverview() {
+      const data = await getJson('/perch/api/overview');
+      return data && data.ok === true ? data : { ok: false };
     }
     async function fetchBodies(ids) {
       const list = []; const seen = new Set();
@@ -116,13 +121,71 @@ window.__ModuleLoader__.load({
       }
       return h('div', { className: 'perch-app' },
         h('div', { className: 'perch-nav' },
-          h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回首页')),
+          h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回首页'),
+          h('button', { type: 'button', className: 'perch-btn perch-map-btn', onClick: props.onMap }, '记忆图谱')),
         h('h1', { className: 'perch-title' }, '今天'),
         h('div', { className: 'perch-nav' },
           h('button', { type: 'button', className: 'perch-btn perch-day-prev', onClick: () => setDate((d) => moveDay(d, -1)) }, '前一天'),
           h('span', { className: 'perch-day-date' }, shownDate),
           h('button', { type: 'button', className: 'perch-btn perch-day-next', onClick: () => setDate((d) => moveDay(d, 1)) }, '后一天')),
         t && t.coverage === 'partial' ? h('p', { className: 'perch-note perch-warn' }, '记录不完整，可能遗漏') : null,
+        content);
+    }
+
+    const OV_ACTIONS = [['say', '说'], ['see', '看见'], ['think', '想'], ['do', '做']];
+    const OV_FAIL = '总览读不出来，稍后再试';
+    const OV_EMPTY = '还没有可看的记录';
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+    const tsText = (v) => (typeof v === 'string' && v !== '' ? v : '—');
+
+    function MapView(props) {
+      return h('div', { className: 'perch-app' },
+        h('div', { className: 'perch-nav' },
+          h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
+        h('h1', { className: 'perch-title' }, '记忆图谱'),
+        h('p', { className: 'perch-note' }, '这里是她留下的痕迹，挑一处慢慢看。'),
+        h('button', { type: 'button', className: 'perch-entry perch-map-overview', onClick: props.onOverview }, '总览'));
+    }
+
+    function OverviewView(props) {
+      const api = props.api || {};
+      const [view, setView] = useState({ busy: true });
+      const seq = useRef(0);
+      function load() {
+        const mine = seq.current + 1;
+        seq.current = mine;
+        setView({ busy: true });
+        (async () => {
+          let r;
+          try { r = await api.fetchOverview(); } catch { r = { ok: false }; }
+          if (seq.current !== mine) return;
+          if (!r || r.ok !== true) { setView({ busy: false, fail: true }); return; }
+          setView({ busy: false, data: r.overview && typeof r.overview === 'object' ? r.overview : {} });
+        })();
+      }
+      useEffect(() => { load(); return () => { seq.current += 1; }; }, []);
+      const o = view.data;
+      let content;
+      if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.fail || !o) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, OV_FAIL);
+      else if (num(o.events) <= 0) content = h('p', { className: 'perch-note perch-empty' }, OV_EMPTY);
+      else {
+        const by = o.byAction && typeof o.byAction === 'object' ? o.byAction : {};
+        const stats = OV_ACTIONS.map(([k, label]) => h('li', { key: k, className: 'perch-stat perch-stat-' + k },
+          label + '（' + k + '）', h('b', null, String(num(by[k])))));
+        const noAction = num(o.noAction);
+        if (noAction > 0) stats.push(h('li', { key: 'noAction', className: 'perch-stat' }, '未分类', h('b', null, String(noAction))));
+        content = h('div', null,
+          h('p', { className: 'perch-note perch-overview-range' }, '日期范围：' + tsText(o.firstTs) + ' – ' + tsText(o.lastTs)),
+          h('p', { className: 'perch-note perch-overview-total' }, '事件：', h('b', null, String(num(o.events)))),
+          h('ul', { className: 'perch-stats' }, stats));
+      }
+      return h('div', { className: 'perch-app' },
+        h('div', { className: 'perch-nav' },
+          h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回图谱入口'),
+          h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
+        h('h1', { className: 'perch-title' }, '总览'),
+        view.busy || view.fail || !o ? h('button', { type: 'button', className: 'perch-btn', onClick: load }, '再试一次') : null,
         content);
     }
 
@@ -150,7 +213,9 @@ window.__ModuleLoader__.load({
         setBusy(false);
       }
 
-      if (page === 'today') return h(TodayView, { api, onBack: () => setPage('home') });
+      if (page === 'today') return h(TodayView, { api, onBack: () => setPage('home'), onMap: () => setPage('map') });
+      if (page === 'map') return h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview') });
+      if (page === 'overview') return h(OverviewView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
 
       const now = new Date();
       const dateText = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + '日一二三四五六'.charAt(now.getDay());
@@ -166,7 +231,8 @@ window.__ModuleLoader__.load({
         h(PerchArt),
         action,
         error ? h('p', { className: 'perch-note perch-error', role: 'alert' }, error) : null,
-        h('button', { type: 'button', className: 'perch-btn perch-today-btn', onClick: () => setPage('today') }, '看看今天'));
+        h('button', { type: 'button', className: 'perch-btn perch-today-btn', onClick: () => setPage('today') }, '看看今天'),
+        h('button', { type: 'button', className: 'perch-btn perch-map-btn', onClick: () => setPage('map') }, '记忆图谱'));
     }
 
     function PerchIcon({ size = 16 }) {
@@ -179,7 +245,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const api = {
-          fetchEntry, fetchToday, fetchBodies,
+          fetchEntry, fetchToday, fetchBodies, fetchOverview,
           openSession(id) {
             try {
               const svc = ctx.get('uiWorkspace');

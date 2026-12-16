@@ -2,10 +2,11 @@ import { continueEntry } from '../src/continueentry.js';
 import { readEvents } from '../src/snapshot.js';
 import { readToday } from '../src/dayread.js';
 import { readBodies } from '../src/readbodies.js';
+import { readOverview } from '../src/readquery.js';
 
 export const inject = ['webServer'];
 
-const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_PATH = '/perch/api/bodies';
+const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_PATH = '/perch/api/bodies', OVERVIEW_PATH = '/perch/api/overview';
 const JSON_TYPE = 'application/json; charset=utf-8';
 
 function fail(res) {
@@ -69,6 +70,16 @@ function bodiesHandler(config) {
   });
 }
 
+function overviewHandler(config) {
+  return getOnly((req) => {
+    void req.url; // 本路由不收查询参数；坏请求在这里进 500
+    const ev = eventsOf(config);
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const r = readOverview(ev.events, readerOf(config), { grants: grantsOf(config), now: Date.now() });
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
 export function apply(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
@@ -106,5 +117,6 @@ export function apply(ctx, config = {}) {
   try {
     ctx.effect(() => server.register({ kind: 'exact', path: TODAY_PATH, handler: todayHandler(config) }), 'perch: today route');
     ctx.effect(() => server.register({ kind: 'exact', path: BODIES_PATH, handler: bodiesHandler(config) }), 'perch: bodies route');
+    ctx.effect(() => server.register({ kind: 'exact', path: OVERVIEW_PATH, handler: overviewHandler(config) }), 'perch: overview route');
   } catch { /* registration failure never propagates */ }
 }
