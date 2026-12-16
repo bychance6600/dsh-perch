@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import * as M from '../../src/toolsay.js';
 import { openLedger } from '../../src/ledger.js';
 import { readEvents } from '../../src/snapshot.js';
+import { DEFAULT_POLICY } from '../../src/speechpolicy.js';
 const NOW = '2026-12-16T10:00:00Z';
 const GROUP = { audience: { kind: 'group', id: 'g0' } };
 const GIN = { whitelisted: true, participation: 'balanced', sinceLastGroupMin: 10, groupSentToday: 0, hour: 10, sentThisRound: 0, mentionStrangers: false };
@@ -60,6 +61,24 @@ test('群主动走 groupDeliveryVerdict 七条、不走 proactiveVerdict 他人�
   const h4 = mk(t, { activeConversation: GROUP, speech: { sentThisRound: 0, sinceLastContactMin: 5, hour: 10 } });
   assert.deepEqual(await say(h4.deps, '主人冷却仍旧走 proactive'), { ok: true, outcome: 'deferred_by_policy' });
   assert.deepEqual(tagsOf(h4.events()[0]), ['cooldown']);
+});
+test('person 主动：映射 acquaintance，60 分钟冷却生效，开关默认关', async (t) => {
+  const policy = { ...DEFAULT_POLICY, acquaintanceEnabled: true };
+  const ask = (deps, text) => M.perchSay({ text, to: 'person', target: 'p1' }, deps);
+  const cool = mk(t, { policy, speech: { sentThisRound: 0, sinceLastContactMin: 30, hour: 10 } });
+  assert.deepEqual(await ask(cool.deps, '还没到点'), { ok: true, outcome: 'deferred_by_policy' });
+  assert.deepEqual(tagsOf(cool.events()[0]), ['cooldown']); assert.equal(cool.calls.length, 0);
+  const ok = mk(t, { policy, speech: { sentThisRound: 0, sinceLastContactMin: 60, hour: 10 } });
+  assert.deepEqual(await ask(ok.deps, '到点了'), { ok: true, outcome: 'delivered' });
+  assert.equal(ok.calls.length, 1);
+  const off = mk(t, { speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 10 } });
+  assert.deepEqual(await ask(off.deps, '开关关着'), { ok: true, outcome: 'deferred_by_policy' });
+  assert.deepEqual(tagsOf(off.events()[0]), ['switch-off']); assert.equal(off.calls.length, 0);
+  const grp = mk(t, { speech: { sentThisRound: 0, sinceLastContactMin: 1, hour: 10 } });
+  assert.deepEqual(await groupSay(grp.deps, '群冷却独立'), { ok: true, outcome: 'delivered' });
+  const grpNo = mk(t, { groupInput: { ...GIN, hour: 2 }, speech: { sentThisRound: 0, sinceLastContactMin: 1, hour: 10 } });
+  assert.deepEqual(await groupSay(grpNo.deps, '群静默时段'), { ok: true, outcome: 'deferred_by_policy' });
+  assert.deepEqual(tagsOf(grpNo.events()[0]), ['quiet-hours']); assert.equal(grpNo.calls.length, 0);
 });
 test('token acquire 失败 → deferred，写 suppressed token 标签、不 release', async (t) => {
   let rel = 0;

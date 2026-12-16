@@ -179,7 +179,7 @@ export async function perchSay(args, deps) {
           const gv = groupDeliveryVerdict(deps.groupInput, deps.groupPolicy);
           if (gv.allowed !== true) return await defer([String(gv.reason ?? 'deferred')]);
         } else {
-          const targetKind = aud.kind === 'owner' ? 'owner' : 'other';
+          const targetKind = aud.kind === 'owner' ? 'owner' : 'acquaintance';
           const verdict = proactiveVerdict({ targetKind, sentThisRound: sp.sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);
           if (verdict.allowed !== true) return await defer([String(verdict.reason ?? 'deferred')]);
         }
