@@ -2,11 +2,12 @@ import { continueEntry } from '../src/continueentry.js';
 import { readEvents } from '../src/snapshot.js';
 import { readToday } from '../src/dayread.js';
 import { readBodies } from '../src/readbodies.js';
-import { readOverview } from '../src/readquery.js';
+import { readOverview, readRevisions, readSources, readMemoryStatus } from '../src/readquery.js';
 
 export const inject = ['webServer'];
 
 const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_PATH = '/perch/api/bodies', OVERVIEW_PATH = '/perch/api/overview';
+const REVISIONS_PATH = '/perch/api/revisions', SOURCES_PATH = '/perch/api/sources', MEMORY_PATH = '/perch/api/memory-status';
 const JSON_TYPE = 'application/json; charset=utf-8';
 
 function fail(res) {
@@ -80,6 +81,40 @@ function overviewHandler(config) {
   });
 }
 
+function revisionsHandler(config) {
+  return getOnly((req) => {
+    void req.url;
+    const ev = eventsOf(config);
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const r = readRevisions(ev.events, readerOf(config), { grants: grantsOf(config), now: Date.now() });
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
+function sourcesHandler(config) {
+  return getOnly((req) => {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const raw = q.get('ids');
+    const ids = []; const seen = new Set();
+    if (raw) for (const part of raw.split(',')) { const s = part.trim(); if (s !== '' && !seen.has(s)) { seen.add(s); ids.push(s); } }
+    if (ids.length > 50) return { ok: false, reason: 'bad-request' };
+    const ev = eventsOf(config);
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const r = readSources(ev.events, ids, readerOf(config), { grants: grantsOf(config), now: Date.now() });
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
+function memoryStatusHandler(config) {
+  return getOnly((req) => {
+    void req.url;
+    const ev = eventsOf(config);
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const r = readMemoryStatus(ev.events, readerOf(config), { grants: grantsOf(config), now: Date.now() });
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
 export function apply(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
@@ -118,5 +153,8 @@ export function apply(ctx, config = {}) {
     ctx.effect(() => server.register({ kind: 'exact', path: TODAY_PATH, handler: todayHandler(config) }), 'perch: today route');
     ctx.effect(() => server.register({ kind: 'exact', path: BODIES_PATH, handler: bodiesHandler(config) }), 'perch: bodies route');
     ctx.effect(() => server.register({ kind: 'exact', path: OVERVIEW_PATH, handler: overviewHandler(config) }), 'perch: overview route');
+    ctx.effect(() => server.register({ kind: 'exact', path: REVISIONS_PATH, handler: revisionsHandler(config) }), 'perch: revisions route');
+    ctx.effect(() => server.register({ kind: 'exact', path: SOURCES_PATH, handler: sourcesHandler(config) }), 'perch: sources route');
+    ctx.effect(() => server.register({ kind: 'exact', path: MEMORY_PATH, handler: memoryStatusHandler(config) }), 'perch: memory-status route');
   } catch { /* registration failure never propagates */ }
 }

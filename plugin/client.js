@@ -9,7 +9,8 @@ window.__ModuleLoader__.load({
       '.perch-app .perch-title{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-weight:500;letter-spacing:.045em;font-size:28px;margin:0 0 8px;color:#FFF3DC} .perch-app .perch-date{margin:0;color:#C1D6E1;font-size:13px} .perch-app .perch-art{max-width:360px;margin:10px 0 12px} .perch-app .perch-art svg{display:block;width:100%;height:auto}' +
       '.perch-app .perch-note{margin:8px 0;color:#C1D6E1;font-size:14px} .perch-app .perch-error{color:#FFDA9E} .perch-app .perch-btn{font:inherit;line-height:1.78;margin-top:8px;padding:8px 22px;border:0;border-radius:10px;background:#FFDA9E;color:#081729;cursor:pointer} .perch-app .perch-btn:disabled{opacity:.6;cursor:default}' +
       ' .perch-app .perch-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-entry{font:inherit;text-align:left;margin:8px 0;padding:14px 16px;border:1px solid #FFDA9E;border-radius:10px;background:rgba(255,218,158,.06);color:#FFF3DC;cursor:pointer} .perch-app .perch-stats{list-style:none;padding:0;margin:12px 0;display:flex;flex-wrap:wrap;gap:10px} .perch-app .perch-stat{padding:8px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-stat b{margin-left:8px;color:#FFDA9E;font-weight:600}' +
-      ' .perch-app .perch-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-day-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px} .perch-app .perch-day-list{list-style:none;padding:0;margin:12px 0} .perch-app .perch-day-item{margin:0 0 12px;padding:12px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-day-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-day-ep{color:#FFDA9E;font-size:12px} .perch-app .perch-day-body{margin:6px 0 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-warn{color:#FFDA9E}';
+      ' .perch-app .perch-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-day-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px} .perch-app .perch-day-list{list-style:none;padding:0;margin:12px 0} .perch-app .perch-day-item{margin:0 0 12px;padding:12px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-day-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-day-ep{color:#FFDA9E;font-size:12px} .perch-app .perch-day-body{margin:6px 0 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-warn{color:#FFDA9E}' +
+      ' .perch-app .perch-rel-item{margin:0 0 14px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-rel-title{font-size:18px;margin:0 0 6px;font-weight:500} .perch-app .perch-rel-label{margin:8px 0 2px;font-size:13px;color:#FFDA9E;font-weight:600} .perch-app .perch-rel-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-rel-src{color:#C1D6E1;font-size:12px;margin:4px 0} .perch-app .perch-rel-pair{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 12px} .perch-app .perch-rel-side{flex:1 1 220px;min-width:0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-rel-side-title{margin:0 0 4px;font-size:13px;color:#FFDA9E}';
 
     const STOP_TEXT = {
       'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新',
@@ -47,6 +48,22 @@ window.__ModuleLoader__.load({
           for (const item of data.items) if (item && typeof item.id === 'string') byId[item.id] = item;
         }
         return { ok: true, byId };
+      } catch { return { ok: false }; }
+    }
+    async function fetchRevisions() { const data = await getJson('/perch/api/revisions'); return data && data.ok === true ? data : { ok: false }; }
+    async function fetchMemoryStatus() { const data = await getJson('/perch/api/memory-status'); return data && data.ok === true ? data : { ok: false }; }
+    async function fetchSources(ids) {
+      const list = []; const seen = new Set();
+      try { if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string' && id.trim() !== '' && !seen.has(id)) { seen.add(id); list.push(id); } } catch { return { ok: false }; }
+      if (list.length === 0) return { ok: true, items: [], missing: [] };
+      try {
+        const items = [];
+        for (let i = 0; i < list.length; i += 50) {
+          const data = await getJson('/perch/api/sources?ids=' + encodeURIComponent(list.slice(i, i + 50).join(',')));
+          if (!data || data.ok !== true || !Array.isArray(data.items)) return { ok: false };
+          for (const item of data.items) items.push(item);
+        }
+        return { ok: true, items, missing: [] };
       } catch { return { ok: false }; }
     }
 
@@ -144,7 +161,93 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
         h('h1', { className: 'perch-title' }, '记忆图谱'),
         h('p', { className: 'perch-note' }, '这里是她留下的痕迹，挑一处慢慢看。'),
-        h('button', { type: 'button', className: 'perch-entry perch-map-overview', onClick: props.onOverview }, '总览'));
+        h('button', { type: 'button', className: 'perch-entry perch-map-overview', onClick: props.onOverview }, '总览'),
+        h('button', { type: 'button', className: 'perch-entry perch-map-relations', onClick: props.onRelations }, '关系'));
+    }
+
+    const REL_FAIL = '关系读不出来，稍后再试';
+    const REL_EMPTY = '还没有改口记录';
+    const relVal = (v) => (v === null || v === undefined || v === '' ? '—' : String(v));
+    function relSrcLine(src) {
+      const kind = src && src.source && typeof src.source === 'object' ? src.source.kind : null;
+      return '出处：kind=' + relVal(kind) + ' ts=' + relVal(src && src.ts) + ' type=' + relVal(src && src.type) + ' action=' + relVal(src && src.action);
+    }
+    function relBlock(id, view) {
+      const b = view.bodies[id];
+      if (!b || typeof b !== 'object') return null;
+      const src = view.sources[id];
+      return h('div', { className: 'perch-rel-block', key: id },
+        h('p', { className: 'perch-rel-body' }, typeof b.body === 'string' ? b.body : ''),
+        b.truncated === true ? h('p', { className: 'perch-note' }, '仅显示部分原文') : null,
+        src ? h('p', { className: 'perch-rel-src' }, relSrcLine(src)) : null);
+    }
+    function RelationsView(props) {
+      const api = props.api || {};
+      const [view, setView] = useState({ busy: true });
+      const seq = useRef(0);
+      function load() {
+        const mine = seq.current + 1;
+        seq.current = mine;
+        setView({ busy: true });
+        (async () => {
+          let r, m;
+          try { [r, m] = await Promise.all([api.fetchRevisions(), api.fetchMemoryStatus()]); } catch { r = null; m = null; }
+          if (seq.current !== mine) return;
+          if (!r || r.ok !== true || !m || m.ok !== true) { setView({ busy: false, fail: true }); return; }
+          const revisions = Array.isArray(r.revisions) ? r.revisions : [];
+          const st = m.status && typeof m.status === 'object' ? m.status : {};
+          const pairs = Array.isArray(st.contradictions) ? st.contradictions : [];
+          const ids = []; const seen = new Set();
+          const add = (id) => { if (typeof id === 'string' && id !== '' && !seen.has(id)) { seen.add(id); ids.push(id); } };
+          for (const rev of revisions) if (rev && typeof rev === 'object') { add(rev.id); for (const id of (Array.isArray(rev.refs) ? rev.refs : [])) add(id); }
+          for (const p of pairs) { if (p && typeof p === 'object') { add(p.a); add(p.b); } }
+          let b = { ok: true, byId: {} }, s = { ok: true, items: [] };
+          if (ids.length > 0) {
+            try { [b, s] = await Promise.all([api.fetchBodies(ids), api.fetchSources(ids)]); } catch { b = null; s = null; }
+            if (seq.current !== mine) return;
+          }
+          if (!b || b.ok !== true || !s || s.ok !== true) { setView({ busy: false, fail: true }); return; }
+          const src = {};
+          if (Array.isArray(s.items)) for (const item of s.items) if (item && typeof item.id === 'string') src[item.id] = item;
+          setView({ busy: false, revisions, contradictions: pairs, bodies: b.byId || {}, sources: src });
+        })();
+      }
+      useEffect(() => { load(); return () => { seq.current += 1; }; }, []);
+      let content;
+      if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.fail) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, REL_FAIL);
+      else {
+        const rows = [];
+        for (const rev of (Array.isArray(view.revisions) ? view.revisions : [])) {
+          if (!rev || typeof rev !== 'object') continue;
+          const refs = Array.isArray(rev.refs) ? rev.refs : [];
+          const orig = [];
+          for (const id of refs) { const blk = relBlock(id, view); if (blk) orig.push(blk); }
+          rows.push(h('section', { className: 'perch-rel-item', key: String(rev.id) },
+            h('h2', { className: 'perch-rel-title' }, '原先 → 后来'), h('h3', { className: 'perch-rel-label' }, '原先'),
+            refs.length === 0 ? h('p', { className: 'perch-note' }, '没有指向原先的记录') : h('div', { className: 'perch-rel-orig' }, orig),
+            h('h3', { className: 'perch-rel-label' }, '后来'), relBlock(rev.id, view)));
+        }
+        const pairs = [];
+        for (let i = 0; i < (Array.isArray(view.contradictions) ? view.contradictions.length : 0); i += 1) {
+          const p = view.contradictions[i];
+          if (!p || typeof p.a !== 'string' || typeof p.b !== 'string') continue;
+          if (!view.bodies[p.a] || !view.bodies[p.b]) continue;
+          pairs.push(h('div', { className: 'perch-rel-pair', key: 'pair-' + i },
+            h('h3', { className: 'perch-rel-label' }, '矛盾 ' + p.a + ' 与 ' + p.b),
+            h('div', { className: 'perch-rel-side perch-rel-a' }, relBlock(p.a, view)), h('div', { className: 'perch-rel-side perch-rel-b' }, relBlock(p.b, view))));
+        }
+        content = h('div', null,
+          rows.length > 0 ? h('div', { className: 'perch-rel-list' }, rows) : h('p', { className: 'perch-note perch-empty' }, REL_EMPTY),
+          pairs.length > 0 ? h('div', { className: 'perch-rel-contra' }, pairs) : null);
+      }
+      return h('div', { className: 'perch-app' },
+        h('div', { className: 'perch-nav' },
+          h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回图谱入口'),
+          h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
+        h('h1', { className: 'perch-title' }, '关系'),
+        view.busy || view.fail ? h('button', { type: 'button', className: 'perch-btn', onClick: load }, '再试一次') : null,
+        content);
     }
 
     function OverviewView(props) {
@@ -214,8 +317,9 @@ window.__ModuleLoader__.load({
       }
 
       if (page === 'today') return h(TodayView, { api, onBack: () => setPage('home'), onMap: () => setPage('map') });
-      if (page === 'map') return h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview') });
+      if (page === 'map') return h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview'), onRelations: () => setPage('relations') });
       if (page === 'overview') return h(OverviewView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
+      if (page === 'relations') return h(RelationsView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
 
       const now = new Date();
       const dateText = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + '日一二三四五六'.charAt(now.getDay());
@@ -245,7 +349,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const api = {
-          fetchEntry, fetchToday, fetchBodies, fetchOverview,
+          fetchEntry, fetchToday, fetchBodies, fetchOverview, fetchRevisions, fetchMemoryStatus, fetchSources,
           openSession(id) {
             try {
               const svc = ctx.get('uiWorkspace');

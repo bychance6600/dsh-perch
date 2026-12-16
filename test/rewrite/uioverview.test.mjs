@@ -36,7 +36,7 @@ test('host: overview exact route registered, default auth, ok counts and range',
   try {
     const before = readFileSync(f.file, 'utf8');
     const { seen, routes } = host({ ledgerFile: f.file, instanceId: 'inst-1' });
-    assert.equal(seen.routes.length, 4);
+    assert.equal(seen.routes.length, 7);
     const r = routes[O];
     assert.equal(r.kind, 'exact'); assert.notEqual(r.auth, 'anonymous'); assert.equal(typeof r.handler, 'function');
     const res = ask(r);
@@ -51,7 +51,7 @@ test('host: overview exact route registered, default auth, ok counts and range',
     assert.equal(o.firstTs, iso(0)); assert.equal(o.lastTs, iso(3));
     assert.equal(readFileSync(f.file, 'utf8'), before);
     for (const x of seen.disposers) x.d();
-    assert.equal(seen.disposed, 4);
+    assert.equal(seen.disposed, 7);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
 
@@ -144,9 +144,9 @@ test('client: graph entry only overview; ok renders events/actions/range; no for
   btn(el, '记忆图谱').props.onClick();
   el = render({ api });
   const labels = all(el, (e) => e.type === 'button').map((b) => text(b.props.children));
-  assert.deepEqual(labels, ['返回首页', '总览']);
+  assert.deepEqual(labels, ['返回首页', '总览', '关系']);
   const mapText = text(el);
-  for (const w of ['关系', '记忆状态', '实体', '星图', '检索']) assert.ok(!mapText.includes(w), w);
+  for (const w of ['记忆状态', '实体', '星图', '检索']) assert.ok(!mapText.includes(w), w);
   btn(el, '总览').props.onClick();
   el = render({ api });
   assert.ok(text(el).includes('正在读…'));
