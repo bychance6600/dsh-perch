@@ -61,15 +61,24 @@ function readReadScopes(value) {
   } catch { return null; }
 }
 
-/** 检索前排除日记（默认）：保序、不改入参、不抛；坏条目不进检索（fail-closed）。 */
-function withoutDiary(events) {
+/** 感知事件（H08，core-199）：带 host-see/look/notice/notice:* 标牌的 see 事件不参与普通检索。 */
+export function isPerceptionEvent(e) {
+  try {
+    return e !== null && typeof e === 'object' && e.type === 'see' && Array.isArray(e.tags)
+      && e.tags.some((t) => t === 'host-see' || t === 'look' || t === 'notice' || String(t).startsWith('notice:'));
+  } catch { return false; }
+}
+
+/** 检索前排除：日记默认排除（includeDiary:true 保留），感知事件恒排除（core-199）；保序、不改入参、不抛；坏条目不进检索。 */
+function scopeEvents(events, includeDiary) {
   if (!safeIsArray(events)) return events;
   const out = [];
   let length = 0; try { length = events.length; } catch { return out; }
   for (let i = 0; i < length; i += 1) {
     try {
       const event = events[i];
-      if (!isDiary(event)) out.push(event);
+      if (includeDiary !== true && isDiary(event)) continue;
+      if (!isPerceptionEvent(event)) out.push(event);
     } catch { /* 坏条目不进检索 */ }
   }
   return out;
@@ -218,6 +227,7 @@ const badInput = () => ({ results: [], abstained: true, reason: 'bad-input', lay
  *   readScopes = null, withTaint = false, includeDiary = false })
  * → { results, abstained, reason, layersUsed, guesses }（withTaint 生效时多一个 tainted）。
  * includeDiary 缺省 false：检索前排除 isDiary 事件（日记不参与普通召回）；true 才保留（kind='diary' 用）。
+ * 感知事件（isPerceptionEvent）恒排除（core-199）。
  */
 export function search(events, query, options = {}) {
   const { limit, embed, expand, aliases, readScopes, withTaint, includeDiary } = readOptions(options);
@@ -227,8 +237,8 @@ export function search(events, query, options = {}) {
   if (!safeIsArray(events) || typeof query !== 'string') {
     return finish(events, badInput(), readScopes, withTaint);
   }
-  // core-183：检索默认排除日记（includeDiary:true 保留）；各层、ACL 视图、taint 统一看 scoped。
-  const scoped = includeDiary ? events : withoutDiary(events);
+  // core-183：检索默认排除日记（includeDiary:true 保留）；core-199：感知事件恒排除；各层、ACL 视图、taint 统一看 scoped。
+  const scoped = scopeEvents(events, includeDiary);
 
   const parsed = parseQuery(query, { aliases });
   const attempts = [];

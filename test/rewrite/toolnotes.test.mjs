@@ -164,3 +164,26 @@ test('补充：derived/非 her revise/guest 不可见拒引；diary 排除独立
   const r = perchRecall({ query: '湖边', limit: 5 }, f4.deps());
   assert.ok(r.items.length === 3 && r.items.reduce((n, x) => n + (x.text?.length ?? 0), 0) <= 4000 && r.items[2].truncated === true);
 });
+
+test('核心199：perchRecall 排除感知事件（host-see/look/notice/notice:*），普通 see 与普通事件照常', (t) => {
+  const { file, deps } = fresh(t);
+  const note = writeNote({ file, kind: 'judgment', body: '湖边判断', now: NOW });
+  const raw = (seq, id, tags) => JSON.stringify({
+    seq, id, type: 'see', action: 'see', ts: '2026-12-16T11:00:00.000Z', body: `湖边感知${id}`,
+    refs: [], tags, source: { kind: 'world', person_id: null }, audience: { kind: 'owner', id: null },
+  }) + '\n';
+  const noTags = JSON.stringify({
+    seq: 7, id: 'notags', type: 'see', action: 'see', ts: '2026-12-16T11:00:00.000Z', body: '湖边感知notags',
+    refs: [], source: { kind: 'world', person_id: null }, audience: { kind: 'owner', id: null },
+  }) + '\n';
+  appendFileSync(file,
+    raw(2, 'hs', ['host-see']) + raw(3, 'lk', ['look']) + raw(4, 'nt', ['notice']) + raw(5, 'nr', ['notice:recall'])
+    + raw(6, 'plain', []) + noTags);
+  const r = perchRecall({ query: '湖边' }, deps());
+  assert.equal(r.ok, true);
+  const ids = r.items.map((i) => i.id).sort();
+  assert.deepEqual(ids, [note.id, 'notags', 'plain'].sort());
+  assert.ok(r.items.every((i) => i.truncated === false));
+  assert.deepEqual(perchRecall({ query: '湖边', kind: 'see' }, deps()).items.map((i) => i.id).sort(), ['notags', 'plain']);
+  assert.deepEqual(perchRecall({ query: 'hs' }, deps()).items, []);
+});

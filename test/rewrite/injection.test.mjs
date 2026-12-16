@@ -114,6 +114,19 @@ test('taint 透传：命中事件受污染 → report.tainted 含其 id，dataId
   assert.equal(out.report.dataIdentity, 'data');
 });
 
+test('核心199：report.visibleCount 不含 diary（两普通 + 一日记 → 2），命中与文本也不含日记', () => {
+  const events = [ev(1, `${Q}一`), ev(2, `${Q}二`), ev(3, `${Q}日记`, { type: 'think', action: 'think', tags: ['diary'] })];
+  assert.equal(events[2].source.kind, 'her');
+  const out = buildInjection(call(OWNER, events));
+  assert.equal(out.ok, true);
+  assert.equal(out.report.visibleCount, 2);
+  assert.equal(out.report.hitCount, 2);
+  assert.ok(!out.text.includes('日记'));
+  const none = buildInjection({ ...call(OWNER, events), query: '银河大象' });
+  assert.equal(none.ok, true);
+  assert.equal(none.report.visibleCount, 2);
+});
+
 test('预算：8 条 external + 1 条 memory 长文 → 外部超 40% 被裁、总 token ≤6000', () => {
   const events = [
     ev(1, `${Q}${'记'.repeat(600)}`, { audience: OWNER_AUD }),

@@ -78,6 +78,19 @@ test('readCatalog + resolveCatalogRef：目录字段裁剪、可见 refs 过滤�
   assert.doesNotThrow(() => resolveCatalogRef(undefined, undefined));
 });
 
+test('核心199：readCatalog 的 idList 不含 diary id，引用日记的 refs 被剔除、正常 ref 保留', () => {
+  const events = [
+    ev('e1', 1),
+    ev('d1', 2, { type: 'think', action: 'think', tags: ['diary'], audience: OWN }),
+    ev('im1', 3, { tags: ['impression', 'impression:p1'], refs: ['e1', 'd1'], body: 'imp' }),
+    ev('st1', 4, { tags: ['self-statement'], refs: ['e1', 'd1'], body: 'stmt' }),
+  ];
+  const cat = readCatalog(events, OWNER);
+  assert.equal(cat.ok, true);
+  assert.deepEqual(cat.impressions.map((i) => [i.id, i.refs]), [['im1', ['e1']]]);
+  assert.deepEqual(cat.self.statements.map((i) => [i.id, i.refs]), [['st1', ['e1']]]);
+});
+
 test('readGraphSlice：可见事件截至日切片、memory 节点、改口/矛盾/出处边', () => {
   const events = sliceEvents();
   const r = readGraphSlice(events, OWNER, { date: '2026-12-15', timeZone: 'UTC' });

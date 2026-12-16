@@ -5,7 +5,7 @@
  */
 import { isPerchError } from './errors.js'; import { readEvents } from './snapshot.js'; import { filterVisible } from './visibility.js';
 import { filterAccessible } from './hostaccess.js';
-import { search } from './search.js';
+import { search, isPerceptionEvent } from './search.js';
 import { isDiary, writeDiary, writeNote } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
 export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay']);
@@ -176,7 +176,7 @@ const itemKind = (e, kind) => {
   return form === 'type' ? e.type === val : Array.isArray(e.tags) && e.tags.includes(val);
 };
 
-/** 翻旧事：先取足量 50 → 默认排除 diary / kind / 日期过滤 → 截 limit → 预算 4000 组装 items。 */
+/** 翻旧事：先取足量 50 → 默认排除 diary / 感知事件（H08） / kind / 日期过滤 → 截 limit → 预算 4000 组装 items。 */
 export function perchRecall(args, deps) {
   return wrap(args, ['query', 'limit', 'kind', 'since', 'until'], deps, (a, d) => {
     if (typeof a.query !== 'string' || a.query.trim() === '') return bad();
@@ -188,7 +188,8 @@ export function perchRecall(args, deps) {
     if (a.until !== undefined && !dayOk(a.until)) return bad();
     if (a.since !== undefined && a.until !== undefined && a.since > a.until) return bad();
     const events = readEvents(d.file);
-    const visible = visibleEventsFor(d, events);
+    // core-199：感知事件（host-see/look/notice*）不入普通检索，不参与计数与预算。
+    const visible = visibleEventsFor(d, events).filter((e) => !isPerceptionEvent(e));
     // core-183：search 默认排除日记，只有 kind==='diary' 显式放进检索；其后过滤 / citable:false 不变。
     const res = search(visible, a.query, { limit: RECALL_LIMIT_MAX, readScopes: null, withTaint: true, includeDiary: kind === 'diary' });
     const hits = Array.isArray(res.results) ? res.results : [];

@@ -138,7 +138,8 @@ test('client: 图谱入口含实体；加载一次；别名显示名不为 perso
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   assert.equal(urls.filter((x) => x === C).length, 1);
   const out = text(el);
-  for (const s of ['人物', '实体', '她自己', '老周', '未命名人物', '2026-12-14T08:00:00.000Z', '印象正文一', '印象正文二', '陈述正文', '边界正文', '节点正文', '引用：e1']) assert.ok(out.includes(s), s);
+  for (const s of ['人物', '实体', '她自己', '老周', '未命名人物', '2026-12-14T08:00:00.000Z', '印象正文一', '印象正文二', '陈述正文', '边界正文', '里程碑', '节点正文', '引用：e1']) assert.ok(out.includes(s), s);
+  assert.ok(all(el, (e) => e.type === 'h2').some((h) => text(h.props.children) === '里程碑'));
   assert.ok(!out.includes('p1') && !out.includes('p2'));
   const personBtns = all(el, (e) => e.type === 'button' && e.props.className === 'perch-cat-item perch-cat-person');
   assert.equal(personBtns.length, 2); assert.ok(text(personBtns[0].props.children).includes('老周')); assert.ok(text(personBtns[1].props.children).includes('未命名人物'));
@@ -169,7 +170,7 @@ test('client: 点人物/印象/她自己 → fetchCatalogRef 一次并显示 kin
   assert.equal(urls.filter((x) => x.startsWith(CR + '?')).length, 3);
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   d = detail();
-  for (const s of ['类型：节点（milestone）', 'body：节点正文', 'ts：2026-12-14']) assert.ok(d.includes(s), s);
+  for (const s of ['类型：里程碑（milestone）', 'body：节点正文', 'ts：2026-12-14']) assert.ok(d.includes(s), s);
   const urls2 = [];
   L.sandbox.fetch = async (url) => { urls2.push(url); if (url.startsWith(CR + '?')) return resJ(refOf(u(url).searchParams.get('ref'))); if (url === C) return resJ(CAT); return resJ({ ok: false }); };
   const a = await r.api.fetchCatalogRef('老周');
@@ -183,7 +184,7 @@ test('client: 空目录三区提示；失败态与空分开；ref 打不开且�
   let L = loadClient(); let r = renderer(L.captured, L.sandbox); let urls = [];
   L.sandbox.fetch = fakeFetch(urls, { catalog: EMPTY });
   let el = await enterEntities(r.api, r.render); let out = text(el);
-  for (const s of ['还没有人物', '还没有印象']) assert.ok(out.includes(s), s);
+  for (const s of ['还没有人物', '还没有印象', '里程碑']) assert.ok(out.includes(s), s);
   assert.equal(all(el, (e) => e.type === 'p' && e.props.className === 'perch-note perch-cat-empty').length, 5);
   assert.equal(out.split('这一组没有记录').length - 1, 3); assert.ok(!out.includes('实体目录读不出来'));
   L = loadClient(); r = renderer(L.captured, L.sandbox); urls = [];
@@ -234,7 +235,7 @@ test('client: 空目录三区提示；失败态与空分开；ref 打不开且�
 test('static: scoped CSS, plain text, no html sink/links/document.body, no forbidden wording', () => {
   const L = loadClient(); const { css } = renderer(L.captured, L.sandbox);
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML']) assert.ok(!L.code.includes(bad), bad);
-  for (const bad of ['认识天数', '反思条数', '好感度', '亲密度', '里程碑']) assert.ok(!L.code.includes(bad), bad);
+  for (const bad of ['认识天数', '反思条数', '好感度', '亲密度']) assert.ok(!L.code.includes(bad), bad);
   assert.doesNotMatch(L.code, /}[.]perch-/);
   for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) {
     const sel = rule.slice(0, rule.indexOf('{')).trim();

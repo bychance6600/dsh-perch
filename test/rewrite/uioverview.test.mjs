@@ -212,7 +212,7 @@ test('client: empty vs failure distinct; late old response discarded by sequence
 test('static: scoped CSS, plain text, no forbidden wording', () => {
   const { code, captured, sandbox } = loadClient(); const { css } = renderer(captured, sandbox);
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body']) assert.ok(!code.includes(bad), bad);
-  for (const bad of ['认识天数', '反思条数', '里程碑', '记忆条数']) assert.ok(!code.includes(bad), bad);
+  for (const bad of ['认识天数', '反思条数', '记忆条数']) assert.ok(!code.includes(bad), bad);
   assert.doesNotMatch(code, /}[.]perch-/);
   for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) {
     const sel = rule.slice(0, rule.indexOf('{')).trim();

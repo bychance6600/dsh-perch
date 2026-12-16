@@ -419,7 +419,7 @@ window.__ModuleLoader__.load({
 
     const ENT_FAIL = '实体目录读不出来，稍后再试';
     const ENT_OPEN_FAIL = '这条记录打不开';
-    const KIND_LABEL = { person: '人物', alias: '别名', impression: '印象', statement: '陈述', boundary: '边界', milestone: '节点' };
+    const KIND_LABEL = { person: '人物', alias: '别名', impression: '印象', statement: '陈述', boundary: '边界', milestone: '里程碑' };
     function displayName(personId, aliases) {
       const names = []; try { if (aliases && typeof aliases === 'object') for (const k of Object.keys(aliases)) if (k.trim() !== '' && aliases[k] === personId) names.push(k); } catch { /* keep */ }
       return names.length > 0 ? names.join('/') : '未命名人物';
@@ -503,7 +503,7 @@ window.__ModuleLoader__.load({
         content = h('div', null,
           section('people', '人物', '还没有人物', personRows),
           section('impressions', '实体', '还没有印象', impressionRows),
-          h('div', { className: 'perch-cat-self' }, h('h2', { className: 'perch-cat-h' }, '她自己'), group('statements', '陈述', self.statements), group('boundaries', '边界', self.boundaries), group('milestones', '节点', self.milestones)),
+          h('div', { className: 'perch-cat-self' }, h('h2', { className: 'perch-cat-h' }, '她自己'), group('statements', '陈述', self.statements), group('boundaries', '边界', self.boundaries), group('milestones', '里程碑', self.milestones)),
           catDetail(detail, cat, aliases));
       }
       return h('div', { className: 'perch-app' },

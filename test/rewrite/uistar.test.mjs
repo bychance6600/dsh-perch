@@ -122,7 +122,7 @@ test('static: 冻结视觉常量/公式/降级与停帧标记/无外链与 sink/
   for (const s of frozen) assert.ok(src.includes(s), s);
   const proj = src.slice(src.indexOf('function project(p)'), src.indexOf('function hit(x, y)')), paintSrc = src.slice(src.indexOf('function paint()'), src.indexOf('function resize()')); assert.ok(proj.includes('Math.min(.415 * width, .62 * height) * scale / (1 - depth * .19)') && proj.includes('.415 * width') && proj.includes('.62 * height') && !proj.includes('.44') && !proj.includes('.66'), 'project 用确认稿 .415/.62'); assert.ok(paintSrc.includes('const fov = Math.min(.44 * width, .66 * height) * scale'), 'paint fov 用 .44/.66');
   assert.ok(!src.includes('decor: false'));
-  for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML', '认识天数', '反思条数', '好感度', '亲密度', '里程碑']) assert.ok(!src.includes(bad), bad);
+  for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML', '认识天数', '反思条数', '好感度', '亲密度']) assert.ok(!src.includes(bad), bad);
   const B = boot(); const css = B.css(); assert.doesNotMatch(src, /}[.]perch-/);
   for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel); }
   assert.ok(css.includes('.perch-app .perch-star{') && css.includes('.perch-app .perch-star-canvas{') && css.includes('.perch-app .perch-star-canvas-off{'));

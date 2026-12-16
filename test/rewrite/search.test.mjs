@@ -206,3 +206,19 @@ test('纯函数：深冻结入参不抛、两次结果一致、入参未变', ()
   assert.equal(first.abstained, false);
   assert.equal(JSON.stringify(events), snapshot);
 });
+
+test('核心199：感知事件（host-see/look/notice/notice:* 的 see）不参与检索，普通 see 照旧', () => {
+  const see = (seq, id, tags, body) => ({ seq, id, ts: TS, type: 'see', action: 'see', tags, body });
+  const events = [
+    see(1, 'plain', [], '灯塔信号普通看见'),
+    see(2, 'hs', ['host-see'], '灯塔信号山峰巡看'),
+    see(3, 'lk', ['look'], '灯塔信号夜里张望'),
+    see(4, 'nt', ['notice'], '灯塔信号告示贴出'),
+    see(5, 'nr', ['notice:recall'], '灯塔信号回收提醒'),
+    { seq: 6, id: 'notags', ts: TS, type: 'see', action: 'see', body: '灯塔信号没标牌' },
+  ];
+  const ids = search(events, '灯塔信号').results.map((r) => r.id).sort();
+  assert.deepEqual(ids, ['notags', 'plain']);
+  assert.deepEqual(search(events, '夜里').results, []);
+  assert.deepEqual(search(events, '灯塔信号', { includeDiary: true }).results.map((r) => r.id).sort(), ['notags', 'plain']);
+});

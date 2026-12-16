@@ -8,6 +8,7 @@ import { search } from './search.js';
 import { envelopesOf } from './envelope.js';
 import { planBudget } from './injectbudget.js';
 import { outputCheck } from './outputcheck.js';
+import { isDiary } from './capture.js';
 
 /** E2：外来内容一律数据身份。 */
 export const INJECTION_DATA_IDENTITY = 'data';
@@ -70,6 +71,9 @@ export function buildInjection(input) {
     const now = options.now;
     // ① 先过滤再派生 ② readScopes 由 effectiveScopes 定；search 传 null 避免 acl 合取语义二次误滤（卡 §七 2b）
     const visible = filterVisible(reader, events, { grants, now });
+    // core-199：可见计数不含 diary（与 core-183 派生排除一致）。
+    let visibleCount = 0;
+    for (const e of visible) { try { if (!isDiary(e)) visibleCount += 1; } catch { /* 坏条目不计数 */ } }
     const readScopes = effectiveScopes(reader, grants, { now });
     void readScopes;
     const res = search(visible, query, { ...searchOptionsOf(options.search), readScopes: null, withTaint: true });
@@ -81,7 +85,7 @@ export function buildInjection(input) {
       return {
         ok: true, text: '', blocks: [],
         report: {
-          visibleCount: visible.length, hitCount: 0, envelopeCount: 0,
+          visibleCount, hitCount: 0, envelopeCount: 0,
           dataIdentity: INJECTION_DATA_IDENTITY, abstained, abstainReason, tainted,
         },
       };
@@ -99,7 +103,7 @@ export function buildInjection(input) {
     return {
       ok: true, text: checked.text, blocks: kept,
       report: {
-        visibleCount: visible.length, hitCount: results.length, envelopeCount: envs.length,
+        visibleCount, hitCount: results.length, envelopeCount: envs.length,
         keptIds: kept.map((b) => b.id), dropped: plan.dropped, budget: plan.report,
         uncertain: checked.uncertain, missingRefs: checked.missingRefs,
         dataIdentity: INJECTION_DATA_IDENTITY, abstained, abstainReason, tainted,

@@ -43,10 +43,13 @@ function filterResult(events, reader, options) {
     return isArray(out) ? { ok: true, events: out } : { ok: false, events: [] };
   } catch { return { ok: false, events: [] }; }
 }
-/** 非空字符串 id 列表（保序）——sanitizeItem 只认数组。 */
+/** 非空字符串 id 列表（保序，排除 diary——core-199）——sanitizeItem 只认数组。 */
 function idList(visible) {
   const out = [];
-  forEachSafe(visible, (event) => { const id = readProp(event, 'id'); if (nonEmptyString(id)) out.push(id); });
+  forEachSafe(visible, (event) => {
+    let diary = false; try { diary = isDiary(event); } catch { diary = false; }
+    const id = readProp(event, 'id'); if (!diary && nonEmptyString(id)) out.push(id);
+  });
   return out;
 }
 function sanitizeList(list, ids) {
