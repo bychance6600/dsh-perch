@@ -207,9 +207,9 @@ test('client: 前一天/后一天重取，日期请求带对应 date，序号守
   btn(el, '前一天').props.onClick(); el = r.render({ api: r.api });
   assert.equal(pend.length, 3); assert.equal(u(urls.filter((x) => x.startsWith(G + '?'))[2]).searchParams.get('date'), d1);
 });
-test('static: 无 innerHTML/外链/document.body/Canvas；禁词；CSS 根限定', () => {
+test('static: 无 innerHTML/外链/document.body；禁词；CSS 根限定', () => {
   const L = loadClient(); const { css } = renderer(L.captured, L.sandbox);
-  for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML', 'canvas', 'Canvas']) assert.ok(!L.code.includes(bad), bad);
+  for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML']) assert.ok(!L.code.includes(bad), bad);
   for (const bad of ['认识天数', '反思条数', '好感度', '亲密度', '里程碑']) assert.ok(!L.code.includes(bad), bad);
   assert.doesNotMatch(L.code, /}[.]perch-/);
   for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) {

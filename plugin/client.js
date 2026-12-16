@@ -13,7 +13,8 @@ window.__ModuleLoader__.load({
       ' .perch-app .perch-rel-item{margin:0 0 14px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-rel-title{font-size:18px;margin:0 0 6px;font-weight:500} .perch-app .perch-rel-label{margin:8px 0 2px;font-size:13px;color:#FFDA9E;font-weight:600} .perch-app .perch-rel-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-rel-src{color:#C1D6E1;font-size:12px;margin:4px 0} .perch-app .perch-rel-pair{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 12px} .perch-app .perch-rel-side{flex:1 1 220px;min-width:0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-rel-side-title{margin:0 0 4px;font-size:13px;color:#FFDA9E}' +
       ' .perch-app .perch-status-group{margin:16px 0} .perch-app .perch-status-count{margin-left:6px;color:#FFDA9E;font-size:14px;font-weight:400} .perch-app .perch-status-item{margin:0 0 12px;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-status-src-btn{margin:6px 0 0}' +
       ' .perch-app .perch-cat-sec{margin:16px 0} .perch-app .perch-cat-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-cat-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-cat-row{margin:0 0 10px} .perch-app .perch-cat-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-cat-name{color:#FFDA9E;margin-right:8px} .perch-app .perch-cat-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-cat-body{display:block;white-space:pre-wrap;word-break:break-word;margin:4px 0} .perch-app .perch-cat-refs{display:block;color:#C1D6E1;font-size:12px} .perch-app .perch-cat-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-cat-field{margin:4px 0;white-space:pre-wrap;word-break:break-word}' +
-      ' .perch-app .perch-graph-h{font-size:18px;margin:12px 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-graph-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-graph-row{margin:0 0 8px} .perch-app .perch-graph-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-graph-field{display:block;margin:2px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-graph-edge{margin:0 0 6px;padding:6px 10px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-graph-edge-kind{color:#FFDA9E;margin-left:8px;font-size:13px} .perch-app .perch-graph-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-graph-body{white-space:pre-wrap;word-break:break-word;margin:6px 0 0} .perch-app .perch-graph-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px}';
+      ' .perch-app .perch-graph-h{font-size:18px;margin:12px 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-graph-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-graph-row{margin:0 0 8px} .perch-app .perch-graph-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-graph-field{display:block;margin:2px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-graph-edge{margin:0 0 6px;padding:6px 10px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-graph-edge-kind{color:#FFDA9E;margin-left:8px;font-size:13px} .perch-app .perch-graph-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-graph-body{white-space:pre-wrap;word-break:break-word;margin:6px 0 0} .perch-app .perch-graph-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px}' +
+      ' .perch-app .perch-star{position:relative;width:100%;height:min(62vh,560px);min-height:280px;margin:12px 0;border:1px solid rgba(255,218,158,.25);border-radius:12px;overflow:hidden;background:#071727} .perch-app .perch-star-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab} .perch-app .perch-star-canvas-off{display:none} .perch-app .perch-star-note{padding:10px 14px;margin:0}';
 
     const STOP_TEXT = {
       'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新',
@@ -555,6 +556,58 @@ window.__ModuleLoader__.load({
         graphFields(n, graphNodeKeys(n)), body,
         h('button', { type: 'button', className: 'perch-btn perch-graph-close', onClick: onClose }, '关闭详情'));
     }
+    const BG = '#071727';
+    const dustPalette = ['#f6f3eb', '#c2e5dc', '#f3dbb3', '#d4d0e4', '#e9bfbe'];
+    const starPalette = ['#fff1d8', '#e4f1ec', '#d8e5f6', '#e6dcf5', '#f0dce3', '#d0e9e2', '#f0dfb6', '#cedce5'];
+    const eventColors = { utterance: '#f3e8d5', heard: '#c8e1dc', meta: '#e2dfd8', voice: '#e5c7cb', revise: '#ecd9b6', reflect: '#d9d5e4', narration: '#ead2c4', openq: '#bce6dd', answer: '#c9e0e5', ask: '#d6d5e5', refusal: '#e1c2c2', named: '#e4d6b6', seed: '#f3e8d5', absence: '#cbd7dc', grant_offer: '#c9e1d2' };
+    const edgeColors = { revise: '#edce9b', respond: '#a9d4d0', reflects: '#c8baf1', narrates: '#8cb3bd', openq: '#edb4be', reference: '#93aabc', revision: '#edce9b', contradiction: '#edb4be', source: '#a9d4d0' };
+    const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i += 1) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+    function starLayout(g) {
+      const nodes = [], map = new Map();
+      for (const n of (Array.isArray(g.nodes) ? g.nodes : [])) {
+        if (!n || typeof n.id !== 'string' || n.id === '' || map.has(n.id)) continue;
+        if (n.kind !== 'memory' && n.kind !== 'person' && n.kind !== 'entity') continue;
+        const item = { id: n.id, kind: n.kind, ts: n.ts, type: n.type, node: n };
+        nodes.push(item); map.set(n.id, item);
+      }
+      let seed = 0x91e10da5;
+      const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+      const noise = () => rand() + rand() + rand() + rand() - 2;
+      const mem = nodes.filter((n) => n.kind === 'memory').sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')) || a.id.localeCompare(b.id));
+      for (let i = 0; i < mem.length; i += 1) {
+        const m = mem[i], progress = (i + .5) / mem.length;
+        const maxRadius = .32 + progress * 1.16, core = rand() < .34;
+        const radius = core ? Math.sqrt(rand()) * .5 : Math.pow(rand(), 1.08) * maxRadius;
+        const onArm = rand() < .62, arm = Math.floor(rand() * 2);
+        const angle = onArm ? arm * Math.PI - radius * 1.95 + noise() * (.1 + radius * .045) : rand() * Math.PI * 2;
+        const jitter = onArm ? .04 + progress * .025 : .055 + progress * .045;
+        m.x = Math.cos(angle) * radius + noise() * jitter; m.y = Math.sin(angle) * radius * .76 + noise() * jitter * .75;
+        m.z = noise() * (.14 + radius * .08) + Math.sin(angle * 1.3 + radius) * .07 * radius;
+      }
+      for (const n of nodes) {
+        if (n.kind === 'memory') continue;
+        const h = hash(n.id), u = (k) => ((h >>> ((k * 5) % 27)) & 31) / 32;
+        const onArm = u(0) < .62, arm = u(1) < .5 ? 0 : 1, radius = .3 + u(2) * 1.02;
+        const angle = onArm ? arm * Math.PI - radius * 1.95 + (u(3) * 2 - 1) * (.1 + radius * .045) : u(4) * Math.PI * 2;
+        n.x = Math.cos(angle) * radius + (u(5) * 2 - 1) * .06; n.y = Math.sin(angle) * radius * .76 + (u(6) * 2 - 1) * .06;
+        n.z = (u(7) * 2 - 1) * (.14 + radius * .08) + Math.sin(angle * 1.3 + radius) * .07 * radius;
+      }
+      const chooseDustColor = () => { const n = rand(); return n < .48 ? dustPalette[0] : n < .70 ? dustPalette[1] : n < .87 ? dustPalette[2] : n < .94 ? dustPalette[3] : dustPalette[4]; };
+      function sampleBody() { const core = rand() < .34, r = core ? Math.sqrt(rand()) * .4 : .1 + Math.sqrt(rand()) * 1.16, arm = rand() < .82, which = Math.floor(rand() * 2), a = arm ? which * Math.PI - r * 1.95 + noise() * (.1 + .065 * r) : rand() * Math.PI * 2, thickness = .13 + .2 * Math.exp(-r * .72), warp = Math.sin(a * 1.15 + r * 1.4) * .085 * r + Math.cos(a * 1.7 - r) * .04, spread = arm ? .055 + .03 * r : .21; return { x: Math.cos(a) * r + noise() * spread, y: Math.sin(a) * r * .76 + warp + noise() * spread, z: noise() * thickness + Math.sin(a * 1.3 + r) * .07 * r }; }
+      const dust = [];
+      for (let i = 0; i < 7600; i += 1) { const u = rand() * 2 - 1, a = rand() * Math.PI * 2, r = .22 + Math.pow(rand(), .78) * 2.85, s = Math.sqrt(1 - u * u); dust.push({ x: Math.cos(a) * s * r, y: Math.sin(a) * s * r * .8, z: u * r * .62, size: .22 + rand() * .48, alpha: .16 + rand() * .27, color: chooseDustColor(), glint: rand() > .994, decor: true, background: true }); }
+      for (let i = 0; i < 8500; i += 1) dust.push({ ...sampleBody(), size: .14 + Math.pow(rand(), 4) * .62, alpha: .09 + rand() * .19, color: chooseDustColor(), glint: rand() > .997, decor: true, nebula: true });
+      for (let i = 0; i < 1400; i += 1) { const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * .4; dust.push({ x: Math.cos(a) * r, y: Math.sin(a) * r * .82, z: noise() * .2, size: .16 + Math.pow(rand(), 3) * .75, alpha: .14 + rand() * .22, color: chooseDustColor(), glint: rand() > .97, decor: true, nebula: true }); }
+      const per = Math.max(1, Math.min(48, Math.floor(14000 / Math.max(1, nodes.length))));
+      for (const n of nodes) {
+        for (let i = 0; i < per; i += 1) { const sp = .04 + Math.pow(rand(), 1.5) * .2; dust.push({ x: n.x + noise() * sp, y: n.y + noise() * sp * .78, z: n.z + noise() * sp, size: .16 + Math.pow(rand(), 4) * 1.05, alpha: .18 + Math.pow(rand(), 1.25) * .48, color: chooseDustColor(), decor: true, sparkle: true, glint: rand() > .997 }); }
+      }
+      const edges = [];
+      for (const e of (Array.isArray(g.edges) ? g.edges : [])) {
+        if (e && typeof e.from === 'string' && typeof e.to === 'string' && map.has(e.from) && map.has(e.to)) edges.push({ a: e.from, b: e.to, kind: String(e.kind) });
+      }
+      return { nodes, map, edges, dust };
+    }
     function GraphView(props) {
       const api = props.api || {};
       const tz = localTz();
@@ -563,6 +616,8 @@ window.__ModuleLoader__.load({
       const [view, setView] = useState({ busy: true });
       const [detail, setDetail] = useState(null);
       const seq = useRef(0), dseq = useRef(0);
+      const [starOk, setStarOk] = useState(true);
+      const cvRef = useRef(null);
       useEffect(() => {
         let alive = true;
         const mine = seq.current + 1;
@@ -576,6 +631,137 @@ window.__ModuleLoader__.load({
         })();
         return () => { alive = false; dseq.current += 1; };
       }, [date, tick]);
+      useEffect(() => {
+        const cv = cvRef.current, g = view.data;
+        if (!cv || typeof cv.getContext !== 'function' || !g) return undefined;
+        const ctx = cv.getContext('2d');
+        if (!ctx) { setStarOk(false); return undefined; }
+        setStarOk(true);
+        const data = starLayout(g), doc = typeof document !== 'undefined' ? document : undefined, win = typeof window !== 'undefined' ? window : undefined;
+        const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : null, caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : () => {};
+        const mq = win && typeof win.matchMedia === 'function' ? win.matchMedia('(prefers-reduced-motion: reduce)') : null;
+        const nowFn = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+        let spin = !(mq && mq.matches);
+        let rot=0,pitch=.3,orbit=0,scale=1.16,width=0,height=0,dpr=1,hot=null,drag=null,rotV=0,pitchV=0,pendingRot=0,pendingPitch=0,dragFrame=0,frame=0,last=0,alive=true;
+        function project(p) {
+          const ox = p.x * Math.cos(orbit) - p.y * Math.sin(orbit), oy = p.x * Math.sin(orbit) + p.y * Math.cos(orbit);
+          const x = ox * Math.cos(rot) + p.z * Math.sin(rot), z = p.z * Math.cos(rot) - ox * Math.sin(rot), y = oy * Math.cos(pitch) - z * Math.sin(pitch), depth = z * Math.cos(pitch) + oy * Math.sin(pitch);
+          const k = Math.min(.415 * width, .62 * height) * scale / (1 - depth * .19);
+          return { ...p, sx: width * .545 + (x * .95 + y * .29) * k, sy: height * .52 + (y * .64 - x * .24) * k, depth };
+        }
+        function hit(x, y) { let best = null, dist = 20; for (const n of data.nodes) { const p = project(n), d = Math.hypot(p.sx - x, p.sy - y); if (d < dist) { dist = d; best = p; } } return best; }
+        function paint() {
+          if (!width || !height) return;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, width, height); ctx.fillStyle = BG; ctx.fillRect(0, 0, width, height);
+          const fov=Math.min(.44*width,.66*height)*scale;
+          ctx.save(); ctx.globalCompositeOperation = 'screen';
+          const c = project({ x: 0, y: 0, z: 0 }), core = Math.max(40, Math.min(100, fov * .22)), gr = ctx.createRadialGradient(c.sx, c.sy, 0, c.sx, c.sy, core);
+          gr.addColorStop(0, '#f4e4c44a'); gr.addColorStop(.2, '#cddfd51d'); gr.addColorStop(.65, '#8ab0b70a'); gr.addColorStop(1, '#8ab0b700');
+          ctx.fillStyle = gr; ctx.fillRect(c.sx - core, c.sy - core, core * 2, core * 2);
+          const fastDraw = !!drag || Math.abs(rotV) + Math.abs(pitchV) > .035;
+          for (const item of data.dust) {
+            if (fastDraw && (item.background || item.sparkle)) continue;
+            const p = project(item);
+            if (p.sx < 0 || p.sx > width || p.sy < 0 || p.sy > height) continue;
+            const k = item.decor ? 1 : .82, size = item.size * Math.max(.65, Math.min(1.5, fov / 360)) * k, depth = .72 + (p.depth + 1) * .14;
+            ctx.globalAlpha = item.alpha * depth; ctx.fillStyle = item.color; ctx.beginPath(); ctx.arc(p.sx, p.sy, size, 0, Math.PI * 2); ctx.fill();
+            if (item.glint && !fastDraw) { const halo = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, size * 4.4); halo.addColorStop(0, item.color + '82'); halo.addColorStop(.24, item.color + '32'); halo.addColorStop(1, item.color + '00'); ctx.fillStyle = halo; ctx.globalAlpha = .58 * depth; ctx.fillRect(p.sx - size * 4.4, p.sy - size * 4.4, size * 8.8, size * 8.8); }
+          }
+          if (hot !== null) for (const e of data.edges) {
+            if (e.a !== hot && e.b !== hot) continue;
+            const a = data.map.get(e.a), b = data.map.get(e.b); if (!a || !b) continue;
+            const p = project(a), q = project(b);
+            ctx.globalAlpha = .52; ctx.strokeStyle = edgeColors[e.kind] || '#dce5df'; ctx.lineWidth = .9;
+            ctx.beginPath(); ctx.moveTo(p.sx, p.sy); ctx.lineTo(q.sx, q.sy); ctx.stroke();
+          }
+          for (const n of data.nodes) {
+            const p = project(n), isMemory = n.kind === 'memory', milestone = n.kind === 'milestone', h = hash(n.id);
+            const star = isMemory ? (eventColors[n.type] || starPalette[h % starPalette.length]) : (n.kind === 'person' ? '#bce6dd' : starPalette[h % starPalette.length]);
+            const s = isMemory ? (milestone ? 2.35 : 1.55) : 2.3, glow = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, s * (isMemory ? 5.2 : 5.4));
+            glow.addColorStop(0, isMemory ? (milestone ? '#fff0c8b8' : star + 'a0') : (n.kind === 'person' ? '#bce6ddae' : star + 'ae'));
+            glow.addColorStop(.18, isMemory ? star + '42' : (n.kind === 'person' ? '#bce6dd46' : star + '46')); glow.addColorStop(1, '#fff0c800');
+            ctx.fillStyle = glow; ctx.fillRect(p.sx - s * 5.6, p.sy - s * 5.6, s * 11.2, s * 11.2);
+            ctx.fillStyle = isMemory ? (milestone ? '#fff3d7' : star) : (n.kind === 'person' ? '#c4ede1' : star);
+            ctx.globalAlpha = milestone ? 1 : .95; ctx.beginPath(); ctx.arc(p.sx, p.sy, s, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+            if (milestone) { ctx.strokeStyle = '#edce9bb0'; ctx.lineWidth = .9; ctx.beginPath(); ctx.arc(p.sx, p.sy, 8, 0, Math.PI * 2); ctx.stroke(); }
+          }
+          ctx.restore(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+        }
+        function resize() {
+          const r = typeof cv.getBoundingClientRect === 'function' ? cv.getBoundingClientRect() : null;
+          width = Math.max(1, (r && r.width) || cv.clientWidth || 0); height = Math.max(1, (r && r.height) || cv.clientHeight || 0);
+          const dpr0 = (typeof devicePixelRatio === 'number' ? devicePixelRatio : (win && win.devicePixelRatio)) || 1;
+          dpr = Math.min(2, dpr0, Math.sqrt(6000000 / Math.max(1, width * height)));
+          cv.width = Math.round(width * dpr); cv.height = Math.round(height * dpr);
+          if (cv.style) { cv.style.width = width + 'px'; cv.style.height = height + 'px'; }
+          paint();
+        }
+        function tick(t) {
+          frame = 0; if (!alive || (doc && doc.hidden)) return;
+          const dt = last ? Math.min(100, t - last) : 0; last = t; let moving = false;
+          if (spin && !drag) { orbit += dt * .000055; moving = true; }
+          if (!drag && Math.abs(rotV) + Math.abs(pitchV) > .035) { rot += rotV * dt / 1000; pitch = Math.max(-1.1, Math.min(1.1, pitch + pitchV * dt / 1000)); const damp = Math.exp(-dt / 480); rotV *= damp; pitchV *= damp; moving = true; }
+          if (moving) paint();
+          if (raf && (spin || moving)) frame = raf(tick);
+        }
+        function wake() { if (alive && !frame && raf && !(doc && doc.hidden)) frame = raf(tick); }
+        function flushDrag() { dragFrame = 0; if (!drag) return; if (pendingRot || pendingPitch) { rot += pendingRot; pitch = Math.max(-1.1, Math.min(1.1, pitch + pendingPitch)); pendingRot = pendingPitch = 0; paint(); } }
+        function onDown(e) {
+          if (e.button !== 0) return;
+          const now = nowFn();
+          drag = { x: e.clientX, y: e.clientY, appliedX: e.clientX, appliedY: e.clientY, lastX: e.clientX, lastY: e.clientY, lastT: now, sampleT: now, vx: 0, vy: 0, id: e.pointerId, moved: false };
+          rotV = pitchV = 0; pendingRot = pendingPitch = 0; hot = null;
+          if (typeof cv.setPointerCapture === 'function') { try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ } }
+          if (cv.style) cv.style.cursor = 'grabbing';
+        }
+        function onMove(e) {
+          if (drag) {
+            if (e.pointerId !== drag.id) return;
+            const now = nowFn();
+            if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 5) drag.moved = true;
+            drag.lastX = e.clientX; drag.lastY = e.clientY;
+            if (drag.moved) {
+              const dx = e.clientX - drag.appliedX, dy = e.clientY - drag.appliedY, dtt = Math.max(8, now - drag.sampleT), rx = dx * Math.PI / Math.max(1, width), ry = dy * (Math.PI * .72) / Math.max(1, height), vx = rx * 1000 / dtt, vy = ry * 1000 / dtt;
+              pendingRot += rx; pendingPitch += ry; drag.vx = drag.vx * .62 + vx * .38; drag.vy = drag.vy * .62 + vy * .38;
+              drag.appliedX = e.clientX; drag.appliedY = e.clientY; drag.sampleT = drag.lastT = now; spin = false; hot = null;
+              if (!dragFrame && raf) dragFrame = raf(flushDrag);
+              wake();
+            }
+            return;
+          }
+          const r = typeof cv.getBoundingClientRect === 'function' ? cv.getBoundingClientRect() : { left: 0, top: 0 };
+          const p = hit(e.clientX - r.left, e.clientY - r.top), next = p ? p.id : null;
+          if (next !== hot) { hot = next; if (cv.style) cv.style.cursor = hot ? 'pointer' : 'grab'; paint(); }
+        }
+        function onUp(e) {
+          if (!drag || drag.id !== e.pointerId) return;
+          if (dragFrame) caf(dragFrame);
+          dragFrame = 0; flushDrag();
+          const now = nowFn(), wasMoved = drag.moved, r = typeof cv.getBoundingClientRect === 'function' ? cv.getBoundingClientRect() : { left: 0, top: 0 }, p = !wasMoved ? hit(e.clientX - r.left, e.clientY - r.top) : null;
+          rotV = wasMoved && now - drag.lastT < 100 ? Math.max(-1.5, Math.min(1.5, drag.vx)) : 0;
+          pitchV = wasMoved && now - drag.lastT < 100 ? Math.max(-1.2, Math.min(1.2, drag.vy)) : 0;
+          drag = null;
+          if (p && p.node) { hot = p.id; openNode(p.node); }
+          if (cv.style) cv.style.cursor = hot ? 'pointer' : 'grab';
+          paint(); wake();
+        }
+        function onLeave() { if (!drag && hot !== null) { hot = null; if (cv.style) cv.style.cursor = 'grab'; paint(); } }
+        function onCancel() { if (dragFrame) caf(dragFrame); dragFrame = 0; pendingRot = pendingPitch = 0; drag = null; hot = null; if (cv.style) cv.style.cursor = 'grab'; paint(); }
+        function onWheel(e) { if (e.preventDefault) e.preventDefault(); scale = Math.max(.55, Math.min(2.5, scale * (e.deltaY < 0 ? 1.08 : 1 / 1.08))); paint(); }
+        const ons = [], add = (t, k, f, o) => { if (t && typeof t.addEventListener === 'function') { t.addEventListener(k, f, o); ons.push([t, k, f, o]); } };
+        add(cv, 'pointerdown', onDown); add(cv, 'pointermove', onMove); add(cv, 'pointerup', onUp); add(cv, 'pointerleave', onLeave); add(cv, 'pointercancel', onCancel); add(cv, 'wheel', onWheel, { passive: false });
+        const onVis = () => { if (!alive) return; if (doc && doc.hidden) { if (frame) caf(frame); frame = 0; last = 0; } else wake(); };
+        add(doc, 'visibilitychange', onVis);
+        let ro = null;
+        if (typeof ResizeObserver === 'function') { ro = new ResizeObserver(() => { if (alive) resize(); }); if (typeof ro.observe === 'function') ro.observe(cv); } else add(win, 'resize', resize);
+        if (mq && typeof mq.addEventListener === 'function') add(mq, 'change', () => { spin = !(mq && mq.matches); if (spin) wake(); });
+        resize(); if (spin) wake();
+        return () => {
+          alive = false; if (frame) caf(frame); if (dragFrame) caf(dragFrame);
+          for (const [t, k, f, o] of ons) if (typeof t.removeEventListener === 'function') t.removeEventListener(k, f, o);
+          if (ro && typeof ro.disconnect === 'function') ro.disconnect();
+        };
+      }, [view.data]);
       function openNode(n) {
         const mine = dseq.current + 1; dseq.current = mine;
         if (n.kind !== 'memory') { setDetail({ node: n }); return; }
@@ -627,6 +813,9 @@ window.__ModuleLoader__.load({
               h('span', { className: 'perch-graph-edge-kind' }, (GR_EDGE[kind] || kind) + '（' + kind + '）')));
           }
           content = h('div', null,
+            h('div', { className: 'perch-star' },
+              h('canvas', { className: 'perch-star-canvas' + (starOk ? '' : ' perch-star-canvas-off'), ref: cvRef, 'aria-label': '星图' }),
+              starOk ? null : h('p', { className: 'perch-note perch-star-note' }, '这个环境画不了星图，下面是列表')),
             g.truncated === true ? h('p', { className: 'perch-note perch-graph-more' }, GR_MORE) : null,
             h('ul', { className: 'perch-stats perch-graph-stats' }, stats),
             group('memory'), group('person'), group('entity'),

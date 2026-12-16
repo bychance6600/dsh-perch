@@ -1,0 +1,206 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+const src = readFileSync(new URL('../../plugin/client.js', import.meta.url), 'utf8');
+const G = '/perch/api/graph';
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const resJ = (data) => ({ ok: true, status: 200, async json() { return data; } });
+const find = (el, pred) => { if (!el || typeof el !== 'object') return null; if (Array.isArray(el)) { for (const c of el) { const r = find(c, pred); if (r) return r; } return null; } if (pred(el)) return el; return el.props ? find(el.props.children, pred) : null; };
+const text = (el) => (el == null ? '' : typeof el !== 'object' ? String(el) : Array.isArray(el) ? el.map(text).join('') : text(el.props && el.props.children));
+const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children) === label);
+function graph(over = {}) {
+  return { ok: true, range: { date: '2026-12-15', timeZone: 'UTC' },
+    stats: { totalNodes: 5, totalEdges: 4, byKind: { memory: 3, person: 1, entity: 1 }, byEdgeKind: { revision: 1, contradiction: 1, source: 2 } },
+    nodes: [
+      { id: 'm1', kind: 'memory', ts: '2026-12-15T01:00:00.000Z', type: 'utterance', action: 'say' },
+      { id: 'm2', kind: 'memory', ts: '2026-12-15T02:00:00.000Z', type: 'heard', action: 'hear' },
+      { id: 'm3', kind: 'memory', ts: '2026-12-15T03:00:00.000Z', type: 'reflect', action: 'think' },
+      { id: 'person:p1', personId: 'p1', kind: 'person', lastTs: '2026-12-15T04:00:00.000Z' },
+      { id: 'entity:im1', ref: 'im1', kind: 'entity', ts: '2026-12-15T05:00:00.000Z', subject: 'p1', body: '印象正文', refs: ['m1'], status: 'stated' },
+    ],
+    edges: [
+      { from: 'person:p1', to: 'm1', kind: 'revision' }, { from: 'm1', to: 'm2', kind: 'source' },
+      { from: 'm2', to: 'm3', kind: 'contradiction' }, { from: 'entity:im1', to: 'm1', kind: 'source' },
+    ],
+    truncated: true, ...over };
+}
+function fakeFetch(urls, over = {}) {
+  return async (url) => {
+    urls.push(url);
+    if (url.startsWith('/perch/api/entry')) return resJ({ ok: true, mode: 'first', reason: 'no-binding' });
+    if (url.startsWith(G + '?')) return resJ(over.graph || graph());
+    if (url.startsWith('/perch/api/bodies?')) {
+      const ids = new URL('http://x' + url).searchParams.get('ids').split(',');
+      return resJ({ ok: true, items: ids.map((id) => ({ id, body: '正文-' + id, epistemic: 'fact', truncated: false })), missing: [] });
+    }
+    return resJ({ ok: false });
+  };
+}
+function boot(opts = {}) {
+  let captured = null;
+  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: undefined, document: undefined };
+  vm.runInNewContext(src, sandbox);
+  const states = new Map(); let cur = null, main = null; const els = []; const docEv = {};
+  const doc = {
+    hidden: false, head: { appendChild() {} },
+    createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; },
+    addEventListener(k, f) { (docEv[k] = docEv[k] || []).push(f); },
+    removeEventListener(k, f) { docEv[k] = (docEv[k] || []).filter((x) => x !== f); },
+  };
+  sandbox.document = doc;
+  const calls = {};
+  const ctx = new Proxy({}, {
+    get(t, k) {
+      if (k === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (typeof k !== 'string' || k === 'then') return undefined;
+      return (...a) => { calls[k] = (calls[k] || 0) + 1; if (k === 'arc') calls.sig = (calls.sig || 0) + a[0] * 1.37 + a[1] * 2.11 + a[2] * 3.7; };
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+  const ev = {};
+  const canvas = {
+    className: '', style: {}, width: 0, height: 0,
+    getContext(kind) { return kind === '2d' && !opts.noCtx ? ctx : null; },
+    getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 520 }; },
+    addEventListener(k, f) { (ev[k] = ev[k] || []).push(f); },
+    removeEventListener(k, f) { ev[k] = (ev[k] || []).filter((x) => x !== f); },
+    fire(k, e) { for (const f of (ev[k] || []).slice()) f(e); },
+  };
+  let rafId = 0, clock = 0; const rafQ = new Map();
+  sandbox.requestAnimationFrame = (fn) => { const id = (rafId += 1); rafQ.set(id, fn); return id; };
+  sandbox.cancelAnimationFrame = (id) => { rafQ.delete(id); };
+  sandbox.performance = { now: () => clock };
+  sandbox.ResizeObserver = class { constructor(cb) { this.cb = cb; this.ros = true; } observe() {} disconnect() { this.disconnected = true; } };
+  sandbox.window.matchMedia = (q) => ({ media: q, matches: !!opts.reduced, addEventListener() {}, removeEventListener() {} });
+  const fakeReact = {
+    createElement(type, props, ...ch) {
+      const out = { ...(props || {}) };
+      if (type === 'canvas' && out.ref && typeof out.ref === 'object') out.ref.current = canvas;
+      if (ch.length) out.children = ch.length === 1 ? ch[0] : ch;
+      return { type, props: out };
+    },
+    useState(init) { const s = cur, i = s.cursor++; if (!(i in s.hooks)) s.hooks[i] = typeof init === 'function' ? init() : init; return [s.hooks[i], (v) => { s.hooks[i] = typeof v === 'function' ? v(s.hooks[i]) : v; }]; },
+    useRef(init) { const s = cur, i = s.cursor++; if (!(i in s.hooks)) s.hooks[i] = { current: init }; return s.hooks[i]; },
+    useEffect(fn, d) { const s = cur; s.pending.push({ i: s.cursor++, fn, d }); },
+  };
+  const mod = captured.factory(() => fakeReact);
+  mod.apply({ effect(fn) { return fn(); }, slots: { inject(n, cb) { return cb(); }, register(o, c) { if (o.name === 'main') main = { o, c }; return () => {}; } }, get() { return undefined; } });
+  const api = main.o.inject().api;
+  function node(el) {
+    if (el == null || typeof el !== 'object') return el;
+    if (Array.isArray(el)) return el.map(node);
+    if (typeof el.type === 'function') {
+      let s = states.get(el.type); if (!s) { s = { hooks: [], prev: [], pending: [], cursor: 0 }; states.set(el.type, s); }
+      cur = s; s.cursor = 0; s.pending = []; const out = el.type(el.props);
+      for (const e of s.pending) {
+        const p = s.prev[e.i], d = e.d, changed = !p || !d || !p.d || d.length !== p.d.length || d.some((x, k) => x !== p.d[k]);
+        if (changed) { if (p && typeof p.cleanup === 'function') p.cleanup(); s.prev[e.i] = { d, cleanup: e.fn() }; }
+      }
+      return node(out);
+    }
+    const props = { ...el.props }; if (props.children !== undefined) props.children = Array.isArray(props.children) ? props.children.map(node) : node(props.children);
+    return { type: el.type, props };
+  }
+  const render = (props) => node({ type: main.c, props });
+  const runFrames = (n = 1) => { for (let i = 0; i < n; i += 1) { clock += 16; const q = [...rafQ.values()]; rafQ.clear(); for (const fn of q) fn(clock); } };
+  const fire = (k, e) => { for (const f of (docEv[k] || []).slice()) f(e); };
+  const css = () => els.map((e) => e.textContent).join('');
+  const enterGraph = async () => {
+    let el = render({ api }); await tick(); el = render({ api });
+    btn(el, '记忆图谱').props.onClick(); el = render({ api }); btn(el, '星图').props.onClick(); el = render({ api });
+    for (let i = 0; i < 3; i += 1) await tick();
+    return render({ api });
+  };
+  return { api, render, sandbox, doc, canvas, calls, rafQ, runFrames, fire, css, enterGraph, ev, docEv };
+}
+test('static: 冻结视觉常量/公式/降级与停帧标记/无外链与 sink/禁词/CSS 根限定', () => {
+  const frozen = ['#071727', '#f6f3eb', '#c2e5dc', '#f3dbb3', '#d4d0e4', '#e9bfbe', '#fff1d8', '#e4f1ec', '#d8e5f6', '#e6dcf5', '#f0dce3', '#d0e9e2', '#f0dfb6', '#cedce5',
+    'dustPalette', 'starPalette', '7600', '8500', '1400', '.48', '.70', '.87', '.94', 'onArm = rand() < .62', 'Math.floor(rand() * 2)', 'radius * 1.95', '(.1 + radius * .045)',
+    '2166136261', '16777619', 'pitch=.3', 'scale=1.16', '.44*width', '.66*height', '.415 * width', '.62 * height', '2.35', '1.55', '2.3', '5.2', '5.4',
+    'prefers-reduced-motion', 'visibilitychange', "getContext('2d')", 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver', 'decor: true', '这个环境画不了星图，下面是列表'];
+  for (const s of frozen) assert.ok(src.includes(s), s);
+  assert.ok(!src.includes('decor: false'));
+  for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML', '认识天数', '反思条数', '好感度', '亲密度', '里程碑']) assert.ok(!src.includes(bad), bad);
+  const B = boot(); const css = B.css();
+  assert.doesNotMatch(src, /}[.]perch-/);
+  for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel); }
+  assert.ok(css.includes('.perch-app .perch-star{') && css.includes('.perch-app .perch-star-canvas{') && css.includes('.perch-app .perch-star-canvas-off{'));
+});
+function findHoverSpots(B, n) {
+  const spots = [];
+  for (let y = 0; y <= 520 && spots.length < n; y += 12) {
+    for (let x = 0; x <= 800 && spots.length < n; x += 12) {
+      B.canvas.fire('pointermove', { clientX: x, clientY: y, pointerId: 1 });
+      if (B.canvas.style.cursor === 'pointer' && spots.every((s) => Math.hypot(s.x - x, s.y - y) > 30)) { spots.push({ x, y }); B.canvas.fire('pointerleave', {}); }
+    }
+  }
+  return spots;
+}
+test('canvas 冒烟: 星图页绘制、rAF 2 帧、列表回退在下方、悬停出线/移开收起、拖动/滚轮、点击节点开详情', async () => {
+  const B = boot(); const urls = []; B.sandbox.fetch = fakeFetch(urls);
+  let el = await B.enterGraph();
+  assert.ok(B.calls.arc > 7600 && B.calls.fillRect > 0 && B.calls.clearRect > 0, JSON.stringify({ arc: B.calls.arc, fillRect: B.calls.fillRect }));
+  assert.equal(B.canvas.width, 800); assert.equal(B.canvas.height, 520); assert.equal(B.canvas.style.width, '800px');
+  assert.ok(text(el).includes('m1') && text(el).includes('personId：p1') && text(el).includes('只显示了部分节点'));
+  assert.ok(B.rafQ.size === 1, '自动旋转已排帧');
+  const before = B.calls.arc; B.runFrames(2); assert.ok(B.rafQ.size === 1, '2 帧后继续自动旋转'); assert.ok(B.calls.arc > before, '每帧重绘');
+  const spots = findHoverSpots(B, 6);
+  assert.ok(spots.length >= 4, '找到各节点投影位置 ' + spots.length);
+  B.calls.stroke = 0; B.canvas.fire('pointerleave', {}); assert.equal(B.calls.stroke || 0, 0, '移开无连线');
+  B.calls.stroke = 0; B.canvas.fire('pointermove', { clientX: spots[0].x, clientY: spots[0].y, pointerId: 1 });
+  assert.equal(B.canvas.style.cursor, 'pointer'); assert.ok(B.calls.stroke > 0, '悬停画相关连线');
+  B.calls.stroke = 0; B.canvas.fire('pointerleave', {}); assert.equal(B.calls.stroke || 0, 0, '移开收起连线');
+  let memId = null;
+  for (const s of spots) {
+    B.canvas.fire('pointerdown', { button: 0, clientX: s.x, clientY: s.y, pointerId: 1 });
+    B.canvas.fire('pointerup', { clientX: s.x, clientY: s.y, pointerId: 1 });
+    el = B.render({ api: B.api }); await tick(); await tick(); el = B.render({ api: B.api });
+    if (urls.some((u) => u.startsWith('/perch/api/bodies?'))) { memId = urls.find((u) => u.startsWith('/perch/api/bodies?')).split('ids=')[1]; break; }
+  }
+  assert.ok(memId, '点击到 memory 节点触发 fetchBodies');
+  const d = text(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'));
+  assert.ok(d.includes('详情') && d.includes('正文-' + memId) && d.includes('id：' + memId), d.slice(0, 120));
+  B.calls.clearRect = 0; B.canvas.fire('wheel', { deltaY: -100, preventDefault() {} }); assert.ok(B.calls.clearRect > 0, '滚轮缩放重绘');
+  B.calls.clearRect = 0;
+  B.canvas.fire('pointerdown', { button: 0, clientX: 10, clientY: 10, pointerId: 2 });
+  B.canvas.fire('pointermove', { clientX: 90, clientY: 50, pointerId: 2 });
+  B.runFrames(1); assert.ok(B.calls.clearRect > 0, '拖动后刷新画布');
+  B.canvas.fire('pointerup', { clientX: 90, clientY: 50, pointerId: 2 });
+  assert.ok(B.rafQ.size >= 1);
+});
+test('确定性布局：同一输入两次进入星图，首帧绘制一致', async () => {
+  const A = boot(); A.sandbox.fetch = fakeFetch([]); await A.enterGraph();
+  const B = boot(); B.sandbox.fetch = fakeFetch([]); await B.enterGraph();
+  assert.equal(A.calls.arc, B.calls.arc); assert.equal(A.calls.sig, B.calls.sig);
+});
+test('降级: getContext 返回 null 不抛、提示文案出现、列表仍在', async () => {
+  const B = boot({ noCtx: true }); const urls = []; B.sandbox.fetch = fakeFetch(urls);
+  let el = await B.enterGraph();
+  el = B.render({ api: B.api });
+  const out = text(el);
+  assert.ok(out.includes('这个环境画不了星图，下面是列表'), '降级提示');
+  for (const s of ['m1', 'personId：p1', 'ref：im1', 'm2 → m3', '连线']) assert.ok(out.includes(s), s);
+  assert.equal(B.rafQ.size, 0, '无 2d 上下文时不排帧');
+  assert.equal(B.calls.arc || 0, 0);
+  assert.ok(find(el, (e) => e.type === 'canvas' && e.props.className.includes('perch-star-canvas-off')));
+});
+test('reduced-motion 不自动转；visibilitychange 停帧/恢复；日期切换清理 rAF 与监听', async () => {
+  const R = boot({ reduced: true }); R.sandbox.fetch = fakeFetch([]);
+  await R.enterGraph();
+  assert.equal(R.rafQ.size, 0, 'reduced-motion 不排 rAF');
+  assert.ok(R.calls.arc > 0, '静态首帧仍绘制');
+  const B = boot(); const urls = []; B.sandbox.fetch = fakeFetch(urls);
+  let el = await B.enterGraph();
+  B.runFrames(1); assert.equal(B.rafQ.size, 1);
+  B.doc.hidden = true; B.fire('visibilitychange', {}); assert.equal(B.rafQ.size, 0, '隐藏时取消 rAF');
+  const before = B.calls.arc; B.runFrames(2); assert.equal(B.calls.arc, before, '隐藏中不再绘制'); assert.equal(B.rafQ.size, 0);
+  B.doc.hidden = false; B.fire('visibilitychange', {}); assert.equal(B.rafQ.size, 1, '恢复可见重新排帧');
+  assert.equal((B.docEv.visibilitychange || []).length, 1);
+  btn(el, '后一天').props.onClick(); el = B.render({ api: B.api }); el = B.render({ api: B.api });
+  assert.equal(B.rafQ.size, 0, '切日期（依赖变化）清理 rAF');
+  assert.equal((B.docEv.visibilitychange || []).length, 0, '移除 visibilitychange');
+  assert.equal((B.ev.pointerdown || []).length, 0, '移除 pointer 监听');
+  for (let i = 0; i < 3; i += 1) await tick(); el = B.render({ api: B.api });
+  assert.ok(text(el).includes('m1'));
+});
