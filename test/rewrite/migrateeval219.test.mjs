@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { convertLegacyEvent, planLegacyImport } from '../../src/ledgerimport.js';
 import { search } from '../../src/search.js';
-import { buildRetrievalSet, evaluateAbstain, evaluateRetrieval, evaluateGeneration, buildEvaluations, absentQueriesFor, DEFAULT_ABSTAIN_QUERIES } from '../../src/migrateeval.js';
+import { buildRetrievalSet, evaluateAbstain, evaluateRetrieval, evaluateGeneration, buildEvaluations, absentQueriesFor, evaluateSelfRelation, DEFAULT_ABSTAIN_QUERIES } from '../../src/migrateeval.js';
 const old = (over = {}) => ({ id: 'ev_1', v: 1, ts: '2026-12-17T00:00:00.000Z', type: 'utterance', source: 'system', text: '正文', refs: [], ...over });
 const conv = (over) => convertLegacyEvent(old(over)).event;
 test('audienceOf：visibility 优先 + heard 缺省规则 + acl + 公开 heard 在 owner 读域可搜', () => {
@@ -151,4 +151,26 @@ test('migrate-eval CLI --generation：copyRoot 守卫 exit 3、坏 JSON/坏文�
   assert.equal(run(['--source', src, '--copy-root', dir, '--out', out2]).status, 0);
   assert.equal(JSON.parse(readFileSync(out2, 'utf8')).generation, null);
   assert.equal(run(['--source', src, '--copy-root', dir, '--generation']).status, 2); // 缺值
+});
+test('core-220 evaluateSelfRelation：heard→see 判定按 source.kind，不受 public audience 影响', () => {
+  const src = [
+    old({ id: 'h_pub', type: 'heard', origin: 'guest', person: 'p1', visibility: 'public', text: '公开听到的来客消息' }),
+    old({ id: 'h_owner', type: 'heard', origin: 'owner', visibility: 'public', text: '公开模式的主人消息' }),
+    old({ id: 'h_world', type: 'heard', origin: 'world', visibility: 'public', text: '公开听到的外面消息' }),
+  ];
+  const evs = src.map(conv);
+  for (const e of evs) assert.deepEqual(e.audience, { kind: 'public', id: null });
+  assert.deepEqual(evs[0].source, { kind: 'other', person_id: 'p1' });
+  assert.deepEqual(evs[1].source, { kind: 'owner', person_id: null });
+  assert.deepEqual(evs[2].source, { kind: 'world', person_id: null });
+  const sr = evaluateSelfRelation(evs, src);
+  assert.equal(sr.counts.classes['heard-guest'].migrated, 1);
+  assert.equal(sr.counts.classes['heard-owner'].migrated, 1);
+  assert.equal(sr.counts.classes['heard-other'].migrated, 1);
+  assert.equal(sr.selfRelation.relationEvidence, true);
+  // person_id 空串不算 heard-guest（即使 audience 是 person）；audience 变 person 不影响计数
+  const noPerson = evs.map((e, i) => (i === 0 ? { ...e, source: { kind: 'other', person_id: '' }, audience: { kind: 'person', id: 'p1' } } : e));
+  assert.equal(evaluateSelfRelation(noPerson, src).counts.classes['heard-guest'].migrated, 0);
+  const privGuest = evs.map((e, i) => (i === 0 ? { ...e, audience: { kind: 'person', id: 'p1' } } : e));
+  assert.equal(evaluateSelfRelation(privGuest, src).counts.classes['heard-guest'].migrated, 1);
 });

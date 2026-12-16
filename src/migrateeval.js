@@ -162,14 +162,15 @@ const NEW_PRED = {
   'self-utterance': (e, s) => e.type === 'utterance' && s === 'her',
   judgment: (e) => e.type === 'judgment',
   'identity-seed': (e, s, t) => e.type === 'utterance' && s === 'system' && t,
-  'heard-guest': (e, s, t, a) => e.type === 'see' && a === 'person',
-  'heard-owner': (e, s, t, a) => e.type === 'see' && a === 'owner',
-  'heard-other': (e) => e.type === 'see',
+  // core-220：迁移后判定按 source.kind（与 audienceOf 修正对齐），不再依赖 audience
+  'heard-guest': (e, s) => e.type === 'see' && s === 'other' && isObj(e.source) && typeof e.source.person_id === 'string' && e.source.person_id.trim() !== '',
+  'heard-owner': (e, s) => e.type === 'see' && s === 'owner',
+  'heard-other': (e, s) => e.type === 'see' && s === 'world',
   'interaction-revise': (e) => e.type === 'revise',
 };
 function mappedOk(cls, e) {
-  const s = isObj(e.source) ? e.source.kind : null, a = isObj(e.audience) ? e.audience.kind : null;
-  return Object.hasOwn(NEW_PRED, cls) ? NEW_PRED[cls](e, s, Array.isArray(e.tags) && e.tags.includes('old-account'), a) : false;
+  const s = isObj(e.source) ? e.source.kind : null;
+  return Object.hasOwn(NEW_PRED, cls) ? NEW_PRED[cls](e, s, Array.isArray(e.tags) && e.tags.includes('old-account')) : false;
 }
 /** 自我/关系证据逐类 coverage：按旧事件分类、按 id 找迁移后事件验新口径；旧类为 0 → n/a 不判失败但写 gaps。永不抛。 */
 export function evaluateSelfRelation(events, sourceEvents) {
