@@ -139,9 +139,16 @@ test('accountId 绑定事件 tags；不同 accountId 重入 denied 硬拒不写�
     assert.equal(e.tags.includes('account:accA'), true, id);
   }
   const beforeEvents = h.events().length, beforeIdx = h.idx().length;
+  assert.deepEqual(await say({ ...h.deps, accountId: 'accB' }, '带账号'), { ok: false, why: 'denied', message: '账号对不上' });
+  assert.equal(h.events().length, beforeEvents); assert.equal(h.idx().length, beforeIdx);
   const deny = await say({ ...h.deps, toolUseId: 'tu2', accountId: 'accB' }, '换号话');
   assert.deepEqual(deny, { ok: false, why: 'denied', message: '账号对不上' });
   assert.equal(h.events().length, beforeEvents); assert.equal(h.idx().length, beforeIdx); assert.equal(h.calls.length, 1);
+  const lv = mk(t, { accountId: 'accA' });
+  assert.deepEqual(await say(lv.deps, '留条'), { ok: true, queued: true, intentId: 'tu1:intent' });
+  const beforeLvEv = lv.events().length, beforeLvIdx = lv.idx().length;
+  assert.deepEqual(await say({ ...lv.deps, accountId: 'accB' }, '留条'), { ok: false, why: 'denied', message: '账号对不上' });
+  assert.equal(lv.events().length, beforeLvEv); assert.equal(lv.idx().length, beforeLvIdx);
   const h2 = mk(t, { activeConversation: GROUP, accountId: 'accA' });
   seedEv(h2, 'old:intent', 'speech-intent', '旧话', '2026-12-15T12:00:00Z');
   assert.deepEqual(await say(h2.deps, '旧话'), { ok: true, outcome: 'deferred_by_policy' });

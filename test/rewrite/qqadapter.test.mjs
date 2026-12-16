@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   parseSegments, inbound, outbound, backoffMs, createQqAdapter, NOTICE_TYPES, QQ_CAPABILITIES, qqCapabilities,
 } from '../../src/qqadapter.js';
+import { normalizeInbound } from '../../src/adaptercontract.js';
+import { groupMessage } from '../../src/groupgate.js';
 const revoked = () => { const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); return proxy; };
 const deepFreeze = (o) => { if (o && typeof o === 'object') { Object.freeze(o); for (const v of Object.values(o)) deepFreeze(v); } return o; };
 const C = (v) => JSON.parse(JSON.stringify(v));
@@ -84,6 +86,19 @@ test('inbound message：统一入站字段、ts 毫秒、addressedTo 不含 all�
   assert.equal(grp.mentionedSelf, true);
   assert.deepEqual(grp.replyTo, ['88', '89']);
   assert.equal(grp.isSelf, false);
+});
+
+test('统一入站群消息可进 groupMessage：sender 对象转字符串、mentionedSelf 派生', () => {
+  const r = inbound({ post_type: 'message', message_type: 'group', group_id: 42, user_id: 123, self_id: 999, time: 1, message_id: 7, message: [{ type: 'at', data: { qq: 999 } }] });
+  assert.equal(r.ok, true);
+  assert.equal(normalizeInbound(r.event).ok, true);
+  const msg = groupMessage(r.event);
+  assert.notEqual(msg, null);
+  assert.equal(msg.sender, '123');
+  assert.deepEqual(msg.addressedTo, ['999']);
+  assert.equal(msg.mentionedSelf, true);
+  assert.equal(groupMessage({ sender: { id: 123 }, accountId: '123', addressedTo: ['123'] }).mentionedSelf, true);
+  assert.equal(groupMessage({ sender: { id: '' } }), null);
 });
 
 test('inbound：坏事件拒；meta lifecycle/heartbeat 返回 meta 不入统一入站；request 丢弃', () => {

@@ -124,7 +124,7 @@ function senderIdsOf(ev) {
   };
   add(rd(ev, 'sender')); add(rd(ev, 'senderId')); add(rd(ev, 'fromId')); add(rd(ev, 'userId'));
   const src = sourceOf(ev);
-  add(rd(src, 'person_id')); add(rd(src, 'senderId')); add(rd(src, 'accountId')); add(rd(src, 'userId')); add(rd(src, 'qq'));
+  add(rd(src, 'person_id')); add(rd(src, 'senderId')); add(rd(src, 'userId')); add(rd(src, 'qq'));
   return ids;
 }
 function isBotEv(ev, info) {
@@ -172,9 +172,12 @@ export function groupState(events, groupId, opts) {
     const speakers = [...spk.values()].sort(cmpSpeaker);
     const info = botInfoOf(o);
     let aiStreak = 0, hasSister = false;
+    const seenMsg = new Set();
     for (let i = sorted.length - 1; i >= 0; i -= 1) {
       const ev = sorted[i];
       if (!isBotEv(ev, info)) break;
+      const mid = idText(rd(ev, 'messageId')) ?? idText(rd(sourceOf(ev), 'messageId'));
+      if (mid !== null) { if (seenMsg.has(mid)) continue; seenMsg.add(mid); }
       aiStreak += 1;
       if (isSisterEv(ev, info)) hasSister = true;
     }

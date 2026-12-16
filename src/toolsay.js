@@ -125,10 +125,11 @@ export async function perchSay(args, deps) {
     if (to !== 'owner' && !str(target)) return BAD();
     if (!deps || typeof deps !== 'object') return INT();
     const { file, indexFile, toolUseId, send } = deps;
-    if (!str(file) || !str(indexFile) || !str(toolUseId) || typeof send !== 'function') return INT();
+    if (!str(file) || !str(indexFile) || !str(toolUseId)) return INT();
     const ownerId = deps.ownerId ?? null;
     const aud = to === 'owner' || (to === 'person' && ownerId !== null && target === ownerId) ? { kind: 'owner', id: null } : { kind: to, id: target };
     const ac = deps.activeConversation ?? null;
+    if (!(aud.kind === 'owner' && ac === null) && typeof send !== 'function') return INT();
     if (ac && sameAud(ac.audience, aud)) return { ok: false, why: 'bad-args', message: '现在正在跟对方说话，直接回复就行' };
     const channel = argCh ?? deps.channel ?? 'default';
     const fp = idemFingerprint(args);
@@ -137,11 +138,11 @@ export async function perchSay(args, deps) {
     const done = (extra) => { if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', ...extra })) throw new Error('idem'); };
     const doneRes = (e) => e.queued === true ? { ok: true, queued: true, intentId: e.intentId ?? intentId } : { ok: true, outcome: e.outcome ?? 'delivery_unknown' };
     if (aud.kind === 'owner' && ac === null) {
+      const leaveEvs = readEvents(file);
+      if (accountConflict(leaveEvs, deps)) return DENIED();
       const look = lookupIdem(indexFile, toolUseId, fp);
       if (look.state === 'conflict') return BAD();
       if (look.state === 'done') return doneRes(look.entry);
-      const leaveEvs = readEvents(file);
-      if (accountConflict(leaveEvs, deps)) return DENIED();
       if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
       if (!leaveEvs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: ['leave'], audience: aud });
       done({ queued: true, intentId });
@@ -149,11 +150,11 @@ export async function perchSay(args, deps) {
     }
     return await withOutboundGate(async () => {
       let tk = null; try {
+        const evs = readEvents(file);
+        if (accountConflict(evs, deps)) return DENIED();
         const look = lookupIdem(indexFile, toolUseId, fp);
         if (look.state === 'conflict') return BAD();
         if (look.state === 'done') return doneRes(look.entry);
-        const evs = readEvents(file);
-        if (accountConflict(evs, deps)) return DENIED();
         if (look.state === 'processing') {
           const res = evs.find((e) => e.id === toolUseId + SPEECH_STAGES.result);
           if (res) return { ok: true, outcome: readOutcome(res) };

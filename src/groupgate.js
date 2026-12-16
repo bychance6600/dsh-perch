@@ -83,7 +83,17 @@ export function groupMessage(msg) {
     let sender = null;
     const fromId = msg.fromId;
     if (isNonEmptyString(fromId)) sender = fromId;
-    else { const alt = msg.sender; if (isNonEmptyString(alt)) sender = alt; }
+    else {
+      let alt;
+      try { alt = msg.sender; } catch { alt = undefined; }
+      if (isNonEmptyString(alt)) sender = alt;
+      else if (alt !== null && typeof alt === 'object') {
+        let id;
+        try { id = alt.id; } catch { id = undefined; }
+        if (typeof id === 'number' && Number.isFinite(id)) sender = String(id);
+        else if (isNonEmptyString(id)) sender = id;
+      }
+    }
     if (sender === null) return null;
     let replyTo = null;
     const replyIds = msg.replyIds;

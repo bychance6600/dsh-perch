@@ -87,6 +87,11 @@ test('aiStreak：opts.accountId+姐妹集识别 bot，只有人类重置，自�
   const senderObj = ev('x', '2026-12-15T10:00:00Z', { sender: { id: 'sis1' }, body: 'x' });
   assert.equal(groupState([senderObj], '100', opts).aiStreakKind, 'sisters');
   assert.equal(groupState([senderObj], '100', { sisterIds: new Set(['sis1']) }).aiStreakKind, 'sisters');
+  const out = ev('out1', '2026-12-15T10:00:00Z', { messageId: 'mq1', source: { kind: 'her' }, sender: { id: 'self' }, body: 'out' });
+  const echoSame = ev('echo1', '2026-12-15T10:01:00Z', { messageId: 'mq1', source: { kind: 'guest', person_id: 'self' }, sender: { id: 'self' }, body: 'echo' });
+  assert.equal(groupState([out, echoSame], '100', opts).aiStreak, 1);
+  const srcAcctHuman = ev('h2', '2026-12-15T10:02:00Z', { source: { kind: 'guest', person_id: 'p9', accountId: 'self' }, sender: { id: 'p9' }, body: 'human' });
+  assert.equal(groupState([her('h0', '2026-12-15T10:00:00Z'), srcAcctHuman], '100', opts).aiStreak, 0);
   const noOpts = groupState([guest('g', '2026-12-15T10:00:00Z', 'sis1'), her('h', '2026-12-15T10:01:00Z')], '100');
   assert.equal(noOpts.aiStreak, 1); assert.equal(noOpts.aiStreakKind, 'others');
   assert.equal(groupState([her('h', '2026-12-15T10:01:00Z')], '100', badProxy()).aiStreak, 1);
