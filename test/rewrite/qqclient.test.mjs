@@ -4,6 +4,7 @@ import { ALLOWED_ACTIONS, createOneBotClient } from '../../src/qqclient.js';
 import { deliveryResult } from '../../src/adaptercontract.js';
 import { qqCapabilities } from '../../src/qqadapter.js';
 const ZERO5 = { connected: false, bridge: false, accountOnline: false, identityMatch: false, canSend: false };
+const AT = new Date(1700000000000).toISOString();
 class FakeWS {
   static inst = [];
   constructor(url) { this.url = url; this.sent = []; this.closed = 0; this.fail = false; FakeWS.inst.push(this); }
@@ -14,27 +15,22 @@ class FakeWS {
     if (h) h(t === 'message' ? { data: typeof arg === 'string' ? arg : JSON.stringify(arg) } : undefined);
   }
   frames() { return this.sent.map((s) => JSON.parse(s)); }
-  reply(i, obj) { this.emit('message', { ...obj, echo: this.frames()[i].echo }); }
-}
+  reply(i, obj) { this.emit('message', { ...obj, echo: this.frames()[i].echo }); } }
 const mkTimers = () => {
   let id = 0; const m = new Map();
-  return { timers: { setTimeout: (fn, ms) => (m.set(++id, { fn, ms }), id), clearTimeout: (k) => { m.delete(k); } },
-    list: () => [...m].map(([k, v]) => ({ id: k, ...v })),
+  return { timers: { setTimeout: (fn, ms) => (m.set(++id, { fn, ms }), id), clearTimeout: (k) => { m.delete(k); } }, list: () => [...m].map(([k, v]) => ({ id: k, ...v })),
     fire: (k) => { const e = m.get(k); if (!e) return false; m.delete(k); e.fn(); return true; }, count: () => m.size };
 };
 function mk(over = {}) {
   FakeWS.inst = [];
   const ft = over.ft || mkTimers(), events = [], statuses = [];
-  const client = createOneBotClient({ wsUrl: 'ws://bridge:3001', accessToken: 'sec-token', WebSocket: FakeWS,
+  const client = createOneBotClient({ wsUrl: 'ws://bridge:3001', accessToken: 'sec-token', WebSocket: FakeWS, now: () => 1700000000000,
     timers: ft.timers, onEvent: (e) => events.push(e), onStatus: (s) => statuses.push(s), ...over });
   return { client, ft, events, statuses };
 }
 const started = (over = {}) => { const t = mk(over); t.client.start(); const ws = FakeWS.inst[0]; ws.emit('open'); return { ...t, ws }; };
-const groupMsg = (over = {}) => ({ post_type: 'message', message_type: 'group', group_id: 42, user_id: 123, self_id: 999, time: 1700000000,
-  message_id: 77, sender: { nickname: '甲' }, message: [{ type: 'text', data: { text: 'hi ' } }, { type: 'at', data: { qq: 999 } }], ...over });
-const env = (scope, text = 'hi') => ({ accountId: '999', scope, segments: [{ type: 'text', data: { text } }] });
-const rev = () => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; };
-
+const groupMsg = (over = {}) => ({ post_type: 'message', message_type: 'group', group_id: 42, user_id: 123, self_id: 999, time: 1700000000, message_id: 77, sender: { nickname: '甲' }, message: [{ type: 'text', data: { text: 'hi ' } }, { type: 'at', data: { qq: 999 } }], ...over });
+const env = (scope, text = 'hi') => ({ accountId: '999', scope, segments: [{ type: 'text', data: { text } }] }); const rev = () => { const r = Proxy.revocable({}, {}); r.revoke(); return r.proxy; };
 test('常量/能力/坏入参：ALLOWED_ACTIONS 17 项冻结；capabilities；坏入参永不抛', async () => {
   assert.deepEqual([...ALLOWED_ACTIONS], ['send_private_msg', 'send_group_msg', 'send_msg', 'delete_msg', 'get_msg', 'get_forward_msg', 'get_login_info',
     'get_group_info', 'get_group_member_info', 'get_group_list', 'get_friend_list', 'get_image', 'get_record', 'can_send_image', 'can_send_record', 'get_status', 'get_version_info']);
@@ -44,8 +40,7 @@ test('常量/能力/坏入参：ALLOWED_ACTIONS 17 项冻结；capabilities；�
     const c = createOneBotClient(bad);
     assert.deepEqual([c.status(), c.start(), await c.call('get_login_info'), await c.call('x'), await c.sendEnvelope(null), c.capabilities(), c.stop()],
       [ZERO5, { ok: false, why: 'no-config' }, { ok: false, why: 'not-connected' }, { ok: false, why: 'action-not-allowed' }, { ok: false, why: 'bad-target' }, qqCapabilities(), { ok: true, why: null }]);
-    assert.equal(c.call('get_status') instanceof Promise, true);
-    assert.equal(c.sendEnvelope(env('group:1')) instanceof Promise, true);
+    assert.deepEqual([c.call('get_status') instanceof Promise, c.sendEnvelope(env('group:1')) instanceof Promise], [true, true]);
   }
   assert.deepEqual(Object.keys(createOneBotClient({}).status()).sort(), ['accountOnline', 'bridge', 'canSend', 'connected', 'identityMatch']);
 });
@@ -160,31 +155,39 @@ test('sendEnvelope：文本群/私→outbound 帧；sent/failed(retcode)/async/�
   const f0 = ws.frames()[0];
   assert.deepEqual(f0, { action: 'send_group_msg', params: { group_id: '42', message: [{ type: 'text', data: { text: 'hi' } }] }, echo: f0.echo });
   ws.reply(0, { status: 'ok', retcode: 0, data: { message_id: 123 } });
-  assert.deepEqual(await pg, deliveryResult({ status: 'sent', messageId: '123' }));
+  assert.deepEqual(await pg, deliveryResult({ status: 'sent', messageId: '123', at: AT }));
   const pp = t.client.sendEnvelope(env('private:123', 'yo'));
   assert.deepEqual([ws.frames()[1].action, ws.frames()[1].params.user_id], ['send_private_msg', '123']);
   ws.reply(1, { status: 'ok', retcode: 0, data: { message_id: 124 } });
-  assert.deepEqual(await pp, deliveryResult({ status: 'sent', messageId: '124' }));
+  assert.deepEqual(await pp, deliveryResult({ status: 'sent', messageId: '124', at: AT }));
   let n = 2;
   const send = (reply) => { const p = t.client.sendEnvelope(env('group:42')); ws.reply(n++, reply); return p; };
-  assert.deepEqual(await send({ status: 'failed', retcode: 100, data: null, message: '禁言中' }), deliveryResult({ status: 'failed', error: '禁言中', retcode: 100 }));
-  assert.deepEqual(await send({ status: 'failed', retcode: 'E1', wording: 'w' }), deliveryResult({ status: 'failed', error: 'w', retcode: 'E1' }));
-  assert.deepEqual(await send({ status: 'failed', retcode: 7 }), deliveryResult({ status: 'failed', error: 'failed', retcode: 7 }));
+  assert.deepEqual(await send({ status: 'failed', retcode: 100, data: null, message: '禁言中' }), deliveryResult({ status: 'failed', error: '禁言中', retcode: 100, at: AT }));
+  assert.deepEqual(await send({ status: 'failed', retcode: 'E1', wording: 'w' }), deliveryResult({ status: 'failed', error: 'w', retcode: 'E1', at: AT }));
+  assert.deepEqual(await send({ status: 'failed', retcode: 7 }), deliveryResult({ status: 'failed', error: 'failed', retcode: 7, at: AT }));
   const ra = await send({ status: 'async', retcode: 1, data: { message_id: 999 } });
-  assert.deepEqual(ra, deliveryResult({ status: 'unknown' }));
+  assert.deepEqual(ra, deliveryResult({ status: 'unknown', at: AT }));
   assert.deepEqual(['messageId' in ra.result, 'error' in ra.result], [false, false]);
-  assert.deepEqual(await send({ status: 'ok', retcode: 0, data: {} }), deliveryResult({ status: 'unknown' }));
+  assert.deepEqual(await send({ status: 'ok', retcode: 0, data: {} }), deliveryResult({ status: 'unknown', at: AT }));
   const pt = t.client.sendEnvelope(env('group:42'));
   const tm = t.ft.list().find((x) => x.ms === 15000);
   assert.ok(tm);
   t.ft.fire(tm.id);
   const rt = await pt;
-  assert.deepEqual(rt, deliveryResult({ status: 'unknown' }));
+  assert.deepEqual(rt, deliveryResult({ status: 'unknown', at: AT }));
   assert.equal('messageId' in rt.result, false);
   ws.fail = true;
   assert.deepEqual(await t.client.sendEnvelope(env('group:42')), { ok: false, why: 'send-failed' });
   ws.fail = false;
+  const pc = t.client.sendEnvelope(env('group:42')), sentN = ws.sent.length;
+  ws.emit('close');
+  const rc = await pc;
+  assert.deepEqual([rc, 'messageId' in rc.result, 'error' in rc.result, rc.result.at, ws.sent.length], [deliveryResult({ status: 'unknown', at: AT }), false, false, AT, sentN]);
   t.client.stop();
+  const u = started(), p2 = u.client.sendEnvelope(env('group:42'));
+  u.client.stop();
+  const r2 = await p2;
+  assert.deepEqual([r2, 'messageId' in r2.result, 'error' in r2.result, r2.result.at, u.ws.sent.length], [deliveryResult({ status: 'unknown', at: AT }), false, false, AT, 1]);
 });
 
 test('限速：minSendIntervalMs 串行排队按间隔发，停止时排队的收尾 closed', async () => {

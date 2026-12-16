@@ -118,10 +118,10 @@ export function createOneBotClient(options) {
   const deliver = (r) => {
     try {
       if (!isObj(r)) return { ok: false, why: 'send-failed' };
-      if (r.status === undefined) return { ok: false, why: typeof r.why === 'string' ? r.why : 'send-failed' };
-      if (r.status === 'failed') return deliveryResult({ status: 'failed', error: isStr(r.message) ? r.message : isStr(r.wording) ? r.wording : 'failed', retcode: r.retcode });
-      if (r.status === 'ok') { const raw = isObj(r.data) ? rd(r.data, 'message_id') : undefined; const mid = (typeof raw === 'number' && Number.isFinite(raw)) || (typeof raw === 'string' && raw.trim() !== '') ? String(raw) : ''; if (mid !== '') return deliveryResult({ status: 'sent', messageId: mid }); }
-      return deliveryResult({ status: 'unknown' });
+      if (r.status === undefined) return r.why === 'closed' ? deliveryResult({ status: 'unknown', at: new Date(now()).toISOString() }) : { ok: false, why: typeof r.why === 'string' ? r.why : 'send-failed' };
+      if (r.status === 'failed') return deliveryResult({ status: 'failed', error: isStr(r.message) ? r.message : isStr(r.wording) ? r.wording : 'failed', retcode: r.retcode, at: new Date(now()).toISOString() });
+      if (r.status === 'ok') { const raw = isObj(r.data) ? rd(r.data, 'message_id') : undefined; const mid = (typeof raw === 'number' && Number.isFinite(raw)) || (typeof raw === 'string' && raw.trim() !== '') ? String(raw) : ''; if (mid !== '') return deliveryResult({ status: 'sent', messageId: mid, at: new Date(now()).toISOString() }); }
+      return deliveryResult({ status: 'unknown', at: new Date(now()).toISOString() });
     } catch { return { ok: false, why: 'send-failed' }; }
   };
   const sendEnvelope = (envelope) => new Promise((resolve) => {
