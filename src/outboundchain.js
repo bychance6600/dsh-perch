@@ -76,19 +76,19 @@ export async function deliverOutbound(input) {
       else verdict = proactiveVerdict({ targetKind: audience.kind === 'owner' ? 'owner' : 'acquaintance', sentThisRound: sp.sentThisRound ?? gates.sentThisRound, sinceLastContactMin: sp.sinceLastContactMin ?? gates.sinceLastContactMin, groupSentToday: sp.groupSentToday ?? gates.groupSentToday, hour: sp.hour ?? gates.hour }, gates.policy);
       if (!verdict || verdict.allowed !== true) return { ok: true, outcome: 'deferred_by_policy', events: [] };
     }
-    const base = { turn_id: turnId ?? 'tools', action: 'say', ts, recorded_at: ts, refs: [], tags: via === 'direct' ? ['direct-output'] : [], fidelity: 'original', source: { kind: 'her', person_id: null }, audience, inferred: false, taint: null, taint_refs: [] };
-    let intent, attempt, result;
+    const base = { turn_id: turnId ?? 'tools', action: 'say', ts, recorded_at: ts, refs: [], tags: via === 'direct' ? ['direct-output'] : [], fidelity: 'original', source: { kind: 'her', person_id: null }, audience, inferred: false, taint: null, taint_refs: [] }; let intent, attempt, result;
     try { intent = makeEvent({ ...base, id: `${toolUseId}:intent`, type: 'speech-intent', body: publicText }); attempt = makeEvent({ ...base, id: `${toolUseId}:attempt`, type: 'delivery-attempt', body: publicText }); } catch { return bad('bad-event'); }
+    if (!validateEvent(intent).ok || !validateEvent(attempt).ok) return bad('bad-event');
+    const ap = typeof deps.append === 'function' ? deps.append : null; if (ap) { try { await ap(intent); await ap(attempt); } catch { return { ok: false, why: 'io' }; } }
     const envelope = { text: publicText, to: audience.kind, target: audience.kind === 'owner' ? null : audience.id, audience, via, turnId, toolUseId, intentId: intent.id, attemptId: attempt.id };
     if (str(draft.channel)) envelope.channel = draft.channel;
     let raw; try { raw = await deps.send(envelope); } catch { raw = { status: 'unknown' }; }
     const status = statusOf(raw), outcome = speechOutcomeOfDelivery(status) ?? 'delivery_unknown';
     let retcode = null; try { if (status === 'failed' && isObj(raw) && raw.retcode !== undefined && raw.retcode !== null) retcode = raw.retcode; } catch { retcode = null; }
     try { result = makeEvent({ ...base, id: `${toolUseId}:result`, type: 'delivery-result', body: `outcome:${outcome}`, refs: [attempt.id], tags: retcode === null ? [] : [`retcode:${retcode}`] }); } catch { return bad('bad-event'); }
-    const evs = [intent, attempt, result];
-    if (!evs.every((e) => validateEvent(e).ok)) return bad('bad-event');
-    if (typeof deps.append === 'function') for (const e of evs) { try { await deps.append(e); } catch { /* 追加失败不改已定结果 */ } }
-    const messageId = isObj(raw) && typeof raw.messageId === 'string' ? raw.messageId : undefined;
+    if (!validateEvent(result).ok) return bad('bad-event');
+    if (ap) { try { await ap(result); } catch { return { ok: false, why: 'io', sent: true, status }; } }
+    const evs = [intent, attempt, result], messageId = isObj(raw) && typeof raw.messageId === 'string' ? raw.messageId : undefined;
     return messageId === undefined ? { ok: true, outcome, events: evs } : { ok: true, outcome, events: evs, messageId };
   } catch { return bad(); }
 }

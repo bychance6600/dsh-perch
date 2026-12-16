@@ -7,9 +7,9 @@ export function redactLogLine(line) {
   try {
     if (typeof line !== 'string') return '';
     const s = line.replace(/\bsk-[A-Za-z0-9_-]{4,}/g, '<redacted>').replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer <redacted>').replace(/((?:set-)?cookie)\s*[:=][^\r\n]*/gi, '<redacted>')
-      .replace(/\b(access[_-]?token|refresh[_-]?token|token|secret|password|passwd|api[_-]?key|authorization)\s*[:=]\s*[^\s,;&]+/gi, '<redacted>')
+      .replace(/(["']?\b(?:token|access[_-]?token|refresh[_-]?token|secret|password|passwd|pwd|authorization|api[_-]?key|session)\b["']?\s*[:=]\s*["']?)([^"'\s,}]+)/gi, '$1<redacted>')
       .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<redacted>').replace(/(?:[A-Za-z]:\\|\/)(?:Users|home)[\\/][^\s"'<>]+/gi, '<path>')
-      .replace(/\b(user|username|account|accountId|uid|uin)\s*[:=]\s*[^\s,;&]+/gi, '<user>').replace(/\b\d{5,}\b/g, '<redacted>').replace(/[A-Za-z0-9+/]{40,}={0,2}/g, '<redacted>');
+      .replace(/(["']?\b(?:user|username|account|accountId|uid|uin)\b["']?\s*[:=]\s*["']?)([^"'\s,;&}]+)/gi, '$1<user>').replace(/\b\d{5,}\b/g, '<redacted>').replace(/[A-Za-z0-9+/]{40,}={0,2}/g, '<redacted>');
     return s.length > DIAG_LINE_MAX ? s.slice(0, DIAG_LINE_MAX) : s;
   } catch { return ''; }
 }
