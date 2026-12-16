@@ -1,0 +1,111 @@
+window.__ModuleLoader__.load({
+  id: 'dsh-perch',
+  factory(require) {
+    const React = require('react');
+    const h = React.createElement;
+    const { useState, useEffect } = React;
+
+    const CSS = '.perch-app{box-sizing:border-box;height:100%;overflow:auto;padding:28px 24px;background:linear-gradient(165deg,#081729 0%,#071727 58%,#081729 100%);color:#FFF3DC;font-family:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei UI",sans-serif;line-height:1.78}' +
+      '.perch-title{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-weight:500;letter-spacing:.045em;font-size:28px;margin:0 0 8px;color:#FFF3DC}.perch-date{margin:0;color:#C1D6E1;font-size:13px}.perch-art{max-width:360px;margin:10px 0 12px}.perch-art svg{display:block;width:100%;height:auto}' +
+      '.perch-note{margin:8px 0;color:#C1D6E1;font-size:14px}.perch-error{color:#FFDA9E}.perch-btn{font:inherit;line-height:1.78;margin-top:8px;padding:8px 22px;border:0;border-radius:10px;background:#FFDA9E;color:#081729;cursor:pointer}.perch-btn:disabled{opacity:.6;cursor:default}';
+
+    const STOP_TEXT = {
+      'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新',
+      forbidden: '现在没权限打开', 'no-host-support': '这个宿主不支持打开会话',
+    };
+
+    async function fetchEntry() {
+      try {
+        if (typeof fetch !== 'function') return { ok: false };
+        const res = await fetch('/perch/api/entry', { cache: 'no-store' });
+        if (!res || res.ok === false || (typeof res.status === 'number' && res.status !== 200)) return { ok: false };
+        const data = await res.json();
+        return data && typeof data === 'object' && data.ok === true ? data : { ok: false };
+      } catch { return { ok: false }; }
+    }
+
+    function greet(d) { const hr = d.getHours(); return hr < 6 ? '夜深了' : hr < 12 ? '早上好' : hr < 18 ? '下午好' : '晚上好'; }
+
+    function PerchArt() {
+      return h('div', { className: 'perch-art', 'aria-hidden': true },
+        h('svg', { viewBox: '0 0 320 200', role: 'presentation' },
+          h('circle', { cx: 258, cy: 52, r: 42, fill: '#FFDA9E', opacity: 0.1 }),
+          h('circle', { cx: 258, cy: 52, r: 18, fill: '#FFDA9E', opacity: 0.85 }),
+          h('path', { d: 'M36 152 C80 96 156 62 238 68 C210 128 128 164 36 152 Z', fill: '#BCE6DD', opacity: 0.62 }),
+          h('path', { d: 'M50 148 C112 120 170 94 230 72', fill: 'none', stroke: '#081729', strokeWidth: 2, opacity: 0.5 })));
+    }
+
+    function PerchApp(props) {
+      const api = (props && props.api) || {};
+      const [entry, setEntry] = useState(null);
+      const [error, setError] = useState('');
+      const [busy, setBusy] = useState(false);
+
+      useEffect(() => {
+        let alive = true;
+        Promise.resolve(api.fetchEntry ? api.fetchEntry() : null).then((r) => { if (alive) setEntry(r || { ok: false }); }, () => { if (alive) setEntry({ ok: false }); });
+        return () => { alive = false; };
+      }, []);
+
+      async function onContinue() {
+        setBusy(true); setError('');
+        try {
+          const r = await api.fetchEntry();
+          const ok = r && r.ok === true && r.mode === 'continue' && r.target && r.target.sessionId && api.openSession(r.target.sessionId);
+          if (!ok) setError('现在没法继续，稍后再试');
+        } catch { setError('现在没法继续，稍后再试'); }
+        setBusy(false);
+      }
+
+      const now = new Date();
+      const dateText = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + '日一二三四五六'.charAt(now.getDay());
+      const note = (text) => h('p', { className: 'perch-note' }, text);
+      let action;
+      if (entry && entry.ok === true && entry.mode === 'continue') action = h('button', { type: 'button', className: 'perch-btn', onClick: onContinue, disabled: busy }, busy ? '正在看看…' : '继续聊天');
+      else if (entry && entry.ok === true && entry.mode === 'first') action = note('还没有会话');
+      else action = note(entry ? STOP_TEXT[entry.reason] || '暂时打不开' : '正在看看…');
+
+      return h('div', { className: 'perch-app' },
+        h('p', { className: 'perch-date' }, dateText),
+        h('h1', { className: 'perch-title' }, greet(now)),
+        h(PerchArt),
+        action,
+        error ? h('p', { className: 'perch-note perch-error', role: 'alert' }, error) : null);
+    }
+
+    function PerchIcon({ size = 16 }) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', 'aria-hidden': true },
+        h('path', { d: 'M4 19 Q11 16 19 5 Q17 15 4 19 Z' }),
+        h('path', { d: 'M6 17 Q11 12 17 8' }));
+    }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        const api = {
+          fetchEntry,
+          openSession(id) {
+            try {
+              const svc = ctx.get('uiWorkspace');
+              if (!svc || typeof svc.openSession !== 'function') return false;
+              svc.openSession(id);
+              return true;
+            } catch { return false; }
+          },
+        };
+        ctx.effect(() => {
+          const st = document.createElement('style');
+          st.setAttribute('data-perch-ui', '');
+          st.textContent = CSS;
+          document.head.appendChild(st);
+          return () => st.remove();
+        }, 'perch: ui style');
+        ctx.effect(() => {
+          const offMain = ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'dsh-perch', inject: () => ({ api }) }, PerchApp));
+          const offIcon = ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dsh-perch', order: 900, label: 'perch' }, PerchIcon));
+          return () => { offMain(); offIcon(); };
+        }, 'perch: slots');
+      },
+    };
+  },
+});
