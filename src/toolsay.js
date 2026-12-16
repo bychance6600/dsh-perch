@@ -9,9 +9,10 @@ import { groupDeliveryVerdict } from './speechgate.js';
 import { speechOutcomeOfDelivery } from './adaptercontract.js';
 import { canContact } from './contactgate.js';
 import { scopeOf } from './acl.js';
+import { pickSticker, stickerUsable, stickerUseVerdict } from './stickers.js';
 const F = Object.freeze;
 export const SAY_TARGETS = F(['owner', 'person', 'group']);
-export const SAY_TOOL_WHY = F(['bad-args', 'bad-refs', 'denied', 'internal', 'no-conversation', 'sticker-unsupported', 'unknown-sticker', 'hourly-limit']);
+export const SAY_TOOL_WHY = F(['bad-args', 'bad-refs', 'denied', 'internal', 'no-conversation', 'sticker-unsupported', 'unknown-sticker', 'hourly-limit', 'no-sticker']);
 export const STICKER_HOURLY_MAX = 20; export const STICKER_WINDOW_MS = 3600000;
 export const DEDUPE_WINDOW_MS = 86400000;
 export const SPEECH_STAGES = F({ intent: ':intent', attempt: ':attempt', result: ':result' });
@@ -215,25 +216,89 @@ export async function perchSticker(args, deps) {
       if (!args || typeof args !== 'object') return BAD();
       name = args.name;
     } catch { return BAD(); }
-    if (!str(name)) return BAD();
-    if (!deps || typeof deps !== 'object') return INT();
+    if (!deps || typeof deps !== 'object') return str(name) ? INT() : BAD();
+    if (!Array.isArray(deps.stickerLibrary)) {
+      if (!str(name)) return BAD();
+      const { file, indexFile, toolUseId } = deps;
+      if (!str(file) || !str(indexFile) || !str(toolUseId)) return INT();
+      const catalog = deps.stickerCatalog;
+      if (!Array.isArray(catalog) || !catalog.includes(name)) return { ok: false, why: 'unknown-sticker', message: '没有这个表情', available: Array.isArray(catalog) ? [...catalog] : [] };
+      const ac = deps.activeConversation;
+      if (!ac || typeof ac !== 'object' || !ac.audience || typeof ac.audience !== 'object') return { ok: false, why: 'no-conversation', message: '没有在聊天，发表情要在回复里' };
+      if (deps.channelCaps?.sticker !== true) return { ok: false, why: 'sticker-unsupported', message: '这个渠道发不了表情' };
+      const fp = idemFingerprint(args);
+      if (!fp) return BAD();
+      const aud = ac.audience;
+      const intentId = toolUseId + SPEECH_STAGES.intent;
+      return await withOutboundGate(async () => {
+        try {
+          const look = lookupIdem(indexFile, toolUseId, fp);
+          if (look.state === 'conflict') return BAD();
+          if (look.state === 'done') return { ok: true };
+          if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
+          if (!readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) {
+            if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
+            const nowMs = timeMs(deps);
+            const count = readEvents(file).filter((e) => {
+              if (e.type !== 'speech-intent' || !Array.isArray(e.tags) || !e.tags.includes('sticker')) return false;
+              const t = Date.parse(e.ts);
+              return t <= nowMs && t > nowMs - STICKER_WINDOW_MS;
+            }).length;
+            if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
+            appendSpeech(deps, { id: intentId, type: 'speech-intent', body: name, tags: ['sticker'], audience: aud });
+          }
+          if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', eventId: intentId })) throw new Error('idem');
+          return { ok: true };
+        } catch { return INT(); }
+      });
+    }
+    // 库模式（deps.stickerLibrary 为数组）：可见范围先判 → 渠道能力 → 幂等/contact/20h 与旧路径一致
+    if (name !== undefined && name !== null && typeof name !== 'string') return BAD();
     const { file, indexFile, toolUseId } = deps;
     if (!str(file) || !str(indexFile) || !str(toolUseId)) return INT();
-    const catalog = deps.stickerCatalog;
-    if (!Array.isArray(catalog) || !catalog.includes(name)) return { ok: false, why: 'unknown-sticker', message: '没有这个表情', available: Array.isArray(catalog) ? [...catalog] : [] };
     const ac = deps.activeConversation;
-    if (!ac || typeof ac !== 'object' || !ac.audience || typeof ac.audience !== 'object') return { ok: false, why: 'no-conversation', message: '没有在聊天，发表情要在回复里' };
-    if (deps.channelCaps?.sticker !== true) return { ok: false, why: 'sticker-unsupported', message: '这个渠道发不了表情' };
+    const aud = ac && typeof ac === 'object' && ac.audience && typeof ac.audience === 'object' ? ac.audience : null;
+    if (!aud) return { ok: false, why: 'no-conversation', message: '没有在聊天，发表情要在回复里' };
+    let scope = str(deps.stickerScope) ? deps.stickerScope : null;
+    if (scope === null) {
+      if (aud.kind === 'owner') scope = 'private:owner';
+      else if ((aud.kind === 'group' || aud.kind === 'person') && aud.id !== null && aud.id !== undefined && String(aud.id) !== '') scope = `${aud.kind === 'group' ? 'group' : 'private'}:${aud.id}`;
+    }
+    if (scope === null) return { ok: false, why: 'no-conversation', message: '没有在聊天，发表情要在回复里' };
+    const library = deps.stickerLibrary;
+    const usable = (s) => stickerUsable(s, scope);
+    let sticker;
+    if (str(name)) {
+      const found = library.find((s) => s && typeof s === 'object' && (s.id === name || s.label === name));
+      if (!found) {
+        const available = library.filter((s) => s && typeof s === 'object' && usable(s)).map((s) => (str(s.label) ? s.label : s.id));
+        return { ok: false, why: 'unknown-sticker', message: '没有这个表情', available };
+      }
+      if (!usable(found)) return { ok: false, why: 'denied', message: '这张表情现在用不了' };
+      sticker = found;
+    } else {
+      const picked = pickSticker(library, { targetScope: scope });
+      if (!picked.ok) return INT();
+      if (!picked.sticker) return { ok: false, why: 'no-sticker', message: '现在没有能发的表情' };
+      sticker = library.find((s) => s && typeof s === 'object' && s.id === picked.sticker.id) || picked.sticker;
+    }
+    if (!str(sticker.id)) return INT();
+    const verdict = stickerUseVerdict(sticker, deps.channelCaps);
+    if (verdict === 'unsupported') return { ok: false, why: 'sticker-unsupported', message: '这个渠道发不了表情' };
+    const degraded = verdict === 'image';
+    const body = degraded ? (str(sticker.path) ? sticker.path : str(sticker.relPath) ? sticker.relPath : sticker.id) : sticker.id;
+    const tags = degraded ? ['sticker', 'image-fallback'] : ['sticker'];
+    const okRes = degraded ? { ok: true, degraded: 'image', stickerId: sticker.id } : { ok: true };
     const fp = idemFingerprint(args);
     if (!fp) return BAD();
-    const aud = ac.audience;
     const intentId = toolUseId + SPEECH_STAGES.intent;
     return await withOutboundGate(async () => {
       try {
         const look = lookupIdem(indexFile, toolUseId, fp);
         if (look.state === 'conflict') return BAD();
-        if (look.state === 'done') return { ok: true };
+        if (look.state === 'done') return okRes;
         if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
+        let wrote = false;
         if (!readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) {
           if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
           const nowMs = timeMs(deps);
@@ -243,10 +308,14 @@ export async function perchSticker(args, deps) {
             return t <= nowMs && t > nowMs - STICKER_WINDOW_MS;
           }).length;
           if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
-          appendSpeech(deps, { id: intentId, type: 'speech-intent', body: name, tags: ['sticker'], audience: aud });
+          appendSpeech(deps, { id: intentId, type: 'speech-intent', body, tags, audience: aud });
+          wrote = true;
         }
         if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', eventId: intentId })) throw new Error('idem');
-        return { ok: true };
+        if (wrote && typeof deps.onStickerUsed === 'function') {
+          try { const r = deps.onStickerUsed(sticker.id); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch { /* 钩子错误不影响结果 */ }
+        }
+        return okRes;
       } catch { return INT(); }
     });
   } catch { return INT(); }

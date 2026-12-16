@@ -53,6 +53,9 @@ function toolDeps(config, exec) {
     speech: {},
     contact: null,
     stickerCatalog: Array.isArray(c.stickerCatalog) ? c.stickerCatalog : [],
+    stickerLibrary: Array.isArray(c.stickerLibrary) ? c.stickerLibrary : undefined,
+    stickerScope: typeof c.stickerScope === 'string' ? c.stickerScope : undefined,
+    onStickerUsed: typeof c.onStickerUsed === 'function' ? c.onStickerUsed : undefined,
     channelCaps: { sticker: c.capabilities?.sticker === true },
     recallTaintRefs: [],
   };

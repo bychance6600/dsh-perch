@@ -233,3 +233,55 @@ test('幂等结果与 activeConversation 无关；contact 拒绝 say；person→
   Object.defineProperty(h4.deps, 'speech', { get() { throw new Error('boom'); } });
   assert.equal((await say(h4.deps, '炸')).why, 'internal'); assert.equal(rel, 1);
 });
+test('sticker 库模式：scope/name 命中、denied 不写不计数、unknown+available、no-conversation、stickerScope 覆盖', async (t) => {
+  const lib = [
+    { id: 'st_aaaaaaaaaaaaaaaa', fingerprint: 'a', label: '猫', visibility: 'owner' },
+    { id: 'st_bbbbbbbbbbbbbbbb', fingerprint: 'b', label: '群图', visibility: 'group:g0' },
+    { id: 'st_cccccccccccccccc', fingerprint: 'c', label: '私图', visibility: 'person:p1' },
+  ];
+  const base = { stickerLibrary: lib, channelCaps: { sticker: true }, activeConversation: { audience: { kind: 'group', id: 'g0' } } };
+  assert.ok(M.SAY_TOOL_WHY.includes('no-sticker'));
+  const h = mk(t, base);
+  assert.deepEqual(await M.perchSticker({ name: '猫' }, h.deps), { ok: true });
+  const e = h.events(); assert.equal(e.length, 1); assert.equal(e[0].id, 'tu1:intent'); assert.equal(e[0].body, 'st_aaaaaaaaaaaaaaaa'); assert.deepEqual(e[0].tags, ['sticker']); assert.deepEqual(e[0].audience, { kind: 'group', id: 'g0' });
+  const h2 = mk(t, base);
+  assert.deepEqual(await M.perchSticker({ name: 'st_bbbbbbbbbbbbbbbb' }, h2.deps), { ok: true }); assert.equal(h2.events()[0].body, 'st_bbbbbbbbbbbbbbbb');
+  const h3 = mk(t, base);
+  assert.deepEqual(await M.perchSticker({ name: '私图' }, h3.deps), { ok: false, why: 'denied', message: '这张表情现在用不了' }); assert.equal(h3.events().length, 0); assert.equal(h3.idx().length, 0);
+  const h4 = mk(t, base);
+  const u = await M.perchSticker({ name: '不存在' }, h4.deps);
+  assert.equal(u.why, 'unknown-sticker'); assert.deepEqual(u.available, ['猫', '群图']); assert.equal(h4.events().length, 0);
+  assert.equal((await M.perchSticker({ name: '猫' }, { ...h.deps, activeConversation: null })).why, 'no-conversation');
+  assert.equal((await M.perchSticker({ name: 7 }, h.deps)).why, 'bad-args');
+  const hp = mk(t, { ...base, activeConversation: { audience: { kind: 'person', id: 'p1' } } });
+  assert.deepEqual(await M.perchSticker({ name: '私图' }, hp.deps), { ok: true });
+  const ho = mk(t, { ...base, activeConversation: { audience: { kind: 'owner', id: null } } });
+  assert.deepEqual(await M.perchSticker({ name: '猫' }, ho.deps), { ok: true });
+  const hs = mk(t, { ...base, stickerScope: 'private:p1' });
+  assert.deepEqual(await M.perchSticker({ name: '私图' }, hs.deps), { ok: true });
+});
+test('sticker 库模式：降级发图、pickSticker 无 name、no-sticker、unsupported、20/h、幂等、contact、onStickerUsed', async (t) => {
+  const lib = [
+    { id: 'st_aaaaaaaaaaaaaaaa', fingerprint: 'a', label: '猫', visibility: 'owner', relPath: 'media/stickers/20261216/st_aaaaaaaaaaaaaaaa_qq.png' },
+    { id: 'st_bbbbbbbbbbbbbbbb', fingerprint: 'b', label: '狗', visibility: 'owner', lastUsedAt: 5, mime: 'image/png' },
+  ];
+  const base = { stickerLibrary: lib, activeConversation: { audience: { kind: 'owner', id: null } } };
+  const h = mk(t, { ...base, channelCaps: { sticker: true } });
+  assert.deepEqual(await M.perchSticker({}, h.deps), { ok: true }); assert.equal(h.events()[0].body, 'st_aaaaaaaaaaaaaaaa');
+  const hx = mk(t, { ...base, stickerLibrary: [{ id: 'st_dddddddddddddddd', fingerprint: 'd', visibility: 'group:other' }], channelCaps: { sticker: true } });
+  assert.deepEqual(await M.perchSticker({}, hx.deps), { ok: false, why: 'no-sticker', message: '现在没有能发的表情' }); assert.equal(hx.events().length, 0);
+  const used = [];
+  const hi = mk(t, { ...base, channelCaps: { send: ['image'] }, onStickerUsed: (id) => { used.push(id); } });
+  assert.deepEqual(await M.perchSticker({ name: '猫' }, hi.deps), { ok: true, degraded: 'image', stickerId: 'st_aaaaaaaaaaaaaaaa' });
+  const ie = hi.events(); assert.equal(ie.length, 1); assert.deepEqual(ie[0].tags, ['sticker', 'image-fallback']); assert.equal(ie[0].body, 'media/stickers/20261216/st_aaaaaaaaaaaaaaaa_qq.png'); assert.deepEqual(used, ['st_aaaaaaaaaaaaaaaa']);
+  assert.deepEqual(await M.perchSticker({ name: '猫' }, hi.deps), { ok: true, degraded: 'image', stickerId: 'st_aaaaaaaaaaaaaaaa' }); assert.equal(hi.events().length, 1); assert.equal(used.length, 1);
+  const hu = mk(t, { ...base, channelCaps: { send: [] } });
+  assert.deepEqual(await M.perchSticker({ name: '猫' }, hu.deps), { ok: false, why: 'sticker-unsupported', message: '这个渠道发不了表情' });
+  const hlim = mk(t, { ...base, channelCaps: { send: ['image'] } });
+  for (let i = 0; i < 20; i++) seedEv(hlim, 's' + i, 'speech-intent', 'x', new Date(Date.parse(NOW) - 60000).toISOString(), i === 0 ? ['sticker', 'image-fallback'] : ['sticker']);
+  assert.equal((await M.perchSticker({ name: '猫' }, hlim.deps)).why, 'hourly-limit');
+  const hc = mk(t, { ...base, channelCaps: { sticker: true }, contact: { records: [{ kind: 'stop', audience: 'owner', ts: 1, reason: 'block' }] } });
+  assert.deepEqual(await M.perchSticker({ name: '猫' }, hc.deps), { ok: true, outcome: 'deferred_by_policy' }); assert.equal(hc.events().length, 0);
+  const ht = mk(t, { ...base, channelCaps: { sticker: true }, onStickerUsed: () => { throw new Error('x'); } });
+  assert.deepEqual(await M.perchSticker({ name: '猫' }, ht.deps), { ok: true });
+});
