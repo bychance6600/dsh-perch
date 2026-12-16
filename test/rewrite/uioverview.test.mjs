@@ -36,7 +36,7 @@ test('host: overview exact route registered, default auth, ok counts and range',
   try {
     const before = readFileSync(f.file, 'utf8');
     const { seen, routes } = host({ ledgerFile: f.file, instanceId: 'inst-1' });
-    assert.equal(seen.routes.length, 11);
+    assert.equal(seen.routes.length, 12);
     const r = routes[O];
     assert.equal(r.kind, 'exact'); assert.notEqual(r.auth, 'anonymous'); assert.equal(typeof r.handler, 'function');
     const res = ask(r);
@@ -51,7 +51,7 @@ test('host: overview exact route registered, default auth, ok counts and range',
     assert.equal(o.firstTs, iso(0)); assert.equal(o.lastTs, iso(3));
     assert.equal(readFileSync(f.file, 'utf8'), before);
     for (const x of seen.disposers) x.d();
-    assert.equal(seen.disposed, 11);
+    assert.equal(seen.disposed, 12);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
 
@@ -214,7 +214,8 @@ test('static: scoped CSS, plain text, no forbidden wording', () => {
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body']) assert.ok(!code.includes(bad), bad);
   for (const bad of ['认识天数', '反思条数', '记忆条数']) assert.ok(!code.includes(bad), bad);
   assert.doesNotMatch(code, /}[.]perch-/);
-  for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) {
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) {
     const sel = rule.slice(0, rule.indexOf('{')).trim();
     assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel);
   }

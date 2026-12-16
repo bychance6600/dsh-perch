@@ -27,7 +27,7 @@ test('host: one exact route, default auth, first entry', () => {
   const { ctx, seen } = makeHost();
   apply(ctx, {});
   const route = seen.routes[0];
-  assert.equal(seen.routes.length, 11); assert.equal(route.kind, 'exact'); assert.equal(route.path, '/perch/api/entry');
+  assert.equal(seen.routes.length, 12); assert.equal(route.kind, 'exact'); assert.equal(route.path, '/perch/api/entry');
   assert.notEqual(route.auth, 'anonymous'); assert.equal(typeof route.handler, 'function');
   assert.equal(seen.disposers[0].label, 'perch: entry route');
   const res = ask(route);
@@ -191,12 +191,12 @@ test('client: degrades without fetch or workspace', async () => {
 test('static: palette, fonts, package fields', () => {
   const code = read('../../plugin/client.js');
   for (const c of ['#081729', '#071727', '#FFF3DC', '#C1D6E1', '#FFDA9E', '#BCE6DD']) assert.ok(code.includes(c), c);
-  assert.ok(code.includes('"Noto Serif SC","Source Han Serif SC",SimSun,serif'));
-  assert.ok(code.includes('"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei UI",sans-serif'));
+  assert.ok(code.includes('"Noto Serif SC","Source Han Serif SC","Songti SC",SimSun,serif'));
+  assert.ok(code.includes('"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif'));
   assert.ok(code.includes('letter-spacing:.045em')); assert.ok(code.includes('font-weight:500')); assert.ok(code.includes('line-height:1.78'));
   assert.ok(!code.includes('http://') && !code.includes('https://') && !code.includes('document.body'));
   assert.doesNotMatch(code, /}[.]perch-/, 'selector must be scoped under .perch-app');
-  for (const s of ['.perch-app .perch-title{', '.perch-app .perch-date{', '.perch-app .perch-art{', '.perch-app .perch-art svg{', '.perch-app .perch-note{', '.perch-app .perch-error{', '.perch-app .perch-btn{', '.perch-app .perch-btn:disabled{']) assert.ok(code.includes(s), s);
+  for (const s of ['.perch-app .perch-title{', '.perch-app .perch-date{', '.perch-app .perch-art{', '.perch-app .perch-art img{', '.perch-app .perch-art-lake{', '.perch-app .perch-art-window{', '.perch-app .perch-art-feather{', '.perch-app .perch-art-wordmark{', '.perch-app .perch-note{', '.perch-app .perch-error{', '.perch-app .perch-btn{', '.perch-app .perch-btn:disabled{']) assert.ok(code.includes(s), s);
   const pkg = JSON.parse(read('../../package.json'));
   assert.equal(pkg.main, 'plugin/index.js'); assert.equal(pkg.exports['.'], './plugin/index.js'); assert.equal(pkg.exports['./client'], './plugin/client.js');
   assert.equal(pkg.dsh.client.platform, 'web'); assert.equal(pkg.dsh.client.immediately, true);

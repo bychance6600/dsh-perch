@@ -5,16 +5,19 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const { useState, useEffect, useRef } = React;
 
-    const CSS = '.perch-app{box-sizing:border-box;height:100%;overflow:auto;padding:28px 24px;background:linear-gradient(165deg,#081729 0%,#071727 58%,#081729 100%);color:#FFF3DC;font-family:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei UI",sans-serif;line-height:1.78}' +
-      '.perch-app .perch-title{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-weight:500;letter-spacing:.045em;font-size:28px;margin:0 0 8px;color:#FFF3DC} .perch-app .perch-date{margin:0;color:#C1D6E1;font-size:13px} .perch-app .perch-art{max-width:360px;margin:10px 0 12px} .perch-app .perch-art svg{display:block;width:100%;height:auto}' +
+    const CSS = '.perch-app{box-sizing:border-box;height:100%;overflow:auto;padding:28px 24px;background:linear-gradient(165deg,#081729 0%,#071727 58%,#081729 100%);color:#FFF3DC;font-family:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;line-height:1.78}' +
+      '.perch-app .perch-title{font-family:"Noto Serif SC","Source Han Serif SC","Songti SC",SimSun,serif;font-weight:500;letter-spacing:.045em;font-size:28px;margin:0 0 8px;color:#FFF3DC} .perch-app .perch-date{margin:0;color:#C1D6E1;font-size:13px} .perch-app .perch-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:22px;align-items:center} .perch-app .perch-hero-copy{min-width:0} .perch-app .perch-art{position:relative;width:100%;max-width:640px;aspect-ratio:640/360;margin:0;overflow:hidden;border-radius:14px;background:linear-gradient(165deg,#081729,#071727)} .perch-app .perch-art img{position:absolute;display:block;max-width:100%;pointer-events:none;border:0} .perch-app .perch-art-lake{left:0;top:0;width:100%;height:100%;max-width:none;object-fit:cover} .perch-app .perch-art-window{right:4%;bottom:9%;width:28%} .perch-app .perch-art-feather{left:12%;top:16%;width:17%;filter:drop-shadow(0 0 10px #BCE6DD66);animation:perch-float 6s ease-in-out infinite} .perch-app .perch-art-wordmark{left:5%;bottom:6%;width:27%}' +
       '.perch-app .perch-note{margin:8px 0;color:#C1D6E1;font-size:14px} .perch-app .perch-error{color:#FFDA9E} .perch-app .perch-btn{font:inherit;line-height:1.78;margin-top:8px;padding:8px 22px;border:0;border-radius:10px;background:#FFDA9E;color:#081729;cursor:pointer} .perch-app .perch-btn:disabled{opacity:.6;cursor:default}' +
       ' .perch-app .perch-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-entry{font:inherit;text-align:left;margin:8px 0;padding:14px 16px;border:1px solid #FFDA9E;border-radius:10px;background:rgba(255,218,158,.06);color:#FFF3DC;cursor:pointer} .perch-app .perch-stats{list-style:none;padding:0;margin:12px 0;display:flex;flex-wrap:wrap;gap:10px} .perch-app .perch-stat{padding:8px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-stat b{margin-left:8px;color:#FFDA9E;font-weight:600}' +
-      ' .perch-app .perch-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-day-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px} .perch-app .perch-day-list{list-style:none;padding:0;margin:12px 0} .perch-app .perch-day-item{margin:0 0 12px;padding:12px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-day-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-day-ep{color:#FFDA9E;font-size:12px} .perch-app .perch-day-body{margin:6px 0 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-warn{color:#FFDA9E}' +
+      ' .perch-app .perch-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-day-date{font-family:"Noto Serif SC","Source Han Serif SC","Songti SC",SimSun,serif;font-size:20px} .perch-app .perch-day-list{list-style:none;padding:0;margin:12px 0} .perch-app .perch-day-item{margin:0 0 12px;padding:12px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-day-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-day-ep{color:#FFDA9E;font-size:12px} .perch-app .perch-day-body{margin:6px 0 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-warn{color:#FFDA9E}' +
       ' .perch-app .perch-rel-item{margin:0 0 14px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-rel-title{font-size:18px;margin:0 0 6px;font-weight:500} .perch-app .perch-rel-label{margin:8px 0 2px;font-size:13px;color:#FFDA9E;font-weight:600} .perch-app .perch-rel-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-rel-src{color:#C1D6E1;font-size:12px;margin:4px 0} .perch-app .perch-rel-pair{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 12px} .perch-app .perch-rel-side{flex:1 1 220px;min-width:0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-rel-side-title{margin:0 0 4px;font-size:13px;color:#FFDA9E}' +
       ' .perch-app .perch-status-group{margin:16px 0} .perch-app .perch-status-count{margin-left:6px;color:#FFDA9E;font-size:14px;font-weight:400} .perch-app .perch-status-item{margin:0 0 12px;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-status-src-btn{margin:6px 0 0}' +
       ' .perch-app .perch-cat-sec{margin:16px 0} .perch-app .perch-cat-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-cat-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-cat-row{margin:0 0 10px} .perch-app .perch-cat-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-cat-name{color:#FFDA9E;margin-right:8px} .perch-app .perch-cat-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-cat-body{display:block;white-space:pre-wrap;word-break:break-word;margin:4px 0} .perch-app .perch-cat-refs{display:block;color:#C1D6E1;font-size:12px} .perch-app .perch-cat-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-cat-field{margin:4px 0;white-space:pre-wrap;word-break:break-word}' +
-      ' .perch-app .perch-graph-h{font-size:18px;margin:12px 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-graph-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-graph-row{margin:0 0 8px} .perch-app .perch-graph-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-graph-field{display:block;margin:2px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-graph-edge{margin:0 0 6px;padding:6px 10px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-graph-edge-kind{color:#FFDA9E;margin-left:8px;font-size:13px} .perch-app .perch-graph-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-graph-body{white-space:pre-wrap;word-break:break-word;margin:6px 0 0} .perch-app .perch-graph-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px}' +
-      ' .perch-app .perch-star{position:relative;width:100%;height:min(62vh,560px);min-height:280px;margin:12px 0;border:1px solid rgba(255,218,158,.25);border-radius:12px;overflow:hidden;background:#071727} .perch-app .perch-star-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab} .perch-app .perch-star-canvas-off{display:none} .perch-app .perch-star-note{padding:10px 14px;margin:0} .perch-app .perch-star-off{height:auto;min-height:0}';
+      ' .perch-app .perch-graph-h{font-size:18px;margin:12px 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-graph-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-graph-row{margin:0 0 8px} .perch-app .perch-graph-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-graph-field{display:block;margin:2px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-graph-edge{margin:0 0 6px;padding:6px 10px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-graph-edge-kind{color:#FFDA9E;margin-left:8px;font-size:13px} .perch-app .perch-graph-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-graph-body{white-space:pre-wrap;word-break:break-word;margin:6px 0 0} .perch-app .perch-graph-date{font-family:"Noto Serif SC","Source Han Serif SC","Songti SC",SimSun,serif;font-size:20px}' +
+      ' .perch-app .perch-star{position:relative;width:100%;height:min(62vh,560px);min-height:280px;margin:12px 0;border:1px solid rgba(255,218,158,.25);border-radius:12px;overflow:hidden;background:#071727} .perch-app .perch-star-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab} .perch-app .perch-star-canvas-off{display:none} .perch-app .perch-star-note{padding:10px 14px;margin:0} .perch-app .perch-star-off{height:auto;min-height:0}' +
+      '@keyframes perch-float{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-8px) rotate(3deg)}}' +
+      '@media (max-width:600px){.perch-app{padding:16px 14px;line-height:1.7;overflow-x:hidden} .perch-app .perch-hero{grid-template-columns:minmax(0,1fr);gap:12px} .perch-app .perch-title{font-size:24px} .perch-app .perch-nav{gap:6px;margin:6px 0} .perch-app .perch-btn{margin-top:4px;padding:7px 16px} .perch-app .perch-art{max-width:100%} .perch-app .perch-art-feather{display:none} .perch-app .perch-art-window{width:22%} .perch-app .perch-btn,.perch-app .perch-entry,.perch-app .perch-cat-item,.perch-app .perch-graph-item{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere} .perch-app .perch-star{height:min(52vh,400px);min-height:220px} .perch-app .perch-rel-side{flex-basis:100%}}' +
+      '@media (prefers-reduced-motion:reduce){.perch-app .perch-art-feather{animation:none}}';
 
     const STOP_TEXT = {
       'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新',
@@ -82,13 +85,12 @@ window.__ModuleLoader__.load({
 
     function greet(d) { const hr = d.getHours(); return hr < 6 ? '夜深了' : hr < 12 ? '早上好' : hr < 18 ? '下午好' : '晚上好'; }
 
+    const ASSET_BASE = '/perch/assets';
     function PerchArt() {
+      const artImg = (name, cls) => h('img', { className: 'perch-art-' + cls, src: ASSET_BASE + '?name=' + name, alt: '', 'aria-hidden': true, draggable: false });
       return h('div', { className: 'perch-art', 'aria-hidden': true },
-        h('svg', { viewBox: '0 0 320 200', role: 'presentation' },
-          h('circle', { cx: 258, cy: 52, r: 42, fill: '#FFDA9E', opacity: 0.1 }),
-          h('circle', { cx: 258, cy: 52, r: 18, fill: '#FFDA9E', opacity: 0.85 }),
-          h('path', { d: 'M36 152 C80 96 156 62 238 68 C210 128 128 164 36 152 Z', fill: '#BCE6DD', opacity: 0.62 }),
-          h('path', { d: 'M50 148 C112 120 170 94 230 72', fill: 'none', stroke: '#081729', strokeWidth: 2, opacity: 0.5 })));
+        artImg('lake', 'lake'), artImg('window', 'window'),
+        artImg('feather', 'feather'), artImg('wordmark', 'wordmark'));
     }
 
     const EP = { fact: '事实', relay: '转述', inference: '推测' };
@@ -517,7 +519,7 @@ window.__ModuleLoader__.load({
     const GR_EMPTY = '这一天还没有可看的记录';
     const GR_MORE = '只显示了部分节点，下面是稳定的展示选集';
     const GR_OPEN_FAIL = '这条记录打不开';
-    const GR_KIND = { memory: '记忆', person: '人物', entity: '实体' };
+    const GR_KIND = { memory: '记忆', person: '人物', entity: '实体', milestone: KIND_LABEL.milestone };
     const GR_EDGE = { revision: '改口', contradiction: '矛盾', source: '出处' };
     function graphVal(v) {
       if (v === undefined || v === null) return '—';
@@ -564,7 +566,7 @@ window.__ModuleLoader__.load({
       const nodes = [], map = new Map();
       for (const n of (Array.isArray(g.nodes) ? g.nodes : [])) {
         if (!n || typeof n.id !== 'string' || n.id === '' || map.has(n.id)) continue;
-        if (n.kind !== 'memory' && n.kind !== 'person' && n.kind !== 'entity') continue;
+        if (n.kind !== 'memory' && n.kind !== 'person' && n.kind !== 'entity' && n.kind !== 'milestone') continue;
         const item = { id: n.id, kind: n.kind, ts: n.ts, type: n.type, node: n };
         nodes.push(item); map.set(n.id, item);
       }
@@ -598,8 +600,9 @@ window.__ModuleLoader__.load({
       for (let i = 0; i < 7600; i += 1) { const u = rand() * 2 - 1, a = rand() * Math.PI * 2, r = .22 + Math.pow(rand(), .78) * 2.85, s = Math.sqrt(1 - u * u); dust.push({ x: Math.cos(a) * s * r, y: Math.sin(a) * s * r * .8, z: u * r * .62, size: .22 + rand() * .48, alpha: .16 + rand() * .27, color: chooseDustColor(), glint: rand() > .994, decor: true, background: true }); }
       for (let i = 0; i < 8500; i += 1) dust.push({ ...sampleBody(), size: .14 + Math.pow(rand(), 4) * .62, alpha: .09 + rand() * .19, color: chooseDustColor(), glint: rand() > .997, decor: true, nebula: true });
       for (let i = 0; i < 1400; i += 1) { const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * .4; dust.push({ x: Math.cos(a) * r, y: Math.sin(a) * r * .82, z: noise() * .2, size: .16 + Math.pow(rand(), 3) * .75, alpha: .14 + rand() * .22, color: chooseDustColor(), glint: rand() > .97, decor: true, nebula: true }); }
-      const per = Math.max(1, Math.min(48, Math.floor(14000 / Math.max(1, nodes.length))));
+      const per = Math.max(1, Math.min(48, Math.floor(14000 / Math.max(1, nodes.filter((n) => n.kind !== 'milestone').length))));
       for (const n of nodes) {
+        if (n.kind === 'milestone') continue;
         for (let i = 0; i < per; i += 1) { const sp = .04 + Math.pow(rand(), 1.5) * .2; dust.push({ x: n.x + noise() * sp, y: n.y + noise() * sp * .78, z: n.z + noise() * sp, size: .16 + Math.pow(rand(), 4) * 1.05, alpha: .18 + Math.pow(rand(), 1.25) * .48, color: chooseDustColor(), decor: true, sparkle: true, glint: rand() > .997 }); }
       }
       const edges = [];
@@ -684,7 +687,7 @@ window.__ModuleLoader__.load({
             ctx.fillStyle = glow; ctx.fillRect(p.sx - s * 5.6, p.sy - s * 5.6, s * 11.2, s * 11.2);
             ctx.fillStyle = isMemory ? (milestone ? '#fff3d7' : star) : (n.kind === 'person' ? '#c4ede1' : star);
             ctx.globalAlpha = milestone ? 1 : .95; ctx.beginPath(); ctx.arc(p.sx, p.sy, s, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
-            if (milestone) { ctx.strokeStyle = '#edce9bb0'; ctx.lineWidth = .9; ctx.beginPath(); ctx.arc(p.sx, p.sy, 8, 0, Math.PI * 2); ctx.stroke(); }
+            if (milestone || n.node.ring === true) { ctx.strokeStyle = '#FFDA9E'; ctx.globalAlpha = .26; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(p.sx, p.sy, s + 5, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1; ctx.lineWidth = 1.1; ctx.beginPath(); ctx.arc(p.sx, p.sy, s + 5, 0, Math.PI * 2); ctx.stroke(); }
           }
           ctx.restore(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
         }
@@ -818,7 +821,7 @@ window.__ModuleLoader__.load({
               starOk ? null : h('p', { className: 'perch-note perch-star-note' }, '这个环境画不了星图，下面是列表')),
             g.truncated === true ? h('p', { className: 'perch-note perch-graph-more' }, GR_MORE) : null,
             h('ul', { className: 'perch-stats perch-graph-stats' }, stats),
-            group('memory'), group('person'), group('entity'),
+            group('memory'), group('person'), group('entity'), group('milestone'),
             h('section', { className: 'perch-graph-sec perch-graph-sec-edges' },
               h('h2', { className: 'perch-graph-h' }, '连线'),
               edgeRows.length > 0 ? h('ul', { className: 'perch-graph-list perch-graph-edges' }, edgeRows) : h('p', { className: 'perch-note' }, '这一天没有连线')),
@@ -879,13 +882,15 @@ window.__ModuleLoader__.load({
       else action = note(entry ? STOP_TEXT[entry.reason] || '暂时打不开' : '正在看看…');
 
       return h('div', { className: 'perch-app' },
-        h('p', { className: 'perch-date' }, dateText),
-        h('h1', { className: 'perch-title' }, greet(now)),
-        h(PerchArt),
-        action,
-        error ? h('p', { className: 'perch-note perch-error', role: 'alert' }, error) : null,
-        h('button', { type: 'button', className: 'perch-btn perch-today-btn', onClick: () => setPage('today') }, '看看今天'),
-        h('button', { type: 'button', className: 'perch-btn perch-map-btn', onClick: () => setPage('map') }, '记忆图谱'));
+        h('div', { className: 'perch-hero' },
+          h('div', { className: 'perch-hero-copy' },
+            h('p', { className: 'perch-date' }, dateText),
+            h('h1', { className: 'perch-title' }, greet(now)),
+            action,
+            error ? h('p', { className: 'perch-note perch-error', role: 'alert' }, error) : null,
+            h('button', { type: 'button', className: 'perch-btn perch-today-btn', onClick: () => setPage('today') }, '看看今天'),
+            h('button', { type: 'button', className: 'perch-btn perch-map-btn', onClick: () => setPage('map') }, '记忆图谱')),
+          h(PerchArt)));
     }
 
     function PerchIcon({ size = 16 }) {

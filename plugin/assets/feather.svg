@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" preserveAspectRatio="xMidYMid meet">
+<defs><linearGradient id="quill" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#BCE6DD"/><stop offset=".6" stop-color="#FFF3DC"/><stop offset="1" stop-color="#BCE6DD"/></linearGradient></defs>
+<path d="M22 138 C40 92 74 46 136 22 C128 76 98 120 30 140 Z" fill="url(#quill)" opacity=".92"/>
+<path d="M26 140 C60 104 96 66 132 26" fill="none" stroke="#FFF3DC" stroke-width="3" stroke-linecap="round" opacity=".9"/>
+<g stroke="#FFF3DC" stroke-width="2" stroke-linecap="round" opacity=".55"><path d="M52 112 l-14 -2"/><path d="M68 94 l-12 -4"/><path d="M84 76 l-10 -6"/><path d="M100 58 l-8 -8"/></g>
+<circle cx="30" cy="52" r="2" fill="#FFF3DC" opacity=".6"/><circle cx="126" cy="118" r="1.8" fill="#BCE6DD" opacity=".6"/><circle cx="132" cy="138" r="1.4" fill="#FFF3DC" opacity=".45"/>
+</svg>

@@ -28,10 +28,10 @@ function fixture() {
 }
 test('host: three exact routes, cleanup removes all, entry unchanged', () => {
   const { seen, routes } = host({});
-  assert.equal(seen.routes.length, 11);
+  assert.equal(seen.routes.length, 12);
   for (const p of ['/perch/api/entry', T, B]) { assert.equal(routes[p].kind, 'exact'); assert.notEqual(routes[p].auth, 'anonymous'); assert.equal(typeof routes[p].handler, 'function'); }
   for (const x of seen.disposers) x.d();
-  assert.equal(seen.disposed, 11);
+  assert.equal(seen.disposed, 12);
   const res = ask(routes['/perch/api/entry'], '/perch/api/entry');
   assert.equal(res.statusCode, 200); const j = J(res);
   assert.equal(j.ok, true); assert.equal(j.mode, 'first'); assert.equal(j.reason, 'no-binding');
@@ -224,7 +224,8 @@ test('static: no html sink/links, CSS stays under .perch-app', () => {
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body']) assert.ok(!code.includes(bad), bad);
   assert.doesNotMatch(code, /}[.]perch-/);
   assert.ok(css.includes('.perch-app .perch-day-item{'));
-  for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) {
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) {
     const sel = rule.slice(0, rule.indexOf('{')).trim();
     assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel);
   }

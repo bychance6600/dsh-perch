@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 64" preserveAspectRatio="xMidYMid meet">
+<g fill="none" stroke="#FFDA9E" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 44 C20 34 32 28 46 32 C43 23 47 14 56 10 C57 20 53 28 46 32"/><path d="M18 50 C26 44 34 40 44 38"/><path d="M14 36 L6 30"/></g>
+<circle cx="51" cy="17" r="2" fill="#BCE6DD"/><path d="M20 53 q16 6 32 1" fill="none" stroke="#BCE6DD" stroke-width="2" stroke-linecap="round"/>
+<text x="70" y="43" fill="#FFF3DC" font-family="'Noto Serif SC','Source Han Serif SC','Songti SC',SimSun,serif" font-size="32" letter-spacing="2">perch</text>
+</svg>

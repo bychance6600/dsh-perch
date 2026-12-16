@@ -28,7 +28,7 @@ test('host: graph 200 shape, date/tz, bad-request/read-failed, 405/500, routes/c
   const f = fixture();
   try {
     const before = readFileSync(f.file, 'utf8'), { seen, routes } = host({ ledgerFile: f.file, instanceId: 'inst-1' });
-    assert.equal(seen.routes.length, 11);
+    assert.equal(seen.routes.length, 12);
     const r = routes[G]; assert.equal(r.kind, 'exact'); assert.notEqual(r.auth, 'anonymous'); assert.equal(typeof r.handler, 'function');
     const res = ask(r, G + '?date=2026-12-15');
     assert.equal(res.statusCode, 200); assert.equal(res.headers['content-type'], JSON_TYPE); assert.equal(res.headers['cache-control'], 'no-store');
@@ -49,7 +49,7 @@ test('host: graph 200 shape, date/tz, bad-request/read-failed, 405/500, routes/c
     assert.doesNotThrow(() => apply({}));
     assert.equal(J(ask(routes['/perch/api/entry'], '/perch/api/entry')).ok, true); assert.equal(J(ask(routes['/perch/api/overview'], '/perch/api/overview')).ok, true);
     for (const p of ['/perch/api/today', '/perch/api/bodies', '/perch/api/revisions', '/perch/api/sources', '/perch/api/memory-status', '/perch/api/catalog', '/perch/api/catalog-ref']) assert.ok(routes[p], p);
-    assert.equal(readFileSync(f.file, 'utf8'), before); for (const x of seen.disposers) x.d(); assert.equal(seen.disposed, 11);
+    assert.equal(readFileSync(f.file, 'utf8'), before); for (const x of seen.disposers) x.d(); assert.equal(seen.disposed, 12);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
 function loadClient() {
@@ -212,7 +212,8 @@ test('static: 无 innerHTML/外链/document.body；禁词；CSS 根限定', () =
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML']) assert.ok(!L.code.includes(bad), bad);
   for (const bad of ['认识天数', '反思条数', '好感度', '亲密度']) assert.ok(!L.code.includes(bad), bad);
   assert.doesNotMatch(L.code, /}[.]perch-/);
-  for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) {
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) {
     const sel = rule.slice(0, rule.indexOf('{')).trim();
     assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel);
   }

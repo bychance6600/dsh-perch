@@ -6,6 +6,7 @@ import { readOverview, readRevisions, readSources, readMemoryStatus } from '../s
 import { readCatalog, resolveCatalogRef } from '../src/catalogmap.js';
 import { readGraphDisplay } from '../src/graphdisplay.js';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { ALLOWED_HOST_TOOLS, PERCH_TOOLS } from '../src/toolsurface.js';
 import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
@@ -173,7 +174,31 @@ const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_P
 const REVISIONS_PATH = '/perch/api/revisions', SOURCES_PATH = '/perch/api/sources', MEMORY_PATH = '/perch/api/memory-status';
 const CATALOG_PATH = '/perch/api/catalog', CATALOG_REF_PATH = '/perch/api/catalog-ref', GRAPH_PATH = '/perch/api/graph';
 const QQ_STATUS_PATH = '/perch/api/qq-status';
+const ASSETS_PATH = '/perch/assets';
+const ASSET_NAMES = new Set(['lake', 'window', 'feather', 'wordmark']);
+const SVG_TYPE = 'image/svg+xml; charset=utf-8';
 const JSON_TYPE = 'application/json; charset=utf-8';
+
+/** 独立视觉素材：exact GET /perch/assets?name=白名单；只读随包文件，未知/缺失 name → 400 bad-asset，读文件失败 → 404。 */
+function assetHandler() {
+  return function handler(req, res) {
+    try {
+      if (!req || req.method !== 'GET') { res.statusCode = 405; res.setHeader('Allow', 'GET'); res.end(); return; }
+      const name = new URL(req.url, 'http://x').searchParams.get('name');
+      if (typeof name !== 'string' || !ASSET_NAMES.has(name)) {
+        res.statusCode = 400; res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store');
+        res.end('{"ok":false,"reason":"bad-asset"}'); return;
+      }
+      let data;
+      try { data = readFileSync(new URL('./assets/' + name + '.svg', import.meta.url)); } catch { res.statusCode = 404; res.end(); return; }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', SVG_TYPE);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.end(data);
+    } catch { fail(res); }
+  };
+}
 
 function fail(res) {
   try {
@@ -387,6 +412,7 @@ export function apply(ctx, config = {}) {
     ctx.effect(() => server.register({ kind: 'exact', path: CATALOG_REF_PATH, handler: catalogRefHandler(config) }), 'perch: catalog-ref route');
     ctx.effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
     ctx.effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqState)) }), 'perch: qq-status route');
+    ctx.effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
   } catch { /* registration failure never propagates */ }
   let tools = null;
   try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }

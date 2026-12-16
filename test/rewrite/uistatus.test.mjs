@@ -211,7 +211,8 @@ test('static: scoped CSS under .perch-app, plain text, no html sink/links/docume
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML']) assert.ok(!code.includes(bad), bad);
   for (const bad of ['认识天数', '反思条数', '好感度', '亲密度', '记忆条数']) assert.ok(!code.includes(bad), bad);
   assert.doesNotMatch(code, /}[.]perch-/);
-  for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) {
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) {
     const sel = rule.slice(0, rule.indexOf('{')).trim();
     assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel);
   }

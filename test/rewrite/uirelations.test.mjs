@@ -33,7 +33,7 @@ test('host: revisions/sources/memory-status shapes, ids trim/dedupe/missing, no 
   try {
     const before = readFileSync(f.file, 'utf8');
     const { seen, routes } = host({ ledgerFile: f.file, instanceId: 'inst-1' });
-    assert.equal(seen.routes.length, 11);
+    assert.equal(seen.routes.length, 12);
     for (const p of [R, S, M]) { assert.equal(routes[p].kind, 'exact'); assert.notEqual(routes[p].auth, 'anonymous'); assert.equal(typeof routes[p].handler, 'function'); }
     const rr = ask(routes[R], R);
     assert.equal(rr.statusCode, 200); assert.equal(rr.headers['content-type'], JSON_TYPE); assert.equal(rr.headers['cache-control'], 'no-store');
@@ -48,7 +48,7 @@ test('host: revisions/sources/memory-status shapes, ids trim/dedupe/missing, no 
     for (const k of ['cold', 'almostSolidified', 'contradictions']) { assert.ok(Array.isArray(mj.status[k]), k); assert.equal(typeof mj.summary[k], 'number'); }
     assert.equal(typeof mj.overview, 'object'); assert.equal(readFileSync(f.file, 'utf8'), before);
     for (const x of seen.disposers) x.d();
-    assert.equal(seen.disposed, 11);
+    assert.equal(seen.disposed, 12);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
 test('host: 51 ids bad-request, empty ids ok, missing/corrupt ledger read-failed, 405/500, existing routes', () => {
@@ -220,7 +220,8 @@ test('static: plain text, no html sink/links/document.body, CSS scoped under .pe
   const { code, captured, sandbox } = loadClient(); const { css } = renderer(captured, sandbox);
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML']) assert.ok(!code.includes(bad), bad);
   for (const bad of ['认识天数', '反思条数', '记忆条数']) assert.ok(!code.includes(bad), bad); assert.doesNotMatch(code, /}[.]perch-/);
-  for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) {
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) {
     const sel = rule.slice(0, rule.indexOf('{')).trim();
     assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel);
   }
