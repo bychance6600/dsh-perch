@@ -9,6 +9,7 @@ import { openLedger } from './ledger.js';
 import { readEvents } from './snapshot.js';
 export const EVAL_VERSION = 'migration-eval:v1';
 export const SAMPLE_NOTE = '自建非盲样本集（从迁移账抽句），非补丁6盲测';
+/** core-219：旧默认负查询（zz-0..19）只作字符收集失败/不足时的回退；正常默认由 absentQueriesFor 按语料生成。 */
 export const DEFAULT_ABSTAIN_QUERIES = Object.freeze(Array.from({ length: 20 }, (_, i) => `zz-${i}`));
 const PUNCT = /[。！？!?，,；;：:\n]/;
 const CRIT_TYPES = Object.freeze(['judgment', 'refusal', 'revise', 'utterance']);
@@ -29,9 +30,11 @@ function firstQuery(body) {
 export function buildRetrievalSet(events, { samples = 150 } = {}) {
   try {
     const n = Number.isInteger(samples) && samples > 0 ? samples : 150;
-    const list = (Array.isArray(events) ? events : []).map((e, i) => ({ e, i }))
+    const sorted = (Array.isArray(events) ? events : []).map((e, i) => ({ e, i }))
       .filter(({ e }) => isObj(e) && typeof e.id === 'string' && e.id !== '' && typeof e.body === 'string' && chars(e.body).length >= 8)
       .sort((a, b) => (Number.isFinite(a.e.seq) ? a.e.seq : a.i) - (Number.isFinite(b.e.seq) ? b.e.seq : b.i) || a.i - b.i);
+    const list = [], seenBody = new Set(); // core-219：按 body 全文去重，只留首次出现的 canonical 事件；被跳过者不进 samples
+    for (const item of sorted) { if (seenBody.has(item.e.body)) continue; seenBody.add(item.e.body); list.push(item); }
     const pick = [];
     if (list.length <= n) pick.push(...list);
     else for (let k = 0; k < n; k += 1) pick.push(list[Math.floor((k * list.length) / n)]);
@@ -45,10 +48,24 @@ export function buildRetrievalSet(events, { samples = 150 } = {}) {
     return { queries, goldIds: queries.map((q) => q.id), note: SAMPLE_NOTE };
   } catch { return { queries: [], goldIds: [], note: SAMPLE_NOTE }; }
 }
-/** 负样本 abstain：确定性不存在查询（默认 20 条）走同一 search + owner 读域；空结果 + abstained 才算正确弃答。永不抛。 */
+/** core-219 负查询：从语料 body/tags 收集已出现字符，按序取私用区 U+E000..U+F8FF（BMP，避开代理对）未出现字符，两两组成 20 条确定性查询；收集失败/不足退回旧默认并记 gaps。永不抛。 */
+export function absentQueriesFor(events) {
+  try {
+    if (!Array.isArray(events)) return { queries: DEFAULT_ABSTAIN_QUERIES, gaps: ['未测：负查询字符收集失败（events 非数组），已退回旧默认'] };
+    const used = new Set();
+    const add = (s) => { if (typeof s === 'string') for (const c of chars(s)) used.add(c); };
+    for (const e of events) if (isObj(e)) { add(e.body); if (Array.isArray(e.tags)) for (const t of e.tags) add(t); }
+    const pool = [];
+    for (let cp = 0xE000; cp <= 0xF8FF && pool.length < 40; cp += 1) { const c = String.fromCodePoint(cp); if (!used.has(c)) pool.push(c); }
+    if (pool.length < 40) return { queries: DEFAULT_ABSTAIN_QUERIES, gaps: ['未测：语料未出现字符不足 40，负查询已退回旧默认（可能碰撞）'] };
+    return { queries: Array.from({ length: 20 }, (_, i) => pool[i * 2] + pool[i * 2 + 1]), gaps: [] };
+  } catch { return { queries: DEFAULT_ABSTAIN_QUERIES, gaps: ['未测：负查询字符收集异常，已退回旧默认'] }; }
+}
+/** 负样本 abstain：默认 20 条由 absentQueriesFor(语料) 生成的查询走同一 search + owner 读域；空结果 + abstained 才算正确弃答。永不抛。 */
 export function evaluateAbstain(events, queries, { limit = 5 } = {}) {
   try {
-    const qs = Array.isArray(queries) && queries.length > 0 ? queries : DEFAULT_ABSTAIN_QUERIES;
+    const auto = Array.isArray(queries) && queries.length > 0 ? null : absentQueriesFor(events);
+    const qs = auto === null ? queries : auto.queries;
     let ok = 0;
     if (Array.isArray(events)) for (const q of qs) {
       if (typeof q !== 'string') continue;
@@ -56,8 +73,8 @@ export function evaluateAbstain(events, queries, { limit = 5 } = {}) {
       if (Array.isArray(r?.results) && r.results.length === 0 && r.abstained === true) ok += 1;
     }
     const abstainRate = qs.length > 0 ? ok / qs.length : 0;
-    return { abstainRate, errorRecallRate: 1 - abstainRate, total: qs.length, abstained: ok };
-  } catch { return { abstainRate: 0, errorRecallRate: 1, total: 0, abstained: 0 }; }
+    return { abstainRate, errorRecallRate: 1 - abstainRate, total: qs.length, abstained: ok, gaps: auto === null ? [] : auto.gaps };
+  } catch { return { abstainRate: 0, errorRecallRate: 1, total: 0, abstained: 0, gaps: ['未测：负查询评测内部异常'] }; }
 }
 /** 检索指标实测（search + owner 读域）；typeConfusion/evidenceFree 未测记 null；verdict 摊平供 evaluateMigrationGate 直接接受。永不抛。 */
 export function evaluateRetrieval(events, set, { limit = 5, abstainQueries } = {}) {
@@ -69,8 +86,11 @@ export function evaluateRetrieval(events, set, { limit = 5, abstainQueries } = {
     let gold = 0, hitAny = 0, crit = 0, critHit = 0, hits = 0, hitsIn = 0;
     for (const q of qs) {
       const r = search(evs, q.query, { limit, readScopes: OWNER_SCOPES });
-      const got = (Array.isArray(r?.results) ? r.results : []).map((h) => h?.id);
-      const qHit = got.includes(q.id);
+      const res = Array.isArray(r?.results) ? r.results : [];
+      const got = res.map((h) => h?.id);
+      const goldEv = byId.get(q.id), goldBody = isObj(goldEv) ? goldEv.body : undefined;
+      // core-219 hit 口径：got ids includes q.id，或 top5(results) 中存在与 gold 同 body 的结果（search L0 同 body 去重只留先出现条）
+      const qHit = got.includes(q.id) || (typeof goldBody === 'string' && res.some((h) => { const raw = isObj(h) ? byId.get(h.id) : undefined; return isObj(raw) && raw.body === goldBody; }));
       gold += 1; if (qHit) hitAny += 1;
       if (q.critical === true) { crit += 1; if (qHit) critHit += 1; }
       for (const id of got) { hits += 1; if (ids.has(id)) hitsIn += 1; }
@@ -90,7 +110,8 @@ export function evaluateRetrieval(events, set, { limit = 5, abstainQueries } = {
       }
     }
     const metrics = { recallAt5, criticalRecallAt5, provenanceAccuracy, errorRecallRate: ab.errorRecallRate, abstainRate: ab.abstainRate,
-      unauthorizedCount, typeConfusionRate: null, evidenceFreeAssertionRate: null, queryCount: gold, criticalCount: crit, hitCount: hits, unauthorizedProbed: probed };
+      unauthorizedCount, typeConfusionRate: null, evidenceFreeAssertionRate: null, queryCount: gold, criticalCount: crit, hitCount: hits, unauthorizedProbed: probed,
+      hitRule: 'gold-id-or-same-body' };
     const verdict = {
       retrievalMeetsThreshold: recallAt5 >= 0.90 && criticalRecallAt5 >= 0.98 && ab.errorRecallRate <= 0.02 && provenanceAccuracy >= 0.99 && ab.abstainRate >= 0.95 && unauthorizedCount === 0,
       keyEventCoverageMeets: criticalRecallAt5 >= 0.98 && crit > 0,
@@ -103,6 +124,7 @@ export function evaluateRetrieval(events, set, { limit = 5, abstainQueries } = {
     if (provenanceAccuracy < 0.99) gaps.push(`未达：provenanceAccuracy=${provenanceAccuracy} < 0.99`);
     if (ab.abstainRate < 0.95) gaps.push(`未达：abstainRate=${ab.abstainRate} < 0.95`);
     if (unauthorizedCount !== 0) gaps.push(`未达：unauthorizedCount=${unauthorizedCount} ≠ 0`);
+    if (Array.isArray(ab.gaps)) gaps.push(...ab.gaps); // core-219：负查询回退旧默认时如实记 gaps
     gaps.push('未测：typeConfusionRate / evidenceFreeAssertionRate（生成型指标需答案评测）');
     return { metrics, verdict, gaps, ...verdict };
   } catch {
@@ -202,19 +224,42 @@ export function materializeLedger(events) {
   } catch { return { ok: false, events: [], why: 'io-error' }; }
   finally { try { if (dir !== null) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 忽略 */ } }
 }
-/** evaluations JSON 形状（version/retrieval/selfRelation/continuity/meta/gaps）；不含 query 原文/正文；可被 evaluateMigrationGate 接受。永不抛。 */
-export function buildEvaluations({ events, sourceEvents, limit = 5, samples = 150, abstainQueries } = {}) {
+/** 生成型指标口径（补丁6，答案评测回填）：typeConfused = 讨论/事实、意图/承诺、承诺/兑现 混淆；evidenceFree = 无证据断言。n=judged.length；rate = 该项 ===true 的条数 / n；阈值 ≤0.01；空/非数组 → rates null、false、gaps。永不抛。 */
+export function evaluateGeneration(judged) {
+  try {
+    if (!Array.isArray(judged) || judged.length === 0) return { typeConfusionRate: null, evidenceFreeAssertionRate: null, generationMeetsThreshold: false, n: 0, gaps: ['生成型指标未测：需要答案评测 judged 样本'] };
+    const n = judged.length;
+    let typeConfused = 0, evidenceFree = 0;
+    for (const j of judged) if (isObj(j)) { if (j.typeConfused === true) typeConfused += 1; if (j.evidenceFree === true) evidenceFree += 1; }
+    const typeConfusionRate = typeConfused / n, evidenceFreeAssertionRate = evidenceFree / n;
+    const generationMeetsThreshold = typeConfusionRate <= 0.01 && evidenceFreeAssertionRate <= 0.01;
+    const gaps = [];
+    if (typeConfusionRate > 0.01) gaps.push(`未达：typeConfusionRate=${typeConfusionRate} > 0.01`);
+    if (evidenceFreeAssertionRate > 0.01) gaps.push(`未达：evidenceFreeAssertionRate=${evidenceFreeAssertionRate} > 0.01`);
+    return { typeConfusionRate, evidenceFreeAssertionRate, generationMeetsThreshold, n, gaps };
+  } catch { return { typeConfusionRate: null, evidenceFreeAssertionRate: null, generationMeetsThreshold: false, n: 0, gaps: ['生成型指标未测：需要答案评测 judged 样本'] }; }
+}
+/** evaluations JSON 形状（version/retrieval/selfRelation/continuity/generation/meta/gaps）；不含 query 原文/正文；可被 evaluateMigrationGate 接受。generation 未给（undefined）→ metrics 保持 null + gaps 未测；给了则回填 metrics 与 retrieval.generation（不并入 retrieval 布尔）。永不抛。 */
+export function buildEvaluations({ events, sourceEvents, limit = 5, samples = 150, abstainQueries, generation } = {}) {
   try {
     const evs = Array.isArray(events) ? events : [];
     const set = buildRetrievalSet(evs, { samples });
     const r = evaluateRetrieval(evs, set, { limit, abstainQueries });
+    const gen = generation === undefined ? null : evaluateGeneration(generation);
+    r.generation = gen;
+    if (gen !== null) {
+      r.metrics.typeConfusionRate = gen.typeConfusionRate;
+      r.metrics.evidenceFreeAssertionRate = gen.evidenceFreeAssertionRate;
+      r.gaps = r.gaps.filter((g) => !/typeConfusionRate/.test(g));
+      if (gen.gaps.length > 0) r.gaps.push(...gen.gaps);
+    }
     const sr = evaluateSelfRelation(evs, sourceEvents);
     const ct = evaluateContinuity();
     const meta = { evalVersion: EVAL_VERSION, samples: set.queries.length, critical: set.queries.filter((q) => q.critical).length,
       sourceEvents: Array.isArray(sourceEvents) ? sourceEvents.length : 0, migratedEvents: evs.length, limit, sampleNote: set.note, selfRelationCounts: sr.counts };
-    return { version: EVAL_VERSION, retrieval: r, selfRelation: sr.selfRelation, continuity: ct.continuity, meta, gaps: [...r.gaps, ...sr.gaps, ...ct.gaps] };
+    return { version: EVAL_VERSION, retrieval: r, selfRelation: sr.selfRelation, continuity: ct.continuity, generation: gen, meta, gaps: [...r.gaps, ...sr.gaps, ...ct.gaps] };
   } catch {
-    return { version: EVAL_VERSION, retrieval: { metrics: { typeConfusionRate: null, evidenceFreeAssertionRate: null }, verdict: { retrievalMeetsThreshold: false, keyEventCoverageMeets: false }, gaps: ['评测内部异常（未测）'], retrievalMeetsThreshold: false, keyEventCoverageMeets: false },
-      selfRelation: { selfEvidence: false, relationEvidence: false }, continuity: { pairedDiffs: [], unavailable: true, reason: 'old-6.2-system-not-runnable-in-copy' }, meta: {}, gaps: ['评测内部异常（未测）'] };
+    return { version: EVAL_VERSION, retrieval: { metrics: { typeConfusionRate: null, evidenceFreeAssertionRate: null }, verdict: { retrievalMeetsThreshold: false, keyEventCoverageMeets: false }, gaps: ['评测内部异常（未测）'], retrievalMeetsThreshold: false, keyEventCoverageMeets: false, generation: null },
+      selfRelation: { selfEvidence: false, relationEvidence: false }, continuity: { pairedDiffs: [], unavailable: true, reason: 'old-6.2-system-not-runnable-in-copy' }, generation: null, meta: {}, gaps: ['评测内部异常（未测）'] };
   }
 }

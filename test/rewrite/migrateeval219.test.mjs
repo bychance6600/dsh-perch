@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { convertLegacyEvent, planLegacyImport } from '../../src/ledgerimport.js';
+import { search } from '../../src/search.js';
+import { buildRetrievalSet, evaluateAbstain, evaluateRetrieval, evaluateGeneration, buildEvaluations, absentQueriesFor, DEFAULT_ABSTAIN_QUERIES } from '../../src/migrateeval.js';
+const old = (over = {}) => ({ id: 'ev_1', v: 1, ts: '2026-12-17T00:00:00.000Z', type: 'utterance', source: 'system', text: '正文', refs: [], ...over });
+const conv = (over) => convertLegacyEvent(old(over)).event;
+test('audienceOf：visibility 优先 + heard 缺省规则 + acl + 公开 heard 在 owner 读域可搜', () => {
+  assert.deepEqual(conv({ type: 'heard', origin: 'guest', person: 'p1', visibility: 'public' }).audience, { kind: 'public', id: null });
+  assert.deepEqual(conv({ type: 'heard', origin: 'owner', visibility: 'public' }).audience, { kind: 'public', id: null });
+  assert.deepEqual(conv({ type: 'heard', origin: 'guest', person: 'p1', visibility: 'private' }).audience, { kind: 'person', id: 'p1' });
+  assert.deepEqual(conv({ type: 'heard', origin: 'owner', visibility: 'private' }).audience, { kind: 'owner', id: null });
+  assert.deepEqual(conv({ type: 'heard', origin: 'guest', person: 'p1' }).audience, { kind: 'person', id: 'p1' });
+  assert.deepEqual(conv({ type: 'heard', origin: 'owner' }).audience, { kind: 'owner', id: null });
+  assert.deepEqual(conv({ type: 'heard', origin: 'world' }).audience, { kind: 'owner', id: null });
+  assert.deepEqual(conv({ type: 'utterance' }).audience, { kind: 'public', id: null });
+  assert.deepEqual(conv({ type: 'utterance', visibility: 'public' }).audience, { kind: 'public', id: null });
+  assert.deepEqual(conv({ type: 'utterance', visibility: 'private' }).audience, { kind: 'owner', id: null });
+  const pub = conv({ type: 'heard', origin: 'guest', person: 'p1', visibility: 'public' });
+  assert.deepEqual(pub.source, { kind: 'other', person_id: 'p1' }); assert.equal(pub.action, 'see'); // source/action 不变
+  const raw = [old({ id: 'a', type: 'heard', origin: 'guest', person: 'p1', visibility: 'public' }),
+    old({ id: 'b', type: 'heard', origin: 'guest', person: 'p1', visibility: 'private' }),
+    old({ id: 'c', type: 'utterance', visibility: 'private' })].map((x) => JSON.stringify(x)).join('\n');
+  assert.deepEqual(planLegacyImport({ rawText: raw }).records.map((r) => r.acl), [['public'], ['person:p1'], ['owner']]);
+  const pubEv = conv({ id: 'pub', type: 'heard', origin: 'guest', person: 'p1', visibility: 'public', text: '群里公开说的消息大家都听见了' });
+  const privEv = conv({ id: 'priv', type: 'heard', origin: 'guest', person: 'p1', visibility: 'private', text: '抽屉里锁着一把旧钥匙没有别人知道' });
+  const r = search([pubEv, privEv], '群里公开说的消息', { limit: 5, readScopes: ['owner'] });
+  assert.equal(r.results.length, 1); assert.equal(r.results[0].id, 'pub');
+  const r2 = search([pubEv, privEv], '抽屉里锁着一把旧钥匙', { limit: 5, readScopes: ['owner'] });
+  assert.equal(r2.results.length, 0); assert.equal(r2.abstained, true);
+});
+test('负查询：语料未出现字符生成 20 条完整码点查询；含 zz/-0 也不碰撞；自定义/回退', () => {
+  const evs = [
+    { seq: 1, id: 'z1', ts: '2026-12-17T00:00:00.000Z', type: 'think', tags: [], audience: { kind: 'public', id: null }, source: { kind: 'system', person_id: null }, body: '看看 zz-0 链接 https://example.invalid/zz-19 的副本' },
+    { seq: 2, id: 'z2', ts: '2026-12-17T00:00:01.000Z', type: 'see', tags: [], audience: { kind: 'public', id: null }, source: { kind: 'system', person_id: null }, body: '群里有人提到 zz-3 和 zz-7 还有 -0 这些片段' },
+  ];
+  const auto = absentQueriesFor(evs);
+  assert.equal(auto.queries.length, 20); assert.deepEqual(auto.gaps, []);
+  assert.deepEqual(absentQueriesFor(evs), auto);
+  const used = new Set(evs.flatMap((e) => [...e.body]));
+  for (const q of auto.queries) {
+    const cps = Array.from(q);
+    assert.ok(cps.length >= 2 && cps.length <= 4);
+    assert.equal(q.length, cps.length); // 无代理对半残：码点完整
+    assert.equal(cps.every((c) => c.codePointAt(0) >= 0xE000 && c.codePointAt(0) <= 0xF8FF && !used.has(c)), true);
+  }
+  assert.equal(new Set(auto.queries).size, 20);
+  const ab = evaluateAbstain(evs);
+  assert.equal(ab.abstainRate, 1); assert.equal(ab.errorRecallRate, 0); assert.equal(ab.total, 20); assert.equal(ab.abstained, 20);
+  assert.equal(evaluateAbstain(evs, ['zz-0']).abstainRate, 0); // 旧默认会撞语料
+  assert.equal(evaluateAbstain(evs, ['完全不存在的查询词']).abstainRate, 1); // 自定义生效
+  const allPua = Array.from({ length: 6400 }, (_, i) => String.fromCodePoint(0xE000 + i)).join('');
+  const fb = absentQueriesFor([{ body: allPua }]);
+  assert.deepEqual(fb.queries, DEFAULT_ABSTAIN_QUERIES); assert.ok(fb.gaps.length >= 1);
+});
+test('检索集去重与命中：重复 body 只留首个 canonical；同 body 其他 id 也算 hit', () => {
+  const mk = (seq, id, body, type = 'see') => ({ seq, id, ts: `2026-12-17T00:00:0${seq}.000Z`, type, tags: [], audience: { kind: 'public', id: null }, source: { kind: 'her', person_id: null }, body });
+  const A = '重复正文的完整测试内容甲甲甲甲', B = '另起炉灶乙乙乙乙乙乙乙乙乙乙乙乙';
+  const evs = [mk(1, 'a1', A), mk(2, 'dup', A, 'utterance'), mk(3, 'b1', B), mk(4, 'dup2', A, 'judgment')];
+  const s = buildRetrievalSet(evs, { samples: 100 });
+  assert.deepEqual(s.queries.map((q) => q.id), ['a1', 'b1']);
+  assert.deepEqual(buildRetrievalSet(evs, { samples: 2 }).queries.map((q) => q.id), ['a1', 'b1']);
+  // search 对同 body 去重后可能返回非 canonical 条目；gold 为重复 id 时靠同 body 判 hit
+  const r = evaluateRetrieval(evs, { queries: [{ id: 'dup', query: '重复正文的完整测试内容', critical: false }] }, { limit: 5 });
+  assert.equal(r.metrics.recallAt5, 1);
+  assert.equal(r.metrics.provenanceAccuracy, 1);
+  assert.equal(r.metrics.hitRule, 'gold-id-or-same-body');
+  assert.equal(evaluateRetrieval(evs, s, { limit: 5 }).metrics.recallAt5, 1);
+  // 不同 body 不算 hit
+  assert.equal(evaluateRetrieval(evs, { queries: [{ id: 'b1', query: '重复正文的完整测试内容', critical: false }] }, { limit: 5 }).metrics.recallAt5, 0);
+});
+test('生成型指标：evaluateGeneration 计算/阈值/空输入；buildEvaluations 回填与未给', () => {
+  const mk = (n, over = {}) => Array.from({ length: n }, (_, i) => (i === 0 ? over : {}));
+  const g0 = evaluateGeneration(mk(100));
+  assert.deepEqual([g0.typeConfusionRate, g0.evidenceFreeAssertionRate, g0.generationMeetsThreshold, g0.n], [0, 0, true, 100]);
+  assert.deepEqual(g0.gaps, []);
+  const g1 = evaluateGeneration(mk(50, { typeConfused: true }));
+  assert.equal(g1.typeConfusionRate, 0.02); assert.equal(g1.generationMeetsThreshold, false); assert.equal(g1.n, 50);
+  const g1e = evaluateGeneration(mk(100, { typeConfused: true }));
+  assert.equal(g1e.typeConfusionRate, 0.01); assert.equal(g1e.generationMeetsThreshold, true); // 阈值 ≤0.01
+  const g2 = evaluateGeneration(mk(2, { evidenceFree: true }));
+  assert.equal(g2.evidenceFreeAssertionRate, 0.5); assert.equal(g2.generationMeetsThreshold, false);
+  for (const bad of [null, undefined, {}, '', 0, []]) {
+    const g = evaluateGeneration(bad);
+    assert.equal(g.typeConfusionRate, null); assert.equal(g.evidenceFreeAssertionRate, null);
+    assert.equal(g.generationMeetsThreshold, false); assert.equal(g.n, 0);
+    assert.ok(g.gaps.includes('生成型指标未测：需要答案评测 judged 样本'));
+  }
+  const evs = [{ seq: 1, id: 'e1', ts: '2026-12-17T00:00:00.000Z', type: 'see', tags: [], audience: { kind: 'public', id: null }, source: { kind: 'her', person_id: null }, body: '一段足够长的测试正文内容用来检索' }];
+  const noGen = buildEvaluations({ events: evs, sourceEvents: [], samples: 5 });
+  assert.equal(noGen.retrieval.metrics.typeConfusionRate, null); assert.equal(noGen.retrieval.metrics.evidenceFreeAssertionRate, null);
+  assert.equal(noGen.generation, null); assert.equal(noGen.retrieval.generation, null);
+  assert.ok(noGen.gaps.some((g) => /未测：typeConfusionRate/.test(g)));
+  const withGen = buildEvaluations({ events: evs, sourceEvents: [], samples: 5, generation: [{ typeConfused: false, evidenceFree: false }, {}] });
+  assert.equal(withGen.retrieval.metrics.typeConfusionRate, 0); assert.equal(withGen.retrieval.metrics.evidenceFreeAssertionRate, 0);
+  assert.equal(withGen.retrieval.generation.generationMeetsThreshold, true); assert.equal(withGen.generation.n, 2);
+  assert.deepEqual(withGen.retrieval.verdict, noGen.retrieval.verdict); // 生成型不并入 retrieval 布尔
+  assert.equal(withGen.gaps.some((g) => /未测：typeConfusionRate/.test(g)), false);
+  const failGen = buildEvaluations({ events: evs, sourceEvents: [], samples: 5, generation: [{ typeConfused: true }, {}] });
+  assert.equal(failGen.retrieval.metrics.typeConfusionRate, 0.5); assert.equal(failGen.generation.generationMeetsThreshold, false);
+  assert.ok(failGen.gaps.some((g) => /未达：typeConfusionRate/.test(g)));
+  const badGen = buildEvaluations({ events: evs, sourceEvents: [], samples: 5, generation: [] });
+  assert.equal(badGen.retrieval.metrics.typeConfusionRate, null); assert.equal(badGen.generation.generationMeetsThreshold, false);
+  assert.ok(badGen.gaps.some((g) => /生成型指标未测/.test(g)));
+});
+test('migrate-eval CLI --generation：copyRoot 守卫 exit 3、坏 JSON/坏文件 exit 2、回填且无正文', (t) => {
+  const cli = fileURLToPath(new URL('../../tools/migrate-eval.mjs', import.meta.url));
+  const run = (args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
+  const dir = mkdtempSync(join(tmpdir(), 'migrate-eval-gen-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const BODY = '这是一段足够长的旧账正文内容测试';
+  const src = join(dir, 'events.legacy-copy.jsonl');
+  writeFileSync(src, JSON.stringify(old({ id: 'ev_g1', text: BODY })) + '\n', 'utf8');
+  const genFile = join(dir, 'judged.json'), out = join(dir, 'ev.json');
+  writeFileSync(genFile, JSON.stringify([{ typeConfused: false, evidenceFree: false }, {}]));
+  const ok = run(['--source', src, '--copy-root', dir, '--out', out, '--generation', genFile]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout.includes(BODY), false);
+  const saved = readFileSync(out, 'utf8');
+  assert.equal(saved.includes(BODY), false);
+  const j = JSON.parse(saved);
+  assert.equal(j.generation.n, 2); assert.equal(j.generation.generationMeetsThreshold, true);
+  assert.equal(j.retrieval.metrics.typeConfusionRate, 0); assert.equal(j.retrieval.generation.evidenceFreeAssertionRate, 0);
+  const outside = join(tmpdir(), `judged-outside-219-${process.pid}.json`);
+  writeFileSync(outside, '[]');
+  try { assert.equal(run(['--source', src, '--copy-root', dir, '--out', join(dir, 'x.json'), '--generation', outside]).status, 3); }
+  finally { rmSync(outside, { force: true }); }
+  writeFileSync(genFile, '{bad json');
+  assert.equal(run(['--source', src, '--copy-root', dir, '--out', join(dir, 'x.json'), '--generation', genFile]).status, 2);
+  assert.equal(run(['--source', src, '--copy-root', dir, '--out', join(dir, 'x.json'), '--generation', join(dir, 'missing.json')]).status, 2);
+  const out2 = join(dir, 'ev2.json');
+  assert.equal(run(['--source', src, '--copy-root', dir, '--out', out2]).status, 0);
+  assert.equal(JSON.parse(readFileSync(out2, 'utf8')).generation, null);
+  assert.equal(run(['--source', src, '--copy-root', dir, '--generation']).status, 2); // 缺值
+});

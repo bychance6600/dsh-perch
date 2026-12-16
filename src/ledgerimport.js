@@ -22,7 +22,9 @@ const sourceOf = (o) => { const heard = o.type === 'heard';
   if (heard) return o.origin === 'owner' ? { kind: 'owner', person_id: null } : o.origin === 'guest' && isNonEmpty(o.person) ? { kind: 'other', person_id: o.person } : { kind: 'world', person_id: null };
   return o.type === 'seed' || o.type === 'meta' ? { kind: 'system', person_id: null } : { kind: 'her', person_id: null }; };
 const audienceOf = (o) => { const guest = o.origin === 'guest' && isNonEmpty(o.person);
-  return o.type === 'heard' || o.visibility === 'private' ? (guest ? { kind: 'person', id: o.person } : { kind: 'owner', id: null }) : { kind: 'public', id: null }; };
+  if (o.visibility === 'public') return { kind: 'public', id: null }; // 旧 visibility 优先：公开 heard 不收窄
+  if (o.visibility === 'private' || o.type === 'heard') return guest ? { kind: 'person', id: o.person } : { kind: 'owner', id: null };
+  return { kind: 'public', id: null }; };
 const aclOf = (audience) => !isObj(audience) ? [] : audience.kind === 'public' ? ['public'] : audience.kind === 'owner' ? ['owner'] : audience.kind === 'person' && isNonEmpty(audience.id) ? [`person:${audience.id}`] : [];
 const sourceAudienceOk = (event) => { const s = event.source, a = event.audience;
   return isObj(s) && SOURCE_KINDS.includes(s.kind) && (typeof s.person_id === 'string' || s.person_id === null) && isObj(a) && AUDIENCE_KINDS.includes(a.kind) && (typeof a.id === 'string' || a.id === null); };
