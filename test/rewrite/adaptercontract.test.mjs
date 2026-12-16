@@ -191,6 +191,11 @@ test('输入字段单次读取：deliveryResult 的 messageId/error 各读一次
   const MSG = { kind: 'message', channel: 'qq', messageId: 'm1', ts: 1, accountId: '999', scope: 'private:1', sender: { id: '1' }, text: 'hi', segments: [], addressedTo: [], mentionedSelf: false, replyTo: null, raw: {} };
   Object.defineProperty(MSG, 'noticeType', { enumerable: false, get() { throw new Error('不该读 noticeType'); } });
   assert.equal(normalizeInbound(MSG).ok, true);
+  let gn = 0;
+  const G = { ...MSG };
+  Object.defineProperty(G, 'text', { enumerable: true, get() { gn += 1; return 'hi'; } });
+  assert.equal(normalizeInbound(G).ok, true);
+  assert.equal(gn, 1, '可枚举 getter 只读一次');
   const NOT = { kind: 'notice', channel: 'qq', accountId: '999', ts: 1, scope: 'group:42', noticeType: 'recall', actorId: null, targetId: null, payload: {}, raw: {} };
   for (const k of ['messageId', 'sender', 'text', 'segments', 'addressedTo', 'mentionedSelf', 'replyTo']) {
     Object.defineProperty(NOT, k, { enumerable: false, get() { throw new Error('不该读 ' + k); } });

@@ -1,4 +1,4 @@
-﻿/* 绗?4 灞?路 QQ OneBot 11 鏍囧噯瀛愰泦 WebSocket 瀹㈡埛绔紱姘镐笉鎶?姘镐笉 reject锛涘嚟鎹彧杩涜繛鎺?url query锛屼笉杩?status/閿欒鏂囨銆?*/
+/* 第 4 层 · QQ OneBot 11 标准子集 WebSocket 客户端；永不抛、永不 reject；凭据只进连接 url query，不进 status/错误文案。 */
 import { inbound, outbound, backoffMs, qqCapabilities } from './qqadapter.js';
 import { deliveryResult } from './adaptercontract.js';
 export const ALLOWED_ACTIONS = Object.freeze(['send_private_msg', 'send_group_msg', 'send_msg', 'delete_msg', 'get_msg', 'get_forward_msg', 'get_login_info',

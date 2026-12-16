@@ -30,7 +30,7 @@ test('host: catalog/catalog-ref shapes for six kinds, unknown ref, bad-request, 
   const f = fixture();
   try {
     const before = readFileSync(f.file, 'utf8'), { seen, routes } = host({ ledgerFile: f.file, instanceId: 'inst-1' });
-    assert.equal(seen.routes.length, 10);
+    assert.equal(seen.routes.length, 11);
     for (const p of [C, CR]) { assert.equal(routes[p].kind, 'exact'); assert.notEqual(routes[p].auth, 'anonymous'); assert.equal(typeof routes[p].handler, 'function'); }
     const rr = ask(routes[C], C);
     assert.equal(rr.statusCode, 200); assert.equal(rr.headers['content-type'], JSON_TYPE); assert.equal(rr.headers['cache-control'], 'no-store');
@@ -59,7 +59,7 @@ test('host: catalog/catalog-ref shapes for six kinds, unknown ref, bad-request, 
     }
     assert.doesNotThrow(() => apply({}));
     assert.equal(J(ask(routes['/perch/api/entry'], '/perch/api/entry')).ok, true); assert.equal(J(ask(routes['/perch/api/overview'], '/perch/api/overview')).ok, true);
-    assert.equal(readFileSync(f.file, 'utf8'), before); for (const x of seen.disposers) x.d(); assert.equal(seen.disposed, 10);
+    assert.equal(readFileSync(f.file, 'utf8'), before); for (const x of seen.disposers) x.d(); assert.equal(seen.disposed, 11);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
 function loadClient() {

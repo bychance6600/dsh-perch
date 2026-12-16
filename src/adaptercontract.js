@@ -161,21 +161,24 @@ export function pullRequest(input) {
   }
 }
 
-/** 按 kind 校验统一入站；通过则浅拷贝顶层原样返回（保留未知字段，不裁剪）。 */
+/** 按 kind 校验统一入站；先按 Object.keys 逐键读一次建普通对象快照（保序、getter 只触发一次，
+ * 非枚举键不复制），校验基于快照并原样返回快照（保留未知字段，不裁剪）。 */
 export function normalizeInbound(input) {
   if (!isPlain(input)) return { ok: false, message: null, reason: 'bad-input' };
   try {
-    const kind = input.kind;
+    const snap = {};
+    for (const k of Object.keys(input)) snap[k] = input[k];
+    const kind = snap.kind;
     if (!INBOUND_KINDS.includes(kind)) return { ok: false, message: null, reason: 'bad-kind' };
-    if (kind === 'meta') return { ok: true, message: { ...input }, reason: null };
-    if (!nonEmpty(input.channel)) return { ok: false, message: null, reason: 'bad-channel' };
-    if (!isTs(input.ts)) return { ok: false, message: null, reason: 'bad-ts' };
-    if (!nonEmpty(input.accountId)) return { ok: false, message: null, reason: 'bad-accountId' };
-    const scope = input.scope;
+    if (kind === 'meta') return { ok: true, message: snap, reason: null };
+    if (!nonEmpty(snap.channel)) return { ok: false, message: null, reason: 'bad-channel' };
+    if (!isTs(snap.ts)) return { ok: false, message: null, reason: 'bad-ts' };
+    if (!nonEmpty(snap.accountId)) return { ok: false, message: null, reason: 'bad-accountId' };
+    const scope = snap.scope;
     let noticeType;
     let knownNotice = false;
     if (kind === 'notice') {
-      noticeType = input.noticeType;
+      noticeType = snap.noticeType;
       knownNotice = typeof noticeType === 'string' && KNOWN_NOTICE_TYPES.includes(noticeType);
     }
     if (kind === 'message') {
@@ -185,25 +188,25 @@ export function normalizeInbound(input) {
     } else if (scope !== undefined && scope !== null && !nonEmpty(scope)) {
       return { ok: false, message: null, reason: 'bad-scope' };
     }
-    if (!isObj(input.raw)) return { ok: false, message: null, reason: 'bad-raw' };
+    if (!isObj(snap.raw)) return { ok: false, message: null, reason: 'bad-raw' };
     if (kind === 'message') {
-      if (!nonEmpty(input.messageId)) return { ok: false, message: null, reason: 'bad-messageId' };
-      const sender = input.sender;
+      if (!nonEmpty(snap.messageId)) return { ok: false, message: null, reason: 'bad-messageId' };
+      const sender = snap.sender;
       if (!isObj(sender) || !nonEmpty(sender.id)) return { ok: false, message: null, reason: 'bad-sender' };
-      if (typeof input.text !== 'string') return { ok: false, message: null, reason: 'bad-text' };
-      if (!Array.isArray(input.segments)) return { ok: false, message: null, reason: 'bad-segments' };
-      if (!Array.isArray(input.addressedTo)) return { ok: false, message: null, reason: 'bad-addressedTo' };
-      if (typeof input.mentionedSelf !== 'boolean') return { ok: false, message: null, reason: 'bad-mentionedSelf' };
-      const replyTo = input.replyTo;
+      if (typeof snap.text !== 'string') return { ok: false, message: null, reason: 'bad-text' };
+      if (!Array.isArray(snap.segments)) return { ok: false, message: null, reason: 'bad-segments' };
+      if (!Array.isArray(snap.addressedTo)) return { ok: false, message: null, reason: 'bad-addressedTo' };
+      if (typeof snap.mentionedSelf !== 'boolean') return { ok: false, message: null, reason: 'bad-mentionedSelf' };
+      const replyTo = snap.replyTo;
       if (replyTo !== null && !Array.isArray(replyTo)) return { ok: false, message: null, reason: 'bad-replyTo' };
-      return { ok: true, message: { ...input }, reason: null };
+      return { ok: true, message: snap, reason: null };
     }
     if (!nonEmpty(noticeType)) return { ok: false, message: null, reason: 'bad-noticeType' };
-    const actorId = input.actorId, targetId = input.targetId;
+    const actorId = snap.actorId, targetId = snap.targetId;
     if (actorId !== null && !nonEmpty(actorId)) return { ok: false, message: null, reason: 'bad-actorId' };
     if (targetId !== null && !nonEmpty(targetId)) return { ok: false, message: null, reason: 'bad-targetId' };
-    if (!isObj(input.payload) || Array.isArray(input.payload)) return { ok: false, message: null, reason: 'bad-payload' };
-    return { ok: true, message: { ...input }, reason: null };
+    if (!isObj(snap.payload) || Array.isArray(snap.payload)) return { ok: false, message: null, reason: 'bad-payload' };
+    return { ok: true, message: snap, reason: null };
   } catch {
     return { ok: false, message: null, reason: 'bad-input' };
   }

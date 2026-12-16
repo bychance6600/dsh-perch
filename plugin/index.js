@@ -12,6 +12,7 @@ import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } fro
 import { perchSay, perchSticker } from '../src/toolsay.js';
 import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 import { hostSeeRecord } from '../src/hostsee.js';
+import { createOneBotClient } from '../src/qqclient.js';
 
 export const inject = ['webServer', 'tools'];
 
@@ -26,7 +27,57 @@ function toolGuard(execution) {
   return { reason: '这个工具现在不能用' };
 }
 
-function toolDeps(config, exec) {
+/** 渠道全关（缺 qq / enabled 非 true / wsUrl 空）→ null，调用方不得碰连接。
+ * 注意：此处的凭据（accessToken）绝不外带进 deps、HTTP 响应或错误文案。 */
+function qqConfig(config) {
+  try {
+    const qq = config && config.qq;
+    if (!qq || qq.enabled !== true) return null;
+    const wsUrl = qq.wsUrl;
+    if (typeof wsUrl !== 'string' || wsUrl.trim() === '') return null;
+    return qq;
+  } catch { return null; }
+}
+
+/** 工具外发统一入口：perch_say 的 payload → qqclient envelope → delivery result。
+ * client.sendEnvelope 返回 {ok:true, result:{status,...}} 或 {ok:false, why}；
+ * 只有 r.ok && r.result 才把 result 原样交回 toolsay（deliveryStatusOf 读 status）。 */
+async function hostSend(qqState, config, payload) {
+  try {
+    const client = qqState && qqState.client;
+    if (!client || typeof client.sendEnvelope !== 'function') return { ok: false, why: 'no-transport' };
+    const c = config || {};
+    const aud = payload && typeof payload === 'object' ? payload.audience : null;
+    const kind = aud && typeof aud === 'object' ? aud.kind : null;
+    const audId = aud && typeof aud === 'object' ? aud.id : null;
+    let scope = null;
+    if (kind === 'group' || kind === 'person') {
+      const id = audId === null || audId === undefined ? '' : String(audId).trim();
+      if (id !== '') scope = (kind === 'group' ? 'group:' : 'private:') + id;
+    } else if (kind === 'owner') {
+      const oid = c.ownerId ?? 'owner';
+      const id = oid === null || oid === undefined ? '' : String(oid).trim();
+      if (id !== '') scope = 'private:' + id;
+    }
+    if (scope === null) return { ok: false, why: 'bad-target' };
+    const text = payload && typeof payload === 'object' ? payload.text : undefined;
+    if (typeof text !== 'string' || text.trim() === '') return { ok: false, why: 'empty' };
+    const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments: [{ type: 'text', data: { text } }] };
+    const r = await client.sendEnvelope(envelope);
+    if (r && r.ok === true && r.result) return r.result;
+    return { ok: false, why: r && typeof r.why === 'string' && r.why !== '' ? r.why : 'send-failed' };
+  } catch { return { ok: false, why: 'send-failed' }; }
+}
+
+/** qq-status 只吐五项布尔：绝不带 accessToken/wsUrl/连接 URL。client.status() 抛则交 getOnly 的 500。 */
+function qqStatusOf(qqState) {
+  const client = qqState && qqState.client;
+  const s = client ? client.status() : null;
+  const flag = (k) => !!(s && s[k] === true);
+  return { ok: true, status: { connected: flag('connected'), bridge: flag('bridge'), accountOnline: flag('accountOnline'), identityMatch: flag('identityMatch'), canSend: flag('canSend') } };
+}
+
+function toolDeps(config, exec, qqState) {
   const c = config || {};
   const ws = c.workspaceRoot ?? '.';
   const fn = (key, fallback) => (typeof c[key] === 'function' ? c[key] : fallback);
@@ -40,7 +91,7 @@ function toolDeps(config, exec) {
     capabilities: { web: c.capabilities?.web === true, files: c.capabilities?.files === true },
     authorized: c.authorized !== false,
     budgetOk: c.budgetOk === true,
-    send: fn('send', async () => ({ ok: false })),
+    send: typeof c.send === 'function' ? c.send : (payload) => hostSend(qqState, c, payload),
     pull: fn('pull', async () => ({ ok: false })),
     hear: fn('hear', async () => ({ ok: false })),
     readFile: fn('readFile', () => { throw new Error('no fs'); }),
@@ -48,8 +99,8 @@ function toolDeps(config, exec) {
     resolvePath: fn('resolvePath', (p) => path.resolve(ws, p)),
     ownerId: c.ownerId ?? null,
     channel: c.channel ?? 'default',
-    accountId: c.accountId,
-    activeConversation: null,
+    accountId: c.accountId ?? qqState?.accountId,
+    activeConversation: c.activeConversation ?? null,
     speech: {},
     contact: null,
     stickerCatalog: Array.isArray(c.stickerCatalog) ? c.stickerCatalog : [],
@@ -61,11 +112,11 @@ function toolDeps(config, exec) {
   };
 }
 
-async function runPerchTool(name, args, exec, config) {
+async function runPerchTool(name, args, exec, config, qqState) {
   try {
     const callId = exec?.callId;
     if (typeof callId !== 'string' || callId.trim() === '') return { ok: false, why: 'internal', message: '现在不能这样做' };
-    const deps = toolDeps(config, exec);
+    const deps = toolDeps(config, exec, qqState);
     switch (name) {
       case 'perch_remember': return await perchRemember(args, deps);
       case 'perch_reflect': return await perchReflect(args, deps);
@@ -85,6 +136,7 @@ async function runPerchTool(name, args, exec, config) {
 const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_PATH = '/perch/api/bodies', OVERVIEW_PATH = '/perch/api/overview';
 const REVISIONS_PATH = '/perch/api/revisions', SOURCES_PATH = '/perch/api/sources', MEMORY_PATH = '/perch/api/memory-status';
 const CATALOG_PATH = '/perch/api/catalog', CATALOG_REF_PATH = '/perch/api/catalog-ref', GRAPH_PATH = '/perch/api/graph';
+const QQ_STATUS_PATH = '/perch/api/qq-status';
 const JSON_TYPE = 'application/json; charset=utf-8';
 
 function fail(res) {
@@ -232,6 +284,17 @@ export function apply(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
   if (!server || typeof server.register !== 'function') return;
+  // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
+  let qqState = { client: null, accountId: null };
+  try {
+    const qq = qqConfig(config);
+    if (qq) {
+      const client = createOneBotClient({ ...qq, expectedAccountId: qq.expectedAccountId ?? qq.accountId });
+      qqState = { client, accountId: qq.accountId ?? null };
+      try { client.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ }
+      if (typeof ctx.effect === 'function') ctx.effect(() => () => { try { client.stop(); } catch { /* 清理不抛 */ } }, 'perch: qq client');
+    }
+  } catch { /* qq 配置异常按未连接处理 */ }
   try {
     const route = {
       kind: 'exact',
@@ -272,6 +335,7 @@ export function apply(ctx, config = {}) {
     ctx.effect(() => server.register({ kind: 'exact', path: CATALOG_PATH, handler: catalogHandler(config) }), 'perch: catalog route');
     ctx.effect(() => server.register({ kind: 'exact', path: CATALOG_REF_PATH, handler: catalogRefHandler(config) }), 'perch: catalog-ref route');
     ctx.effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
+    ctx.effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqState)) }), 'perch: qq-status route');
   } catch { /* registration failure never propagates */ }
   let tools = null;
   try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }
@@ -290,7 +354,7 @@ export function apply(ctx, config = {}) {
           description: def.description,
           parameters: def.parameters,
           output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-          execute: async (args, exec) => runPerchTool(name, args, exec, config),
+          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState),
         }));
       } catch { /* 单个注册失败不挡其它 */ }
     }

@@ -94,10 +94,10 @@ test('guard 先于 restrict：白名单放行、其余拒、restrict 抛错不�
   assert.equal(bad.seen.guards.length, 1);
   assert.deepEqual(bad.seen.restricts[0].allow, [...ALLOWED_HOST_TOOLS]);
   for (const d of bad.seen.disposers) if (typeof d === 'function') d();
-  assert.equal(bad.seen.disposed, 21);
+  assert.equal(bad.seen.disposed, 22);
 
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 22);
+  assert.equal(seen.disposed, 23);
 });
 
 test('execute 分派：记住/翻旧事/日记/反思/重演/留话/表情/读/看/听', async (t) => {
@@ -176,12 +176,12 @@ test('guard 安装失败即中止：apply 抛错、不 restrict、不注册', ()
 test('无 tools：apply 不抛、路由照常 10 条、清理不崩', (t) => {
   const { ctx, seen } = makeCtx({ noTools: true });
   assert.doesNotThrow(() => apply(ctx, cfgOf(t)));
-  assert.equal(seen.routes.length, 10);
+  assert.equal(seen.routes.length, 11);
   assert.equal(seen.registered.length, 0);
   assert.equal(seen.guards.length, 0);
   assert.equal(seen.restricts.length, 0);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 10);
+  assert.equal(seen.disposed, 11);
 });
 
 test('静态：plugin 无 lib 引用、不另写名字数组', () => {
