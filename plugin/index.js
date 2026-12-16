@@ -441,8 +441,15 @@ function ownerRoute(config, allow, run) {
       if (!methods.includes(method)) { res.statusCode = 405; res.setHeader('Allow', allow); res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify({ ok: false, reason: 'method-not-allowed' })); return; }
       let body = {};
       if (method === 'POST' || method === 'DELETE') {
-        if (req && plainObj(req.body)) body = req.body;
-        else {
+        const rb = req ? req.body : undefined;
+        if (rb !== undefined && rb !== null && typeof rb !== 'string' && !Buffer.isBuffer(rb)) {
+          // 宿主已解析的对象 body：与流式路径同口径，按 JSON 序列化字节数限 64KB；stringify 抛错即坏 JSON。
+          let raw;
+          try { raw = JSON.stringify(rb); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
+          if (typeof raw !== 'string') { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
+          if (Buffer.byteLength(raw, 'utf8') > MAX_BODY) { sendJson(res, 413, { ok: false, reason: 'too-large' }); return; }
+          try { body = JSON.parse(raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
+        } else {
           const b = await readBody(req);
           if (!b.ok) { sendJson(res, b.why === 'too-large' ? 413 : 400, { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' }); return; }
           if (b.raw.trim() === '') { if (method === 'POST') { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }

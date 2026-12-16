@@ -27,6 +27,12 @@ async function call(route, method, url, body, peer) {
   return { s: res.statusCode, h: res.headers, j: res.body ? JSON.parse(res.body) : null };
 }
 
+async function callObj(route, method, url, obj) {
+  const res = freshRes();
+  await route.handler({ method, url, body: obj }, res);
+  return { s: res.statusCode, h: res.headers, j: res.body ? JSON.parse(res.body) : null };
+}
+
 const NEW = [
   ['/perch/api/owner-notes', 'GET', 'GET'], ['/perch/api/owner-notes/read', 'POST', 'POST'], ['/perch/api/owner-dm', 'GET', 'GET'], ['/perch/api/owner-dm/audit', 'GET, DELETE', 'GET'],
   ['/perch/api/health', 'GET', 'GET'], ['/perch/api/restart', 'POST', 'POST'], ['/perch/api/restart-status', 'GET', 'GET'], ['/perch/api/help', 'GET', 'GET'],
@@ -138,6 +144,24 @@ test('health/restart/help/about：7 组件、重启身份与状态映射/安全�
   const ab = await call(host({ version: '1.2.3', links: { repo: 'https://github.com/acme/perch', githubIssue: 'https://github.com/acme/perch', bad: 'javascript:alert(1)' } }).routes['/perch/api/about'], 'GET', '/perch/api/about');
   assert.equal(ab.j.ok, true); assert.equal(ab.j.info.version, '1.2.3'); assert.equal(ab.j.info.links.repo, 'https://github.com/acme/perch'); assert.equal(ab.j.info.links.bad, undefined);
   assert.equal(ab.j.info.updateMode, 'link-only'); assert.ok(ab.j.info.system.os && ab.j.info.system.node);
+});
+
+test('body 限长：已解析对象与流式同口径 64KB，超限 413、stringify 失败 400 bad-json', async (t) => {
+  const dir = TMP(t); const { routes } = host({ ledgerFile: ledger(dir), settingsRoot: dir });
+  const M = routes['/perch/api/owner-notes/read'], A = routes['/perch/api/owner-dm/audit'];
+  const big = await callObj(M, 'POST', M.path, { id: 'x'.repeat(65537) });
+  assert.deepEqual([big.s, big.j, big.h['cache-control']], [413, { ok: false, reason: 'too-large' }, 'no-store']);
+  const atLimit = await callObj(M, 'POST', M.path, { id: 'y'.repeat(65527) }); // {"id":"..."} 恰 65536 字节
+  assert.equal(atLimit.s, 200);
+  const overLimit = await callObj(M, 'POST', M.path, { id: 'y'.repeat(65528) });
+  assert.deepEqual([overLimit.s, overLimit.j], [413, { ok: false, reason: 'too-large' }]);
+  const bigDel = await callObj(A, 'DELETE', A.path, { all: true, pad: 'z'.repeat(65537) });
+  assert.deepEqual([bigDel.s, bigDel.j], [413, { ok: false, reason: 'too-large' }]);
+  const smallDel = await callObj(A, 'DELETE', A.path, { all: true });
+  assert.deepEqual([smallDel.s, smallDel.j], [200, { ok: true, removed: 0, kept: 0 }]);
+  const cyc = {}; cyc.self = cyc;
+  const badJson = await callObj(M, 'POST', M.path, cyc);
+  assert.deepEqual([badJson.s, badJson.j], [400, { ok: false, reason: 'bad-json' }]);
 });
 
 test('diagnostic/issue：预览白名单、导出须 confirm 且只走注入写、issue 只预填 URL', async () => {
