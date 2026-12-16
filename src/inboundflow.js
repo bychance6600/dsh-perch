@@ -44,8 +44,8 @@ function scopeOf(scope) {
 }
 const audienceOf = (scope) => { const s = scopeOf(scope); return s ? { kind: s.type === 'group' ? 'group' : 'person', id: s.id } : { kind: 'public', id: null }; };
 function channelAccount(msg, opts) {
-  const channel = nonEmpty(rd(msg, 'channel')) ? rd(msg, 'channel') : (nonEmpty(rd(opts, 'channel')) ? rd(opts, 'channel') : 'qq');
-  return { channel, accountId: idText(rd(msg, 'accountId')) ?? idText(rd(opts, 'accountId')) };
+  const channel = nonEmpty(rd(opts, 'channel')) ? rd(opts, 'channel') : (nonEmpty(rd(msg, 'channel')) ? rd(msg, 'channel') : 'qq');
+  return { channel, accountId: idText(rd(opts, 'accountId')) ?? idText(rd(msg, 'accountId')) };
 }
 function noticeRawPart(msg) {
   const raw = rd(msg, 'raw');
@@ -81,11 +81,11 @@ export function selfLoopOf(msg, accountId) {
 /** 入站消息 → 合法 utterance 事件（type utterance / action say / taint untrusted）；坏输入 → null。 */
 export function buildUtteranceEvent(input) {
   try {
-    const { msg, scope, sourceKind, now, tags } = isObj(input) ? input : {};
+    const { msg, scope, sourceKind, now, tags, channel: chOpt, accountId: accOpt } = isObj(input) ? input : {};
     if (!isObj(msg)) return null;
     const scText = scope === undefined ? rd(msg, 'scope') : scope;
     if (!scopeOf(scText)) return null;
-    const { channel, accountId } = channelAccount(msg, {}), acc = accountId ?? 'unknown';
+    const { channel, accountId } = channelAccount(msg, { channel: chOpt, accountId: accOpt }), acc = accountId ?? 'unknown';
     const messageId = idText(rd(msg, 'messageId')), senderId = idText(rd(rd(msg, 'sender'), 'id'));
     const text = rd(msg, 'text'), body = typeof text === 'string' ? text : '', ts = timeOf(msg, now);
     const id = `in:${channel}:${acc}:${messageId ?? sha256(stableJson([ts, senderId, body])).slice(0, 16)}`;
@@ -106,8 +106,7 @@ export function buildNoticeEvent(input) {
   try {
     const { msg, now, noticeType, channel, accountId } = isObj(input) ? input : {};
     if (!isObj(msg)) return null;
-    const ch = nonEmpty(channel) ? channel : (nonEmpty(rd(msg, 'channel')) ? rd(msg, 'channel') : 'qq');
-    const acc = idText(accountId) ?? idText(rd(msg, 'accountId')) ?? 'unknown';
+    const { channel: ch, accountId: accRaw } = channelAccount(msg, { channel, accountId }), acc = accRaw ?? 'unknown';
     const nt = nonEmpty(noticeType) ? noticeType : (nonEmpty(rd(msg, 'noticeType')) ? rd(msg, 'noticeType') : 'unknown');
     const ts = timeOf(msg, now);
     const scope = rd(msg, 'scope');
@@ -170,8 +169,8 @@ export function ingestInbound(input) {
     if (!isObj(msg)) return { ok: false, action: 'ignore', wake: false, why: 'bad-input', events: [] };
     const kind = rd(msg, 'kind');
     if (kind === 'meta' || kind === 'request') return { ok: true, action: 'ignore', wake: false, why: 'not-inbound', events: [] };
-    const channel = nonEmpty(rd(msg, 'channel')) ? rd(msg, 'channel') : (nonEmpty(rd(d, 'channel')) ? rd(d, 'channel') : 'qq');
-    const accountId = idText(rd(msg, 'accountId')) ?? idText(rd(d, 'accountId'));
+    const channel = nonEmpty(rd(d, 'channel')) ? rd(d, 'channel') : (nonEmpty(rd(msg, 'channel')) ? rd(msg, 'channel') : 'qq');
+    const accountId = idText(rd(d, 'accountId')) ?? idText(rd(msg, 'accountId'));
     const seen = rd(d, 'seen'), now = rd(d, 'now');
     if (kind === 'notice') {
       const dec = noticeDecision(msg, { accountId, channel, now });
@@ -187,7 +186,7 @@ export function ingestInbound(input) {
     const events = Array.isArray(rd(d, 'events')) ? rd(d, 'events') : [], ownerId = idText(rd(d, 'ownerId'));
     const senderId = idText(rd(rd(msg, 'sender'), 'id'));
     const sisterIds = listOf(rd(d, 'sisterIds') ?? rd(d, 'sisters')), ownIds = listOf(rd(d, 'ownAccountIds'));
-    const mkRecord = (sourceKind) => buildUtteranceEvent({ msg, scope, sourceKind, now });
+    const mkRecord = (sourceKind) => buildUtteranceEvent({ msg, scope, sourceKind, now, channel, accountId });
     const finish = (action, wake, why, record, extra = {}) => {
       const out = { ok: true, action, wake, why, ...base, ...extra };
       if (record) out.record = record;
