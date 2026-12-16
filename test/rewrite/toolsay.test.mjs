@@ -18,6 +18,7 @@ function mk(t, over = {}) {
 }
 const say = (deps, text = '你好', extra = {}) => M.perchSay({ text, to: 'owner', ...extra }, deps);
 const seedEv = (h, id, type, body, ts = NOW, tags = []) => h.ledger.append({ id, turn_id: 'tools', type, ts, body, tags, source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null } });
+const seedSticker = (h, id, ts, tags = ['sticker']) => { seedEv(h, id + ':intent', 'speech-intent', 'a', ts, tags); seedEv(h, id + ':attempt', 'delivery-attempt', 'a', ts, ['sticker']); seedEv(h, id + ':result', 'delivery-result', 'outcome:delivered', ts, []); };
 const tagsOf = (e) => e.tags;
 
 test('留话：queued 不调 send 不占 token，幂等与冲突', async (t) => {
@@ -189,11 +190,11 @@ test('sticker：校验顺序、成功写 intent、幂等、contact 拒绝不写 
   const h3 = mk(t, { ...base, contact: { records: [{ kind: 'stop', audience: 'owner', ts: 1, reason: 'block' }] } });
   assert.deepEqual(await M.perchSticker({ name: 'a' }, h3.deps), { ok: true, outcome: 'deferred_by_policy' }); assert.equal(h3.events().length, 0);
   const nowMs = Date.parse(NOW);
-  const fill = (hh, n, old) => { for (let i = 0; i < n; i++) seedEv(hh, 's' + old + i, 'speech-intent', 'a', new Date(nowMs - (old ? 61 : 30) * 60000).toISOString(), ['sticker']); };
+  const fill = (hh, n, old) => { for (let i = 0; i < n; i++) seedSticker(hh, 's' + old + i, new Date(nowMs - (old ? 61 : 30) * 60000).toISOString()); };
   const h4 = mk(t, base); fill(h4, 20, 0);
   assert.deepEqual(await M.perchSticker({ name: 'a' }, h4.deps), { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' });
   const h5 = mk(t, base); fill(h5, 19, 0); fill(h5, 1, 1);
-  assert.deepEqual(await M.perchSticker({ name: 'a' }, h5.deps), { ok: true }); assert.equal(h5.events().length, 21);
+  assert.deepEqual(await M.perchSticker({ name: 'a' }, h5.deps), { ok: true }); assert.equal(h5.events().length, 61);
 });
 test('并发不交错；gate 抛错不阻后续', async (t) => {
   const h = mk(t, { activeConversation: GROUP });
@@ -278,7 +279,7 @@ test('sticker 库模式：降级发图、pickSticker 无 name、no-sticker、uns
   const hu = mk(t, { ...base, channelCaps: { send: [] } });
   assert.deepEqual(await M.perchSticker({ name: '猫' }, hu.deps), { ok: false, why: 'sticker-unsupported', message: '这个渠道发不了表情' });
   const hlim = mk(t, { ...base, channelCaps: { send: ['image'] } });
-  for (let i = 0; i < 20; i++) seedEv(hlim, 's' + i, 'speech-intent', 'x', new Date(Date.parse(NOW) - 60000).toISOString(), i === 0 ? ['sticker', 'image-fallback'] : ['sticker']);
+  for (let i = 0; i < 20; i++) seedSticker(hlim, 's' + i, new Date(Date.parse(NOW) - 60000).toISOString(), i === 0 ? ['sticker', 'image-fallback'] : ['sticker']);
   assert.equal((await M.perchSticker({ name: '猫' }, hlim.deps)).why, 'hourly-limit');
   const hc = mk(t, { ...base, channelCaps: { sticker: true }, contact: { records: [{ kind: 'stop', audience: 'owner', ts: 1, reason: 'block' }] } });
   assert.deepEqual(await M.perchSticker({ name: '猫' }, hc.deps), { ok: true, outcome: 'deferred_by_policy' }); assert.equal(hc.events().length, 0);

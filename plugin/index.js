@@ -14,6 +14,8 @@ import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
 import { createOneBotClient } from '../src/qqclient.js';
+import { createToolRuntime } from '../src/toolruntime.js';
+import { ingestLookSeen } from '../src/lookintake.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 
 export const inject = ['webServer', 'tools'];
@@ -79,10 +81,23 @@ function qqStatusOf(qqState) {
   return { ok: true, status: { connected: flag('connected'), bridge: flag('bridge'), accountOnline: flag('accountOnline'), identityMatch: flag('identityMatch'), canSend: flag('canSend') } };
 }
 
+function lookAudienceOf(c) {
+  try {
+    const conv = c.conversation, aud = c.activeConversation && c.activeConversation.audience;
+    if (conv && typeof conv === 'object' && ['owner', 'person', 'group'].includes(conv.kind)) {
+      if (conv.kind === 'owner') return { kind: 'owner', id: typeof conv.id === 'string' ? conv.id : null };
+      if (typeof conv.id === 'string' && conv.id !== '') return { kind: conv.kind, id: conv.id };
+    }
+    if (aud && typeof aud === 'object' && ['owner', 'person', 'group', 'public'].includes(aud.kind) && (typeof aud.id === 'string' || aud.id === null)) return { kind: aud.kind, id: aud.id };
+  } catch { /* default */ }
+  return { kind: 'owner', id: null };
+}
+
 function toolDeps(config, exec, qqState, lookMemo) {
   const c = config || {};
   const ws = c.workspaceRoot ?? '.';
   const fn = (key, fallback) => (typeof c[key] === 'function' ? c[key] : fallback);
+  const rt = createToolRuntime({ host: c.host });
   return {
     file: c.ledgerFile,
     indexFile: c.indexFile ?? (c.ledgerFile ? c.ledgerFile + '.idem.jsonl' : ''),
@@ -95,10 +110,12 @@ function toolDeps(config, exec, qqState, lookMemo) {
     authorized: c.authorized !== false,
     budgetOk: c.budgetOk === true,
     send: typeof c.send === 'function' ? c.send : (payload) => hostSend(qqState, c, payload),
-    pull: fn('pull', async () => ({ ok: false })),
-    hear: fn('hear', async () => ({ ok: false })),
-    readFile: fn('readFile', () => { throw new Error('no fs'); }),
-    readBytes: fn('readBytes', () => { throw new Error('no fs'); }),
+    pull: fn('pull', rt.pull),
+    hear: fn('hear', rt.hear),
+    readFile: fn('readFile', rt.readFile),
+    readBytes: fn('readBytes', rt.readBytes),
+    turnId: typeof c.turnId === 'string' ? c.turnId : undefined,
+    audience: lookAudienceOf(c),
     resolvePath: fn('resolvePath', (p) => path.resolve(ws, p)),
     ownerId: c.ownerId ?? null,
     channel: c.channel ?? 'default',
@@ -141,6 +158,10 @@ async function runPerchTool(name, args, exec, config, qqState, lookMemo) {
       case 'perch_look': {
         const r = await perchLook(args, deps);
         if (lookMemo && r && typeof r === 'object') { if (r.state && typeof r.state === 'object') lookMemo.state = r.state; if (Array.isArray(r.seenIds)) lookMemo.seen = r.seenIds; }
+        try {
+          const c = config || {};
+          if (c.lookIntake !== false && r && r.ok === true && Array.isArray(r.items)) ingestLookSeen({ items: r.items, source: r.source, what: r.what, deps, toolUseId: deps.toolUseId });
+        } catch { /* 素材入账失败不破坏工具结果 */ }
         return r;
       }
       default: return { ok: false, why: 'internal', message: '这个工具还没接好' };

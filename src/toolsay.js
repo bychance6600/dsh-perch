@@ -10,6 +10,7 @@ import { speechOutcomeOfDelivery } from './adaptercontract.js';
 import { canContact } from './contactgate.js';
 import { scopeOf } from './acl.js';
 import { pickSticker, stickerUsable, stickerUseVerdict } from './stickers.js';
+import { roundVerdict, stickerHourlySent } from './deliverysemantics.js';
 const F = Object.freeze;
 export const SAY_TARGETS = F(['owner', 'person', 'group']);
 export const SAY_TOOL_WHY = F(['bad-args', 'bad-refs', 'denied', 'internal', 'no-conversation', 'sticker-unsupported', 'unknown-sticker', 'hourly-limit', 'no-sticker']);
@@ -76,12 +77,17 @@ function appendSpeech(deps, { id, type, body, tags = [], audience }) {
   const tagList = Array.isArray(tags) ? tags.slice() : [];
   if (str(deps.accountId) && !tagList.some((t) => typeof t === 'string' && t.startsWith('account:'))) tagList.push(`account:${deps.accountId}`);
   return openLedger({ file: deps.file }).append({
-    id, turn_id: 'tools', type, action: 'say', ts, recorded_at: ts, body, refs: [], tags: tagList,
+    id, turn_id: str(deps.turnId) ? deps.turnId : 'tools', type, action: 'say', ts, recorded_at: ts, body, refs: [], tags: tagList,
     fidelity: 'original', source: { kind: 'her', person_id: null }, audience,
     taint: c.taint ?? null, taint_refs: c.taint_refs ?? [],
   });
 }
 const sameAud = (a, b) => !!a && a.kind === b.kind && (a.id ?? null) === (b.id ?? null);
+function stickerQuotaCount(deps, nowMs) {
+  let evs = Array.isArray(deps.events) ? deps.events : null;
+  if (!evs && str(deps.file)) { try { evs = readEvents(deps.file); } catch { evs = null; } }
+  return Array.isArray(evs) ? stickerHourlySent(evs, { nowMs }) : null;
+}
 const ACCOUNT_EVENT_TYPES = ['speech-intent', 'delivery-attempt', 'delivery-result', 'speech-suppressed'];
 const DENIED = () => ({ ok: false, why: 'denied', message: '账号对不上' });
 function accountConflict(evs, deps) {
@@ -98,6 +104,7 @@ function accountConflict(evs, deps) {
 function deliveryStatusOf(res) {
   try {
     if (!res || typeof res !== 'object') return 'unknown';
+    if (res.selfLoop === true) return 'unknown';
     if (res.status === 'sent' || res.status === 'failed' || res.status === 'unknown') return res.status;
     if (res.ok === false) return 'failed';
     if (res.ok === true) return res.confirmed === true ? 'sent' : 'unknown';
@@ -177,12 +184,15 @@ export async function perchSay(args, deps) {
         if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return await defer(['contact']);
         const sp = deps.speech ?? {};
         const hour = sp.hour ?? new Date(timeMs(deps)).getHours();
+        let round = null; if (str(deps.turnId) && str(file)) { try { const rv = roundVerdict(evs, { turnId: deps.turnId }); if (rv && rv.ok === true) round = rv; } catch { /* 旧口径 */ } }
+        if (round && round.allowed !== true) return await defer(['per-round']);
+        const sentThisRound = round ? round.count : sp.sentThisRound;
         if (aud.kind === 'group') {
           const gv = groupDeliveryVerdict(deps.groupInput, deps.groupPolicy);
           if (gv.allowed !== true) return await defer([String(gv.reason ?? 'deferred')]);
         } else {
           const targetKind = aud.kind === 'owner' ? 'owner' : 'acquaintance';
-          const verdict = proactiveVerdict({ targetKind, sentThisRound: sp.sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);
+          const verdict = proactiveVerdict({ targetKind, sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);
           if (verdict.allowed !== true) return await defer([String(verdict.reason ?? 'deferred')]);
         }
         const nowMs = timeMs(deps);
@@ -238,12 +248,8 @@ export async function perchSticker(args, deps) {
           if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
           if (!readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) {
             if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
-            const nowMs = timeMs(deps);
-            const count = readEvents(file).filter((e) => {
-              if (e.type !== 'speech-intent' || !Array.isArray(e.tags) || !e.tags.includes('sticker')) return false;
-              const t = Date.parse(e.ts);
-              return t <= nowMs && t > nowMs - STICKER_WINDOW_MS;
-            }).length;
+            const nowMs = timeMs(deps), sentCount = stickerQuotaCount(deps, nowMs);
+            const count = sentCount !== null ? sentCount : readEvents(file).filter((e) => e.type === 'speech-intent' && Array.isArray(e.tags) && e.tags.includes('sticker') && ((t) => t <= nowMs && t > nowMs - STICKER_WINDOW_MS)(Date.parse(e.ts))).length;
             if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
             appendSpeech(deps, { id: intentId, type: 'speech-intent', body: name, tags: ['sticker'], audience: aud });
           }
@@ -301,12 +307,8 @@ export async function perchSticker(args, deps) {
         let wrote = false;
         if (!readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) {
           if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
-          const nowMs = timeMs(deps);
-          const count = readEvents(file).filter((e) => {
-            if (e.type !== 'speech-intent' || !Array.isArray(e.tags) || !e.tags.includes('sticker')) return false;
-            const t = Date.parse(e.ts);
-            return t <= nowMs && t > nowMs - STICKER_WINDOW_MS;
-          }).length;
+          const nowMs = timeMs(deps), sentCount = stickerQuotaCount(deps, nowMs);
+          const count = sentCount !== null ? sentCount : readEvents(file).filter((e) => e.type === 'speech-intent' && Array.isArray(e.tags) && e.tags.includes('sticker') && ((t) => t <= nowMs && t > nowMs - STICKER_WINDOW_MS)(Date.parse(e.ts))).length;
           if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
           appendSpeech(deps, { id: intentId, type: 'speech-intent', body, tags, audience: aud });
           wrote = true;
