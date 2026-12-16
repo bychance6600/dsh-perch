@@ -11,6 +11,7 @@ import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
 import { perchSay, perchSticker } from '../src/toolsay.js';
 import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
+import { hostSeeRecord } from '../src/hostsee.js';
 
 export const inject = ['webServer', 'tools'];
 
@@ -288,6 +289,16 @@ export function apply(ctx, config = {}) {
           execute: async (args, exec) => runPerchTool(name, args, exec, config),
         }));
       } catch { /* 单个注册失败不挡其它 */ }
+    }
+    if (typeof ctx.on === 'function') {
+      try {
+        add(ctx.on('tools/result', (exec, result) => {
+          try {
+            const c = config || {};
+            hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), now: () => new Date() });
+          } catch { /* 观察者失败不抛 */ }
+        }));
+      } catch { /* 宿主没有该事件时忽略 */ }
     }
     return () => { for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
   }, 'perch: tools');
