@@ -32,7 +32,7 @@ export function resolveSchedulePolicy(overrides = {}) {
       if (isIntIn(start, 0, 1439) && isIntIn(end, 1, 1440) && start < end) out.window = { start, end };
     }
   } catch { /* 保持默认 */ }
-  try { const v = overrides.wakesPerDay; if (isIntIn(v, 1, 24)) out.wakesPerDay = v; } catch { /* 默认 */ }
+  try { const v = overrides.wakesPerDay; if (isIntIn(v, 0, 4)) out.wakesPerDay = v; } catch { /* 默认 */ }
   try { const v = overrides.minGapMin; if (isIntIn(v, 1, 720)) out.minGapMin = v; } catch { /* 默认 */ }
   try { const v = overrides.ownerActiveWindowMin; if (isIntIn(v, 1, 240)) out.ownerActiveWindowMin = v; } catch { /* 默认 */ }
   try { const v = overrides.eveningSummary; if (typeof v === 'boolean') out.eveningSummary = v; } catch { /* 默认 */ }
@@ -66,6 +66,7 @@ export function scheduleDay(input) {
     // 半开区间 [start,end) 内最多能放的槽数；L 恰为 minGap 整数倍时比卡面公式少 1，否则与卡面公式一致
     const fit = Math.max(1, Math.floor((end - 1 - start) / p.minGapMin) + 1);
     const count = Math.min(p.wakesPerDay, fit);
+    if (count === 0) return { ok: true, slots: [], reason: null };
     const rng = mulberry32(hashSeed((typeof seed === 'number' ? 'n:' : 's:') + String(seed)));
     // slack：在保证最小间隔与 end 开区间的前提下可随机挪动的分钟总数
     const slack = Math.max(0, end - 1 - start - (count - 1) * p.minGapMin);
@@ -147,6 +148,7 @@ export function shouldWake(input, policy) {
     const minute = input.minute;
     if (!isIntIn(minute, 0, 1439)) return { ok: false, wake: false, why: 'bad-input' };
     if (minute < p.window.start || minute >= p.window.end) return { ok: true, wake: false, why: 'outside-window' };
+    if (p.wakesPerDay === 0) return { ok: true, wake: false, why: 'daily-limit' };
     const wakesToday = input.wakesToday;
     if (isFiniteNum(wakesToday) && wakesToday >= 0 && wakesToday >= p.wakesPerDay) {
       return { ok: true, wake: false, why: 'daily-limit' };
