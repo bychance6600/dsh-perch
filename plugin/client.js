@@ -647,15 +647,14 @@ window.__ModuleLoader__.load({
         function project(p) {
           const ox = p.x * Math.cos(orbit) - p.y * Math.sin(orbit), oy = p.x * Math.sin(orbit) + p.y * Math.cos(orbit);
           const x = ox * Math.cos(rot) + p.z * Math.sin(rot), z = p.z * Math.cos(rot) - ox * Math.sin(rot), y = oy * Math.cos(pitch) - z * Math.sin(pitch), depth = z * Math.cos(pitch) + oy * Math.sin(pitch);
-          const fov = Math.min(.44 * width, .66 * height) * scale;
-          const k = fov / (1 - depth * .19);
+          const k = Math.min(.415 * width, .62 * height) * scale / (1 - depth * .19);
           return { ...p, sx: width * .545 + (x * .95 + y * .29) * k, sy: height * .52 + (y * .64 - x * .24) * k, depth };
         }
         function hit(x, y) { let best = null, dist = 20; for (const n of data.nodes) { const p = project(n), d = Math.hypot(p.sx - x, p.sy - y); if (d < dist) { dist = d; best = p; } } return best; }
         function paint() {
           if (!width || !height) return;
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, width, height); ctx.fillStyle = BG; ctx.fillRect(0, 0, width, height);
-          const fov=Math.min(.44*width,.66*height)*scale;
+          const fov = Math.min(.44 * width, .66 * height) * scale;
           ctx.save(); ctx.globalCompositeOperation = 'screen';
           const c = project({ x: 0, y: 0, z: 0 }), core = Math.max(40, Math.min(100, fov * .22)), gr = ctx.createRadialGradient(c.sx, c.sy, 0, c.sx, c.sy, core);
           gr.addColorStop(0, '#f4e4c44a'); gr.addColorStop(.2, '#cddfd51d'); gr.addColorStop(.65, '#8ab0b70a'); gr.addColorStop(1, '#8ab0b700');

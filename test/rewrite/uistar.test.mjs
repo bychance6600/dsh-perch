@@ -117,13 +117,13 @@ function boot(opts = {}) {
 test('static: 冻结视觉常量/公式/降级与停帧标记/无外链与 sink/禁词/CSS 根限定', () => {
   const frozen = ['#071727', '#f6f3eb', '#c2e5dc', '#f3dbb3', '#d4d0e4', '#e9bfbe', '#fff1d8', '#e4f1ec', '#d8e5f6', '#e6dcf5', '#f0dce3', '#d0e9e2', '#f0dfb6', '#cedce5',
     'dustPalette', 'starPalette', '7600', '8500', '1400', '.48', '.70', '.87', '.94', 'onArm = nr() < .62', 'Math.floor(rand() * 2)', 'radius * 1.95', '(.1 + radius * .045)',
-    '2166136261', '16777619', 'pitch=.3', 'scale=1.16', '.44*width', '.66*height', '.44 * width', '.66 * height', 'progressOf', 'resize()', 'perch-star-off', '2.35', '1.55', '2.3', '5.2', '5.4',
+    '2166136261', '16777619', 'pitch=.3', 'scale=1.16', 'progressOf', 'resize()', 'perch-star-off', '2.35', '1.55', '2.3', '5.2', '5.4',
     'prefers-reduced-motion', 'visibilitychange', "getContext('2d')", 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver', 'decor: true', '这个环境画不了星图，下面是列表'];
   for (const s of frozen) assert.ok(src.includes(s), s);
+  const proj = src.slice(src.indexOf('function project(p)'), src.indexOf('function hit(x, y)')), paintSrc = src.slice(src.indexOf('function paint()'), src.indexOf('function resize()')); assert.ok(proj.includes('Math.min(.415 * width, .62 * height) * scale / (1 - depth * .19)') && proj.includes('.415 * width') && proj.includes('.62 * height') && !proj.includes('.44') && !proj.includes('.66'), 'project 用确认稿 .415/.62'); assert.ok(paintSrc.includes('const fov = Math.min(.44 * width, .66 * height) * scale'), 'paint fov 用 .44/.66');
   assert.ok(!src.includes('decor: false'));
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML', '认识天数', '反思条数', '好感度', '亲密度', '里程碑']) assert.ok(!src.includes(bad), bad);
-  const B = boot(); const css = B.css();
-  assert.doesNotMatch(src, /}[.]perch-/);
+  const B = boot(); const css = B.css(); assert.doesNotMatch(src, /}[.]perch-/);
   for (const rule of css.split('}').map((s) => s.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel); }
   assert.ok(css.includes('.perch-app .perch-star{') && css.includes('.perch-app .perch-star-canvas{') && css.includes('.perch-app .perch-star-canvas-off{'));
 });
