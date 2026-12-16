@@ -6,9 +6,11 @@
  * 只追加：一律经 openLedger(file).append，不改旧事件；不合法在任何写盘之前就抛 E_BAD_ARGUMENT。
  */
 import { randomUUID } from 'node:crypto';
-import { fail } from './errors.js';
+import { fail, isPerchError } from './errors.js';
 import { indexTagProblems } from './indexing.js';
 import { openLedger } from './ledger.js';
+import { readEvents } from './snapshot.js';
+import { computeWriteTaint, EPISODE_BOUNDARY_TYPE } from './taintwrite.js';
 
 export const DIARY_TAG = 'diary';
 
@@ -16,9 +18,44 @@ const AUDIENCE_KINDS = ['owner', 'person', 'group', 'public'];
 const OBSERVE_KINDS = ['owner', 'other', 'world', 'system'];
 const FIDELITIES = ['original', 'transcript', 'summary'];
 const CAPTURE_TURN = 'capture';
-
+const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion'];
+const STANCES = ['hold', 'adopt', 'doubt', 'reject', 'withdraw'];
+const VERDICTS = ['refuted', 'refined', 'confirmed'];
+const HAPPENED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/;
+const MAX_BODY = 2000; const MAX_REFS = 20;
+const NOTE_FIELDS = ['unsure', 'verdict', 'stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty'];
+const KIND_FIELDS = {
+  judgment: ['stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty'],
+  self: ['unsure'], revise: ['verdict'], refusal: [], reunion: [],
+};
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string');
+const isStringArray = (value) => {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) if (typeof value[i] !== 'string') return false;
+  return true;
+};
+/** 入参读取失败（getter 抛等）统一收成 E_BAD_ARGUMENT；账本类 PerchError 原样透传。 */
+function guarded(fn, run) {
+  try { return run(); } catch (error) {
+    if (isPerchError(error)) throw error;
+    return fail('E_BAD_ARGUMENT', `${fn}：入参读取失败`, { cause: error });
+  }
+}
+/** 事件 id：给了须非空字符串，否则 ev-uuid。 */
+function checkId(fn, id) {
+  if (id !== undefined && (typeof id !== 'string' || id.trim() === '')) fail('E_BAD_ARGUMENT', `${fn}：id 给了就必须是非空字符串`, { context: { field: 'id' } });
+  return id === undefined ? `ev-${randomUUID()}` : id;
+}
+/** 多个字符串列表按出现顺序去重合并；不改入参。 */
+function unionRefs(...lists) {
+  const out = []; const seen = new Set();
+  for (const list of lists) for (const item of list) if (!seen.has(item)) { seen.add(item); out.push(item); }
+  return out;
+}
+function dedupeStrings(fn, field, value) {
+  if (!isStringArray(value)) fail('E_BAD_ARGUMENT', `${fn}：${field} 必须是字符串数组`, { context: { field } });
+  return unionRefs(value);
+}
 const snapArray = (value) => (Array.isArray(value) ? [...value] : value);
 const snapAudience = (value) => (isPlainObject(value) ? { kind: value.kind, id: value.id } : value);
 
@@ -113,27 +150,27 @@ export function isDiary(event) {
 }
 
 /** 追加一条她自己的话：utterance / say / 来源 her；不接受调用方传 source。 */
-export function herSpeak({
-  file, body, refs = [], tags = [], entities, audience = { kind: 'owner', id: null },
-  taint = null, taint_refs = [], fidelity = 'original', now = () => new Date(), ...extra
-} = {}) {
-  rejectSource('herSpeak', extra);
-  const snap = {
-    file, body, refs: snapArray(refs), tags: snapArray(tags), audience: snapAudience(audience),
-    taint, taint_refs: snapArray(taint_refs), fidelity,
-  };
-  checkCommon('herSpeak', snap);
-  const finalTags = withEntityTags(snap.tags, entityTags('herSpeak', entities));
-  if (finalTags.includes(DIARY_TAG)) {
-    fail('E_BAD_ARGUMENT', 'herSpeak：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
-  }
-  checkTagVocab('herSpeak', finalTags);
-  const time = nowIso('herSpeak', now);
-  return openLedger({ file: snap.file }).append({
-    id: `ev-${randomUUID()}`, turn_id: CAPTURE_TURN, type: 'utterance', action: 'say',
-    ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: finalTags, fidelity: snap.fidelity,
-    source: { kind: 'her', person_id: null }, audience: snap.audience,
-    taint: snap.taint, taint_refs: snap.taint_refs,
+export function herSpeak(args = {}) {
+  return guarded('herSpeak', () => {
+    const { file, body, refs = [], tags = [], entities, audience = { kind: 'owner', id: null }, taint = null,
+      taint_refs = [], fidelity = 'original', now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
+    rejectSource('herSpeak', extra);
+    const snap = { file, body, refs: snapArray(refs), tags: snapArray(tags), audience: snapAudience(audience),
+      taint, taint_refs: snapArray(taint_refs), fidelity };
+    checkCommon('herSpeak', snap);
+    const finalId = checkId('herSpeak', id);
+    const finalTags = withEntityTags(snap.tags, entityTags('herSpeak', entities));
+    if (finalTags.includes(DIARY_TAG)) fail('E_BAD_ARGUMENT', 'herSpeak：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
+    checkTagVocab('herSpeak', finalTags);
+    const time = nowIso('herSpeak', now);
+    const computed = computeWriteTaint({ events: readEvents(snap.file), kind: 'herSpeak', refs: snap.refs, recallTaintRefs });
+    const merged = unionRefs(snap.taint_refs, computed.taint_refs);
+    return openLedger({ file: snap.file }).append({
+      id: finalId, turn_id: CAPTURE_TURN, type: 'utterance', action: 'say',
+      ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: finalTags, fidelity: snap.fidelity,
+      source: { kind: 'her', person_id: null }, audience: snap.audience,
+      taint: merged.length > 0 ? 'untrusted' : null, taint_refs: merged,
+    });
   });
 }
 
@@ -177,23 +214,91 @@ export function observe({
   });
 }
 
-/** 追加一条日记：think / think / 来源 her / audience owner / tags:['diary'] / refs:[] / taint:null。 */
-export function writeDiary({ file, body, now = () => new Date(), ...extra } = {}) {
-  rejectSource('writeDiary', extra);
-  if (typeof file !== 'string' || file === '') {
-    fail('E_BAD_ARGUMENT', 'writeDiary：file 必须是账本文件的路径', { context: { field: 'file' } });
-  }
-  if (typeof body !== 'string' || body.trim() === '') {
-    fail('E_BAD_ARGUMENT', 'writeDiary：body 必须是非空字符串', { context: { field: 'body' } });
-  }
-  const tags = [DIARY_TAG];
-  checkTagVocab('writeDiary', tags);
-  const time = nowIso('writeDiary', now);
-  return openLedger({ file }).append({
-    id: `ev-${randomUUID()}`, turn_id: CAPTURE_TURN, type: 'think', action: 'think',
-    ts: time, recorded_at: time, body, refs: [], tags, fidelity: 'original',
-    source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
-    taint: null, taint_refs: [],
+/** 追加一条日记：think / think / 来源 her / audience owner / tags:['diary'] / refs:[]；taint 走公共 helper。 */
+export function writeDiary(args = {}) {
+  return guarded('writeDiary', () => {
+    const { file, body, now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
+    rejectSource('writeDiary', extra);
+    if (typeof file !== 'string' || file === '') fail('E_BAD_ARGUMENT', 'writeDiary：file 必须是账本文件的路径', { context: { field: 'file' } });
+    if (typeof body !== 'string' || body.trim() === '') fail('E_BAD_ARGUMENT', 'writeDiary：body 必须是非空字符串', { context: { field: 'body' } });
+    const finalId = checkId('writeDiary', id);
+    const tags = [DIARY_TAG];
+    checkTagVocab('writeDiary', tags);
+    const time = nowIso('writeDiary', now);
+    const computed = computeWriteTaint({ events: readEvents(file), kind: 'writeDiary', refs: [], recallTaintRefs });
+    return openLedger({ file }).append({
+      id: finalId, turn_id: CAPTURE_TURN, type: 'think', action: 'think',
+      ts: time, recorded_at: time, body, refs: [], tags, fidelity: 'original',
+      source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
+      taint: computed.taint, taint_refs: computed.taint_refs,
+    });
+  });
+}
+
+/** 追加一条判断/自述/改口/拒绝/重聚：写账本走公共校验 + 公共 taint；非该 kind 字段传了直接拒。 */
+export function writeNote(args = {}) {
+  return guarded('writeNote', () => {
+    const { file, kind, body, refs = [], unsure, verdict, stance, scope, evidence_refs, counterevidence_refs,
+      uncertainty, happened_at, tags = [], entities, audience = { kind: 'owner', id: null },
+      now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
+    rejectSource('writeNote', extra);
+    const snap = { file, body, refs: snapArray(refs), tags: snapArray(tags), audience: snapAudience(audience),
+      taint: null, taint_refs: [], fidelity: 'original' };
+    checkCommon('writeNote', snap);
+    if (snap.body.length > MAX_BODY) fail('E_BAD_ARGUMENT', `writeNote：body 不能超过 ${MAX_BODY} 字`, { context: { field: 'body' } });
+    if (!NOTE_KINDS.includes(kind)) fail('E_BAD_ARGUMENT', 'writeNote：kind 必须是 judgment | self | revise | refusal | reunion 之一', { context: { field: 'kind' } });
+    const finalId = checkId('writeNote', id);
+    const finalRefs = dedupeStrings('writeNote', 'refs', snap.refs);
+    if (finalRefs.length > MAX_REFS) fail('E_BAD_ARGUMENT', `writeNote：refs 去重后不能超过 ${MAX_REFS} 个`, { context: { field: 'refs' } });
+    const given = { unsure, verdict, stance, scope, evidence_refs, counterevidence_refs, uncertainty };
+    const badField = NOTE_FIELDS.find((name) => given[name] !== undefined && !KIND_FIELDS[kind].includes(name));
+    if (badField !== undefined) fail('E_BAD_ARGUMENT', `writeNote：${kind} 不接受 ${badField}`, { context: { field: badField } });
+    const kindTags = []; let evRefs = []; let ceRefs = [];
+    if (kind === 'judgment') {
+      if (stance !== undefined && !STANCES.includes(stance)) fail('E_BAD_ARGUMENT', 'writeNote：stance 值不合法', { context: { field: 'stance' } });
+      if (stance !== undefined) kindTags.push(`stance:${stance}`);
+      for (const [field, value] of [['scope', scope], ['uncertainty', uncertainty]]) {
+        if (value === undefined) continue;
+        if (typeof value !== 'string' || value.trim() === '') fail('E_BAD_ARGUMENT', `writeNote：${field} 必须是非空字符串`, { context: { field } });
+        kindTags.push(`${field}:${value}`);
+      }
+      if (evidence_refs !== undefined) evRefs = dedupeStrings('writeNote', 'evidence_refs', evidence_refs);
+      if (counterevidence_refs !== undefined) ceRefs = dedupeStrings('writeNote', 'counterevidence_refs', counterevidence_refs);
+      if (evRefs.some((item) => ceRefs.includes(item))) fail('E_BAD_ARGUMENT', 'writeNote：同一个 id 不能同时放进 evidence_refs 和 counterevidence_refs', { context: { field: 'evidence_refs' } });
+    } else if (kind === 'self' || kind === 'revise') {
+      if (finalRefs.length === 0) fail('E_BAD_ARGUMENT', `writeNote：${kind} 的 refs 必填非空`, { context: { field: 'refs' } });
+      if (kind === 'self') {
+        if (unsure !== undefined && typeof unsure !== 'boolean') fail('E_BAD_ARGUMENT', 'writeNote：unsure 必须是 boolean', { context: { field: 'unsure' } });
+        kindTags.push('self-statement'); if (unsure === true) kindTags.push('unsure');
+      } else {
+        if (!VERDICTS.includes(verdict)) fail('E_BAD_ARGUMENT', 'writeNote：revise 的 verdict 必须是 refuted | refined | confirmed 之一', { context: { field: 'verdict' } });
+        kindTags.push(verdict);
+      }
+    }
+    const orderedTags = unionRefs(snap.tags, kindTags);
+    if (orderedTags.includes(DIARY_TAG)) fail('E_BAD_ARGUMENT', 'writeNote：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
+    const finalTags = withEntityTags(orderedTags, entityTags('writeNote', entities));
+    checkTagVocab('writeNote', finalTags);
+    const recorded = nowIso('writeNote', now); let ts = recorded;
+    if (happened_at !== undefined) {
+      if (typeof happened_at !== 'string' || !HAPPENED_AT.test(happened_at) || Number.isNaN(Date.parse(happened_at))) fail('E_BAD_ARGUMENT', 'writeNote：happened_at 必须是带时区的 ISO 8601 时间', { context: { field: 'happened_at' } });
+      if (Date.parse(happened_at) > Date.parse(recorded)) fail('E_BAD_ARGUMENT', 'writeNote：happened_at 不能晚于现在', { context: { field: 'happened_at' } });
+    }
+    const events = readEvents(snap.file);
+    if (happened_at !== undefined) {
+      const split = events.findLast((event) => isPlainObject(event) && event.type === EPISODE_BOUNDARY_TYPE);
+      const splitTs = split === undefined ? NaN : Date.parse(split.ts);
+      if (!Number.isNaN(splitTs) && Date.parse(happened_at) < splitTs) fail('E_BAD_ARGUMENT', 'writeNote：happened_at 不能早于最近一次 episode-split（不能写进已封 episode）', { context: { field: 'happened_at' } });
+      ts = happened_at;
+    }
+    const refsForTaint = kind === 'self' ? [] : unionRefs(finalRefs, evRefs, ceRefs);
+    const computed = computeWriteTaint({ events, kind, refs: refsForTaint, recallTaintRefs });
+    return openLedger({ file: snap.file }).append({
+      id: finalId, turn_id: CAPTURE_TURN, type: kind === 'self' ? 'think' : kind, action: 'think',
+      ts, recorded_at: recorded, body: snap.body, refs: finalRefs, tags: finalTags, fidelity: 'original',
+      source: { kind: 'her', person_id: null }, audience: snap.audience, taint: computed.taint,
+      taint_refs: unionRefs(computed.taint_refs),
+    });
   });
 }
 

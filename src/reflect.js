@@ -6,12 +6,18 @@
 import { randomUUID } from 'node:crypto';
 import { fail } from './errors.js';
 import { openLedger } from './ledger.js';
+import { readEvents } from './snapshot.js';
+import { computeWriteTaint } from './taintwrite.js';
 
 const SIGNAL_TAGS = ['conflict', 'promise', 'milestone'];
 const SIGNAL_NAMES = ['revise', 'conflict', 'promise', 'milestone'];
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isFileArg = (value) => typeof value === 'string' && value !== '';
 const isStringArray = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string');
+function checkId(fn, id) {
+  if (id !== undefined && (typeof id !== 'string' || id.trim() === '')) fail('E_BAD_ARGUMENT', `${fn}：id 给了就必须是非空字符串`, { context: { field: 'id' } });
+  return id === undefined ? `ev-${randomUUID()}` : id;
+}
 const hasTag = (event, tag) => Array.isArray(event.tags) && event.tags.includes(tag);
 
 function nowIso(now) {
@@ -55,32 +61,33 @@ export function reflectionMarker(events) {
 }
 
 /** 校验公共入参并追加一条她自己的 think 事件；不合法在任何写盘之前就抛 E_BAD_ARGUMENT。 */
-function appendThink({ fn, file, body, refs, tags, audience, now }) {
+function appendThink({ fn, file, body, refs, tags, audience, now, id, recallTaintRefs = [] }) {
   if (!isFileArg(file)) fail('E_BAD_ARGUMENT', `${fn}：file 必须是账本文件的路径`, { context: { field: 'file' } });
-  if (typeof body !== 'string' || body.trim() === '') {
-    fail('E_BAD_ARGUMENT', `${fn}：body 必须是非空字符串`, { context: { field: 'body' } });
-  }
+  if (typeof body !== 'string' || body.trim() === '') fail('E_BAD_ARGUMENT', `${fn}：body 必须是非空字符串`, { context: { field: 'body' } });
   if (!isStringArray(refs)) fail('E_BAD_ARGUMENT', `${fn}：refs 必须是字符串数组`, { context: { field: 'refs' } });
   if (!isStringArray(tags)) fail('E_BAD_ARGUMENT', `${fn}：tags 必须是字符串数组`, { context: { field: 'tags' } });
+  const finalId = checkId(fn, id);
   const time = nowIso(now);
-  const input = {
-    id: `ev-${randomUUID()}`, turn_id: 'reflection', type: 'think', action: 'think',
+  const computed = computeWriteTaint({ events: readEvents(file), kind: fn, refs: [...refs], recallTaintRefs });
+  return openLedger({ file }).append({
+    id: finalId, turn_id: 'reflection', type: 'think', action: 'think',
     ts: time, recorded_at: time, body, refs: [...refs], tags: [...tags],
-    source: { kind: 'her', person_id: null }, audience,
-  };
-  return openLedger({ file }).append(input);
+    source: { kind: 'her', person_id: null }, audience, taint: computed.taint, taint_refs: computed.taint_refs,
+  });
 }
 
 /** 追加一条反思事件（type/action 都是 think，来源=她）；tags 默认空；返回追加后的完整事件。 */
 export function recordReflection({
   file, body, refs = [], tags = [], audience = { kind: 'owner', id: null }, now = () => new Date(),
+  id, recallTaintRefs = [],
 } = {}) {
-  return appendThink({ fn: 'recordReflection', file, body, refs, tags, audience, now });
+  return appendThink({ fn: 'recordReflection', file, body, refs, tags, audience, now, id, recallTaintRefs });
 }
 
 /** 重演：她提到旧事时记一笔（同反思形状，tags 强制含 'replay'，refs 必须非空字符串数组）。 */
 export function recordReplay({
   file, body, refs, tags = [], audience = { kind: 'owner', id: null }, now = () => new Date(),
+  id, recallTaintRefs = [],
 } = {}) {
   if (!isStringArray(refs) || refs.length === 0) {
     fail('E_BAD_ARGUMENT', 'recordReplay：refs 必须是非空字符串数组（指向旧事）', { context: { field: 'refs' } });
@@ -91,7 +98,7 @@ export function recordReplay({
     fail('E_BAD_ARGUMENT', `recordReplay：tags 不能含 '${signal}'（重演不是有料信号）`, { context: { field: 'tags', tag: signal } });
   }
   const replayTags = tags.includes('replay') ? [...tags] : [...tags, 'replay'];
-  return appendThink({ fn: 'recordReplay', file, body, refs, tags: replayTags, audience, now });
+  return appendThink({ fn: 'recordReplay', file, body, refs, tags: replayTags, audience, now, id, recallTaintRefs });
 }
 
 /** 补记的唯一判据：ts 早于 recorded_at；相等 / 晚于 / 坏时间（或字段缺失）都 false，不抛。 */
