@@ -76,7 +76,7 @@ test('rebuildStickerLibrary：无索引扫目录建条目写回；有索引直�
   const rb = S.rebuildStickerLibrary({ root });
   assert.equal(rb.ok, true); assert.equal(rb.library.length, 1);
   const s = rb.library[0];
-  assert.equal(s.id, r.sticker.id); assert.equal(s.fingerprint, r.sticker.id.slice(3)); assert.equal(s.visibility, 'owner'); assert.equal(s.channel, null); assert.equal(s.scope, null); assert.equal(s.mime, 'image/png'); assert.equal(s.label, null);
+  assert.equal(s.id, r.sticker.id); assert.equal(s.fingerprint, r.sticker.id.slice(3)); assert.equal(s.visibility, 'none'); assert.equal(s.channel, null); assert.equal(s.scope, null); assert.equal(s.mime, 'image/png'); assert.equal(s.label, null);
   assert.equal(s.addedAt, T); assert.equal(s.lastUsedAt, null); assert.equal(s.usedCount, 0); assert.equal(s.relPath, r.sticker.relPath);
   assert.equal(fs.existsSync(unknown), true); assert.equal(S.loadStickerLibrary({ root }).length, 1);
   assert.equal(S.rebuildStickerLibrary({ root: mk(t) }).library.length, 0);
@@ -87,11 +87,11 @@ test('越界写盘拒：media realpath 指外 / media 或 stickers 为 junction 
   const root = mk(t), other = mk(t), calls = [], wrap = (fn, n) => (...a) => { calls.push(n); return fn(...a); };
   const fake = { ...fs, realpathSync: wrap((p) => (String(p) === join(root, 'media') ? join(other, 'media') : fs.realpathSync(p)), 'realpath'), mkdirSync: wrap(fs.mkdirSync, 'mkdir'), writeFileSync: wrap(fs.writeFileSync, 'write'), renameSync: wrap(fs.renameSync, 'rename'), unlinkSync: wrap(fs.unlinkSync, 'unlink') };
   assert.deepEqual(S.pruneStickerLibrary({ root, now: T, fsImpl: fake }), { ok: false, why: 'outside-media' }); assert.equal(S.rebuildStickerLibrary({ root, fsImpl: fake }).why, 'outside-media');
-  assert.equal(S.saveSticker({ root, bytes: buf(1), mime: 'image/png', now: T, fsImpl: fake }).why, 'outside-media'); assert.deepEqual(S.loadStickerLibrary({ root, fsImpl: fake }), []); assert.deepEqual(calls.filter((c) => c !== 'realpath'), []);
+  assert.equal(S.saveSticker({ root, bytes: buf(1), mime: 'image/png', scope: 'group:g0', now: T, fsImpl: fake }).why, 'outside-media'); assert.deepEqual(S.loadStickerLibrary({ root, fsImpl: fake }), []); assert.deepEqual(calls.filter((c) => c !== 'realpath'), []);
   for (const where of ['media', 'stickers']) {
     const base = mk(t), r = join(base, 'root'), ext = join(base, 'outside'); fs.mkdirSync(where === 'media' ? r : join(r, 'media'), { recursive: true }); fs.mkdirSync(ext);
     try { fs.symlinkSync(ext, where === 'media' ? join(r, 'media') : join(r, 'media', 'stickers'), 'junction'); } catch { continue; }
-    assert.equal(S.pruneStickerLibrary({ root: r, now: T }).why, 'outside-media'); assert.equal(S.rebuildStickerLibrary({ root: r }).why, 'outside-media'); assert.equal(S.saveSticker({ root: r, bytes: buf(1), mime: 'image/png', now: T }).why, 'outside-media');
+    assert.equal(S.pruneStickerLibrary({ root: r, now: T }).why, 'outside-media'); assert.equal(S.rebuildStickerLibrary({ root: r }).why, 'outside-media'); assert.equal(S.saveSticker({ root: r, bytes: buf(1), mime: 'image/png', scope: 'public', now: T }).why, 'outside-media');
     assert.equal(S.loadStickerLibrary({ root: r }).length, 0); assert.deepEqual(fs.readdirSync(ext), []);
   }
 });

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import { join, resolve, dirname, relative, sep, isAbsolute, basename } from 'node:path';
 import { createHash } from 'node:crypto';
-import { collectSticker, evictStickers } from './stickers.js';
+import { collectSticker, evictStickers, visibilityForScope } from './stickers.js';
 export const STICKER_BYTES_MAX = 5 * 1024 * 1024;
 export const STICKER_INDEX_VERSION = 1;
 const pickFs = (v) => (v && typeof v === 'object' ? v : fs);
@@ -110,6 +110,7 @@ export function saveSticker(opts = {}) {
     const mime = typeof val('mime') === 'string' ? val('mime') : null, channel = typeof val('channel') === 'string' ? val('channel') : null;
     const scope = typeof val('scope') === 'string' ? val('scope') : null, label = typeof val('label') === 'string' ? val('label') : null;
     const caption = typeof val('caption') === 'string' ? val('caption') : '';
+    if (visibilityForScope(scope) === 'none') return BAD(); // scope 缺失/未知 → bad-input，不落盘不建索引
     const hex = createHash('sha256').update(bytes).digest('hex'), id = `st_${hex.slice(0, 16)}`;
     const abs = mediaPathFor(root, { id, addedAt: nowMs, mime, source: val('source') }, stickerExt(mime));
     if (!abs || !guardPath(f, root, abs) || !guardPath(f, root, stickerLibPath(root))) return BAD('outside-media');
@@ -155,7 +156,7 @@ export function rebuildStickerLibrary(opts = {}) {
         seen.add(m[1]);
         const ext = m[3].toLowerCase(), mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : null;
         const t = Date.UTC(+dn.slice(0, 4), +dn.slice(4, 6) - 1, +dn.slice(6, 8));
-        out.push({ id: m[1], fingerprint: m[1].slice(3), channel: null, scope: null, visibility: 'owner', mime, label: null, caption: '', addedAt: Number.isFinite(t) ? t : 0, lastUsedAt: null, usedCount: 0, relPath: `media/stickers/${dn}/${fn}` });
+        out.push({ id: m[1], fingerprint: m[1].slice(3), channel: null, scope: null, visibility: 'none', mime, label: null, caption: '', addedAt: Number.isFinite(t) ? t : 0, lastUsedAt: null, usedCount: 0, relPath: `media/stickers/${dn}/${fn}` });
       }
     }
     writeIndex(f, root, out);

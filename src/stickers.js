@@ -1,15 +1,16 @@
 /**
  * 第 5 层 · 表情库（core-186）：按内容指纹去重、上限 300、30 天未动淘汰、每张配一句话（≤200 字）、
- * 来源可见范围（private:<id>→person:<id> 仅同私聊；group:<id>→group:<id> 仅同群；无 scope→owner 全场）、
- * 按范围挑一张、渠道降级判定。纯函数、零依赖、永不抛、不改入参、不碰 fs、不读时钟（now 传入）。
+ * 来源可见范围（public→public 全场；owner→owner 主人导入共享；private:<id>→person:<id> 仅同私聊；group:<id>→group:<id> 仅同群；
+ * 无/坏 scope→none 不可用）、按范围挑一张、渠道降级判定。纯函数、零依赖、永不抛、不改入参、不碰 fs、不读时钟（now 传入）。
  */
 export const STICKER_LIBRARY_LIMIT = 300;
 export const STICKER_IDLE_DAYS = 30;
 export const STICKER_CAPTION_MAX = 200;
-export const STICKER_VISIBILITY_KINDS = Object.freeze(['owner', 'person', 'group']);
+export const STICKER_VISIBILITY_KINDS = Object.freeze(['public', 'owner', 'person', 'group', 'none']);
 export const STICKER_DEGRADE = Object.freeze(['sticker', 'image', 'unsupported']);
 const IDLE_MS = STICKER_IDLE_DAYS * 24 * 60 * 60 * 1000;
 const BAD = Object.freeze({ ok: false, why: 'bad-input' });
+const BAD_STICKER = Object.freeze({ ok: false, why: 'bad-input', sticker: null });
 const isPlain = (v) => { try { if (v === null || typeof v !== 'object') return false; const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; } catch { return false; } };
 const strOrNull = (v) => (typeof v === 'string' && v.length > 0 ? v : null);
 const countOf = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
@@ -31,14 +32,15 @@ function mapById(library, id, fn) {
   }
   return { out, hit };
 }
-/** 来源 scope → 可见范围：private:<id>→person:<id>；group:<id>→group:<id>；其它/坏→owner。永不抛。 */
+/** 来源 scope → 可见范围：public→public；owner→owner（主人导入共享）；private:<id>→person:<id>；group:<id>→group:<id>；其它/缺/坏→none。永不抛。 */
 export function visibilityForScope(scope) {
   try {
-    if (typeof scope !== 'string') return 'owner';
+    if (scope === 'public' || scope === 'owner') return scope;
+    if (typeof scope !== 'string') return 'none';
     const m = /^(private|group):(.+)$/.exec(scope);
-    if (m === null || m[2].trim() === '') return 'owner';
+    if (m === null || m[2].trim() === '') return 'none';
     return (m[1] === 'private' ? 'person:' : 'group:') + m[2];
-  } catch { return 'owner'; }
+  } catch { return 'none'; }
 }
 /** fingerprint → 'st_' + 过滤后的前 16 位字母数字；无字母数字/坏 → null。永不抛。 */
 export function stickerKey(fingerprint) {
@@ -56,13 +58,14 @@ export function stickerSource(sticker) {
     return { scope, channel: strOrNull(sticker.channel), visibility: visibilityForScope(scope) };
   } catch { return null; }
 }
-/** 校验并产出标准条目（新对象，未知字段丢弃）：fingerprint 必填；scope 推出 visibility；坏 → bad-input。永不抛。 */
+/** 校验并产出标准条目（新对象，未知字段丢弃）：fingerprint 必填；scope 必填且合法（public/owner/private:<id>/group:<id>）；坏 → bad-input。永不抛。 */
 export function normalizeSticker(input, now) {
   try {
-    if (!isPlain(input)) return { ...BAD };
+    if (!isPlain(input)) return { ...BAD_STICKER };
     const fp = input.fingerprint;
-    if (typeof fp !== 'string' || fp.trim().length === 0 || !/[A-Za-z0-9]/.test(fp)) return { ...BAD };
+    if (typeof fp !== 'string' || fp.trim().length === 0 || !/[A-Za-z0-9]/.test(fp)) return { ...BAD_STICKER };
     const scope = strOrNull(input.scope);
+    if (visibilityForScope(scope) === 'none') return { ...BAD_STICKER };
     return {
       ok: true,
       sticker: {
@@ -71,7 +74,7 @@ export function normalizeSticker(input, now) {
         caption: '', addedAt: validNow(now) ?? 0, lastUsedAt: null, usedCount: 0,
       },
     };
-  } catch { return { ...BAD }; }
+  } catch { return { ...BAD_STICKER }; }
 }
 /** 淘汰：先 30 天未动（now - (lastUsedAt ?? addedAt) >= IDLE_MS），再超 300 淘汰最久未动（并列靠前先淘汰）；返回 {library, evicted}
  * （evicted 为被淘汰条目，新数组，不改入参）；坏 library → 空库；坏条目丢弃（返回库只含合法 plain 条目）；now 非法 → 只去坏条目 + 上限裁剪，不做 30 天判定。永不抛。 */
@@ -143,12 +146,19 @@ export function captionSticker(library, id, text) {
     return { ok: true, library: out, sticker: hit };
   } catch { return { ...BAD }; }
 }
-/** 当前 targetScope 能不能发/挑：owner 任意合法 scope；person:<id> 仅 private:<id>；group:<id> 仅 group:<id>；坏 → false。永不抛。 */
+/** 合法目标 scope：owner / private:<非空白 id> / group:<非空白 id>。永不抛。 */
+function legalTarget(s) {
+  if (s === 'owner') return true;
+  if (typeof s !== 'string') return false;
+  const m = /^(private|group):(.+)$/.exec(s);
+  return m !== null && m[2].trim() !== '';
+}
+/** 当前 targetScope 能不能发/挑：public/owner 任意合法 targetScope；person:<id> 仅 private:<id>；group:<id> 仅 group:<id>；none/未知/坏 → false。永不抛。 */
 export function stickerUsable(sticker, targetScope) {
   try {
-    if (!isPlain(sticker) || typeof targetScope !== 'string' || targetScope.length === 0) return false;
+    if (!isPlain(sticker) || !legalTarget(targetScope)) return false;
     const v = sticker.visibility;
-    if (v === 'owner') return true;
+    if (v === 'public' || v === 'owner') return true;
     const m = typeof v === 'string' ? /^(person|group):(.+)$/.exec(v) : null;
     if (m === null) return false;
     return m[1] === 'person' ? targetScope === `private:${m[2]}` : targetScope === `group:${m[2]}`;

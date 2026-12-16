@@ -5,7 +5,7 @@ import * as S from '../../src/stickers.js';
 
 const T = Date.UTC(2026, 11, 16);
 const DAY = 86400000;
-const mk = (fp, now = T, extra = {}) => S.normalizeSticker({ fingerprint: fp, ...extra }, now).sticker;
+const mk = (fp, now = T, extra = {}) => S.normalizeSticker({ fingerprint: fp, scope: 'owner', ...extra }, now).sticker;
 const rev = (t = {}) => { const r = Proxy.revocable(t, {}); r.revoke(); return r.proxy; };
 function deepF(v) { if (v && typeof v === 'object') { for (const k of Object.keys(v)) deepF(v[k]); Object.freeze(v); } return v; }
 const bads = [null, undefined, 7, 'x', {}, rev()];
@@ -14,7 +14,7 @@ test('常量：300/30/200 与枚举冻结', () => {
   assert.equal(S.STICKER_LIBRARY_LIMIT, 300);
   assert.equal(S.STICKER_IDLE_DAYS, 30);
   assert.equal(S.STICKER_CAPTION_MAX, 200);
-  assert.deepEqual([...S.STICKER_VISIBILITY_KINDS], ['owner', 'person', 'group']);
+  assert.deepEqual([...S.STICKER_VISIBILITY_KINDS], ['public', 'owner', 'person', 'group', 'none']);
   assert.deepEqual([...S.STICKER_DEGRADE], ['sticker', 'image', 'unsupported']);
   assert.equal(Object.isFrozen(S.STICKER_VISIBILITY_KINDS), true);
   assert.equal(Object.isFrozen(S.STICKER_DEGRADE), true);
@@ -25,9 +25,11 @@ test('静态：零依赖、不读时钟/随机、不碰 fs/网络', () => {
   assert.equal(/(?:require\(|node:fs|readFile|writeFile|Date\.now|new Date|Math\.random|fetch\(|https?:)/.test(src), false);
 });
 test('visibilityForScope / stickerKey', () => {
+  assert.equal(S.visibilityForScope('public'), 'public');
+  assert.equal(S.visibilityForScope('owner'), 'owner');
   assert.equal(S.visibilityForScope('private:10001'), 'person:10001');
   assert.equal(S.visibilityForScope('group:42'), 'group:42');
-  for (const b of ['', 'owner', 'g:1', 'private:', 'private:  ', 'other:1', null, undefined, 7, {}, rev()]) assert.equal(S.visibilityForScope(b), 'owner');
+  for (const b of ['', 'g:1', 'private:', 'private:  ', 'other:1', null, undefined, 7, {}, rev()]) assert.equal(S.visibilityForScope(b), 'none');
   assert.equal(S.stickerKey('abcdef0123456789abcdef'), 'st_abcdef0123456789');
   assert.equal(S.stickerKey('sha-256:AA-bb_cc/dd-ee_ff-gg_hh'), 'st_sha256AAbbccddee');
   for (const b of ['', '---', null, 7, rev()]) assert.equal(S.stickerKey(b), null);
@@ -42,35 +44,37 @@ test('normalizeSticker：fingerprint 必填、scope 推 visibility、字段形�
     visibility: 'person:10001', mime: 'image/png', label: '猫', caption: '', addedAt: T, lastUsedAt: null, usedCount: 0,
   });
   assert.equal(JSON.stringify(input), before);
-  assert.equal(S.normalizeSticker({ fingerprint: 'abc' }).sticker.visibility, 'owner');
-  assert.equal(S.normalizeSticker({ fingerprint: 'abc' }).sticker.addedAt, 0);
-  assert.equal(S.normalizeSticker({ fingerprint: 'abc' }, new Date(T)).sticker.addedAt, T);
+  assert.equal(S.normalizeSticker({ fingerprint: 'abc', scope: 'owner' }).sticker.visibility, 'owner');
+  assert.equal(S.normalizeSticker({ fingerprint: 'abc', scope: 'public' }).sticker.visibility, 'public');
+  assert.deepEqual(S.normalizeSticker({ fingerprint: 'abc' }, T), { ok: false, why: 'bad-input', sticker: null });
+  assert.equal(S.normalizeSticker({ fingerprint: 'abc', scope: 'owner' }).sticker.addedAt, 0);
+  assert.equal(S.normalizeSticker({ fingerprint: 'abc', scope: 'owner' }, new Date(T)).sticker.addedAt, T);
   assert.equal(S.normalizeSticker({ fingerprint: 'abc', scope: 'group:42' }, NaN).sticker.visibility, 'group:42');
-  for (const bad of [{}, { fingerprint: '' }, { fingerprint: '   ' }, { fingerprint: '---' }, { fingerprint: 7 }, { fingerprint: null }, null, 'x', 7, [], rev(), { get fingerprint() { throw new Error('x'); } }]) {
-    assert.deepEqual(S.normalizeSticker(bad, T), { ok: false, why: 'bad-input' });
+  for (const bad of [{}, { fingerprint: '' }, { fingerprint: '   ' }, { fingerprint: '---' }, { fingerprint: 7 }, { fingerprint: null }, { fingerprint: 'abc' }, { fingerprint: 'abc', scope: 'weird' }, { fingerprint: 'abc', scope: 'private:  ' }, null, 'x', 7, [], rev(), { get fingerprint() { throw new Error('x'); } }]) {
+    assert.deepEqual(S.normalizeSticker(bad, T), { ok: false, why: 'bad-input', sticker: null });
   }
 });
 test('collectSticker：新增 added、同 fingerprint deduped 不新建、坏入参', () => {
   const lib0 = [];
-  const r1 = S.collectSticker(lib0, { fingerprint: 'f1', channel: 'qq' }, T);
+  const r1 = S.collectSticker(lib0, { fingerprint: 'f1', scope: 'owner', channel: 'qq' }, T);
   assert.equal(r1.ok, true); assert.equal(r1.status, 'added'); assert.deepEqual(r1.evicted, []);
   assert.equal(r1.library.length, 1); assert.equal(lib0.length, 0);
   assert.equal(r1.sticker.id, S.stickerKey('f1'));
-  const r2 = S.collectSticker(r1.library, { fingerprint: 'f1', channel: 'qq', label: '别的' }, T + 1);
+  const r2 = S.collectSticker(r1.library, { fingerprint: 'f1', scope: 'owner', channel: 'qq', label: '别的' }, T + 1);
   assert.equal(r2.status, 'deduped'); assert.equal(r2.library.length, 1);
   assert.equal(r2.sticker, r1.sticker); assert.equal(r2.evicted, undefined);
   assert.equal(r1.library[0].addedAt, T); assert.equal(r1.library[0].label, null);
-  const r3 = S.collectSticker([mk('x1'), mk('f1'), mk('x2')], { fingerprint: 'f1' }, T);
+  const r3 = S.collectSticker([mk('x1'), mk('f1'), mk('x2')], { fingerprint: 'f1', scope: 'owner' }, T);
   assert.equal(r3.status, 'deduped'); assert.equal(r3.library.length, 3); assert.equal(r3.library[2].fingerprint, 'x2');
-  const keep = [mk('k')]; assert.equal(S.collectSticker(keep, { fingerprint: 'n' }, NaN).why, 'bad-input'); assert.equal(keep.length, 1); assert.equal(keep[0].fingerprint, 'k');
-  for (const b of [Infinity, -Infinity, undefined, null, 'x', new Date(NaN)]) assert.deepEqual(S.collectSticker([], { fingerprint: 'n' }, b), { ok: false, why: 'bad-input' });
+  const keep = [mk('k')]; assert.equal(S.collectSticker(keep, { fingerprint: 'n', scope: 'owner' }, NaN).why, 'bad-input'); assert.equal(keep.length, 1); assert.equal(keep[0].fingerprint, 'k');
+  for (const b of [Infinity, -Infinity, undefined, null, 'x', new Date(NaN)]) assert.deepEqual(S.collectSticker([], { fingerprint: 'n', scope: 'owner' }, b), { ok: false, why: 'bad-input' });
   assert.deepEqual(S.collectSticker(null, { fingerprint: 'f1' }, T), { ok: false, why: 'bad-input' });
   assert.deepEqual(S.collectSticker([], { fingerprint: '' }, T), { ok: false, why: 'bad-input' });
 });
 test('上限 300：第 301 张淘汰最久未动，并列保序靠前', () => {
   let lib = [];
-  for (let i = 0; i < 300; i += 1) lib = S.collectSticker(lib, { fingerprint: 'f' + i }, T - (300 - i) * 1000).library;
-  const r = S.collectSticker(lib, { fingerprint: 'f300' }, T);
+  for (let i = 0; i < 300; i += 1) lib = S.collectSticker(lib, { fingerprint: 'f' + i, scope: 'owner' }, T - (300 - i) * 1000).library;
+  const r = S.collectSticker(lib, { fingerprint: 'f300', scope: 'owner' }, T);
   assert.equal(r.ok, true); assert.equal(r.status, 'replaced'); assert.equal(r.library.length, 300);
   assert.equal(r.evicted.length, 1); assert.equal(r.evicted[0].fingerprint, 'f0');
   assert.equal(r.library.some((s) => s.fingerprint === 'f0'), false);
@@ -81,7 +85,7 @@ test('上限 300：第 301 张淘汰最久未动，并列保序靠前', () => {
   const ev = S.evictStickers(many, T);
   assert.equal(ev.evicted.length, 1); assert.equal(ev.evicted[0].fingerprint, 'a');
   assert.equal(ev.library.length, 300); assert.equal(ev.library.some((s) => s.fingerprint === 'b'), true);
-  const dirty = [...lib, null, 7]; const rn = S.collectSticker(dirty, { fingerprint: 'f301' }, T);
+  const dirty = [...lib, null, 7]; const rn = S.collectSticker(dirty, { fingerprint: 'f301', scope: 'owner' }, T);
   assert.equal(rn.ok, true); assert.equal(rn.library.length, 300); assert.equal(rn.library.every((s) => s !== null && typeof s === 'object'), true);
 });
 test('30 天未动淘汰；useSticker 触碰后不被淘汰且 usedCount+1；not-found', () => {
@@ -99,7 +103,7 @@ test('30 天未动淘汰；useSticker 触碰后不被淘汰且 usedCount+1；not
   assert.equal(S.evictStickers([mk('old2', 1)], 0).library.length, 1);
   assert.equal(S.evictStickers([old], undefined).library.length, 1);
   assert.equal(S.evictStickers([old], NaN).library.length, 1); assert.equal(S.evictStickers([old], new Date(NaN)).library.length, 1);
-  const c = S.collectSticker([old], { fingerprint: 'new3' }, T);
+  const c = S.collectSticker([old], { fingerprint: 'new3', scope: 'owner' }, T);
   assert.equal(c.status, 'replaced'); assert.equal(c.evicted[0].fingerprint, 'old');
   const u1 = S.useSticker(lib, old.id, T - 5 * DAY);
   assert.equal(u1.ok, true); assert.equal(u1.sticker.lastUsedAt, T - 5 * DAY); assert.equal(u1.sticker.usedCount, 1);
@@ -180,12 +184,12 @@ test('永不抛、不改入参、坏 library/坏条目跳过', () => {
   const snap = JSON.stringify(frozen);
   const lib = [...frozen, rev()];
   assert.equal(S.evictStickers(lib, T).library.length, 2);
-  assert.equal(S.collectSticker(lib, { fingerprint: 'y' }, T).library.length, 3);
+  assert.equal(S.collectSticker(lib, { fingerprint: 'y', scope: 'owner' }, T).library.length, 3);
   assert.equal(S.useSticker(lib, 'bad', T).sticker.id, 'bad');
   assert.equal(S.captionSticker(lib, frozen[0].id, 'x').ok, true);
   assert.equal(JSON.stringify(frozen), snap);
   for (const b of bads) {
-    assert.equal(S.visibilityForScope(b), 'owner');
+    assert.equal(S.visibilityForScope(b), 'none');
     assert.equal(S.stickerUsable(b, 'group:1'), false);
     assert.equal(S.normalizeSticker(b, T).ok, false);
     assert.equal(S.collectSticker(b, { fingerprint: 'z' }, T).ok, false);
