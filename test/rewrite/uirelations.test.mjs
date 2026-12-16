@@ -150,7 +150,7 @@ test('client: graph entry has 关系; relations loads revisions/memory-status/bo
   sandbox.fetch = fakeFetch(urls);
   let el = render({ api }); await tick(); el = render({ api });
   btn(el, '记忆图谱').props.onClick(); el = render({ api });
-  const labels = all(el, (e) => e.type === 'button').map((b) => text(b.props.children)); assert.deepEqual(labels, ['返回首页', '总览', '关系']);
+  const labels = all(el, (e) => e.type === 'button').map((b) => text(b.props.children)); assert.deepEqual(labels, ['返回首页', '总览', '关系', '记忆状态']);
   btn(el, '关系').props.onClick(); el = render({ api });
   assert.ok(text(el).includes('正在读…')); await tick(); await tick(); await tick(); el = render({ api });
   assert.ok(urls.includes(R)); assert.ok(urls.includes(M));
@@ -167,7 +167,7 @@ test('client: graph entry has 关系; relations loads revisions/memory-status/bo
   for (const bad of ['认识天数', '反思条数', '缺失']) assert.ok(!out.includes(bad), bad);
   assert.ok(btn(el, '返回图谱入口') && btn(el, '返回首页'));
   btn(el, '返回图谱入口').props.onClick(); el = render({ api });
-  assert.ok(btn(el, '总览') && btn(el, '关系'));
+  assert.ok(btn(el, '总览') && btn(el, '关系') && btn(el, '记忆状态'));
 });
 test('client: empty vs failure distinct; memory-status failure is failure; late old response discarded', async () => {
   const { captured, sandbox } = loadClient(); const r = renderer(captured, sandbox);

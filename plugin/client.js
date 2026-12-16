@@ -10,7 +10,8 @@ window.__ModuleLoader__.load({
       '.perch-app .perch-note{margin:8px 0;color:#C1D6E1;font-size:14px} .perch-app .perch-error{color:#FFDA9E} .perch-app .perch-btn{font:inherit;line-height:1.78;margin-top:8px;padding:8px 22px;border:0;border-radius:10px;background:#FFDA9E;color:#081729;cursor:pointer} .perch-app .perch-btn:disabled{opacity:.6;cursor:default}' +
       ' .perch-app .perch-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-entry{font:inherit;text-align:left;margin:8px 0;padding:14px 16px;border:1px solid #FFDA9E;border-radius:10px;background:rgba(255,218,158,.06);color:#FFF3DC;cursor:pointer} .perch-app .perch-stats{list-style:none;padding:0;margin:12px 0;display:flex;flex-wrap:wrap;gap:10px} .perch-app .perch-stat{padding:8px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-stat b{margin-left:8px;color:#FFDA9E;font-weight:600}' +
       ' .perch-app .perch-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-day-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px} .perch-app .perch-day-list{list-style:none;padding:0;margin:12px 0} .perch-app .perch-day-item{margin:0 0 12px;padding:12px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-day-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-day-ep{color:#FFDA9E;font-size:12px} .perch-app .perch-day-body{margin:6px 0 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-warn{color:#FFDA9E}' +
-      ' .perch-app .perch-rel-item{margin:0 0 14px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-rel-title{font-size:18px;margin:0 0 6px;font-weight:500} .perch-app .perch-rel-label{margin:8px 0 2px;font-size:13px;color:#FFDA9E;font-weight:600} .perch-app .perch-rel-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-rel-src{color:#C1D6E1;font-size:12px;margin:4px 0} .perch-app .perch-rel-pair{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 12px} .perch-app .perch-rel-side{flex:1 1 220px;min-width:0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-rel-side-title{margin:0 0 4px;font-size:13px;color:#FFDA9E}';
+      ' .perch-app .perch-rel-item{margin:0 0 14px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-rel-title{font-size:18px;margin:0 0 6px;font-weight:500} .perch-app .perch-rel-label{margin:8px 0 2px;font-size:13px;color:#FFDA9E;font-weight:600} .perch-app .perch-rel-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-rel-src{color:#C1D6E1;font-size:12px;margin:4px 0} .perch-app .perch-rel-pair{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 12px} .perch-app .perch-rel-side{flex:1 1 220px;min-width:0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-rel-side-title{margin:0 0 4px;font-size:13px;color:#FFDA9E}' +
+      ' .perch-app .perch-status-group{margin:16px 0} .perch-app .perch-status-count{margin-left:6px;color:#FFDA9E;font-size:14px;font-weight:400} .perch-app .perch-status-item{margin:0 0 12px;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-status-src-btn{margin:6px 0 0}';
 
     const STOP_TEXT = {
       'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新',
@@ -162,7 +163,8 @@ window.__ModuleLoader__.load({
         h('h1', { className: 'perch-title' }, '记忆图谱'),
         h('p', { className: 'perch-note' }, '这里是她留下的痕迹，挑一处慢慢看。'),
         h('button', { type: 'button', className: 'perch-entry perch-map-overview', onClick: props.onOverview }, '总览'),
-        h('button', { type: 'button', className: 'perch-entry perch-map-relations', onClick: props.onRelations }, '关系'));
+        h('button', { type: 'button', className: 'perch-entry perch-map-relations', onClick: props.onRelations }, '关系'),
+        h('button', { type: 'button', className: 'perch-entry perch-map-status', onClick: props.onStatus }, '记忆状态'));
     }
 
     const REL_FAIL = '关系读不出来，稍后再试';
@@ -250,6 +252,115 @@ window.__ModuleLoader__.load({
         content);
     }
 
+    const MS_FAIL = '记忆状态读不出来，稍后再试';
+    const MS_EMPTY_GROUP = '这一组没有记录';
+    const MS_BODIES_FAIL = '正文没取到，只看得到分组';
+    const MS_SRC_FAIL = '出处没取到';
+    function statusBlock(id, view, toggleSrc) {
+      const b = view.bodies[id];
+      if (!b || typeof b !== 'object') return null;
+      const ep = EP[b.epistemic] || '';
+      const exp = !!view.expanded[id];
+      const src = view.sourcesById[id];
+      let srcNode = null;
+      if (exp) {
+        if (!src) srcNode = h('p', { className: 'perch-rel-src' }, '正在找出处…');
+        else if (src.fail) srcNode = h('p', { className: 'perch-rel-src' }, MS_SRC_FAIL);
+        else srcNode = src.items.map((it) => h('p', { className: 'perch-rel-src', key: String(it.id) }, relSrcLine(it)));
+      }
+      return h('div', { className: 'perch-status-item', key: id },
+        typeof b.ts === 'string' && b.ts !== '' ? h('p', { className: 'perch-rel-src perch-status-ts' }, b.ts) : null,
+        ep ? h('p', { className: 'perch-rel-label' }, ep) : null,
+        h('p', { className: 'perch-rel-body' }, typeof b.body === 'string' ? b.body : ''),
+        b.truncated === true ? h('p', { className: 'perch-note' }, '仅显示部分原文') : null,
+        h('button', { type: 'button', className: 'perch-btn perch-status-src-btn', 'aria-expanded': exp, onClick: () => toggleSrc(id, exp) }, '看出处'),
+        srcNode);
+    }
+    function MemoryStatusView(props) {
+      const api = props.api || {};
+      const [view, setView] = useState({ busy: true, expanded: {}, sourcesById: {} });
+      const seq = useRef(0);
+      function load() {
+        const mine = seq.current + 1;
+        seq.current = mine;
+        setView({ busy: true, expanded: {}, sourcesById: {} });
+        (async () => {
+          let m;
+          try { m = await api.fetchMemoryStatus(); } catch { m = null; }
+          if (seq.current !== mine) return;
+          if (!m || m.ok !== true || !m.status || typeof m.status !== 'object') { setView({ busy: false, fail: true, expanded: {}, sourcesById: {} }); return; }
+          const st = m.status;
+          const cold = Array.isArray(st.cold) ? st.cold : [];
+          const almost = Array.isArray(st.almostSolidified) ? st.almostSolidified : [];
+          const pairs = Array.isArray(st.contradictions) ? st.contradictions : [];
+          const ids = []; const seen = new Set();
+          const add = (id) => { if (typeof id === 'string' && id !== '' && !seen.has(id)) { seen.add(id); ids.push(id); } };
+          for (const id of cold) add(id);
+          for (const id of almost) add(id);
+          for (const p of pairs) if (p && typeof p === 'object') { add(p.a); add(p.b); }
+          let b = { ok: true, byId: {} };
+          if (ids.length > 0) {
+            try { b = await api.fetchBodies(ids); } catch { b = { ok: false }; }
+            if (seq.current !== mine) return;
+          }
+          const okB = !!(b && b.ok === true && b.byId && typeof b.byId === 'object');
+          setView({ busy: false, status: { cold, almost, pairs }, bodies: okB ? b.byId : {}, bodiesFail: !okB, expanded: {}, sourcesById: {} });
+        })();
+      }
+      useEffect(() => { load(); return () => { seq.current += 1; }; }, []);
+      function toggleSrc(id, isOpen) {
+        if (isOpen) { setView((v) => { const e = Object.assign({}, v.expanded); delete e[id]; return Object.assign({}, v, { expanded: e }); }); return; }
+        setView((v) => Object.assign({}, v, { expanded: Object.assign({}, v.expanded, { [id]: true }) }));
+        if (view.sourcesById[id]) return;
+        const mine = seq.current;
+        (async () => {
+          let r;
+          try { r = await api.fetchSources([id]); } catch { r = { ok: false }; }
+          if (seq.current !== mine) return;
+          const items = r && r.ok === true && Array.isArray(r.items) ? r.items.filter((it) => it && it.id === id) : null;
+          const rec = items && items.length > 0 ? { items } : { fail: true };
+          setView((v) => Object.assign({}, v, { sourcesById: Object.assign({}, v.sourcesById, { [id]: rec }) }));
+        })();
+      }
+      let content;
+      if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.fail) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, MS_FAIL);
+      else {
+        const st = view.status || { cold: [], almost: [], pairs: [] };
+        const blockOf = (id) => (typeof id === 'string' && id !== '' ? statusBlock(id, view, toggleSrc) : null);
+        const grp = (key, title, ids) => {
+          const rows = [];
+          for (const id of ids) { const blk = blockOf(id); if (blk) rows.push(blk); }
+          return h('section', { className: 'perch-status-group perch-status-' + key, key },
+            h('h2', { className: 'perch-rel-title' }, title, h('span', { className: 'perch-status-count' }, '（' + ids.length + '）')),
+            ids.length === 0 ? h('p', { className: 'perch-note perch-status-empty' }, MS_EMPTY_GROUP) : rows.length > 0 ? h('div', { className: 'perch-status-list' }, rows) : null);
+        };
+        const pairRows = [];
+        for (let i = 0; i < st.pairs.length; i += 1) {
+          const p = st.pairs[i];
+          if (!p || typeof p.a !== 'string' || typeof p.b !== 'string') continue;
+          const ba = blockOf(p.a), bb = blockOf(p.b);
+          if (!ba || !bb) continue;
+          pairRows.push(h('div', { className: 'perch-rel-pair', key: 'pair-' + i },
+            h('div', { className: 'perch-rel-side perch-rel-a' }, ba),
+            h('div', { className: 'perch-rel-side perch-rel-b' }, bb)));
+        }
+        content = h('div', { className: 'perch-status-groups' },
+          view.bodiesFail ? h('p', { className: 'perch-note perch-warn' }, MS_BODIES_FAIL) : null,
+          grp('cold', '冷', st.cold), grp('almost-solidified', '快固化', st.almost),
+          h('section', { className: 'perch-status-group perch-status-contradictions' },
+            h('h2', { className: 'perch-rel-title' }, '矛盾', h('span', { className: 'perch-status-count' }, '（' + st.pairs.length + '）')),
+            st.pairs.length === 0 ? h('p', { className: 'perch-note perch-status-empty' }, MS_EMPTY_GROUP) : pairRows.length > 0 ? h('div', { className: 'perch-status-list' }, pairRows) : null));
+      }
+      return h('div', { className: 'perch-app' },
+        h('div', { className: 'perch-nav' },
+          h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回图谱入口'),
+          h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
+        h('h1', { className: 'perch-title' }, '记忆状态'),
+        view.busy || view.fail ? h('button', { type: 'button', className: 'perch-btn', onClick: load }, '再试一次') : null,
+        content);
+    }
+
     function OverviewView(props) {
       const api = props.api || {};
       const [view, setView] = useState({ busy: true });
@@ -317,9 +428,10 @@ window.__ModuleLoader__.load({
       }
 
       if (page === 'today') return h(TodayView, { api, onBack: () => setPage('home'), onMap: () => setPage('map') });
-      if (page === 'map') return h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview'), onRelations: () => setPage('relations') });
+      if (page === 'map') return h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview'), onRelations: () => setPage('relations'), onStatus: () => setPage('status') });
       if (page === 'overview') return h(OverviewView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'relations') return h(RelationsView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
+      if (page === 'status') return h(MemoryStatusView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
 
       const now = new Date();
       const dateText = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + '日一二三四五六'.charAt(now.getDay());
