@@ -6,7 +6,6 @@
 import { isPerchError } from './errors.js'; import { readEvents } from './snapshot.js'; import { filterVisible } from './visibility.js';
 import { search } from './search.js';
 import { isDiary, writeDiary, writeNote } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
-
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
 export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay']);
 export const RECALL_KIND_MAP = Object.freeze({
@@ -17,7 +16,6 @@ export const RECALL_LIMIT_DEFAULT = 10;
 export const RECALL_LIMIT_MAX = 50;
 export const RECALL_MAX_CHARS = 4000;
 export const TEXT_MAX = 2000;
-
 const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion'];
 const STANCES = ['hold', 'adopt', 'doubt', 'reject', 'withdraw'];
 const VERDICTS = ['refuted', 'refined', 'confirmed'];
@@ -28,7 +26,6 @@ const NOTE_FIELDS = ['unsure', 'verdict', 'stance', 'scope', 'evidence_refs', 'c
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const REF_MSG = '指回去的那件事找不到或者不能引用';
 const INTERNAL_MSG = '内部出了岔子，等一下再试';
-
 const bad = (message = '传进来的东西不对，改对了再试') => ({ ok: false, why: 'bad-args', message });
 const fail = (why, message) => ({ ok: false, why, message });
 const isObj = (v) => { try { if (v === null || typeof v !== 'object' || Array.isArray(v)) return false; const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; } catch { return false; } };
@@ -38,7 +35,6 @@ const textOk = (text) => typeof text === 'string' && text.trim() !== '' && text.
 const dayOk = (s) => { if (typeof s !== 'string' || !DAY.test(s)) return false; const ms = Date.parse(`${s}T00:00:00Z`); return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === s; };
 const readArgs = (args, keys) => { if (!isObj(args)) return null; const out = {}; try { for (const k of keys) out[k] = args[k]; } catch { return null; } return out; };
 const readerOk = (r) => { try { return isObj(r) && (r.viewer === 'owner' || r.viewer === 'guest') && typeof r.instanceId === 'string' && r.instanceId.trim() !== ''; } catch { return false; } };
-
 /** deps 快照与校验：file 非空串（否则 internal）；reader 非法 denied；now 缺省时钟；toolUseId → <id>:result。 */
 function depsOf(deps) {
   if (!isObj(deps)) return { err: fail('denied', '现在不能写') };
@@ -198,7 +194,8 @@ export function perchRecall(args, deps) {
       if (typeof id !== 'string') continue;
       const e = byId.get(id);
       if (e === undefined) continue;
-      if (kind === undefined ? isDiary(e) : !itemKind(e, kind)) continue;
+      if (kind !== 'diary' && isDiary(e)) continue;
+      if (kind !== undefined && !itemKind(e, kind)) continue;
       if (a.since !== undefined || a.until !== undefined) {
         const day = String(e.happened_at ?? e.ts).slice(0, 10);
         if (a.since !== undefined && day < a.since) continue;
@@ -206,11 +203,10 @@ export function perchRecall(args, deps) {
       }
       const item = { id, truncated: false, citable: !isDiary(e) };
       if (typeof e.body === 'string' && e.body.length > 0) {
-        const chars = Array.from(e.body);
-        const take = Math.min(chars.length, budget);
-        if (take > 0) item.text = chars.slice(0, take).join('');
-        budget -= take;
-        item.truncated = take < chars.length;
+        const textBody = e.body.slice(0, budget);
+        if (textBody.length > 0) item.text = textBody;
+        budget -= textBody.length;
+        item.truncated = textBody.length < e.body.length;
       }
       if (Array.isArray(hit.ids) && hit.ids.length > 1) item.ids = [...hit.ids];
       items.push(item);

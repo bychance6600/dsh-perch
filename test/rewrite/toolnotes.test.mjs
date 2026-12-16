@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readEvents } from '../../src/snapshot.js';
@@ -115,11 +115,12 @@ test('recall：默认排除 diary/kind 过滤/citable/日期边界/预算/参数
   for (const [q, want] of [[{ since: '2026-12-10', until: '2026-12-15' }, ['d2', 'd3']], [{ since: '2026-12-16' }, ['d4']], [{ until: '2026-12-10' }, ['d1', 'd2']]]) assert.deepEqual(new Set(perchRecall({ query: '湖边', ...q }, f2.deps()).items.map((i) => i.id)), new Set(want));
   for (const a of [{ query: '' }, { query: '  ' }, { query: 1 }, { query: '湖边', limit: 0 }, { query: '湖边', limit: 51 }, { query: '湖边', limit: 1.5 }, { query: '湖边', kind: 'x' }, { query: '湖边', since: '2026-02-30' }, { query: '湖边', until: '2026-12-1' }, { query: '湖边', since: '2026-12-16', until: '2026-12-15' }]) why(perchRecall(a, deps()), 'bad-args');
   const f3 = fresh(t);
-  for (let i = 1; i <= 3; i += 1) writeNote({ file: f3.file, id: `c${i}`, kind: 'judgment', body: `湖边${'字'.repeat(1497)}${i}`, now: NOW });
+  for (let i = 1; i <= 4; i += 1) writeNote({ file: f3.file, id: `c${i}`, kind: 'judgment', body: `湖边${'字'.repeat(1497)}${i}`, now: NOW });
   const r = perchRecall({ query: '湖边', limit: 5 }, f3.deps());
-  assert.equal(r.items.length, 3);
-  assert.deepEqual(r.items.map((i) => [i.text.length, i.truncated]), [[1500, false], [1500, false], [1000, true]]);
-  assert.equal(r.items.reduce((n, i) => n + i.text.length, 0), RECALL_MAX_CHARS);
+  assert.equal(r.items.length, 4);
+  assert.deepEqual(r.items.slice(0, 3).map((i) => [i.text.length, i.truncated]), [[1500, false], [1500, false], [1000, true]]);
+  assert.equal(r.items.reduce((n, i) => n + (i.text?.length ?? 0), 0), RECALL_MAX_CHARS);
+  assert.ok(!('text' in r.items[3]) && r.items[3].truncated === true);
   assert.equal(perchRecall({ query: '湖边', limit: 2 }, f3.deps()).items.length, 2);
   assert.deepEqual(perchRecall({ query: '湖边' }, fresh(t).deps()), { ok: true, items: [] });
 });
@@ -147,4 +148,19 @@ test('diary：日期/未来/非法/随机 id；失败形状/不抛/常量冻结'
   assert.ok(Object.isFrozen(TOOL_WHY) && Object.isFrozen(RECALL_KINDS) && Object.isFrozen(RECALL_KIND_MAP));
   assert.deepEqual([RECALL_LIMIT_DEFAULT, RECALL_LIMIT_MAX, RECALL_MAX_CHARS, TEXT_MAX], [10, 50, 4000, 2000]);
   assert.throws(() => TOOL_WHY.push('x'), TypeError);
+});
+
+test('补充：derived/非 her revise/guest 不可见拒引；diary 排除独立于 kind；emoji 预算按 UTF-16', (t) => {
+  const { file, deps } = fresh(t);
+  const raw = (seq, id, type, extra = {}) => JSON.stringify({ seq, id, type, body: 'x', refs: [], tags: [], source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null }, ...extra }) + '\n';
+  appendFileSync(file, raw(1, 'dv', 'derived') + raw(2, 'dvi', 'derived-invalidated') + raw(3, 'sysj', 'judgment', { source: { kind: 'system', person_id: null } }));
+  for (const id of ['dv', 'dvi']) why(perchRemember({ text: '判断', kind: 'judgment', refs: [id] }, deps()), 'bad-refs');
+  why(perchRemember({ text: '改口', kind: 'revise', verdict: 'confirmed', refs: ['sysj'] }, deps()), 'bad-refs');
+  const f2 = fresh(t); const own = writeNote({ file: f2.file, kind: 'judgment', body: '主人事件', now: NOW });
+  why(perchRemember({ text: '判断', kind: 'judgment', refs: [own.id] }, f2.deps({ reader: { viewer: 'guest', instanceId: 'g1' } })), 'bad-refs');
+  const f3 = fresh(t); appendFileSync(f3.file, raw(1, 'both', 'think', { body: '湖边双标', tags: ['self-statement', 'diary'], action: 'think' }) + raw(2, 'plain', 'think', { body: '湖边自述', tags: ['self-statement'], action: 'think' }));
+  assert.deepEqual(perchRecall({ query: '湖边', kind: 'self' }, f3.deps()).items.map((i) => i.id), ['plain']);
+  const f4 = fresh(t); for (let i = 0; i < 3; i += 1) writeNote({ file: f4.file, id: `emoji-${i}`, kind: 'judgment', body: `湖边${String.fromCodePoint(0x1F600).repeat(749)}${i}`, now: NOW });
+  const r = perchRecall({ query: '湖边', limit: 5 }, f4.deps());
+  assert.ok(r.items.length === 3 && r.items.reduce((n, x) => n + (x.text?.length ?? 0), 0) <= 4000 && r.items[2].truncated === true);
 });
