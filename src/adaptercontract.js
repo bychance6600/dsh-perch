@@ -167,7 +167,8 @@ export function normalizeInbound(input) {
   if (!isPlain(input)) return { ok: false, message: null, reason: 'bad-input' };
   try {
     const snap = {};
-    for (const k of Object.keys(input)) snap[k] = input[k];
+    // DefineOwnProperty 语义（与 {...input} 一致）：自有可枚举 __proto__ 只当普通数据键，不触发原型 setter。
+    for (const k of Object.keys(input)) Object.defineProperty(snap, k, { value: input[k], enumerable: true, writable: true, configurable: true });
     const kind = snap.kind;
     if (!INBOUND_KINDS.includes(kind)) return { ok: false, message: null, reason: 'bad-kind' };
     if (kind === 'meta') return { ok: true, message: snap, reason: null };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply } from '../../plugin/index.js';
+import { apply, hostSend } from '../../plugin/index.js';
 import { normalizeInbound } from '../../src/adaptercontract.js';
 
 const ZERO5 = { connected: false, bridge: false, accountOnline: false, identityMatch: false, canSend: false };
@@ -206,6 +206,28 @@ test('工具外发：无 qq（disabled）→ blocked_by_platform（no-transport�
   disposeAll(b.seen);
 });
 
+test('hostSend scope 映射：group/person/owner → group:<id>/private:<id>；坏目标/空文本/无传输拒', async () => {
+  const seen = [];
+  const qqState = { accountId: '999', client: { async sendEnvelope(env) { seen.push(env); return { ok: true, result: { status: 'sent', messageId: 'm1', error: null, at: null } }; } } };
+  const cfg = { ownerId: '1001' };
+  assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'group', id: '42' }, text: '群里' }), { status: 'sent', messageId: 'm1', error: null, at: null });
+  assert.deepEqual(seen[0], { accountId: '999', scope: 'group:42', segments: [{ type: 'text', data: { text: '群里' } }] });
+  await hostSend(qqState, cfg, { audience: { kind: 'person', id: '77' }, text: '私聊' });
+  assert.equal(seen[1].scope, 'private:77');
+  await hostSend(qqState, cfg, { audience: { kind: 'owner', id: null }, text: '给主人' });
+  assert.equal(seen[2].scope, 'private:1001');
+  await hostSend(qqState, {}, { audience: { kind: 'owner', id: null }, text: '缺省主人' });
+  assert.equal(seen[3].scope, 'private:owner');
+  assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'group', id: '' }, text: 'x' }), { ok: false, why: 'bad-target' });
+  assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'nope', id: '1' }, text: 'x' }), { ok: false, why: 'bad-target' });
+  assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'group', id: '42' }, text: '   ' }), { ok: false, why: 'empty' });
+  assert.deepEqual(await hostSend({ client: null }, cfg, { audience: { kind: 'group', id: '42' }, text: 'x' }), { ok: false, why: 'no-transport' });
+  const failState = { accountId: '999', client: { async sendEnvelope() { return { ok: false, why: 'not-connected' }; } } };
+  assert.deepEqual(await hostSend(failState, cfg, { audience: { kind: 'group', id: '42' }, text: 'x' }), { ok: false, why: 'not-connected' });
+  const bareState = { accountId: '999', client: { async sendEnvelope() { return { ok: true }; } } };
+  assert.deepEqual(await hostSend(bareState, cfg, { audience: { kind: 'group', id: '42' }, text: 'x' }), { ok: false, why: 'send-failed' });
+});
+
 test('顺手修：qqclient 头注释为正常 UTF-8 中文，无乱码', () => {
   const src = readFileSync(new URL('../../src/qqclient.js', import.meta.url), 'utf8');
   const head = src.split('\n')[0];
@@ -237,6 +259,15 @@ test('顺手修：normalizeInbound 单次读取快照（可枚举 getter 各读�
   const rm = normalizeInbound(meta);
   assert.equal(rm.ok, true); assert.equal(mn, 1);
   assert.deepEqual(rm.message, { kind: 'meta', x: 7 });
+  // 自有可枚举 __proto__：当普通数据键保留，不触发原型 setter、不改原型
+  const pp = { kind: 'meta' };
+  Object.defineProperty(pp, '__proto__', { value: { injected: true }, enumerable: true });
+  const rp = normalizeInbound(pp);
+  assert.equal(rp.ok, true);
+  assert.equal(Object.hasOwn(rp.message, '__proto__'), true);
+  assert.equal(Object.getPrototypeOf(rp.message), Object.prototype);
+  assert.deepEqual(rp.message['__proto__'], { injected: true });
+  assert.equal(rp.message.injected, undefined);
   // getter 抛 → 保持 bad-input 失败形状
   const boom = { ...base };
   Object.defineProperty(boom, 'text', { enumerable: true, get() { throw new Error('boom'); } });

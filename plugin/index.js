@@ -42,7 +42,7 @@ function qqConfig(config) {
 /** 工具外发统一入口：perch_say 的 payload → qqclient envelope → delivery result。
  * client.sendEnvelope 返回 {ok:true, result:{status,...}} 或 {ok:false, why}；
  * 只有 r.ok && r.result 才把 result 原样交回 toolsay（deliveryStatusOf 读 status）。 */
-async function hostSend(qqState, config, payload) {
+export async function hostSend(qqState, config, payload) {
   try {
     const client = qqState && qqState.client;
     if (!client || typeof client.sendEnvelope !== 'function') return { ok: false, why: 'no-transport' };
