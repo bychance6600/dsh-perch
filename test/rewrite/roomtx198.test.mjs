@@ -1,0 +1,84 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
+import { validateEvent } from '../../src/event.js'; import { roomTableCheck } from '../../src/roomstate.js';
+import { scopeOfAudience, planBind, planSwap, planInboxAppend, planInboxDrain, planLateAppend, planRecover, indexRows, createRoomStore } from '../../src/roomtx.js';
+import { buildFollowup, followupTimeout, canStartNextTurn, deliverOutbound, lateReceipt, outcomeOf } from '../../src/outboundchain.js';
+import { DIAG_ALLOWED_FIELDS, buildDiagnosticPack, previewDiagnosticPack, saveDiagnosticPack, issuePrefill, submitIssue } from '../../src/diagpack.js';
+const NOW = '2026-12-16T10:00:00.000Z', OLD = '2026-12-16T09:00:00.000Z', T0 = Date.parse(NOW), evOk = (es) => es.every((e) => validateEvent(e).ok);
+const tmp = (t) => { const d = mkdtempSync(join(tmpdir(), 'rt198-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
+test('roomtx: 纯计划 bind/swap/inbox/lateAppend/recover', () => {
+  assert.equal(scopeOfAudience({ kind: 'group', id: 'g' }), 'group:g'); assert.equal(scopeOfAudience({ kind: 'person', id: 'p' }), 'private:p'); assert.equal(scopeOfAudience({ kind: 'owner', id: null }), null);
+  assert.equal(planBind(null).why, 'bad-args'); assert.equal(planBind({ rows: 'x', scope: 's', sessionId: 'a', epoch: 1 }).ok, false);
+  const b = planBind({ rows: [], scope: 'group:g', sessionId: 's1', epoch: 1, now: NOW }); assert.equal(b.action, 'bind'); assert.equal(b.row.state, 'active'); assert.equal(b.row.updatedAt, NOW);
+  assert.equal(planBind({ rows: b.rows, scope: 'group:g', sessionId: 's1', epoch: 1 }).action, 'noop');
+  const occ = planBind({ rows: b.rows, scope: 'group:g', sessionId: 's2', epoch: 2 }); assert.equal(occ.why, 'occupied'); assert.equal(occ.active, 's1');
+  const cas = planSwap({ rows: b.rows, scope: 'group:g', fromSessionId: 'zz', toSessionId: 's2', epoch: 2 }); assert.equal(cas.why, 'cas-conflict'); assert.equal(cas.active, 's1');
+  assert.equal(planSwap({ rows: b.rows, scope: 'group:g', fromSessionId: 's1', toSessionId: 's2', epoch: 1 }).why, 'stale-epoch');
+  const sw = planSwap({ rows: b.rows, scope: 'group:g', fromSessionId: 's1', toSessionId: 's2', epoch: 2, now: NOW });
+  assert.equal(sw.ok, true); assert.deepEqual(sw.steps.map((x) => x.op + ':' + x.state), ['retire:retiring', 'provision:provisioning', 'activate:active']); assert.equal(roomTableCheck(sw.rows).ok, true); assert.deepEqual(indexRows(sw.rows), { 'group:g': 's2' });
+  let inbox = {}; for (let i = 0; i < 3; i += 1) inbox = planInboxAppend({ inbox, scope: 'group:g', entry: i, max: 2 }).inbox;
+  assert.deepEqual(inbox['inbox:group:g'], [1, 2]); const dr = planInboxDrain({ inbox, scope: 'group:g' }); assert.deepEqual(dr.entries, [1, 2]); assert.equal('inbox:group:g' in dr.inbox, false);
+  const la = planLateAppend({ rows: sw.rows, scope: 'group:g', sessionId: 's2', epoch: 2, message: 'm' }); assert.equal(la.append, true); assert.equal(la.mirror.message, 'm');
+  assert.equal(planLateAppend({ rows: sw.rows, scope: 'group:g', sessionId: 's2', epoch: 1, message: 'm' }).why, 'stale-epoch'); assert.equal(planLateAppend({ rows: sw.rows, scope: 'group:g', sessionId: 's2', epoch: 2 }).ok, false);
+  assert.equal(planLateAppend({ rows: [{ scope: 'z', sessionId: 'z1', state: 'purged', epoch: 1 }], scope: 'z', sessionId: 'z1', epoch: 1, message: 'm' }).why, 'purged');
+  const rec = planRecover({ rows: [{ scope: 'p', sessionId: 'p1', state: 'provisioning', epoch: 1, updatedAt: OLD }, { scope: 'q', sessionId: 'q1', state: 'retiring', epoch: 1, updatedAt: OLD }], now: NOW });
+  assert.equal(rec.ok, true); assert.deepEqual(rec.recover.map((x) => x.action).sort(), ['resume', 'retire']); assert.deepEqual(indexRows(rec.rows), { p: 'p1' }); assert.equal(roomTableCheck(rec.rows).ok, true);
+  assert.equal(planRecover({ rows: rec.rows, now: T0 }).recover.length, 0);
+  const rec2 = planRecover({ rows: [{ scope: 'g', sessionId: 'a', state: 'active', epoch: 1, updatedAt: OLD }, { scope: 'g', sessionId: 'b', state: 'provisioning', epoch: 2, updatedAt: OLD }], now: NOW });
+  assert.equal(rec2.recover[0].action, 'retire'); assert.deepEqual(indexRows(rec2.rows), { g: 'a' });
+});
+test('roomtx store: 落盘/校验/损坏/锁串行', async (t) => {
+  const root = join(tmp(t), 'home'), store = createRoomStore({ root, now: () => new Date(NOW) }), file = join(root, 'rooms', 'rooms.json');
+  assert.deepEqual(await store.bind('group:g', 's1', 1), { ok: true, action: 'bind', row: { scope: 'group:g', sessionId: 's1', state: 'active', epoch: 1, updatedAt: NOW } });
+  assert.equal((await store.bind('group:g', 's2', 2)).why, 'occupied'); const sw = await store.swap('group:g', 's1', 's2', 2); assert.equal(sw.ok, true); assert.equal((await store.swap('group:g', 's1', 's3', 3)).why, 'cas-conflict');
+  assert.equal((await store.appendInbox('group:g', 'a')).ok, true); assert.equal((await store.appendInbox('group:g', 'b')).ok, true); assert.deepEqual(store.index(), { 'group:g': 's2' }); assert.equal(store.table().length, 2);
+  assert.equal((await store.lateAppend('group:g', 's2', 2, 'late')).ok, true); assert.deepEqual((await store.drainInbox('group:g')).entries.map((x) => x.message ?? x), ['a', 'b', 'late']);
+  await Promise.all([store.appendInbox('group:g', 1), store.appendInbox('group:g', 2)]); assert.equal((await store.drainInbox('group:g')).entries.length, 2); assert.equal(JSON.parse(readFileSync(file, 'utf8')).rows.length, 2);
+  writeFileSync(file, '{bad'); assert.deepEqual(await store.bind('group:x', 'sx', 1), { ok: false, why: 'io' }); assert.deepEqual(await store.drainInbox('group:g'), { ok: false, why: 'io' }); assert.deepEqual(store.table(), []);
+  writeFileSync(file, JSON.stringify({ version: 1, rows: [{ scope: 'g', sessionId: 'x', state: 'provisioning', epoch: 1, updatedAt: OLD }], inbox: {} })); assert.equal((await store.recover()).recover[0].action, 'resume'); assert.deepEqual(store.index(), { g: 'x' });
+});
+test('outboundchain: followup/超时/busy', () => {
+  const claim = { id: 'wake-opportunity:2026-12-16:1:inst', ts: NOW }, f = buildFollowup({ claim, wakeInput: { situation: '窗外下雨' }, contextInput: { candidates: [] } });
+  assert.equal(f.ok, true); assert.equal(f.followup.source, 'perch-wake'); assert.equal(f.followup.timeoutMs, 300000); assert.equal(f.followup.claimId, claim.id);
+  assert.ok(f.followup.message.content.includes('窗外下雨')); assert.equal(f.events.length, 1); assert.equal(f.events[0].type, 'wake-context-selected'); assert.ok(evOk(f.events));
+  const f2 = buildFollowup({ claim, wakeInput: {}, contextInput: { candidates: [{ kind: 'open-plan', ref: 'plan:1' }] } }); assert.ok(f2.events[0].tags.includes('candidate:open-plan:plan:1'));
+  assert.equal(followupTimeout({ claimId: claim.id, followupStartedAt: T0, now: T0 + 300000 }).timedOut, false);
+  const to = followupTimeout({ claimId: claim.id, followupStartedAt: T0, now: T0 + 300001 }); assert.equal(to.timedOut, true); assert.equal(to.event.type, 'wake-outcome'); assert.ok(to.event.tags.includes('outcome:timeout')); assert.ok(validateEvent(to.event).ok);
+  assert.equal(followupTimeout({ claimId: claim.id, followupStartedAt: 'bad', now: T0 }).why, 'bad-args'); assert.equal(canStartNextTurn({ busy: true }), false); assert.equal(canStartNextTurn({ busy: false }), true);
+});
+test('outboundchain: deliverOutbound 全链', async () => {
+  const draft = (o = {}) => ({ text: '你好呀', audience: { kind: 'owner', id: null }, via: 'perch_say', turnId: 't1', toolUseId: 'tu1', ...o });
+  const deps = (o = {}) => ({ events: [], outboundInput: { text: '你好呀', target: { scene: 'private', peerId: 'owner' } }, send: async () => ({ status: 'sent', messageId: 'm1' }), ...o });
+  const r = await deliverOutbound({ draft: draft(), deps: deps(), now: NOW });
+  assert.equal(r.ok, true); assert.equal(r.outcome, 'delivered'); assert.equal(r.messageId, 'm1'); assert.deepEqual(r.events.map((e) => e.id), ['tu1:intent', 'tu1:attempt', 'tu1:result']);
+  assert.equal(r.events[2].body, 'outcome:delivered'); assert.equal(r.events[1].body, r.events[0].body); assert.ok(r.events[1].body.includes('你好呀')); assert.ok(evOk(r.events));
+  const calls = [], appended = [], s2 = await deliverOutbound({ draft: draft({ toolUseId: 'tu2' }), deps: deps({ send: async (e) => { calls.push(e); return { status: 'failed', error: 'x', retcode: -1 }; }, append: (e) => appended.push(e) }), now: NOW });
+  assert.equal(s2.outcome, 'blocked_by_platform'); assert.ok(s2.events[2].tags.includes('retcode:-1')); assert.equal(calls.length, 1); assert.equal(appended.length, 3);
+  const resList = [[{ status: 'unknown' }, 'delivery_unknown'], [{ selfLoop: true, status: 'sent' }, 'delivery_unknown'], [undefined, 'delivery_unknown']];
+  for (const [i, [res, want]] of resList.entries()) { const x = await deliverOutbound({ draft: draft({ toolUseId: 'tu' + (10 + i) }), deps: deps({ send: async () => res }), now: NOW }); assert.equal(x.outcome, want); assert.equal(x.events[2].body, 'outcome:' + want); assert.ok(evOk(x.events)); }
+  const thrown = await deliverOutbound({ draft: draft({ toolUseId: 'tuthrow' }), deps: deps({ send: async () => { throw new Error('boom'); } }), now: NOW }); assert.equal(thrown.ok, true); assert.equal(thrown.outcome, 'delivery_unknown');
+  const rl = await deliverOutbound({ draft: draft(), deps: deps({ events: r.events }), now: NOW }); assert.equal(rl.outcome, 'silent'); assert.equal(rl.why, 'round-limit'); assert.deepEqual(rl.events, []);
+  const blocked = await deliverOutbound({ draft: draft({ text: '13800138000' }), deps: deps({ outboundInput: { text: '13800138000', target: { scene: 'private', peerId: 'owner' } } }), now: NOW });
+  assert.equal(blocked.outcome, 'blocked'); assert.equal(blocked.blockedBy, 'outgate'); assert.deepEqual(blocked.events, []);
+  const def = await deliverOutbound({ draft: draft(), deps: deps({ gates: { verdict: { allowed: false, reason: 'cooldown' } } }), now: NOW }); assert.equal(def.outcome, 'deferred_by_policy'); assert.deepEqual(def.events, []);
+  const sil = await deliverOutbound({ draft: draft(), deps: deps({ gates: { chosenSilence: true } }), now: NOW }); assert.equal(sil.outcome, 'chosen_silence'); assert.deepEqual(sil.events, []);
+  const no = await deliverOutbound({ draft: draft(), deps: deps({ send: undefined }), now: NOW }); assert.equal(no.ok, false); assert.equal(no.why, 'no-send');
+  assert.equal(outcomeOf('sent'), 'delivered'); assert.equal(outcomeOf('failed'), 'blocked_by_platform'); assert.equal(outcomeOf('unknown'), 'delivery_unknown');
+  const late = lateReceipt({ events: r.events, toolUseId: 'tu1', status: 'failed', ts: NOW }); assert.equal(late.ok, true); assert.equal(late.appended[0].type, 'delivery-corrected'); assert.ok(evOk(late.appended));
+});
+test('diagpack: 白名单/脱敏/截断/确认/issue', async () => {
+  assert.ok(Object.isFrozen(DIAG_ALLOWED_FIELDS));
+  const raw = { version: '1.0', os: 'Windows', arch: 'x64', node: '24', errorCode: 'E_IO', errorCodes: ['E_IO', 5], logLines: ['token sk-abcdef123456 Bearer abcdefghijklmnop', 'Cookie: a=1; b=2', 'mail a@b.com C:\\Users\\alice\\x.txt', 'user=bob 13800138000', 'x'.repeat(900), 'A'.repeat(120)], generatedAt: NOW,
+    accountId: 'acc-1', token: 'tok', cookie: 'ck', body: '正文', path: '/secret', username: 'alice', voiceprint: 'vp', media: 'm', transcript: 'tr', installId: 'inst', raw: { a: 1 } };
+  const r = buildDiagnosticPack(raw); assert.equal(r.ok, true); const json = JSON.stringify(r.pack), logs = r.pack.logLines.join('\n');
+  for (const k of Object.keys(r.pack)) assert.ok(DIAG_ALLOWED_FIELDS.includes(k));
+  for (const s of ['sk-abcdef123456', 'Bearer abcdefghijklmnop', 'Cookie: a=1', 'a@b.com', 'C:\\\\Users\\\\alice', 'user=bob', '13800138000', '正文', 'acc-1', 'inst', 'vp', 'alice']) assert.ok(!json.includes(s), s);
+  assert.ok(logs.includes('<redacted>') && logs.includes('<path>') && logs.includes('<user>')); assert.ok(r.pack.logLines.every((l) => l.length <= 500)); assert.ok(r.pack.logLines.reduce((n, l) => n + l.length, 0) <= 20000);
+  assert.equal(buildDiagnosticPack(null).why, 'bad-args'); assert.equal(buildDiagnosticPack({ logLines: 'x' }).why, 'bad-args'); assert.ok(buildDiagnosticPack({ logLines: Array.from({ length: 100 }, () => 'y'.repeat(500)) }).pack.logLines.reduce((n, l) => n + l.length, 0) <= 20000);
+  const pv = previewDiagnosticPack(r.pack); assert.equal(typeof pv, 'string'); assert.ok(pv.includes('version: 1.0'));
+  let saved = null; assert.equal((await saveDiagnosticPack({ pack: r.pack, confirm: false, writeFile: (x) => { saved = x; } })).why, 'not-confirmed'); assert.equal(saved, null);
+  const wr = []; assert.equal((await saveDiagnosticPack({ pack: r.pack, confirm: true, writeFile: (x) => wr.push(x) })).ok, true); assert.equal(wr.length, 1);
+  const pf = issuePrefill({ title: 'Bug', body: '描述', pack: r.pack }); assert.equal(pf.attachesPack, false); assert.ok(!pf.prefill.body.includes('logLines')); assert.ok(!('pack' in pf.prefill));
+  assert.equal(submitIssue({ prefill: pf.prefill, confirmed: false, publicVisibleAck: true }).why, 'not-confirmed'); assert.equal(submitIssue({ prefill: pf.prefill, confirmed: true, publicVisibleAck: false }).why, 'no-ack');
+  const sub = submitIssue({ prefill: pf.prefill, confirmed: true, publicVisibleAck: true }); assert.equal(sub.ready, true); assert.ok(sub.text.includes('Bug'));
+});
