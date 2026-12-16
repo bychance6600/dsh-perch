@@ -4,12 +4,13 @@ import { readToday } from '../src/dayread.js';
 import { readBodies } from '../src/readbodies.js';
 import { readOverview, readRevisions, readSources, readMemoryStatus } from '../src/readquery.js';
 import { readCatalog, resolveCatalogRef } from '../src/catalogmap.js';
+import { readGraphDisplay } from '../src/graphdisplay.js';
 
 export const inject = ['webServer'];
 
 const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_PATH = '/perch/api/bodies', OVERVIEW_PATH = '/perch/api/overview';
 const REVISIONS_PATH = '/perch/api/revisions', SOURCES_PATH = '/perch/api/sources', MEMORY_PATH = '/perch/api/memory-status';
-const CATALOG_PATH = '/perch/api/catalog', CATALOG_REF_PATH = '/perch/api/catalog-ref';
+const CATALOG_PATH = '/perch/api/catalog', CATALOG_REF_PATH = '/perch/api/catalog-ref', GRAPH_PATH = '/perch/api/graph';
 const JSON_TYPE = 'application/json; charset=utf-8';
 
 function fail(res) {
@@ -140,6 +141,19 @@ function catalogRefHandler(config) {
   });
 }
 
+function graphHandler(config) {
+  return getOnly((req) => {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const date = (q.get('date') || '').trim();
+    if (date === '') return { ok: false, reason: 'bad-request' };
+    const tz = q.get('tz') || 'UTC';
+    const ev = eventsOf(config);
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const r = readGraphDisplay(ev.events, readerOf(config), { date, timeZone: tz, grants: grantsOf(config), now: Date.now() });
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
 export function apply(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
@@ -183,5 +197,6 @@ export function apply(ctx, config = {}) {
     ctx.effect(() => server.register({ kind: 'exact', path: MEMORY_PATH, handler: memoryStatusHandler(config) }), 'perch: memory-status route');
     ctx.effect(() => server.register({ kind: 'exact', path: CATALOG_PATH, handler: catalogHandler(config) }), 'perch: catalog route');
     ctx.effect(() => server.register({ kind: 'exact', path: CATALOG_REF_PATH, handler: catalogRefHandler(config) }), 'perch: catalog-ref route');
+    ctx.effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
   } catch { /* registration failure never propagates */ }
 }

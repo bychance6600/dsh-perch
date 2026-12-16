@@ -12,7 +12,8 @@ window.__ModuleLoader__.load({
       ' .perch-app .perch-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-day-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px} .perch-app .perch-day-list{list-style:none;padding:0;margin:12px 0} .perch-app .perch-day-item{margin:0 0 12px;padding:12px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-day-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-day-ep{color:#FFDA9E;font-size:12px} .perch-app .perch-day-body{margin:6px 0 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-warn{color:#FFDA9E}' +
       ' .perch-app .perch-rel-item{margin:0 0 14px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-rel-title{font-size:18px;margin:0 0 6px;font-weight:500} .perch-app .perch-rel-label{margin:8px 0 2px;font-size:13px;color:#FFDA9E;font-weight:600} .perch-app .perch-rel-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-rel-src{color:#C1D6E1;font-size:12px;margin:4px 0} .perch-app .perch-rel-pair{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 12px} .perch-app .perch-rel-side{flex:1 1 220px;min-width:0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-rel-side-title{margin:0 0 4px;font-size:13px;color:#FFDA9E}' +
       ' .perch-app .perch-status-group{margin:16px 0} .perch-app .perch-status-count{margin-left:6px;color:#FFDA9E;font-size:14px;font-weight:400} .perch-app .perch-status-item{margin:0 0 12px;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-status-src-btn{margin:6px 0 0}' +
-      ' .perch-app .perch-cat-sec{margin:16px 0} .perch-app .perch-cat-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-cat-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-cat-row{margin:0 0 10px} .perch-app .perch-cat-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-cat-name{color:#FFDA9E;margin-right:8px} .perch-app .perch-cat-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-cat-body{display:block;white-space:pre-wrap;word-break:break-word;margin:4px 0} .perch-app .perch-cat-refs{display:block;color:#C1D6E1;font-size:12px} .perch-app .perch-cat-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-cat-field{margin:4px 0;white-space:pre-wrap;word-break:break-word}';
+      ' .perch-app .perch-cat-sec{margin:16px 0} .perch-app .perch-cat-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-cat-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-cat-row{margin:0 0 10px} .perch-app .perch-cat-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-cat-name{color:#FFDA9E;margin-right:8px} .perch-app .perch-cat-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-cat-body{display:block;white-space:pre-wrap;word-break:break-word;margin:4px 0} .perch-app .perch-cat-refs{display:block;color:#C1D6E1;font-size:12px} .perch-app .perch-cat-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-cat-field{margin:4px 0;white-space:pre-wrap;word-break:break-word}' +
+      ' .perch-app .perch-graph-h{font-size:18px;margin:12px 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-graph-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-graph-row{margin:0 0 8px} .perch-app .perch-graph-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-graph-field{margin:2px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-graph-edge{margin:0 0 6px;padding:6px 10px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-graph-edge-kind{color:#FFDA9E;margin-left:8px;font-size:13px} .perch-app .perch-graph-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-graph-body{white-space:pre-wrap;word-break:break-word;margin:6px 0 0} .perch-app .perch-graph-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px}';
 
     const STOP_TEXT = {
       'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新',
@@ -33,6 +34,10 @@ window.__ModuleLoader__.load({
       const data = await getJson('/perch/api/today?date=' + encodeURIComponent(date == null ? '' : date) + '&tz=' + encodeURIComponent(tz == null ? '' : tz));
       if (data && data.ok === true) return data;
       return { ok: false, reason: data && typeof data.reason === 'string' ? data.reason : '' };
+    }
+    async function fetchGraph(date, tz) {
+      const data = await getJson('/perch/api/graph?date=' + encodeURIComponent(date == null ? '' : date) + '&tz=' + encodeURIComponent(tz == null ? '' : tz));
+      return data && data.ok === true ? data : { ok: false };
     }
     async function fetchOverview() {
       const data = await getJson('/perch/api/overview');
@@ -171,7 +176,8 @@ window.__ModuleLoader__.load({
         h('button', { type: 'button', className: 'perch-entry perch-map-overview', onClick: props.onOverview }, '总览'),
         h('button', { type: 'button', className: 'perch-entry perch-map-relations', onClick: props.onRelations }, '关系'),
         h('button', { type: 'button', className: 'perch-entry perch-map-status', onClick: props.onStatus }, '记忆状态'),
-        h('button', { type: 'button', className: 'perch-entry perch-map-entities', onClick: props.onEntities }, '实体'));
+        h('button', { type: 'button', className: 'perch-entry perch-map-entities', onClick: props.onEntities }, '实体'),
+        h('button', { type: 'button', className: 'perch-entry perch-map-graph', onClick: props.onGraph }, '星图'));
     }
 
     const REL_FAIL = '关系读不出来，稍后再试';
@@ -506,6 +512,143 @@ window.__ModuleLoader__.load({
         content);
     }
 
+    const GR_FAIL = '星图读不出来，稍后再试';
+    const GR_EMPTY = '这一天还没有可看的记录';
+    const GR_MORE = '只显示了部分节点，下面是稳定的展示选集';
+    const GR_OPEN_FAIL = '这条记录打不开';
+    const GR_KIND = { memory: '记忆', person: '人物', entity: '实体' };
+    const GR_EDGE = { revision: '改口', contradiction: '矛盾', source: '出处' };
+    function graphVal(v) {
+      if (v === undefined || v === null) return '—';
+      if (Array.isArray(v)) return v.filter((x) => typeof x === 'string').join(', ') || '—';
+      if (typeof v === 'object') return null;
+      return String(v);
+    }
+    function graphNodeKeys(n) {
+      if (n.kind === 'memory') return ['id', 'ts', 'type', 'action'];
+      if (n.kind === 'person') return ['personId', 'lastTs'];
+      return Object.keys(n);
+    }
+    function graphFields(n, keys) {
+      const out = [];
+      for (const k of (keys || graphNodeKeys(n))) {
+        const s = graphVal(n ? n[k] : undefined);
+        if (s !== null) out.push(h('p', { className: 'perch-graph-field', key: 'f-' + k }, k + '：' + s));
+      }
+      return out;
+    }
+    function graphDetail(detail, onClose) {
+      if (!detail) return null;
+      const n = detail.node || {};
+      let body;
+      if (detail.busy) body = h('p', { className: 'perch-note' }, '正在读…');
+      else if (n.kind === 'memory') {
+        const b = detail.body;
+        if (detail.fail || !b) body = h('p', { className: 'perch-note perch-error', role: 'alert' }, GR_OPEN_FAIL);
+        else body = h('div', null,
+          EP[b.epistemic] ? h('p', { className: 'perch-rel-label' }, EP[b.epistemic]) : null,
+          h('p', { className: 'perch-graph-body' }, typeof b.body === 'string' ? b.body : ''),
+          b.truncated === true ? h('p', { className: 'perch-note' }, '仅显示部分原文') : null);
+      } else body = graphFields(n, graphNodeKeys(n));
+      return h('section', { className: 'perch-graph-detail' },
+        h('h2', { className: 'perch-graph-h' }, '详情'),
+        graphFields(n, graphNodeKeys(n)), body,
+        h('button', { type: 'button', className: 'perch-btn perch-graph-close', onClick: onClose }, '关闭详情'));
+    }
+    function GraphView(props) {
+      const api = props.api || {};
+      const tz = localTz();
+      const [date, setDate] = useState(() => ymd(new Date()));
+      const [tick, setTick] = useState(0);
+      const [view, setView] = useState({ busy: true });
+      const [detail, setDetail] = useState(null);
+      const seq = useRef(0), dseq = useRef(0);
+      useEffect(() => {
+        let alive = true;
+        const mine = seq.current + 1;
+        seq.current = mine; dseq.current += 1; setDetail(null); setView({ busy: true });
+        (async () => {
+          let r;
+          try { r = await api.fetchGraph(date, tz); } catch { r = null; }
+          if (!alive || seq.current !== mine) return;
+          if (!r || r.ok !== true) { setView({ busy: false, fail: true }); return; }
+          setView({ busy: false, data: r });
+        })();
+        return () => { alive = false; };
+      }, [date, tick]);
+      function openNode(n) {
+        const mine = dseq.current + 1; dseq.current = mine;
+        if (n.kind !== 'memory') { setDetail({ node: n }); return; }
+        setDetail({ node: n, busy: true });
+        (async () => {
+          let r;
+          try { r = await api.fetchBodies([n.id]); } catch { r = null; }
+          if (dseq.current !== mine) return;
+          const item = r && r.ok === true && r.byId && typeof r.byId === 'object' ? r.byId[n.id] : null;
+          setDetail({ node: n, body: item, fail: !item });
+        })();
+      }
+      function closeDetail() { dseq.current += 1; setDetail(null); }
+      const g = view.data;
+      const shownDate = (g && g.range && g.range.date) || date;
+      let content;
+      if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.fail || !g) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, GR_FAIL);
+      else {
+        const nodes = Array.isArray(g.nodes) ? g.nodes : [];
+        if (nodes.length === 0) content = h('p', { className: 'perch-note perch-graph-empty' }, GR_EMPTY);
+        else {
+          const st = g.stats && typeof g.stats === 'object' ? g.stats : {};
+          const bk = st.byKind && typeof st.byKind === 'object' ? st.byKind : {};
+          const be = st.byEdgeKind && typeof st.byEdgeKind === 'object' ? st.byEdgeKind : {};
+          const stat = (key, label, v) => h('li', { key, className: 'perch-stat perch-graph-stat-' + key }, label, h('b', null, String(num(v))));
+          const stats = [
+            stat('nodes', '总节点', st.totalNodes), stat('edges', '总边', st.totalEdges),
+            stat('memory', '记忆', bk.memory), stat('person', '人物', bk.person), stat('entity', '实体', bk.entity),
+            stat('revision', '改口', be.revision), stat('contradiction', '矛盾', be.contradiction), stat('source', '出处', be.source),
+          ];
+          const group = (kind) => {
+            const rows = [];
+            for (const n of nodes) if (n && n.kind === kind && typeof n.id === 'string' && n.id !== '') {
+              rows.push(h('li', { key: kind + '-' + n.id, className: 'perch-graph-row' },
+                h('button', { type: 'button', className: 'perch-graph-item perch-graph-' + kind, onClick: () => openNode(n) }, graphFields(n, graphNodeKeys(n)))));
+            }
+            return rows.length === 0 ? null : h('section', { key: kind, className: 'perch-graph-sec perch-graph-sec-' + kind },
+              h('h2', { className: 'perch-graph-h' }, GR_KIND[kind]), h('ul', { className: 'perch-graph-list' }, rows));
+          };
+          const edgeRows = [];
+          const edges = Array.isArray(g.edges) ? g.edges : [];
+          for (let i = 0; i < edges.length; i += 1) {
+            const e = edges[i];
+            if (!e || typeof e.from !== 'string' || typeof e.to !== 'string') continue;
+            const kind = String(e.kind);
+            edgeRows.push(h('li', { key: 'e-' + i, className: 'perch-graph-edge' },
+              h('span', { className: 'perch-graph-edge-ends' }, e.from + ' → ' + e.to),
+              h('span', { className: 'perch-graph-edge-kind' }, (GR_EDGE[kind] || kind) + '（' + kind + '）')));
+          }
+          content = h('div', null,
+            g.truncated === true ? h('p', { className: 'perch-note perch-graph-more' }, GR_MORE) : null,
+            h('ul', { className: 'perch-stats perch-graph-stats' }, stats),
+            group('memory'), group('person'), group('entity'),
+            h('section', { className: 'perch-graph-sec perch-graph-sec-edges' },
+              h('h2', { className: 'perch-graph-h' }, '连线'),
+              edgeRows.length > 0 ? h('ul', { className: 'perch-graph-list perch-graph-edges' }, edgeRows) : h('p', { className: 'perch-note' }, '这一天没有连线')),
+            graphDetail(detail, closeDetail));
+        }
+      }
+      return h('div', { className: 'perch-app' },
+        h('div', { className: 'perch-nav' },
+          h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回图谱入口'),
+          h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
+        h('h1', { className: 'perch-title' }, '星图'),
+        h('div', { className: 'perch-nav' },
+          h('button', { type: 'button', className: 'perch-btn perch-graph-prev', onClick: () => setDate((d) => moveDay(d, -1)) }, '前一天'),
+          h('span', { className: 'perch-graph-date' }, shownDate),
+          h('button', { type: 'button', className: 'perch-btn perch-graph-next', onClick: () => setDate((d) => moveDay(d, 1)) }, '后一天')),
+        view.fail && !view.busy ? h('button', { type: 'button', className: 'perch-btn', onClick: () => setTick((x) => x + 1) }, '再试一次') : null,
+        content);
+    }
+
     function PerchApp(props) {
       const api = (props && props.api) || {};
       const [page, setPage] = useState('home');
@@ -531,11 +674,12 @@ window.__ModuleLoader__.load({
       }
 
       if (page === 'today') return h(TodayView, { api, onBack: () => setPage('home'), onMap: () => setPage('map') });
-      if (page === 'map') return h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview'), onRelations: () => setPage('relations'), onStatus: () => setPage('status'), onEntities: () => setPage('entities') });
+      if (page === 'map') return h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview'), onRelations: () => setPage('relations'), onStatus: () => setPage('status'), onEntities: () => setPage('entities'), onGraph: () => setPage('graph') });
       if (page === 'entities') return h(EntitiesView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'overview') return h(OverviewView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'relations') return h(RelationsView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'status') return h(MemoryStatusView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
+      if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
 
       const now = new Date();
       const dateText = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + '日一二三四五六'.charAt(now.getDay());
@@ -565,7 +709,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const api = {
-          fetchEntry, fetchToday, fetchBodies, fetchOverview, fetchRevisions, fetchMemoryStatus, fetchSources, fetchCatalog, fetchCatalogRef,
+          fetchEntry, fetchToday, fetchBodies, fetchGraph, fetchOverview, fetchRevisions, fetchMemoryStatus, fetchSources, fetchCatalog, fetchCatalogRef,
           openSession(id) {
             try {
               const svc = ctx.get('uiWorkspace');

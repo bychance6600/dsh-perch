@@ -28,10 +28,10 @@ function fixture() {
 }
 test('host: three exact routes, cleanup removes all, entry unchanged', () => {
   const { seen, routes } = host({});
-  assert.equal(seen.routes.length, 9);
+  assert.equal(seen.routes.length, 10);
   for (const p of ['/perch/api/entry', T, B]) { assert.equal(routes[p].kind, 'exact'); assert.notEqual(routes[p].auth, 'anonymous'); assert.equal(typeof routes[p].handler, 'function'); }
   for (const x of seen.disposers) x.d();
-  assert.equal(seen.disposed, 9);
+  assert.equal(seen.disposed, 10);
   const res = ask(routes['/perch/api/entry'], '/perch/api/entry');
   assert.equal(res.statusCode, 200); const j = J(res);
   assert.equal(j.ok, true); assert.equal(j.mode, 'first'); assert.equal(j.reason, 'no-binding');
