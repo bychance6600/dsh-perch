@@ -1,0 +1,183 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as M from '../../src/toolread.js';
+import { readEvents } from '../../src/snapshot.js';
+import { VOICEPRINT_STATES } from '../../src/audioperceive.js';
+import { FRAME_BUDGET } from '../../src/videoperceive.js';
+import { TEXT_LIMIT_CHARS } from '../../src/textperceive.js';
+
+const NOW = '2026-12-16T10:00:00Z';
+const URLV = 'https://example.com/v';
+function mk(t, over = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'trd-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, 'root');
+  mkdirSync(join(root, 'workspace'), { recursive: true });
+  const file = join(root, 'events.jsonl'), calls = [];
+  const deps = {
+    file, toolUseId: 'tu1', now: () => new Date(NOW), capabilities: { web: true, files: true }, workspaceRoot: root,
+    budgetOk: true, authorized: true, redirects: [],
+    pull: async (url, opts) => { calls.push({ url, opts }); return { text: '外部内容' }; },
+    readFile: async () => '文件内容', readBytes: async () => Buffer.from('abc'),
+    hear: async (input) => { calls.push(input); return { text: '转写内容', voiceprint_state: 'owner', durationSec: 60, partial: false }; },
+    ...over,
+  };
+  return { dir, root, file, calls, deps, events: () => readEvents(file), sees: () => readEvents(file).filter((e) => e.type === 'see') };
+}
+const R = M.perchRead, W = M.perchWatch, H = M.perchHear;
+const inWs = (h) => (p) => join(h.root, 'workspace', p);
+
+test('perchRead：text 截断/limit/textReading/坏参数/see owner 干净', async (t) => {
+  const h = mk(t);
+  let r = await R({ text: '甲'.repeat(600) }, h.deps);
+  assert.equal(r.ok, true); assert.equal(r.source_type, 'text'); assert.equal(r.text.length, 500); assert.equal(r.truncated, true);
+  assert.match(r.seenId, /^ev-/);
+  let s = h.sees().at(-1);
+  assert.equal(s.type, 'see'); assert.equal(s.action, 'see'); assert.equal(s.taint, null); assert.deepEqual(s.taint_refs, []);
+  assert.equal(s.source.kind, 'owner'); assert.equal(s.source.person_id, null); assert.equal(s.body, r.text);
+  assert.deepEqual(s.audience, { kind: 'owner', id: null });
+  r = await R({ text: '甲'.repeat(30), limit: 10 }, h.deps);
+  assert.equal(r.ok, true); assert.equal(r.text.length, 10); assert.equal(r.text, '甲'.repeat(10)); assert.equal(r.truncated, true);
+  r = await R({ text: '短句' }, h.deps);
+  assert.equal(r.ok, true); assert.equal(r.text, '短句'); assert.equal(r.truncated, false);
+  for (const limit of [501, 0, 1.5, '10', null]) assert.equal((await R({ text: 'x', limit }, h.deps)).why, 'bad-args');
+  for (const a of [{ text: '' }, { text: '   ' }, {}, null, 7, { source_type: 'x', text: 'x' }]) assert.equal((await R(a, h.deps)).why, 'bad-args');
+  assert.equal((await R({ get text() { throw new Error('b'); } }, h.deps)).why, 'bad-args');
+  const n = h.events().length;
+  assert.equal((await R({ url: 'https://example.com/a', limit: 0 }, h.deps)).why, 'bad-args');
+  assert.equal(h.calls.length, 0); assert.equal(h.events().length, n);
+});
+
+test('perchRead：source_type 推断 + 能力闸 + url/path 闸 + see', async (t) => {
+  const h = mk(t);
+  let r = await R({ url: 'https://example.com/a' }, h.deps);
+  assert.equal(r.ok, true); assert.equal(r.source_type, 'url'); assert.equal(r.text, '外部内容'); assert.equal(r.truncated, false);
+  assert.deepEqual(h.calls[0], { url: 'https://example.com/a', opts: { operation: 'text' } });
+  let s = h.sees().at(-1);
+  assert.equal(s.taint, 'untrusted'); assert.deepEqual(s.taint_refs, ['tu1:source']); assert.equal(s.source.kind, 'world'); assert.equal(s.body, '外部内容');
+  const rp = { ...h.deps, resolvePath: inWs(h) };
+  r = await R({ path: 'notes/a.txt' }, rp); // 相对路径经 resolvePath 落进 workspace
+  assert.equal(r.ok, true); assert.equal(r.source_type, 'path'); assert.equal(r.text, '文件内容');
+  s = h.sees().at(-1);
+  assert.equal(s.taint, null); assert.deepEqual(s.taint_refs, []); assert.equal(s.source.kind, 'world'); assert.equal(s.body, '文件内容');
+  r = await R({ path: 'workspace/z.txt' }, h.deps); // resolvePath 缺省：path.resolve(workspaceRoot, p)
+  assert.equal(r.ok, true); assert.equal(r.source_type, 'path'); assert.equal(r.source_type, 'path');
+  assert.equal((await R({ url: 'https://example.com/a' }, { ...h.deps, capabilities: { web: false, files: true } })).why, 'capability-off');
+  assert.equal((await R({ path: 'notes/a.txt' }, { ...rp, capabilities: { web: true, files: false } })).why, 'capability-off');
+  assert.equal((await R({ url: 'https://example.com/a' }, { ...h.deps, capabilities: undefined })).why, 'capability-off');
+  for (const u of ['ftp://x', 'http://127.0.0.1/']) assert.equal((await R({ url: u }, h.deps)).why, 'bad-url');
+  assert.equal((await R({ url: 'https://example.com/a' }, { ...h.deps, authorized: false })).why, 'bad-url');
+  const before = h.calls.length;
+  await R({ url: 'https://example.com/a' }, { ...h.deps, capabilities: {} });
+  assert.equal(h.calls.length, before);
+  assert.equal((await R({ url: 'https://example.com/a' }, { ...h.deps, pull: async () => { throw new Error('x'); } })).why, 'pull-failed');
+  assert.equal((await R({ url: 'https://example.com/a' }, { ...h.deps, pull: async () => ({ ok: false }) })).why, 'pull-failed');
+  assert.equal((await R({ url: 'https://example.com/a' }, { ...h.deps, pull: async () => ({ text: '' }) })).why, 'unreadable');
+  assert.equal((await R({ url: 'https://example.com/a' }, { ...h.deps, pull: async () => ({ text: '\uFFFD\uFFFD' }) })).why, 'unreadable');
+  assert.equal((await R({ source_type: 'path', path: '../x.txt' }, rp)).why, 'denied');
+  assert.equal((await R({ source_type: 'path', path: join(h.dir, 'abs.txt') }, { ...h.deps, resolvePath: (p) => p })).why, 'denied');
+  assert.equal((await R({ path: '../x.txt' }, rp)).why, 'bad-args'); // 推断不回退
+  assert.equal((await R({ source_type: 'path', path: 'a.txt' }, { ...rp, readFile: async () => { throw new Error('x'); } })).why, 'unreadable');
+  assert.equal((await R({ source_type: 'path', path: 'a.txt' }, { ...rp, readFile: async () => 7 })).why, 'unreadable');
+  assert.equal((await R({ source_type: 'path', path: 'a.txt' }, { ...rp, capabilities: undefined })).why, 'capability-off');
+});
+
+test('perchWatch：参数/能力/预算/授权闸 + ASR 截 10 分钟 + partial + see', async (t) => {
+  const h = mk(t);
+  assert.equal((await W({}, h.deps)).why, 'bad-args');
+  assert.equal((await W({ url: URLV, frames: 13 }, h.deps)).why, 'bad-args');
+  for (const m of [0, 31, 1.5]) assert.equal((await W({ url: URLV, max_minutes: m }, h.deps)).why, 'bad-args');
+  assert.equal((await W({ url: URLV, frames: 0 }, h.deps)).why, 'bad-args');
+  assert.equal((await W({ url: URLV, transcript_only: 'yes' }, h.deps)).why, 'bad-args');
+  assert.equal(h.calls.length, 0); // bad-args 不拉
+  assert.equal((await W({ url: 'ftp://x' }, h.deps)).why, 'bad-url');
+  assert.equal((await W({ url: 'http://127.0.0.1/' }, h.deps)).why, 'bad-url');
+  assert.equal((await W({ url: URLV }, { ...h.deps, capabilities: { web: false } })).why, 'capability-off');
+  assert.equal((await W({ url: URLV }, { ...h.deps, capabilities: undefined })).why, 'capability-off');
+  assert.equal((await W({ url: URLV }, { ...h.deps, budgetOk: undefined })).why, 'denied');
+  assert.equal((await W({ url: URLV }, { ...h.deps, budgetOk: false })).why, 'denied');
+  assert.equal((await W({ url: URLV }, { ...h.deps, authorized: false })).why, 'denied');
+  let r = await W({ url: URLV, max_minutes: 20, transcript_only: true, frames: 8 }, h.deps);
+  assert.deepEqual(h.calls.at(-1), { url: URLV, opts: { operation: 'video', frames: 8, maxMinutes: 10, transcriptOnly: true } });
+  assert.equal(r.ok, true); assert.equal(r.text, '外部内容'); assert.equal(r.partial, false); assert.equal(r.truncated, false); assert.match(r.seenId, /^ev-/);
+  let s = h.sees().at(-1);
+  assert.equal(s.action, 'see'); assert.equal(s.taint, 'untrusted'); assert.deepEqual(s.taint_refs, ['tu1:source']); assert.equal(s.source.kind, 'world'); assert.equal(s.body, '外部内容');
+  r = await W({ url: URLV }, { ...h.deps, pull: async () => ({ text: '字幕…', partial: true }) });
+  assert.equal(r.ok, true); assert.equal(r.text, '字幕…'); assert.equal(r.partial, true);
+  assert.equal((await W({ url: URLV }, { ...h.deps, pull: async () => { throw new Error('x'); } })).why, 'pull-failed');
+  assert.equal((await W({ url: URLV }, { ...h.deps, pull: async () => ({ ok: false }) })).why, 'pull-failed');
+});
+
+test('perchHear：互斥/能力/大小/时长/声纹 + url/path see + 失败', async (t) => {
+  const h = mk(t);
+  const good = 'notes/a.mp3';
+  const dw = (over = {}) => ({ ...h.deps, resolvePath: inWs(h), ...over });
+  assert.equal((await H({}, h.deps)).why, 'bad-args');
+  assert.equal((await H({ path: good, url: 'https://example.com/a' }, dw())).why, 'bad-args');
+  assert.equal((await H({ path: good, max_minutes: 11 }, dw())).why, 'bad-args');
+  assert.equal((await H({ path: good, max_minutes: 0 }, dw())).why, 'bad-args');
+  assert.equal((await H({ path: good }, dw({ capabilities: { web: true, files: false } }))).why, 'capability-off');
+  assert.equal((await H({ url: 'https://example.com/a' }, dw({ capabilities: { web: false, files: true } }))).why, 'capability-off');
+  assert.equal((await H({ path: 'x.mp3' }, { ...h.deps, capabilities: undefined })).why, 'capability-off');
+  assert.equal((await H({ path: 'x.mp3' }, dw({ resolvePath: (p) => join(h.dir, p) }))).why, 'denied');
+  assert.equal((await H({ url: 'ftp://x' }, dw())).why, 'bad-url');
+  assert.equal((await H({ url: 'http://127.0.0.1/' }, dw())).why, 'bad-url');
+  assert.equal((await H({ url: 'https://example.com/a' }, dw({ budgetOk: undefined }))).why, 'denied');
+  assert.equal((await H({ url: 'https://example.com/a' }, dw({ budgetOk: false }))).why, 'denied');
+  assert.equal((await H({ url: 'https://example.com/a' }, dw({ authorized: false }))).why, 'denied');
+  const big = async () => Buffer.alloc(25 * 1024 * 1024 + 1);
+  assert.equal((await H({ path: good }, dw({ readBytes: big }))).why, 'too-large');
+  assert.equal((await H({ path: good }, dw({ hear: async () => ({ ok: true, text: 'x', durationSec: 601 }) }))).why, 'too-large');
+  assert.equal((await H({ path: good }, dw({ hear: async () => ({ ok: true, text: 'x', voiceprint_state: 'x' }) }))).why, 'internal');
+  assert.equal((await H({ path: good }, dw({ hear: async () => ({ ok: false }) }))).why, 'pull-failed');
+  assert.equal((await H({ path: good }, dw({ hear: async () => { throw new Error('x'); } }))).why, 'pull-failed');
+  assert.equal((await H({ path: good }, dw({ readBytes: async () => { throw new Error('x'); } }))).why, 'unreadable');
+  h.calls.length = 0;
+  let r = await H({ path: good, max_minutes: 5 }, dw());
+  assert.equal(r.ok, true); assert.equal(r.text, '转写内容'); assert.equal(r.voiceprint_state, 'owner'); assert.equal(r.partial, false); assert.equal(r.truncated, false);
+  assert.deepEqual(h.calls.at(-1), { kind: 'path', path: join(h.root, 'workspace', good), maxMinutes: 5 });
+  let s = h.sees().at(-1);
+  assert.equal(s.type, 'see'); assert.equal(s.action, 'see'); assert.equal(s.taint, null); assert.deepEqual(s.taint_refs, []); assert.equal(s.source.kind, 'world'); assert.equal(s.body, '转写内容');
+  r = await H({ url: 'https://example.com/a.mp3' }, dw({ hear: async (input) => { h.calls.push(input); return { ok: true, text: '转写内容', voiceprint_state: 'other', partial: true, truncated: true }; } }));
+  assert.equal(r.ok, true); assert.equal(r.voiceprint_state, 'other'); assert.equal(r.partial, true); assert.equal(r.truncated, true);
+  assert.deepEqual(h.calls.at(-1), { kind: 'url', url: 'https://example.com/a.mp3', maxMinutes: 10 });
+  s = h.sees().at(-1);
+  assert.equal(s.taint, 'untrusted'); assert.deepEqual(s.taint_refs, ['tu1:source']); assert.equal(s.source.kind, 'world');
+  r = await H({ path: good }, dw({ hear: async () => ({ ok: true, text: '转写内容' }) }));
+  assert.equal(r.ok, true); assert.equal(r.voiceprint_state, null);
+  r = await H({ path: 'escape.txt' }, dw({ hear: async () => ({ ok: true, text: '' }) }));
+  assert.equal(r.why, 'unreadable');
+});
+
+test('失败形状、internal、坏账本、永不 reject、常量冻结', async (t) => {
+  const h = mk(t);
+  const bads = [null, 7, 'x', [], { get url() { throw new Error('g'); } }, { get text() { throw new Error('g'); } }];
+  for (const a of bads) for (const f of [R, W, H]) {
+    const r = await f(a, h.deps);
+    assert.equal(r.ok, false); assert.equal(typeof r.message, 'string'); assert.ok(M.READ_TOOL_WHY.includes(r.why));
+  }
+  const argsOf = { [R]: { text: 'x' }, [W]: { url: URLV }, [H]: { path: 'x' } };
+  for (const f of [R, W, H]) {
+    for (const ds of [{ ...h.deps, file: '' }, { ...h.deps, toolUseId: undefined }, { ...h.deps, toolUseId: '' }, null]) {
+      const r = await f(argsOf[f], ds);
+      assert.equal(r.ok, false); assert.equal(r.why, 'internal');
+    }
+  }
+  const h2 = mk(t);
+  writeFileSync(h2.file, '{bad\n');
+  assert.equal((await R({ text: 'x' }, h2.deps)).why, 'internal');
+  assert.equal((await R({ text: 'x' }, { ...h.deps, now: 5 })).why, 'internal');
+  assert.ok(Object.isFrozen(M.READ_TOOL_WHY));
+  assert.deepEqual([...M.READ_TOOL_WHY].sort(), ['bad-args', 'bad-url', 'capability-off', 'denied', 'internal', 'pull-failed', 'too-large', 'unreadable'].sort());
+  assert.equal(M.READ_LIMIT_DEFAULT, 500); assert.equal(M.READ_LIMIT_MAX, 500); assert.equal(M.READ_LIMIT_MAX, TEXT_LIMIT_CHARS);
+  assert.equal(M.WATCH_FRAMES_MAX, 12); assert.equal(M.WATCH_FRAMES_MAX, FRAME_BUDGET.storyboardCells);
+  assert.equal(M.WATCH_MINUTES_DEFAULT, 10); assert.equal(M.WATCH_MINUTES_MAX, 30); assert.equal(M.WATCH_ASR_CUT_MIN, 10);
+  assert.equal(M.HEAR_MINUTES_MAX, 10); assert.equal(M.HEAR_BYTES_MAX, 25 * 1024 * 1024);
+  assert.equal(M.HEAR_VOICEPRINT_STATES, VOICEPRINT_STATES); assert.ok(Object.isFrozen(VOICEPRINT_STATES));
+  assert.deepEqual([...M.HEAR_VOICEPRINT_STATES], ['owner', 'other', 'uncertain']);
+  const f = await R({ text: '' }, h.deps);
+  assert.deepEqual(Object.keys(f).sort(), ['message', 'ok', 'why']); assert.equal(f.ok, false);
+});
