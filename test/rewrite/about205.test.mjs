@@ -124,6 +124,13 @@ test('域2/3 issueNewUrl：只预填 URL；截断与 encode；不附包；坏参
   for (const [t, b] of [[undefined, 'b'], ['t', undefined], ['', 'b'], ['   ', 'b'], ['t', '  '], [7, 'b'], ['t', {}]]) {
     assert.deepEqual(issueNewUrl({ repoUrl: 'https://github.com/me/perch', title: t, body: b }), { ok: false, why: 'bad-args' });
   }
+  const emoji = String.fromCodePoint(0x1F600);
+  const te = issueNewUrl({ repoUrl: 'https://github.com/me/perch', title: 'a'.repeat(119) + emoji + 'z', body: 'b' });
+  assert.equal(te.ok, true); assert.equal(new URL(te.url).searchParams.get('title'), 'a'.repeat(119) + emoji, '119 ASCII + emoji 完整保留');
+  const te2 = issueNewUrl({ repoUrl: 'https://github.com/me/perch', title: 'a'.repeat(119) + emoji, body: 'b' });
+  assert.equal(te2.ok, true);
+  const be = issueNewUrl({ repoUrl: 'https://github.com/me/perch', title: 't', body: 'c'.repeat(1999) + emoji + 'x' });
+  assert.equal(be.ok, true); assert.equal(new URL(be.url).searchParams.get('body'), 'c'.repeat(1999) + emoji, 'body 边界 emoji 完整保留');
   for (const x of [undefined, null, 'x', [], 7]) assert.deepEqual(issueNewUrl(x), { ok: false, why: 'bad-args' });
   const th = issueNewUrl({ repoUrl: 'https://github.com/me/perch', title: 't', body: 'b', get labels() { throw new Error('x'); } });
   assert.equal(th.ok, false);

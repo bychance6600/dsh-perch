@@ -9,6 +9,7 @@ export const ABOUT_FIELDS = Object.freeze(['version', 'system']);
 const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
 const bad = (why = 'bad-args') => ({ ok: false, why });
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
+const cut = (s, n) => Array.from(s).slice(0, n).join(''); // 按码点截断，不切开代理对
 const sval = (v) => { try { return typeof v === 'string' ? v.trim() : ''; } catch { return ''; } };
 const parseUrl = (s) => { try { if (/\s/.test(s)) return null; const u = new URL(s); return u.username === '' && u.password === '' ? u : null; } catch { return null; } };
 const ghLink = (v) => {
@@ -93,7 +94,7 @@ export function issueNewUrl(input) {
       const list = ls.filter((x) => typeof x === 'string' && x.trim() !== '').slice(0, 10).map((x) => x.trim());
       if (list.length) labels = '&labels=' + encodeURIComponent(list.join(','));
     }
-    const url = `https://github.com/${m[1]}/${m[2]}/issues/new?title=${encodeURIComponent(title.slice(0, 120))}&body=${encodeURIComponent(body.slice(0, 2000))}${labels}`;
+    const url = `https://github.com/${m[1]}/${m[2]}/issues/new?title=${encodeURIComponent(cut(title, 120))}&body=${encodeURIComponent(cut(body, 2000))}${labels}`;
     return { ok: true, url };
   } catch { return bad(); }
 }
