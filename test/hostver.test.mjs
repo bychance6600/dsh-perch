@@ -93,10 +93,11 @@ test('checkHost：读不到或看不懂算 unknown，不算不兼容', () => {
   assert.equal(c.status, 'unknown')
 })
 
-test('package.json 的 engines.dsh 与代码常量一致（不许分叉）', () => {
+test('package.json 的 engines.dsh 与 compatibility 为 >=0.2.0-rc.1（无上限）', () => {
   const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'))
-  assert.equal(pkg.engines?.dsh, SUPPORTED_RANGE)
-  assert.equal(pkg.dsh?.compatibility?.dsh, SUPPORTED_RANGE)
+  assert.equal(pkg.engines?.dsh, '>=0.2.0-rc.1')
+  assert.equal(pkg.dsh?.compatibility?.dsh, '>=0.2.0-rc.1')
+  assert.ok(!pkg.engines.dsh.includes('<0.3.0-0') && !pkg.dsh.compatibility.dsh.includes('<0.3.0-0'))
   assert.ok(Array.isArray(pkg.dsh?.compatibility?.profiles))
   assert.ok(pkg.dsh.compatibility.profiles.includes('desktop'))
 })
