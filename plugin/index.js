@@ -407,7 +407,7 @@ function settingsHandler(config) {
         if (r.ok) { sendJson(res, 200, { ok: true, settings: r.settings, hasAccessToken: r.hasAccessToken === true }); return; }
         const why = r.why;
         if (['invalid', 'unknown-field', 'fixed-field', 'read-only', 'bad-args'].includes(why)) sendJson(res, 400, { ok: false, why, errors: Array.isArray(r.errors) ? r.errors : [] });
-        else if (why === 'no-key') sendJson(res, 400, { ok: false, why: 'no-key' });
+        else if (why === 'no-key' || why === 'secret-locked') sendJson(res, why === 'no-key' ? 400 : 409, { ok: false, why });
         else sendJson(res, 500, { ok: false, why: why === 'corrupt' ? 'corrupt' : 'io' });
         return;
       }

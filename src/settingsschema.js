@@ -118,7 +118,7 @@ export function updateSettings(args) {
       const f = it.field; const v = it.value;
       if (f.fixed) { errors.push({ field: it.key, why: 'fixed-field' }); continue; }
       if (f.readOnly) { errors.push({ field: it.key, why: 'read-only' }); continue; }
-      if (f.secret) { if (typeof v !== 'string' || v.length > 256) errors.push({ field: it.key, why: 'invalid' }); else if (v !== '') tokenTouched = true; continue; } // 空串=不变
+      if (f.secret) { if (typeof v !== 'string' || v.length > 256 || (v !== '' && v.trim() === '')) errors.push({ field: it.key, why: 'invalid' }); else if (v !== '') tokenTouched = true; continue; } // 空串=不变；纯空白=invalid
       const r = validate(f, v); if (!r.ok) { errors.push({ field: it.key, why: 'invalid' }); continue; }
       next[it.gid][f.key] = r.value;
     }

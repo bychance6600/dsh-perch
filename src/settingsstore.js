@@ -47,6 +47,7 @@ export function writeSettingsStore(a = {}) {
     if (tok.given && typeof tok.value === 'string' && tok.value !== '') {
       if (secretKey === undefined || secretKey === null || secretKey === '') return { ok: false, why: 'no-key' };
       const old = readSecretsFile({ file: secretsFile(root), key: secretKey, fsImpl: fsi });
+      if (old && old.ok === false) { if (old.why !== 'not-found') return { ok: false, why: 'secret-locked' }; } else if (!isObj(old)) return { ok: false, why: 'secret-locked' };
       const data = old && old.ok !== false && isObj(old) ? { ...old } : {}; data.accessToken = tok.value;
       const ws = writeSecretsFile({ file: secretsFile(root), data, key: secretKey, fsImpl: fsi });
       if (!ws.ok) return { ok: false, why: ws.why === 'no-key' ? 'no-key' : 'io' };

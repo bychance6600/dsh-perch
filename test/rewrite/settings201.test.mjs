@@ -55,6 +55,7 @@ test('updateSettings：合法 patch/changedKeys、固定项整拒、只读、未
   assert.ok(!JSON.stringify(tok).includes('WRITE-SECRET-TOK'));
   const keep = updateSettings({ current: { qq: { hasAccessToken: true } }, patch: { 'qq.accessToken': '' } });
   assert.equal(keep.ok, true); assert.equal(keep.settings.qq.hasAccessToken, true); assert.ok(!keep.changedKeys.includes('qq.accessToken'));
+  assert.equal(updateSettings({ current: {}, patch: { qq: { accessToken: '   ' } } }).why, 'invalid');
   const mixed = updateSettings({ current: {}, patch: { 'day.wakesPerDay': 2, 'speech.perRoundMax': 2 } });
   assert.equal(mixed.ok, false); assert.equal(mixed.errors.length, 1);
 });
@@ -75,6 +76,12 @@ test('store：config 0600 原子写无明文、secrets 加密、缺 key no-key �
   r = readSettingsStore({ root: disk, secretKey: key }); assert.equal(r.ok, true); assert.equal(r.hasAccessToken, true); assert.equal(r.settings.qq.tokenConfigured, true); assert.ok(!JSON.stringify(r).includes('STORE-SECRET-TOK'));
   r = readSettingsStore({ root: disk, secretKey: 'b'.repeat(64) }); assert.equal(r.ok, true); assert.equal(r.hasAccessToken, false); assert.equal(r.secretReadable, false);
   r = readSettingsStore({ root: disk }); assert.equal(r.hasAccessToken, false); assert.equal(r.secretReadable, false);
+  const secBefore = fs.readFileSync(path.join(disk, 'secrets.json'), 'utf8'), cfgBefore = fs.readFileSync(settingsFile(disk), 'utf8');
+  const locked = writeSettingsStore({ root: disk, secretKey: 'b'.repeat(64), patch: { 'qq.accessToken': 'REPLACE-TOK' } });
+  assert.equal(locked.ok, false); assert.equal(locked.why, 'secret-locked'); assert.equal(fs.readFileSync(path.join(disk, 'secrets.json'), 'utf8'), secBefore); assert.equal(fs.readFileSync(settingsFile(disk), 'utf8'), cfgBefore);
+  const blank = writeSettingsStore({ root: disk, secretKey: key, patch: { 'qq.accessToken': '   ' } });
+  assert.equal(blank.ok, false); assert.equal(blank.why, 'invalid'); assert.equal(fs.readFileSync(path.join(disk, 'secrets.json'), 'utf8'), secBefore);
+  r = readSettingsStore({ root: disk, secretKey: key }); assert.equal(r.hasAccessToken, true);
   const d2 = path.join(dir, 'nokey'); r = writeSettingsStore({ root: d2, patch: { qq: { accessToken: 'NO-KEY-TOK' } } }); assert.equal(r.ok, false); assert.equal(r.why, 'no-key');
   assert.equal(fs.existsSync(path.join(d2, 'config.json')), false); assert.equal(fs.existsSync(path.join(d2, 'secrets.json')), false);
   const d3 = path.join(dir, 'c'); fs.mkdirSync(d3, { recursive: true }); fs.writeFileSync(path.join(d3, 'config.json'), '{broken');
@@ -114,4 +121,6 @@ test('route：/perch/api/settings exact 第 13 条；GET/POST 身份、校验、
   const nk = await post(routesOf({ settingsRoot: path.join(dir, 'nk') }).find((r) => r.path === ROUTE), { qq: { accessToken: 'NK-TOK' } }); assert.equal(nk.statusCode, 400); assert.equal(JSON.parse(nk.body).why, 'no-key'); assert.equal(fs.existsSync(path.join(dir, 'nk', 'config.json')), false);
   assert.equal((await post(rt, { 'day.wakesPerDay': 1 }, guest)).statusCode, 403);
   assert.equal((await post(rt, { 'day.wakesPerDay': 1 }, { authenticated: false })).statusCode, 401);
+  const lkRoot = path.join(dir, 'lk'); writeSettingsStore({ root: lkRoot, secretKey: key, patch: { qq: { accessToken: 'L0' } } });
+  const lk = await post(routesOf({ settingsRoot: lkRoot, secretKey: 'd'.repeat(64) }).find((r) => r.path === ROUTE), { qq: { accessToken: 'L1' } }); assert.equal(lk.statusCode, 409); assert.equal(JSON.parse(lk.body).why, 'secret-locked');
 });
