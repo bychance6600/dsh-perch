@@ -56,6 +56,11 @@ test('taint：web_search/web_fetch 恒 untrusted；read_image 看 url；read/glo
   let e = readEvents(file).at(-1);
   assert.equal(e.taint, 'untrusted');
   assert.deepEqual(e.taint_refs, ['c1:host-source']);
+  const imgSpace = rec(file, 'read_image', { url: '  https://example.com/b.png  ' }, { value: '图' });
+  assert.equal(imgSpace.ok, true);
+  e = readEvents(file).at(-1);
+  assert.equal(e.taint, 'untrusted');
+  assert.deepEqual(e.taint_refs, ['c1:host-source']);
   const imgPath = rec(file, 'read_image', { path: 'a.png' }, { value: '图' });
   assert.equal(imgPath.ok, true);
   e = readEvents(file).at(-1);
@@ -110,7 +115,7 @@ test('结果摘要优先级：value 字符串 > content 文本块拼接 > value 
   assert.equal(readEvents(file).at(-1).body, '[glob] {"pattern":"*"}\n甲\n乙');
   rec(file, 'grep', { pattern: 'x' }, { value: { b: 2, a: 1 } });
   assert.equal(readEvents(file).at(-1).body, '[grep] {"pattern":"x"}\n{"a":1,"b":2}');
-  rec(file, 'read', { path: 'a' }, { value: undefined, content: [{ type: 'text', text: '文本优先' }, { type: 'text', text: '继续' }] });
+  rec(file, 'read', { path: 'a' }, { value: { a: 1 }, content: [{ type: 'text', text: '文本优先' }, { type: 'text', text: '继续' }] });
   assert.equal(readEvents(file).at(-1).body, '[read] {"path":"a"}\n文本优先\n继续');
   rec(file, 'read', { path: 'a' }, { value: undefined });
   assert.equal(readEvents(file).at(-1).body, '[read] {"path":"a"}\n');
@@ -157,6 +162,33 @@ test('坏 deps / 缺 deps / 坏账本 → internal 不写；args/result getter �
   assert.equal(r.ok, false);
   assert.equal(r.why, 'internal');
   assert.equal(typeof r.message, 'string');
+});
+
+test('嵌套 getter 读异常 → bad-args 不写账；循环引用降级为空摘要仍写 see', (t) => {
+  const file = join(dirOf(t), 'ledger.jsonl');
+  const deps = { file, toolUseId: 'c1' };
+  const maybe = (over) => ({ isError: false, value: 'x', ...over });
+  const boom = (k) => ({ get [k]() { throw new Error('boom'); } });
+  const cases = [
+    [{ name: 'read', arguments: {} }, maybe({ value: boom('text') })],
+    [{ name: 'glob', arguments: {} }, maybe({ value: undefined, content: [boom('type')] })],
+    [{ name: 'read', arguments: boom('nested') }, maybe({})],
+    [{ name: 'read', arguments: {} }, maybe({ value: [boom('a')] })],
+  ];
+  for (const [exec, res] of cases) assert.deepEqual(hostSeeRecord(exec, res, deps), { ok: false, why: 'bad-args', message: '这次调用读不出来' });
+  assert.equal(existsSync(file), false);
+  assert.equal(count(file), 0);
+  const cyc = {}; cyc.self = cyc;
+  assert.equal(hostSeeRecord({ name: 'read', arguments: {} }, { isError: false, value: cyc }, deps).ok, true);
+  assert.equal(readEvents(file).at(-1).body, '[read] {}\n');
+});
+
+test('deps.recallTaintRefs 透传不抛、事件照常写；参数摘要键序稳定', (t) => {
+  const file = join(dirOf(t), 'ledger.jsonl');
+  assert.equal(rec(file, 'read', { path: 'a' }, { value: 'v' }, { recallTaintRefs: ['ev-x'] }).ok, true);
+  assert.equal(readEvents(file).at(-1).body, '[read] {"path":"a"}\nv');
+  assert.equal(rec(file, 'glob', { z: 1, a: 2 }, { value: 'w' }).ok, true);
+  assert.equal(readEvents(file).at(-1).body, '[glob] {"a":2,"z":1}\nw');
 });
 
 function makeCtx(opts = {}) {

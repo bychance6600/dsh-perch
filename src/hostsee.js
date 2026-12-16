@@ -11,7 +11,10 @@ const skipped = () => ({ ok: false, why: 'skipped', message: '这次调用没成
 const badArgs = () => ({ ok: false, why: 'bad-args', message: '这次调用读不出来' });
 const internal = () => ({ ok: false, why: 'internal', message: '这次没记下来' });
 
-/** 键排序的稳定 JSON（循环引用抛，外层兜住）。 */
+const READ_FAIL = Symbol('hostsee-read-fail');
+const readFail = () => Object.assign(new Error('hostsee: field read failed'), { [READ_FAIL]: true });
+const readField = (target, key) => { try { return target[key]; } catch { throw readFail(); } };
+/** 键排序的稳定 JSON：读字段异常 → 抛 READ_FAIL；循环引用 / 不可序列化由调用方降级为空串。 */
 function stableJson(value) {
   const seen = new Set();
   const walk = (v) => {
@@ -19,10 +22,15 @@ function stableJson(value) {
     if (seen.has(v)) throw new Error('cycle');
     seen.add(v);
     let out;
-    if (Array.isArray(v)) out = v.map(walk);
-    else {
+    if (Array.isArray(v)) {
+      const n = readField(v, 'length');
+      out = [];
+      for (let i = 0; i < n; i += 1) out.push(walk(readField(v, i)));
+    } else {
+      let keys;
+      try { keys = Object.keys(v); } catch { throw readFail(); }
       out = {};
-      for (const k of Object.keys(v).sort()) out[k] = walk(v[k]);
+      for (const k of keys.sort()) out[k] = walk(readField(v, k));
     }
     seen.delete(v);
     return out;
@@ -30,6 +38,7 @@ function stableJson(value) {
   const text = JSON.stringify(walk(value));
   return text === undefined ? '' : text;
 }
+const degrade = (error, fallback) => { if (error && error[READ_FAIL]) throw error; return fallback; };
 
 export function hostSeeRecord(exec, result, deps = {}) {
   let name, isErr;
@@ -56,7 +65,7 @@ export function hostSeeRecord(exec, result, deps = {}) {
     const isObj = args !== null && typeof args === 'object' && !Array.isArray(args);
     let argStr = '{}';
     if (isObj) {
-      try { argStr = String(JSON.stringify(args) ?? ''); } catch { argStr = ''; }
+      try { argStr = String(stableJson(args)); } catch (error) { argStr = degrade(error, ''); }
     }
     argStr = argStr.slice(0, 200);
 
@@ -74,7 +83,7 @@ export function hostSeeRecord(exec, result, deps = {}) {
         if (parts.length > 0) { summary = parts.join('\n'); got = true; }
       }
       if (!got && value !== undefined) {
-        try { summary = stableJson(value); } catch { summary = ''; }
+        try { summary = stableJson(value); } catch (error) { summary = degrade(error, ''); }
       }
     }
 
@@ -83,7 +92,7 @@ export function hostSeeRecord(exec, result, deps = {}) {
       taint = 'untrusted'; taintRefs = [`${toolUseId}:host-source`];
     } else if (name === 'read_image') {
       const url = isObj ? args.url : undefined;
-      if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      if (url !== undefined && url !== null && /^https?:\/\//i.test(String(url).trim())) {
         taint = 'untrusted'; taintRefs = [`${toolUseId}:host-source`];
       }
     }
