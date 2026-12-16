@@ -1,0 +1,215 @@
+/** 第 4 层 · 工具面外发（core-179）：perch_say / perch_sticker 的幂等索引、外发闸、策略与事件。 */
+import { createHash } from 'node:crypto';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { openLedger } from './ledger.js'; import { readEvents } from './snapshot.js';
+import { computeWriteTaint } from './taintwrite.js';
+import { proactiveVerdict, resolveSpeechOutcome, SPEECH_OUTCOMES } from './speechpolicy.js';
+import { canContact } from './contactgate.js';
+import { scopeOf } from './acl.js';
+const F = Object.freeze;
+export const SAY_TARGETS = F(['owner', 'person', 'group']);
+export const SAY_TOOL_WHY = F(['bad-args', 'bad-refs', 'denied', 'internal', 'no-conversation', 'sticker-unsupported', 'unknown-sticker', 'hourly-limit']);
+export const STICKER_HOURLY_MAX = 20; export const STICKER_WINDOW_MS = 3600000;
+export const DEDUPE_WINDOW_MS = 86400000;
+export const SPEECH_STAGES = F({ intent: ':intent', attempt: ':attempt', result: ':result' });
+export const IDEM_STATES = F(['processing', 'done']);
+const IDEM_KEYS = F(['toolUseId', 'fingerprint', 'state', 'outcome', 'written', 'queued', 'intentId', 'eventId']);
+const FP_KEYS = F(['text', 'to', 'target', 'channel', 'name']);
+const INT = () => ({ ok: false, why: 'internal', message: '刚才没处理好，等下再试' }); const BAD = () => ({ ok: false, why: 'bad-args', message: '参数不对' });
+const str = (v) => typeof v === 'string' && v.length > 0;
+export function idemFingerprint(args) {
+  try {
+    if (args === null || typeof args !== 'object') return '';
+    const s = FP_KEYS.map((k) => { const v = args[k]; return v === undefined || v === null ? '' : String(v); }).join('\u0000');
+    return createHash('sha256').update(s).digest('hex');
+  } catch { return ''; }
+}
+export function readIdemIndex(indexFile) {
+  try {
+    const out = [];
+    for (const line of readFileSync(indexFile, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try { const e = JSON.parse(line); if (e && typeof e === 'object' && !Array.isArray(e)) out.push(e); } catch { /* 坏行跳过 */ }
+    }
+    return out;
+  } catch { return []; }
+}
+export function lookupIdem(indexFile, toolUseId, fingerprint) {
+  let last = null;
+  for (const e of readIdemIndex(indexFile)) if (e && typeof e === 'object' && e.toolUseId === toolUseId) last = e;
+  if (!last) return { state: 'none' };
+  if (last.fingerprint !== fingerprint) return { state: 'conflict' };
+  return IDEM_STATES.includes(last.state) ? { state: last.state, entry: last } : { state: 'conflict' };
+}
+export function appendIdem(indexFile, entry) {
+  try {
+    if (!str(indexFile) || entry === null || typeof entry !== 'object') return false;
+    const clean = {};
+    for (const k of IDEM_KEYS) if (entry[k] !== undefined) clean[k] = entry[k];
+    if (!str(clean.toolUseId) || !str(clean.fingerprint) || !IDEM_STATES.includes(clean.state)) return false;
+    mkdirSync(dirname(indexFile), { recursive: true });
+    appendFileSync(indexFile, `${JSON.stringify(clean)}\n`);
+    return true;
+  } catch { return false; }
+}
+let gateQueue = Promise.resolve();
+export function withOutboundGate(fn) {
+  const run = () => Promise.resolve().then(fn);
+  const p = gateQueue.then(run, run);
+  gateQueue = p.then(() => {}, () => {});
+  return p;
+}
+function timeMs(deps) {
+  const raw = typeof deps.now === 'function' ? deps.now() : new Date();
+  const t = raw instanceof Date ? raw.getTime() : new Date(raw).getTime();
+  if (!Number.isFinite(t)) throw new Error('bad now');
+  return t;
+}
+function appendSpeech(deps, { id, type, body, tags = [], audience }) {
+  const events = readEvents(deps.file);
+  const c = computeWriteTaint({ events, kind: type, refs: [], recallTaintRefs: deps.recallTaintRefs ?? [] });
+  const ts = new Date(timeMs(deps)).toISOString();
+  return openLedger({ file: deps.file }).append({
+    id, turn_id: 'tools', type, action: 'say', ts, recorded_at: ts, body, refs: [], tags,
+    fidelity: 'original', source: { kind: 'her', person_id: null }, audience,
+    taint: c.taint ?? null, taint_refs: c.taint_refs ?? [],
+  });
+}
+const sameAud = (a, b) => !!a && a.kind === b.kind && (a.id ?? null) === (b.id ?? null);
+function readOutcome(e) {
+  const b = typeof e?.body === 'string' ? e.body : '';
+  const o = b.startsWith('outcome:') ? b.slice(8) : '';
+  return SPEECH_OUTCOMES.includes(o) ? o : 'delivery_unknown';
+}
+function tokenFns(deps) {
+  const tk = deps.token && typeof deps.token === 'object' ? deps.token : {};
+  const f = (k) => (typeof tk[k] === 'function' ? tk[k] : null);
+  return { acquire: f('acquire'), release: f('release'), consume: f('consume') };
+}
+const quiet = async (fn) => { if (fn) { try { await fn(); } catch { /* token 钩子不毁已定结果 */ } } };
+export async function perchSay(args, deps) {
+  try {
+    let text, to, target, argCh;
+    try {
+      if (!args || typeof args !== 'object') return BAD();
+      text = args.text; to = args.to; target = args.target; argCh = args.channel;
+    } catch { return BAD(); }
+    if (!str(text) || text.length > 2000 || !SAY_TARGETS.includes(to)) return BAD();
+    if (to !== 'owner' && !str(target)) return BAD();
+    if (!deps || typeof deps !== 'object') return INT();
+    const { file, indexFile, toolUseId, send } = deps;
+    if (!str(file) || !str(indexFile) || !str(toolUseId) || typeof send !== 'function') return INT();
+    const ownerId = deps.ownerId ?? null;
+    const aud = to === 'owner' || (to === 'person' && ownerId !== null && target === ownerId) ? { kind: 'owner', id: null } : { kind: to, id: target };
+    const ac = deps.activeConversation ?? null;
+    if (ac && sameAud(ac.audience, aud)) return { ok: false, why: 'bad-args', message: '现在正在跟对方说话，直接回复就行' };
+    const channel = argCh ?? deps.channel ?? 'default';
+    const fp = idemFingerprint(args);
+    if (!fp) return BAD();
+    const intentId = toolUseId + SPEECH_STAGES.intent;
+    const done = (extra) => { if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', ...extra })) throw new Error('idem'); };
+    if (aud.kind === 'owner' && ac === null) {
+      const look = lookupIdem(indexFile, toolUseId, fp);
+      if (look.state === 'conflict') return BAD();
+      if (look.state === 'done') return { ok: true, queued: true, intentId: look.entry.intentId ?? intentId };
+      if (look.state === 'processing' && readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) { done({ queued: true, intentId }); return { ok: true, queued: true, intentId }; }
+      appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: ['leave'], audience: aud });
+      done({ queued: true, intentId });
+      return { ok: true, queued: true, intentId };
+    }
+    return await withOutboundGate(async () => {
+      try {
+        const look = lookupIdem(indexFile, toolUseId, fp);
+        if (look.state === 'conflict') return BAD();
+        if (look.state === 'done') return { ok: true, outcome: look.entry.outcome ?? 'delivery_unknown' };
+        const evs = readEvents(file);
+        if (look.state === 'processing') {
+          const res = evs.find((e) => e.id === toolUseId + SPEECH_STAGES.result);
+          if (res) return { ok: true, outcome: readOutcome(res) };
+          if (evs.some((e) => e.id === toolUseId + SPEECH_STAGES.attempt)) return { ok: true, outcome: 'delivery_unknown' };
+        }
+        if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
+        const tk = tokenFns(deps);
+        if (tk.acquire && (await tk.acquire()) === false) {
+          appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: text, tags: ['token'], audience: aud });
+          done({ outcome: 'deferred_by_policy' });
+          return { ok: true, outcome: 'deferred_by_policy' };
+        }
+        const defer = async (tags) => {
+          appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: text, tags, audience: aud });
+          done({ outcome: 'deferred_by_policy' });
+          await quiet(tk.release);
+          return { ok: true, outcome: 'deferred_by_policy' };
+        };
+        if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return await defer(['contact']);
+        const sp = deps.speech ?? {};
+        const hour = sp.hour ?? new Date(timeMs(deps)).getHours();
+        const targetKind = aud.kind === 'owner' ? 'owner' : aud.kind === 'group' ? 'group' : 'other';
+        const verdict = proactiveVerdict({ targetKind, sentThisRound: sp.sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);
+        if (verdict.allowed !== true) return await defer([String(verdict.reason ?? 'deferred')]);
+        const nowMs = timeMs(deps);
+        const dup = evs.some((e) => e.type === 'speech-intent' && !(Array.isArray(e.tags) && e.tags.includes('sticker')) && e.id !== intentId && e.body === text && sameAud(e.audience, aud) && Date.parse(e.ts) >= nowMs - DEDUPE_WINDOW_MS && Date.parse(e.ts) <= nowMs);
+        if (dup) {
+          appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: text, tags: ['duplicate-24h'], audience: aud });
+          done({ outcome: 'delivery_unknown' });
+          await quiet(tk.release);
+          return { ok: true, outcome: 'delivery_unknown' };
+        }
+        if (!evs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: [], audience: aud });
+        appendSpeech(deps, { id: toolUseId + SPEECH_STAGES.attempt, type: 'delivery-attempt', body: text, tags: [], audience: aud });
+        let res;
+        try { res = await send({ channel, to: aud.kind, target: aud.kind === 'owner' ? null : aud.id, audience: aud, text }); } catch { res = { ok: false }; }
+        const outcome = resolveSpeechOutcome({ verdict: { allowed: true }, send: res }) ?? 'delivery_unknown';
+        appendSpeech(deps, { id: toolUseId + SPEECH_STAGES.result, type: 'delivery-result', body: 'outcome:' + outcome, tags: [], audience: aud });
+        done({ outcome });
+        await quiet(outcome === 'blocked_by_platform' ? tk.release : tk.consume);
+        return { ok: true, outcome };
+      } catch { return INT(); }
+    });
+  } catch { return INT(); }
+}
+export async function perchSticker(args, deps) {
+  try {
+    let name;
+    try {
+      if (!args || typeof args !== 'object') return BAD();
+      name = args.name;
+    } catch { return BAD(); }
+    if (!str(name)) return BAD();
+    if (!deps || typeof deps !== 'object') return INT();
+    const { file, indexFile, toolUseId } = deps;
+    if (!str(file) || !str(indexFile) || !str(toolUseId)) return INT();
+    const catalog = deps.stickerCatalog;
+    if (!Array.isArray(catalog) || !catalog.includes(name)) return { ok: false, why: 'unknown-sticker', message: '没有这个表情', available: Array.isArray(catalog) ? [...catalog] : [] };
+    const ac = deps.activeConversation;
+    if (!ac || typeof ac !== 'object' || !ac.audience || typeof ac.audience !== 'object') return { ok: false, why: 'no-conversation', message: '没有在聊天，发表情要在回复里' };
+    if (deps.channelCaps?.sticker !== true) return { ok: false, why: 'sticker-unsupported', message: '这个渠道发不了表情' };
+    const fp = idemFingerprint(args);
+    if (!fp) return BAD();
+    const aud = ac.audience;
+    const intentId = toolUseId + SPEECH_STAGES.intent;
+    return await withOutboundGate(async () => {
+      try {
+        const look = lookupIdem(indexFile, toolUseId, fp);
+        if (look.state === 'conflict') return BAD();
+        if (look.state === 'done') return { ok: true };
+        if (look.state === 'processing' && readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) {
+          if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', eventId: intentId })) throw new Error('idem');
+          return { ok: true };
+        }
+        if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
+        const nowMs = timeMs(deps);
+        const count = readEvents(file).filter((e) => {
+          if (e.type !== 'speech-intent' || !Array.isArray(e.tags) || !e.tags.includes('sticker')) return false;
+          const t = Date.parse(e.ts);
+          return t <= nowMs && t > nowMs - STICKER_WINDOW_MS;
+        }).length;
+        if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
+        appendSpeech(deps, { id: intentId, type: 'speech-intent', body: name, tags: ['sticker'], audience: aud });
+        if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', eventId: intentId })) throw new Error('idem');
+        return { ok: true };
+      } catch { return INT(); }
+    });
+  } catch { return INT(); }
+}
