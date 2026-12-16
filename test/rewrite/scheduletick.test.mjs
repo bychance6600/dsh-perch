@@ -33,6 +33,8 @@ test('scheduler 边界：wakesPerDay 0–4；0 → 空槽位 / daily-limit（含
     assert.deepEqual(shouldWake({ minute: 600, scheduled: true, eveningSummary: true }, p), { ok: true, wake: false, why: 'daily-limit' });
   }
   assert.equal(shouldWake({ minute: 1370, eveningSummary: true }, { wakesPerDay: 0, eveningSummary: true }).why, 'daily-limit');
+  for (const minute of [0, 1439]) assert.deepEqual(shouldWake({ minute, scheduled: true, eveningSummary: true }, { wakesPerDay: 0, eveningSummary: true }), { ok: true, wake: false, why: 'daily-limit' });
+  assert.deepEqual(shouldWake({ minute: 600, isRestDay: true, scheduled: true }, { wakesPerDay: 0 }), { ok: true, wake: false, why: 'daily-limit' });
   for (const n of [1, 2, 3, 4]) assert.equal(scheduleDay({ seed: 's', wakesPerDay: n }).slots.length, n);
 });
 test('planDay / id / 三事件：确定性、改配置次日生效、validateEvent 合法', () => {

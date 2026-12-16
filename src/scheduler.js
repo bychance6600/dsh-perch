@@ -144,11 +144,11 @@ export function shouldWake(input, policy) {
   try {
     if (!isObj(input)) return { ok: false, wake: false, why: 'bad-input' };
     const p = resolveSchedulePolicy(policy);
+    if (p.wakesPerDay === 0) return { ok: true, wake: false, why: 'daily-limit' };
     if (input.isRestDay === true) return { ok: true, wake: false, why: 'rest-day' };
     const minute = input.minute;
     if (!isIntIn(minute, 0, 1439)) return { ok: false, wake: false, why: 'bad-input' };
     if (minute < p.window.start || minute >= p.window.end) return { ok: true, wake: false, why: 'outside-window' };
-    if (p.wakesPerDay === 0) return { ok: true, wake: false, why: 'daily-limit' };
     const wakesToday = input.wakesToday;
     if (isFiniteNum(wakesToday) && wakesToday >= 0 && wakesToday >= p.wakesPerDay) {
       return { ok: true, wake: false, why: 'daily-limit' };
