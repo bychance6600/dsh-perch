@@ -28,9 +28,9 @@ export async function appendEventHardened(opts) {
 }
 const keyOf = (key) => (Buffer.isBuffer(key) && key.length === 32 ? key : typeof key === 'string' && /^[0-9a-fA-F]{64}$/.test(key) ? Buffer.from(key, 'hex') : null);
 /** AES-256-GCM → `{v:1, iv, tag, data}`（全 base64）；key 无效/数据不可序列化 → null。 */
-export function sealSecrets({ data, key } = {}) {
+export function sealSecrets(a = {}) {
   try {
-    const k = keyOf(key); if (!k) return null;
+    const { data, key } = isObj(a) ? a : {}; const k = keyOf(key); if (!k) return null;
     const text = JSON.stringify(data); if (typeof text !== 'string') return null;
     const iv = randomBytes(12); const c = createCipheriv('aes-256-gcm', k, iv);
     const ct = Buffer.concat([c.update(text, 'utf8'), c.final()]).toString('base64'); const tag = c.getAuthTag().toString('base64');
@@ -38,9 +38,9 @@ export function sealSecrets({ data, key } = {}) {
   } catch { return null; }
 }
 /** 解密对象；错 key/坏 blob → null（永不抛）。 */
-export function openSecrets({ blob, key } = {}) {
+export function openSecrets(a = {}) {
   try {
-    const k = keyOf(key); if (!k) return null;
+    const { blob, key } = isObj(a) ? a : {}; const k = keyOf(key); if (!k) return null;
     const b = typeof blob === 'string' ? JSON.parse(blob) : blob;
     if (!isObj(b) || b.v !== 1 || !isStr(b.iv) || !isStr(b.tag) || typeof b.data !== 'string') return null;
     const iv = Buffer.from(b.iv, 'base64'); const tag = Buffer.from(b.tag, 'base64');
@@ -50,8 +50,8 @@ export function openSecrets({ blob, key } = {}) {
   } catch { return null; }
 }
 /** 0600 原子写（tmp+rename）；key 缺 → no-key 且不落任何盘（不写明文）。 */
-export function writeSecretsFile({ file, data, key, fsImpl } = {}) {
-  const fsi = fsOf(fsImpl); let tmp = null;
+export function writeSecretsFile(a = {}) {
+  const { file, data, key, fsImpl } = isObj(a) ? a : {}; const fsi = fsOf(fsImpl); let tmp = null;
   try {
     if (!isStr(file)) return { ok: false, why: 'bad-args' };
     if (key === undefined || key === null || key === '') return { ok: false, why: 'no-key' };
@@ -65,15 +65,15 @@ export function writeSecretsFile({ file, data, key, fsImpl } = {}) {
   } catch (error) { if (tmp) { try { fsi.unlinkSync(tmp); } catch { /* 忽略 */ } } return { ok: false, why: 'io', error }; }
 }
 /** 读回解密对象；不存在 → not-found，坏 blob/错 key → bad-secret；不建文件。 */
-export function readSecretsFile({ file, key, fsImpl } = {}) {
+export function readSecretsFile(a = {}) {
   try {
-    if (!isStr(file)) return { ok: false, why: 'bad-args' };
+    const { file, key, fsImpl } = isObj(a) ? a : {}; if (!isStr(file)) return { ok: false, why: 'bad-args' };
     let raw; try { raw = fsOf(fsImpl).readFileSync(file, 'utf8'); } catch (e) { return e?.code === 'ENOENT' ? { ok: false, why: 'not-found' } : { ok: false, why: 'io', error: e }; }
     const data = openSecrets({ blob: raw, key });
     return data === null ? { ok: false, why: 'bad-secret' } : data;
   } catch (error) { return { ok: false, why: 'bad-secret', error }; }
 }
-export const secretsFile = (root) => path.join(root, 'secrets.json');
+export const secretsFile = (root) => path.join(String(root ?? ''), 'secrets.json');
 const IDEM_SUFFIX = { 'speech-intent': 'intent', 'speech-suppressed': 'intent', 'delivery-attempt': 'attempt', 'delivery-result': 'result' };
 /** 账本为真相重建幂等条目（fingerprint 未知 → null）。id 末个 `:` 后是 intent/attempt/result，前缀是 toolUseId（可含冒号）。 */
 export function idemEntriesFromLedger(events) {
@@ -93,8 +93,8 @@ export function idemEntriesFromLedger(events) {
 }
 /** 读账本（严格：半行/坏 JSON/坏对象 → ledger-corrupt）→ 账本条目为准 → 旧索引只补 fingerprint → 原子写回。
  * 写索引失败返回 `{ok:true, rebuilt:true, writeFailed:true}` 不拦；坏索引行丢弃。 */
-export function rebuildIdemIndex({ indexFile, ledgerFile, fsImpl } = {}) {
-  const fsi = fsOf(fsImpl);
+export function rebuildIdemIndex(a = {}) {
+  const { indexFile, ledgerFile, fsImpl } = isObj(a) ? a : {}; const fsi = fsOf(fsImpl);
   try {
     if (!isStr(indexFile) || !isStr(ledgerFile)) return { ok: false, why: 'bad-args' };
     const old = new Map();
@@ -131,14 +131,15 @@ export function rebuildIdemIndex({ indexFile, ledgerFile, fsImpl } = {}) {
   } catch (error) { return { ok: false, why: 'io', error }; }
 }
 /** 账本复制到 `<backups>/<ts>/events.jsonl`，滚动保留最近 keep 份；绝不复制 secrets。 */
-export function backupRoll({ root, now, keep = 3, fsImpl, backupDir } = {}) {
-  const fsi = fsOf(fsImpl);
+export function backupRoll(a = {}) {
+  const { root, now, keep = 3, fsImpl, backupDir } = isObj(a) ? a : {}; const fsi = fsOf(fsImpl);
   try {
     if (!isStr(root) || !Number.isInteger(keep) || keep < 1) return { ok: false, why: 'bad-args' };
     const paths = pathsFor(root); const bRoot = isStr(backupDir) ? backupDir : paths.backups;
     const buf = fsi.readFileSync(paths.events); const base = stampOf(isoOf(now));
     fsi.mkdirSync(bRoot, { recursive: true });
-    let name = base; for (let n = 0; fsi.existsSync(path.join(bRoot, name)); n += 1) name = `${base}-${n + 1}`;
+    let max = -1; for (const d of fsi.readdirSync(bRoot, { withFileTypes: true })) { if (!d.isDirectory()) continue; const n = d.name === base ? 0 : d.name.startsWith(`${base}-`) ? Number(d.name.slice(base.length + 1)) : NaN; if (Number.isInteger(n) && n > max) max = n; }
+    const name = max < 0 ? base : `${base}-${String(max + 1).padStart(6, '0')}`; // 同毫秒定宽递增（按现有最大序号续，而不是找第一个空位）
     const dir = path.join(bRoot, name); fsi.mkdirSync(dir); fsi.writeFileSync(path.join(dir, 'events.jsonl'), buf);
     const dirs = fsi.readdirSync(bRoot, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort().reverse();
     const kept = dirs.slice(0, keep).map((d) => path.join(bRoot, d)); const pruned = dirs.slice(keep).map((d) => path.join(bRoot, d));
@@ -147,8 +148,8 @@ export function backupRoll({ root, now, keep = 3, fsImpl, backupDir } = {}) {
   } catch (error) { return { ok: false, why: 'io', error }; }
 }
 /** 完全删除（B12）：先停（stopped===true）才删；只删 root 内；宿主三项列 unverified 不承诺。 */
-export function fullDelete({ root, stopped, fsImpl } = {}) {
-  const fsi = fsOf(fsImpl);
+export function fullDelete(a = {}) {
+  if (!isObj(a)) return { ok: false, why: 'bad-args' }; const { root, stopped, fsImpl } = a; const fsi = fsOf(fsImpl);
   if (stopped !== true) return { ok: false, why: 'not-stopped' };
   if (!isStr(root)) return { ok: false, why: 'bad-args' };
   const deleted = []; const unverified = ['host-attachments', 'host-sessions', 'archives'];
@@ -174,8 +175,8 @@ export function fullDelete({ root, stopped, fsImpl } = {}) {
   } catch (error) { return { ok: false, why: 'io', partial: true, deleted, error }; }
 }
 /** 物理损坏专用修复通道（H13）：只写新链段 repairs/repair-<ts>.jsonl（首行链头 links_to）+ 审计；旧账本一字节不动。 */
-export function repairLedger({ file, reason, now, fsImpl, repairDir } = {}) {
-  const fsi = fsOf(fsImpl);
+export function repairLedger(a = {}) {
+  const { file, reason, now, fsImpl, repairDir } = isObj(a) ? a : {}; const fsi = fsOf(fsImpl);
   try {
     if (!isStr(file) || typeof reason !== 'string' || reason.trim() === '') return { ok: false, why: 'bad-args' };
     let raw = ''; try { raw = fsi.readFileSync(file, 'utf8'); } catch (e) { if (e?.code !== 'ENOENT') return { ok: false, why: 'io', error: e }; }
@@ -187,7 +188,7 @@ export function repairLedger({ file, reason, now, fsImpl, repairDir } = {}) {
     const at = isoOf(now); const dir = isStr(repairDir) ? repairDir : path.join(path.dirname(file), 'repairs');
     fsi.mkdirSync(dir, { recursive: true });
     const base = `repair-${stampOf(at)}`; let suffix = '';
-    for (let n = 0; fsi.existsSync(path.join(dir, `${base}${suffix}.jsonl`)) || fsi.existsSync(path.join(dir, `${base}${suffix}.audit.json`)); n += 1) suffix = `-${n + 1}`;
+    for (let n = 0; fsi.existsSync(path.join(dir, `${base}${suffix}.jsonl`)) || fsi.existsSync(path.join(dir, `${base}${suffix}.audit.json`)); n += 1) suffix = `-${String(n + 1).padStart(6, '0')}`;
     const segmentPath = path.join(dir, `${base}${suffix}.jsonl`); const auditPath = path.join(dir, `${base}${suffix}.audit.json`);
     const header = { type: 'chain-repair', reason, links_to: oldHead, at, source_file: file };
     const audit = { reason, at, source_file: file, new_segment: segmentPath, old_head: oldHead, repaired_by: 'store' };
