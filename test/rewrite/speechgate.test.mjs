@@ -21,18 +21,20 @@ test('常量：七条规则/默认值/留话形态/事件类型均冻结', () =>
   assert.equal(GROUP_COOLDOWN_MIN, 10);
   assert.equal(SUPPRESSED_EVENT, 'speech-suppressed');
   assert.ok(Object.isFrozen(LEAVE_FORM));
+  assert.equal(LEAVE_FORM.kind, 'sticky-note');
+  assert.equal(LEAVE_FORM.surface, 'ui');
   assert.equal(LEAVE_FORM.tool, 'perch_say');
   assert.equal(LEAVE_FORM.to, 'owner');
   assert.equal(LEAVE_FORM.async, true);
   assert.equal(LEAVE_FORM.inbox, false);
   assert.equal('via' in LEAVE_FORM, false);
   assert.deepEqual({ ...LEAVE_FORM },
-    { tool: 'perch_say', to: 'owner', async: true, inbox: false });
+    { kind: 'sticky-note', surface: 'ui', tool: 'perch_say', to: 'owner', async: true, inbox: false });
   assert.ok(Object.isFrozen(LEAVE_EVENT_TYPES));
   assert.deepEqual([...LEAVE_EVENT_TYPES], ['speech-intent', 'delivery-attempt', 'delivery-result']);
   const s = leaveShape();
   assert.deepEqual(s, LEAVE_FORM);
-  assert.deepEqual(s, { tool: 'perch_say', to: 'owner', async: true, inbox: false });
+  assert.deepEqual(s, { kind: 'sticky-note', surface: 'ui', tool: 'perch_say', to: 'owner', async: true, inbox: false });
   assert.notEqual(s, LEAVE_FORM);
   s.to = 'x';
   assert.equal(LEAVE_FORM.to, 'owner');

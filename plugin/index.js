@@ -48,6 +48,7 @@ function toolDeps(config, exec) {
     resolvePath: fn('resolvePath', (p) => path.resolve(ws, p)),
     ownerId: c.ownerId ?? null,
     channel: c.channel ?? 'default',
+    accountId: c.accountId,
     activeConversation: null,
     speech: {},
     contact: null,

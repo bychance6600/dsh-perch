@@ -4,7 +4,9 @@ import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { openLedger } from './ledger.js'; import { readEvents } from './snapshot.js';
 import { computeWriteTaint } from './taintwrite.js';
-import { proactiveVerdict, resolveSpeechOutcome, SPEECH_OUTCOMES } from './speechpolicy.js';
+import { proactiveVerdict, SPEECH_OUTCOMES } from './speechpolicy.js';
+import { groupDeliveryVerdict } from './speechgate.js';
+import { speechOutcomeOfDelivery } from './adaptercontract.js';
 import { canContact } from './contactgate.js';
 import { scopeOf } from './acl.js';
 const F = Object.freeze;
@@ -70,13 +72,37 @@ function appendSpeech(deps, { id, type, body, tags = [], audience }) {
   const events = readEvents(deps.file);
   const c = computeWriteTaint({ events, kind: type, refs: [], recallTaintRefs: deps.recallTaintRefs ?? [] });
   const ts = new Date(timeMs(deps)).toISOString();
+  const tagList = Array.isArray(tags) ? tags.slice() : [];
+  if (str(deps.accountId) && !tagList.some((t) => typeof t === 'string' && t.startsWith('account:'))) tagList.push(`account:${deps.accountId}`);
   return openLedger({ file: deps.file }).append({
-    id, turn_id: 'tools', type, action: 'say', ts, recorded_at: ts, body, refs: [], tags,
+    id, turn_id: 'tools', type, action: 'say', ts, recorded_at: ts, body, refs: [], tags: tagList,
     fidelity: 'original', source: { kind: 'her', person_id: null }, audience,
     taint: c.taint ?? null, taint_refs: c.taint_refs ?? [],
   });
 }
 const sameAud = (a, b) => !!a && a.kind === b.kind && (a.id ?? null) === (b.id ?? null);
+const ACCOUNT_EVENT_TYPES = ['speech-intent', 'delivery-attempt', 'delivery-result', 'speech-suppressed'];
+const DENIED = () => ({ ok: false, why: 'denied', message: '账号对不上' });
+function accountConflict(evs, deps) {
+  const want = str(deps.accountId) ? deps.accountId : undefined;
+  for (const e of evs) {
+    if (!e || typeof e !== 'object' || !ACCOUNT_EVENT_TYPES.includes(e.type)) continue;
+    const tags = Array.isArray(e.tags) ? e.tags : [];
+    for (const t of tags) {
+      if (typeof t === 'string' && t.startsWith('account:') && t.slice(8) !== want) return true;
+    }
+  }
+  return false;
+}
+function deliveryStatusOf(res) {
+  try {
+    if (!res || typeof res !== 'object') return 'unknown';
+    if (res.status === 'sent' || res.status === 'failed' || res.status === 'unknown') return res.status;
+    if (res.ok === false) return 'failed';
+    if (res.ok === true) return res.confirmed === true ? 'sent' : 'unknown';
+    return 'unknown';
+  } catch { return 'unknown'; }
+}
 function readOutcome(e) {
   const b = typeof e?.body === 'string' ? e.body : '';
   const o = b.startsWith('outcome:') ? b.slice(8) : '';
@@ -114,8 +140,10 @@ export async function perchSay(args, deps) {
       const look = lookupIdem(indexFile, toolUseId, fp);
       if (look.state === 'conflict') return BAD();
       if (look.state === 'done') return doneRes(look.entry);
+      const leaveEvs = readEvents(file);
+      if (accountConflict(leaveEvs, deps)) return DENIED();
       if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
-      if (!readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: ['leave'], audience: aud });
+      if (!leaveEvs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: ['leave'], audience: aud });
       done({ queued: true, intentId });
       return { ok: true, queued: true, intentId };
     }
@@ -125,6 +153,7 @@ export async function perchSay(args, deps) {
         if (look.state === 'conflict') return BAD();
         if (look.state === 'done') return doneRes(look.entry);
         const evs = readEvents(file);
+        if (accountConflict(evs, deps)) return DENIED();
         if (look.state === 'processing') {
           const res = evs.find((e) => e.id === toolUseId + SPEECH_STAGES.result);
           if (res) return { ok: true, outcome: readOutcome(res) };
@@ -146,23 +175,31 @@ export async function perchSay(args, deps) {
         if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return await defer(['contact']);
         const sp = deps.speech ?? {};
         const hour = sp.hour ?? new Date(timeMs(deps)).getHours();
-        const targetKind = aud.kind === 'owner' ? 'owner' : aud.kind === 'group' ? 'group' : 'other';
-        const verdict = proactiveVerdict({ targetKind, sentThisRound: sp.sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);
-        if (verdict.allowed !== true) return await defer([String(verdict.reason ?? 'deferred')]);
+        if (aud.kind === 'group') {
+          const gv = groupDeliveryVerdict(deps.groupInput, deps.groupPolicy);
+          if (gv.allowed !== true) return await defer([String(gv.reason ?? 'deferred')]);
+        } else {
+          const targetKind = aud.kind === 'owner' ? 'owner' : 'other';
+          const verdict = proactiveVerdict({ targetKind, sentThisRound: sp.sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);
+          if (verdict.allowed !== true) return await defer([String(verdict.reason ?? 'deferred')]);
+        }
         const nowMs = timeMs(deps);
         const dup = evs.some((e) => e.type === 'speech-intent' && !(Array.isArray(e.tags) && e.tags.includes('sticker')) && e.id !== intentId && e.body === text && sameAud(e.audience, aud) && Date.parse(e.ts) >= nowMs - DEDUPE_WINDOW_MS && Date.parse(e.ts) <= nowMs);
         if (dup) {
           appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: text, tags: ['duplicate-24h'], audience: aud });
-          done({ outcome: 'delivery_unknown' });
+          done({ outcome: 'deferred_by_policy' });
           await quiet(tk.release);
-          return { ok: true, outcome: 'delivery_unknown' };
+          return { ok: true, outcome: 'deferred_by_policy' };
         }
         if (!evs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: [], audience: aud });
         appendSpeech(deps, { id: toolUseId + SPEECH_STAGES.attempt, type: 'delivery-attempt', body: text, tags: [], audience: aud });
         let res;
-        try { res = await send({ channel, to: aud.kind, target: aud.kind === 'owner' ? null : aud.id, audience: aud, text }); } catch { res = { ok: false }; }
-        const outcome = resolveSpeechOutcome({ verdict: { allowed: true }, send: res }) ?? 'delivery_unknown';
-        appendSpeech(deps, { id: toolUseId + SPEECH_STAGES.result, type: 'delivery-result', body: 'outcome:' + outcome, tags: [], audience: aud });
+        try { res = await send({ channel, to: aud.kind, target: aud.kind === 'owner' ? null : aud.id, audience: aud, text }); } catch { res = { status: 'unknown' }; }
+        const status = deliveryStatusOf(res);
+        const outcome = speechOutcomeOfDelivery(status) ?? 'delivery_unknown';
+        let retcode = null;
+        try { if (status === 'failed' && res && typeof res === 'object' && res.retcode !== undefined && res.retcode !== null) retcode = res.retcode; } catch {}
+        appendSpeech(deps, { id: toolUseId + SPEECH_STAGES.result, type: 'delivery-result', body: 'outcome:' + outcome, tags: retcode === null ? [] : [`retcode:${retcode}`], audience: aud });
         done({ outcome });
         await quiet(outcome === 'blocked_by_platform' ? tk.release : tk.consume);
         return { ok: true, outcome };

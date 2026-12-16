@@ -21,26 +21,37 @@ function isPlainObject(v) {
 const isNonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
 
 /**
- * 结构化点名对象：msg.addressedTo（数组）或 msg.mentions（数组）中的非空字符串 QQ 号，
- * 保序去重；坏输入 → []。永不抛。
+ * 结构化点名对象：只认 msg.addressedTo（字符串/数字 id 数组）中的 QQ 号，
+ * 保序去重转字符串；坏输入 → []。永不抛。
  */
 export function addressedTo(msg) {
   try {
     if (!isPlainObject(msg)) return [];
-    let list = null;
-    try { if (Array.isArray(msg.addressedTo)) list = msg.addressedTo; } catch { return []; }
-    if (list === null) { try { if (Array.isArray(msg.mentions)) list = msg.mentions; } catch { return []; } }
-    if (list === null) return [];
+    let list;
+    try { list = msg.addressedTo; } catch { return []; }
+    if (!Array.isArray(list)) return [];
     const out = [], seen = new Set();
     const n = list.length;
     for (let i = 0; i < n; i += 1) {
-      const id = list[i];
+      let id = list[i];
+      if (typeof id === 'number' && Number.isFinite(id)) id = String(id);
       if (!isNonEmptyString(id) || seen.has(id)) continue;
       seen.add(id);
       out.push(id);
     }
     return out;
   } catch { return []; }
+}
+
+/** mentionedSelf 派生：addressedTo 是否含 String(accountId)；accountId 缺 → false。永不抛。 */
+export function mentionedSelfOf(msg, accountId) {
+  try {
+    let id = accountId;
+    if (id === undefined && isPlainObject(msg)) id = msg.accountId;
+    if (typeof id === 'number' && Number.isFinite(id)) id = String(id);
+    if (!isNonEmptyString(id)) return false;
+    return addressedTo(msg).includes(id);
+  } catch { return false; }
 }
 
 /** selfIds 可字符串或字符串数组（非空）；任一 selfId ∈ addressedTo(msg) → true；否则 false。永不抛。 */
@@ -90,7 +101,7 @@ export function groupMessage(msg) {
     const segments = msg.segments;
     if (Array.isArray(segments)) segment = segments.slice();
     else { const text = msg.text; if (typeof text === 'string') segment = text; }
-    return { sender, addressedTo: addressedTo(msg), replyTo, topic, segment };
+    return { sender, addressedTo: addressedTo(msg), mentionedSelf: mentionedSelfOf(msg), replyTo, topic, segment };
   } catch { return null; }
 }
 

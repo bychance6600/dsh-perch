@@ -103,8 +103,43 @@ function cmpSpeaker(a, b) {
  * 群状态派生：{ ok, groupId, messages, topic, speakers, lastSpokeAt, aiStreak }。
  * 失败（events 非数组 / groupId 非非空串 / 顶层读抛）→ ok:false，其余字段 null。
  */
+const idText = (v) => {
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  return isNonEmptyString(v) ? v : null;
+};
+function botInfoOf(o) {
+  const accountId = idText(rd(o, 'accountId'));
+  const sisters = new Set();
+  try {
+    const si = rd(o, 'sisterIds');
+    if (Array.isArray(si) || si instanceof Set) for (const v of si) { const s = idText(v); if (s !== null) sisters.add(s); }
+  } catch { /* 忽略坏集合 */ }
+  return { accountId, sisters, has: accountId !== null || sisters.size > 0 };
+}
+function senderIdsOf(ev) {
+  const ids = new Set();
+  const add = (v) => {
+    if (v !== null && typeof v === 'object') { const id = idText(rd(v, 'id')); if (id !== null) ids.add(id); return; }
+    const s = idText(v); if (s !== null) ids.add(s);
+  };
+  add(rd(ev, 'sender')); add(rd(ev, 'senderId')); add(rd(ev, 'fromId')); add(rd(ev, 'userId'));
+  const src = sourceOf(ev);
+  add(rd(src, 'person_id')); add(rd(src, 'senderId')); add(rd(src, 'accountId')); add(rd(src, 'userId')); add(rd(src, 'qq'));
+  return ids;
+}
+function isBotEv(ev, info) {
+  if (isHer(ev)) return true;
+  if (!info.has) return false;
+  for (const id of senderIdsOf(ev)) if (id === info.accountId || info.sisters.has(id)) return true;
+  return false;
+}
+function isSisterEv(ev, info) {
+  if (info.sisters.size === 0) return false;
+  for (const id of senderIdsOf(ev)) if (info.sisters.has(id)) return true;
+  return false;
+}
 export function groupState(events, groupId, opts) {
-  const fail = { ok: false, groupId: null, messages: null, topic: null, speakers: null, lastSpokeAt: null, aiStreak: null };
+  const fail = { ok: false, groupId: null, messages: null, topic: null, speakers: null, lastSpokeAt: null, aiStreak: null, aiStreakKind: null, sisters: null };
   try {
     if (!Array.isArray(events) || !isNonEmptyString(groupId)) return fail;
     const gid = String(groupId);
@@ -135,9 +170,16 @@ export function groupState(events, groupId, opts) {
       spk.set(personId, { personId, lastTs: tsString(rd(ev, 'ts')) });
     }
     const speakers = [...spk.values()].sort(cmpSpeaker);
-    let aiStreak = 0;
-    for (let i = sorted.length - 1; i >= 0 && isHer(sorted[i]); i -= 1) aiStreak += 1;
-    return { ok: true, groupId: gid, messages, topic, speakers, lastSpokeAt, aiStreak };
+    const info = botInfoOf(o);
+    let aiStreak = 0, hasSister = false;
+    for (let i = sorted.length - 1; i >= 0; i -= 1) {
+      const ev = sorted[i];
+      if (!isBotEv(ev, info)) break;
+      aiStreak += 1;
+      if (isSisterEv(ev, info)) hasSister = true;
+    }
+    const aiStreakKind = aiStreak > 0 && hasSister ? 'sisters' : 'others';
+    return { ok: true, groupId: gid, messages, topic, speakers, lastSpokeAt, aiStreak, aiStreakKind, sisters: aiStreakKind === 'sisters' };
   } catch { return fail; }
 }
 /**
