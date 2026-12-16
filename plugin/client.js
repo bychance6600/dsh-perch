@@ -25,7 +25,9 @@ window.__ModuleLoader__.load({
       '@media (max-width:600px){.perch-app .perch-dm-field{flex-basis:100%} .perch-app .perch-dm-item,.perch-app .perch-dm-audit-item{padding:10px 12px}}' +
       ' .perch-app .perch-about-card{margin:14px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-about-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-about-sys{color:#C1D6E1;font-size:12px;margin:4px 0;overflow-wrap:anywhere} .perch-app .perch-about-links{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0} .perch-app .perch-about-link{color:#FFDA9E;overflow-wrap:anywhere} .perch-app .perch-about-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-about-field{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 4px;font-size:13px;overflow-wrap:anywhere} .perch-app .perch-about-field b{color:#FFDA9E;font-weight:500} .perch-app .perch-about-meta{color:#C1D6E1;font-size:12px} .perch-app .perch-about-log{margin:6px 0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px;white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:220px;overflow:auto} .perch-app .perch-about-fb{display:flex;flex-direction:column;gap:4px;margin:8px 0;color:#C1D6E1;font-size:13px} .perch-app .perch-about-in{font:inherit;min-width:0;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid rgba(255,218,158,.35);border-radius:8px;background:#081729;color:#FFF3DC} .perch-app .perch-about-done{color:#BCE6DD;font-size:13px}' +
       '@media (max-width:600px){.perch-app .perch-about-card{padding:10px 12px} .perch-app .perch-about-in{width:100%} .perch-app .perch-about-field{flex-direction:column;gap:0}}' +
-      '@media (prefers-reduced-motion:reduce){.perch-app .perch-art-feather{animation:none}}';
+      '@media (prefers-reduced-motion:reduce){.perch-app .perch-art-feather{animation:none}}' +
+      ' .perch-app .perch-host-warn{margin:0 0 12px;padding:10px 14px;border:1px solid #FFDA9E;border-radius:10px;background:rgba(255,218,158,.12);color:#FFDA9E;font-size:14px;overflow-wrap:anywhere}' +
+      '@media (max-width:600px){.perch-app .perch-host-warn{padding:8px 10px;font-size:13px}}';
 
     const STOP_TEXT = {
       'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新',
@@ -1434,10 +1436,20 @@ window.__ModuleLoader__.load({
       const [entry, setEntry] = useState(null);
       const [error, setError] = useState('');
       const [busy, setBusy] = useState(false);
+      const [hostWarn, setHostWarn] = useState('');
 
       useEffect(() => {
         let alive = true;
         Promise.resolve(api.fetchEntry ? api.fetchEntry() : null).then((r) => { if (alive) setEntry(r || { ok: false }); }, () => { if (alive) setEntry({ ok: false }); });
+        return () => { alive = false; };
+      }, []);
+      useEffect(() => {
+        let alive = true;
+        Promise.resolve(getJson('/perch/api/host-compat')).then((d) => {
+          if (!alive || !d || d.compatible !== false) return;
+          const labels = Array.isArray(d.missing) ? d.missing.map((m) => m && typeof m.label === 'string' ? m.label : '').filter((s) => s !== '') : [];
+          setHostWarn('宿主版本不兼容/缺某能力：' + labels.join('、'));
+        }, () => {});
         return () => { alive = false; };
       }, []);
 
@@ -1473,6 +1485,7 @@ window.__ModuleLoader__.load({
       else action = note(entry ? STOP_TEXT[entry.reason] || '暂时打不开' : '正在看看…');
 
       return h('div', { className: 'perch-app' },
+        hostWarn ? h('div', { className: 'perch-host-warn', role: 'status' }, hostWarn) : null,
         h('div', { className: 'perch-hero' },
           h('div', { className: 'perch-hero-copy' },
             h('p', { className: 'perch-date' }, dateText),

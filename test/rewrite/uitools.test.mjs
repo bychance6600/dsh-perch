@@ -95,10 +95,10 @@ test('guard 先于 restrict：白名单放行、其余拒、restrict 抛错不�
   assert.equal(bad.seen.guards.length, 1);
   assert.deepEqual(bad.seen.restricts[0].allow, [...ALLOWED_HOST_TOOLS]);
   for (const d of bad.seen.disposers) if (typeof d === 'function') d();
-  assert.equal(bad.seen.disposed, 45);
+  assert.equal(bad.seen.disposed, 46);
 
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 46);
+  assert.equal(seen.disposed, 47);
 });
 
 test('execute 分派：记住/翻旧事/日记/反思/重演/留话/表情/读/看/听', async (t) => {
@@ -158,7 +158,7 @@ test('缺 send 时留话仍 queued，indexFile 缺省派生', async (t) => {
   assert.deepEqual(say, { ok: true, queued: true, intentId: 's1:intent' });
 });
 
-test('guard 安装失败即中止：apply 抛错、不 restrict、不注册', () => {
+test('guard 安装失败即中止：apply 不抛、不 restrict、不注册，console.warn 可读', () => {
   const seen = { registered: 0, restricts: 0 };
   const ctx = {
     webServer: { register: () => () => {} },
@@ -169,20 +169,22 @@ test('guard 安装失败即中止：apply 抛错、不 restrict、不注册', ()
       register() { seen.registered += 1; return () => {}; },
     },
   };
-  assert.throws(() => apply(ctx, {}), /guard installation failed/);
+  const orig = console.warn, warns = []; console.warn = (...a) => { warns.push(a.join(' ')); };
+  try { assert.doesNotThrow(() => apply(ctx, {})); } finally { console.warn = orig; }
   assert.equal(seen.registered, 0);
   assert.equal(seen.restricts, 0);
+  assert.ok(warns.some((w) => w.includes('工具守卫装配失败，工具未注册')));
 });
 
-test('无 tools：apply 不抛、路由照常 33 条、清理不崩', (t) => {
+test('无 tools：apply 不抛、路由照常 34 条、清理不崩', (t) => {
   const { ctx, seen } = makeCtx({ noTools: true });
   assert.doesNotThrow(() => apply(ctx, cfgOf(t)));
-  assert.equal(seen.routes.length, 33);
+  assert.equal(seen.routes.length, 34);
   assert.equal(seen.registered.length, 0);
   assert.equal(seen.guards.length, 0);
   assert.equal(seen.restricts.length, 0);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 33);
+  assert.equal(seen.disposed, 34);
 });
 
 test('静态：plugin 无 lib 引用、不另写名字数组', () => {

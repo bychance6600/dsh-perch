@@ -85,7 +85,7 @@ test('host: 渠道全关短路（不 new WebSocket/不建文件/不起定时器�
       if (qq) cfg.qq = qq;
       const { ctx, seen } = makeCtx();
       apply(ctx, cfg);
-      assert.equal(seen.routes.length, 33);
+      assert.equal(seen.routes.length, 34);
       const route = seen.routes.find((r) => r.path === QQ_PATH);
       assert.ok(route, 'qq-status 路由已注册');
       assert.equal(route.kind, 'exact');

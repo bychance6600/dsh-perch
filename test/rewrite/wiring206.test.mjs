@@ -39,9 +39,9 @@ const NEW = [
   ['/perch/api/about', 'GET', 'GET'], ['/perch/api/diagnostic-preview', 'GET', 'GET'], ['/perch/api/diagnostic-export', 'POST', 'POST'], ['/perch/api/issue-url', 'POST', 'POST'],
 ];
 
-test('路由：13→33 exact，后批 12+8 条全部 owner only（401/403）、405+Allow、no-store', async (t) => {
+test('路由：13→34 exact，后批 12+8 条全部 owner only（401/403）、405+Allow、no-store', async (t) => {
   const dir = TMP(t); const { routes, seen } = host({ ledgerFile: ledger(dir), settingsRoot: dir });
-  assert.equal(seen.routes.length, 33);
+  assert.equal(seen.routes.length, 34);
   for (const [p, allow, good] of NEW) {
     const rt = routes[p];
     assert.ok(rt && rt.kind === 'exact' && typeof rt.handler === 'function', p);

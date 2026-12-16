@@ -28,8 +28,15 @@ import { aboutInfo, buildDiagnosticPreview, exportDiagnosticBundle, issueNewUrl 
 import { createLoginManager } from '../src/loginmanager.js';
 import { redactUrl } from '../src/sourcecollect.js';
 import { assetsStatus, listStickers, importSticker, deleteSticker, STICKER_RULES } from '../src/settingsapi.js';
+import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
 
 export const inject = ['webServer', 'tools'];
+
+let PLUGIN_VERSION = '';
+try { const pv = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')); if (typeof pv.version === 'string') PLUGIN_VERSION = pv.version; } catch { /* 取不到就留空 */ }
+function versionOf(c) {
+  try { const v = c && c.version; return typeof v === 'string' && v.trim() !== '' ? v : PLUGIN_VERSION; } catch { return PLUGIN_VERSION; }
+}
 
 const TOOL_DEF_BY_NAME = new Map(TOOL_DEFINITIONS.map((def) => [def.name, def]));
 const OWN_TOOL_SET = new Set(PERCH_TOOLS), HOST_TOOL_SET = new Set(ALLOWED_HOST_TOOLS);
@@ -189,7 +196,7 @@ const SETTINGS_PATH = '/perch/api/settings';
 const OWNER_NOTES_PATH = '/perch/api/owner-notes', OWNER_NOTES_READ_PATH = '/perch/api/owner-notes/read';
 const OWNER_DM_PATH = '/perch/api/owner-dm', OWNER_DM_AUDIT_PATH = '/perch/api/owner-dm/audit';
 const HEALTH_PATH = '/perch/api/health', RESTART_PATH = '/perch/api/restart', RESTART_STATUS_PATH = '/perch/api/restart-status';
-const HELP_PATH = '/perch/api/help', ABOUT_PATH = '/perch/api/about';
+const HELP_PATH = '/perch/api/help', ABOUT_PATH = '/perch/api/about', HOST_COMPAT_PATH = '/perch/api/host-compat';
 const DIAG_PREVIEW_PATH = '/perch/api/diagnostic-preview', DIAG_EXPORT_PATH = '/perch/api/diagnostic-export', ISSUE_URL_PATH = '/perch/api/issue-url';
 const LOGIN_STATUS_PATH = '/perch/api/login/status', BILI_BEGIN_PATH = '/perch/api/login/bilibili/begin', BILI_CANCEL_PATH = '/perch/api/login/bilibili/cancel', DOUYIN_OPEN_PATH = '/perch/api/login/douyin/open';
 const STICKERS_PATH = '/perch/api/stickers', STICKER_IMPORT_PATH = '/perch/api/stickers/import', STICKER_DELETE_PATH = '/perch/api/stickers/delete', ASSETS_STATUS_PATH = '/perch/api/assets-status';
@@ -538,11 +545,11 @@ function restartStatusHandler(x) {
 }
 function aboutHandler(x) {
   const c = cfgOf(x.config);
-  const r = aboutInfo({ version: c.version, system: c.system ?? { os: process.platform, arch: process.arch, node: process.version }, links: c.links ?? {}, now: new Date().toISOString() });
+  const r = aboutInfo({ version: versionOf(c), system: c.system ?? { os: process.platform, arch: process.arch, node: process.version }, links: c.links ?? {}, now: new Date().toISOString() });
   return reply(200, { ok: true, info: r.info });
 }
 function diagInputOf(c) {
-  return c.diagnosticInput ?? { version: c.version, os: process.platform, arch: process.arch, node: process.version, errorCodes: c.errorCodes ?? [], logLines: c.logLines ?? [], generatedAt: new Date().toISOString() };
+  return c.diagnosticInput ?? { version: versionOf(c), os: process.platform, arch: process.arch, node: process.version, errorCodes: c.errorCodes ?? [], logLines: c.logLines ?? [], generatedAt: new Date().toISOString() };
 }
 function diagPreviewHandler(x) {
   const c = cfgOf(x.config); const r = buildDiagnosticPreview(diagInputOf(c));
@@ -590,9 +597,22 @@ function assetsStatusHandler(x) {
   return r && r.ok === true ? reply(200, r) : reply(500, { ok: false, why: 'io' });
 }
 export function apply(ctx, config = {}) {
+  try {
+    const compat = checkHostCompatibility(ctx);
+    if (compat.criticalMissing) {
+      try { console.warn('perch: ' + compat.message); } catch { /* 无 console 也不抛 */ }
+      return;
+    }
+    mount(ctx, config);
+  } catch {
+    try { console.warn('perch: 初始化遇到问题，部分能力已跳过'); } catch { /* 无 console 也不抛 */ }
+  }
+}
+function mount(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
   if (!server || typeof server.register !== 'function') return;
+  const effect = (fn, name) => { try { if (typeof ctx.effect === 'function') return ctx.effect(fn, name); return fn(); } catch { return undefined; } };
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };
@@ -602,7 +622,7 @@ export function apply(ctx, config = {}) {
       const client = createOneBotClient({ ...qq, expectedAccountId: qq.expectedAccountId ?? qq.accountId });
       qqState = { client, accountId: qq.accountId ?? null };
       try { client.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ }
-      if (typeof ctx.effect === 'function') ctx.effect(() => () => { try { client.stop(); } catch { /* 清理不抛 */ } }, 'perch: qq client');
+      effect(() => () => { try { client.stop(); } catch { /* 清理不抛 */ } }, 'perch: qq client');
     }
   } catch { /* qq 配置异常按未连接处理 */ }
   try {
@@ -633,22 +653,23 @@ export function apply(ctx, config = {}) {
         } catch { fail(res); }
       },
     };
-    ctx.effect(() => server.register(route), 'perch: entry route');
+    effect(() => server.register(route), 'perch: entry route');
   } catch { /* registration failure never propagates */ }
+  effect(() => server.register({ kind: 'exact', path: HOST_COMPAT_PATH, handler: getOnly(() => hostCompatReport(ctx)) }), 'perch: host-compat route');
   try {
-    ctx.effect(() => server.register({ kind: 'exact', path: TODAY_PATH, handler: todayHandler(config) }), 'perch: today route');
-    ctx.effect(() => server.register({ kind: 'exact', path: BODIES_PATH, handler: bodiesHandler(config) }), 'perch: bodies route');
-    ctx.effect(() => server.register({ kind: 'exact', path: OVERVIEW_PATH, handler: overviewHandler(config) }), 'perch: overview route');
-    ctx.effect(() => server.register({ kind: 'exact', path: REVISIONS_PATH, handler: revisionsHandler(config) }), 'perch: revisions route');
-    ctx.effect(() => server.register({ kind: 'exact', path: SOURCES_PATH, handler: sourcesHandler(config) }), 'perch: sources route');
-    ctx.effect(() => server.register({ kind: 'exact', path: MEMORY_PATH, handler: memoryStatusHandler(config) }), 'perch: memory-status route');
-    ctx.effect(() => server.register({ kind: 'exact', path: CATALOG_PATH, handler: catalogHandler(config) }), 'perch: catalog route');
-    ctx.effect(() => server.register({ kind: 'exact', path: CATALOG_REF_PATH, handler: catalogRefHandler(config) }), 'perch: catalog-ref route');
-    ctx.effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
-    ctx.effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqState)) }), 'perch: qq-status route');
-    ctx.effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
-    ctx.effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config) }), 'perch: settings route');
-    const add = (path, allow, run, emptyBody = false) => ctx.effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, emptyBody) }), `perch: ${path.slice(11)} route`);
+    effect(() => server.register({ kind: 'exact', path: TODAY_PATH, handler: todayHandler(config) }), 'perch: today route');
+    effect(() => server.register({ kind: 'exact', path: BODIES_PATH, handler: bodiesHandler(config) }), 'perch: bodies route');
+    effect(() => server.register({ kind: 'exact', path: OVERVIEW_PATH, handler: overviewHandler(config) }), 'perch: overview route');
+    effect(() => server.register({ kind: 'exact', path: REVISIONS_PATH, handler: revisionsHandler(config) }), 'perch: revisions route');
+    effect(() => server.register({ kind: 'exact', path: SOURCES_PATH, handler: sourcesHandler(config) }), 'perch: sources route');
+    effect(() => server.register({ kind: 'exact', path: MEMORY_PATH, handler: memoryStatusHandler(config) }), 'perch: memory-status route');
+    effect(() => server.register({ kind: 'exact', path: CATALOG_PATH, handler: catalogHandler(config) }), 'perch: catalog route');
+    effect(() => server.register({ kind: 'exact', path: CATALOG_REF_PATH, handler: catalogRefHandler(config) }), 'perch: catalog-ref route');
+    effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
+    effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqState)) }), 'perch: qq-status route');
+    effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
+    effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config) }), 'perch: settings route');
+    const add = (path, allow, run, emptyBody = false) => effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, emptyBody) }), `perch: ${path.slice(11)} route`);
     add(OWNER_NOTES_PATH, 'GET', notesHandler);
     add(OWNER_NOTES_READ_PATH, 'POST', noteReadHandler);
     add(OWNER_DM_PATH, 'GET', ownerDmHandler);
@@ -682,11 +703,13 @@ export function apply(ctx, config = {}) {
   let tools = null;
   try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }
   if (!tools || typeof tools.register !== 'function') return;
-  ctx.effect(() => {
+  effect(() => {
     const offs = [];
     const add = (off) => { if (typeof off === 'function') offs.push(off); };
-    add(tools.guard(toolGuard)); // fail-closed：守卫装不上就中止工具初始化，异常向外抛
-    try { add(tools.restrict({ allow: [...ALLOWED_HOST_TOOLS] })); } catch { /* 宿主没有某些继承工具时忽略，guard 兜底 */ }
+    if (typeof tools.guard !== 'function') return undefined; // fail-closed：守卫装不上就不挂工具
+    let guardOff; try { guardOff = tools.guard(toolGuard); } catch { try { console.warn('perch: 工具守卫装配失败，工具未注册'); } catch { /* 无 console 也不抛 */ } return undefined; }
+    add(guardOff);
+    try { if (typeof tools.restrict === 'function') add(tools.restrict({ allow: [...ALLOWED_HOST_TOOLS] })); } catch { /* 宿主没有某些继承工具时忽略，guard 兜底 */ }
     for (const name of PERCH_TOOLS) {
       const def = TOOL_DEF_BY_NAME.get(name);
       if (!def) continue;
