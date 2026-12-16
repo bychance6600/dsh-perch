@@ -62,6 +62,8 @@ test('collectSticker：新增 added、同 fingerprint deduped 不新建、坏入
   assert.equal(r1.library[0].addedAt, T); assert.equal(r1.library[0].label, null);
   const r3 = S.collectSticker([mk('x1'), mk('f1'), mk('x2')], { fingerprint: 'f1' }, T);
   assert.equal(r3.status, 'deduped'); assert.equal(r3.library.length, 3); assert.equal(r3.library[2].fingerprint, 'x2');
+  const keep = [mk('k')]; assert.equal(S.collectSticker(keep, { fingerprint: 'n' }, NaN).why, 'bad-input'); assert.equal(keep.length, 1); assert.equal(keep[0].fingerprint, 'k');
+  for (const b of [Infinity, -Infinity, undefined, null, 'x', new Date(NaN)]) assert.deepEqual(S.collectSticker([], { fingerprint: 'n' }, b), { ok: false, why: 'bad-input' });
   assert.deepEqual(S.collectSticker(null, { fingerprint: 'f1' }, T), { ok: false, why: 'bad-input' });
   assert.deepEqual(S.collectSticker([], { fingerprint: '' }, T), { ok: false, why: 'bad-input' });
 });
@@ -79,6 +81,8 @@ test('上限 300：第 301 张淘汰最久未动，并列保序靠前', () => {
   const ev = S.evictStickers(many, T);
   assert.equal(ev.evicted.length, 1); assert.equal(ev.evicted[0].fingerprint, 'a');
   assert.equal(ev.library.length, 300); assert.equal(ev.library.some((s) => s.fingerprint === 'b'), true);
+  const dirty = [...lib, null, 7]; const rn = S.collectSticker(dirty, { fingerprint: 'f301' }, T);
+  assert.equal(rn.ok, true); assert.equal(rn.library.length, 300); assert.equal(rn.library.every((s) => s !== null && typeof s === 'object'), true);
 });
 test('30 天未动淘汰；useSticker 触碰后不被淘汰且 usedCount+1；not-found', () => {
   const old = mk('old', T - 40 * DAY), used = mk('used', T - 40 * DAY), fresh = mk('fresh', T);
@@ -94,6 +98,7 @@ test('30 天未动淘汰；useSticker 触碰后不被淘汰且 usedCount+1；not
   assert.equal(S.evictStickers([mk('edge', T - 30 * DAY + 1)], T).library.length, 1);
   assert.equal(S.evictStickers([mk('old2', 1)], 0).library.length, 1);
   assert.equal(S.evictStickers([old], undefined).library.length, 1);
+  assert.equal(S.evictStickers([old], NaN).library.length, 1); assert.equal(S.evictStickers([old], new Date(NaN)).library.length, 1);
   const c = S.collectSticker([old], { fingerprint: 'new3' }, T);
   assert.equal(c.status, 'replaced'); assert.equal(c.evicted[0].fingerprint, 'old');
   const u1 = S.useSticker(lib, old.id, T - 5 * DAY);
@@ -103,9 +108,10 @@ test('30 天未动淘汰；useSticker 触碰后不被淘汰且 usedCount+1；not
   assert.equal(S.evictStickers(u1.library, T).library.some((s) => s.id === old.id), true);
   const u2 = S.useSticker(u1.library, old.id, new Date(T));
   assert.equal(u2.sticker.usedCount, 2); assert.equal(u2.sticker.lastUsedAt, T);
-  assert.deepEqual(S.useSticker(u1.library, 'st_missing'), { ok: false, why: 'not-found' });
+  assert.deepEqual(S.useSticker(u1.library, 'st_missing', T), { ok: false, why: 'not-found' });
   assert.deepEqual(S.useSticker(null, old.id, T), { ok: false, why: 'bad-input' });
   assert.deepEqual(S.useSticker(lib, 7, T), { ok: false, why: 'bad-input' });
+  assert.deepEqual(S.useSticker(lib, old.id, NaN), { ok: false, why: 'bad-input' }); assert.equal(lib[0].usedCount, 0);
 });
 test('captionSticker：≤200 码点、超长 too-long、空串清除、not-found、不改入参', () => {
   const s = mk('c1');
@@ -173,8 +179,8 @@ test('永不抛、不改入参、坏 library/坏条目跳过', () => {
   const frozen = deepF([mk('x'), null, 7, { id: 'bad' }]);
   const snap = JSON.stringify(frozen);
   const lib = [...frozen, rev()];
-  assert.equal(S.evictStickers(lib, T).library.length, 5);
-  assert.equal(S.collectSticker(lib, { fingerprint: 'y' }, T).library.length, 6);
+  assert.equal(S.evictStickers(lib, T).library.length, 2);
+  assert.equal(S.collectSticker(lib, { fingerprint: 'y' }, T).library.length, 3);
   assert.equal(S.useSticker(lib, 'bad', T).sticker.id, 'bad');
   assert.equal(S.captionSticker(lib, frozen[0].id, 'x').ok, true);
   assert.equal(JSON.stringify(frozen), snap);

@@ -13,9 +13,9 @@ const BAD = Object.freeze({ ok: false, why: 'bad-input' });
 const isPlain = (v) => { try { if (v === null || typeof v !== 'object') return false; const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; } catch { return false; } };
 const strOrNull = (v) => (typeof v === 'string' && v.length > 0 ? v : null);
 const countOf = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
-function toMs(now) {
-  try { if (typeof now === 'number') return Number.isFinite(now) ? now : 0; if (now instanceof Date) { const t = now.getTime(); return Number.isFinite(t) ? t : 0; } } catch { /* 坏 now 当 0 */ }
-  return 0;
+function validNow(now) {
+  try { if (typeof now === 'number') return Number.isFinite(now) ? now : null; if (now instanceof Date) { const t = now.getTime(); return Number.isFinite(t) ? t : null; } } catch { /* 坏 now 视非法 */ }
+  return null;
 }
 function touchTime(s) {
   try { const l = s.lastUsedAt, a = s.addedAt; if (typeof l === 'number' && Number.isFinite(l)) return l; if (typeof a === 'number' && Number.isFinite(a)) return a; } catch { /* 读抛当无时间 */ }
@@ -68,26 +68,27 @@ export function normalizeSticker(input, now) {
       sticker: {
         id: stickerKey(fp), fingerprint: fp, channel: strOrNull(input.channel), scope,
         visibility: visibilityForScope(scope), mime: strOrNull(input.mime), label: strOrNull(input.label),
-        caption: '', addedAt: toMs(now), lastUsedAt: null, usedCount: 0,
+        caption: '', addedAt: validNow(now) ?? 0, lastUsedAt: null, usedCount: 0,
       },
     };
   } catch { return { ...BAD }; }
 }
-/** 淘汰：先 30 天未动（now - (lastUsedAt ?? addedAt) >= IDLE_MS），再超 300 淘汰最久未动（并列靠前先淘汰）；
- * 返回 {library, evicted}（evicted 为被淘汰条目，新数组，不改入参）；坏 library → 空库；坏条目原样保留。永不抛。 */
+/** 淘汰：先 30 天未动（now - (lastUsedAt ?? addedAt) >= IDLE_MS），再超 300 淘汰最久未动（并列靠前先淘汰）；返回 {library, evicted}
+ * （evicted 为被淘汰条目，新数组，不改入参）；坏 library → 空库；坏条目丢弃（返回库只含合法 plain 条目）；now 非法 → 只去坏条目 + 上限裁剪，不做 30 天判定。永不抛。 */
 export function evictStickers(library, now) {
   try {
     if (!Array.isArray(library)) return { library: [], evicted: [] };
-    const at = toMs(now);
+    const at = validNow(now);
     const items = [], entries = [];
     for (let i = 0; i < library.length; i += 1) {
       let item;
       try { item = library[i]; } catch { item = undefined; }
+      if (!isPlain(item)) continue;
       items.push(item);
-      if (isPlain(item)) entries.push({ i, t: touchTime(item) });
+      entries.push({ i: items.length - 1, t: touchTime(item) });
     }
     const drop = new Set();
-    for (const e of entries) if (at > 0 && e.t !== null && at - e.t >= IDLE_MS) drop.add(e.i);
+    if (at !== null) for (const e of entries) if (e.t !== null && at - e.t >= IDLE_MS) drop.add(e.i);
     const alive = entries.filter((e) => !drop.has(e.i));
     if (alive.length > STICKER_LIBRARY_LIMIT) {
       const ordered = alive.sort((a, b) => (a.t ?? 0) - (b.t ?? 0) || a.i - b.i);
@@ -98,21 +99,22 @@ export function evictStickers(library, now) {
     return { library: kept, evicted };
   } catch { return { library: [], evicted: [] }; }
 }
-/** 收集：同 fingerprint 已存在 → deduped 不新建；新 → 加入后立即淘汰；有淘汰 status='replaced'，否则 'added'。永不抛。 */
+/** 收集：同 fingerprint 已存在 → deduped 不新建；新 → 加入后立即淘汰；有淘汰 status='replaced'，否则 'added'；坏条目丢弃；now 非法 → bad-input 不新增。永不抛。 */
 export function collectSticker(library, input, now) {
   try {
     if (!Array.isArray(library)) return { ...BAD };
+    if (validNow(now) === null) return { ...BAD };
     const made = normalizeSticker(input, now);
     if (!made.ok) return { ...BAD };
     const copy = [];
     for (let i = 0; i < library.length; i += 1) {
       let item;
       try { item = library[i]; } catch { item = undefined; }
-      copy.push(item);
+      if (isPlain(item)) copy.push(item);
     }
     for (const item of copy) {
       try {
-        if (isPlain(item) && item.fingerprint === made.sticker.fingerprint) {
+        if (item.fingerprint === made.sticker.fingerprint) {
           return { ok: true, library: copy, status: 'deduped', sticker: item };
         }
       } catch { /* 坏条目跳过 */ }
@@ -121,11 +123,11 @@ export function collectSticker(library, input, now) {
     return { ok: true, library: ev.library, status: ev.evicted.length > 0 ? 'replaced' : 'added', sticker: made.sticker, evicted: ev.evicted };
   } catch { return { ...BAD }; }
 }
-/** 使用：找到 → 新条目 lastUsedAt=now、usedCount+1，返回 {ok, library, sticker}；找不到 not-found。永不抛。 */
+/** 使用：now 非法 → bad-input；找到 → 新条目 lastUsedAt=now、usedCount+1，返回 {ok, library, sticker}；找不到 not-found。永不抛。 */
 export function useSticker(library, id, now) {
   try {
-    if (!Array.isArray(library) || typeof id !== 'string' || id.length === 0) return { ...BAD };
-    const at = toMs(now);
+    const at = validNow(now);
+    if (at === null || !Array.isArray(library) || typeof id !== 'string' || id.length === 0) return { ...BAD };
     const { out, hit } = mapById(library, id, (item) => ({ ...item, lastUsedAt: at, usedCount: countOf(item.usedCount) + 1 }));
     if (hit === null) return { ok: false, why: 'not-found' };
     return { ok: true, library: out, sticker: hit };
