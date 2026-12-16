@@ -80,9 +80,9 @@ function proxyActiveIn(state, nowMs) {
     if (m === 'proxy') return true;
   }
   if (mode === 'proxy' || modeForField === 'proxy') {
-    if (expiresAt !== undefined) { const exp = parseTime(expiresAt); if (exp !== null && exp <= nowMs) return false; }
-    if (grant !== undefined && grant !== null) return false;
-    return true;
+    if (expiresAt === undefined) return true;
+    const exp = parseTime(expiresAt);
+    return exp === null ? true : exp > nowMs;
   }
   return false;
 }

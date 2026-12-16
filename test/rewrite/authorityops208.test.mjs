@@ -52,6 +52,9 @@ test('resetPrecheck：owner/确认/署理中拒/过期可/scope/impact/steps', (
   assert.equal(blocked.ok, false); assert.equal(blocked.why, 'proxy-active'); assert.equal(blocked.message, '当前在署理模式，先回到个人模式');
   assert.equal(resetPrecheck({ ...base, state: { mode: 'proxy', expiresAt: NOW + 1000 } }).why, 'proxy-active');
   assert.equal(resetPrecheck({ ...base, state: { modeFor: 'proxy' } }).why, 'proxy-active');
+  assert.equal(resetPrecheck({ ...base, state: { mode: 'proxy', expiresAt: NOW + 60000, grant: {} } }).why, 'proxy-active');
+  assert.equal(resetPrecheck({ ...base, state: { mode: 'proxy', expiresAt: NOW - 1, grant: {} } }).ok, true);
+  assert.equal(resetPrecheck({ ...base, state: { mode: 'proxy' } }).why, 'proxy-active');
   assert.equal(resetPrecheck({ ...base, state: { grant: req({ expiresAt: NOW - 1 }) } }).ok, true);
   assert.equal(resetPrecheck({ ...base, state: { mode: 'proxy', expiresAt: NOW - 1 } }).ok, true);
   const good = resetPrecheck(base);
