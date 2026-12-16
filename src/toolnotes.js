@@ -1,0 +1,237 @@
+/**
+ * 第 2 层 · 工具面执行器（core-178）：remember / reflect / replay / recall / diary。
+ * 只做参数校验、引用校验（存在、可见、未删、非派生、非日记）与委派已有写入/检索函数；
+ * 不注册工具、不写幂等索引、不外发。所有函数永不抛：失败 {ok:false, why, message}。
+ */
+import { isPerchError } from './errors.js'; import { readEvents } from './snapshot.js'; import { filterVisible } from './visibility.js';
+import { search } from './search.js';
+import { isDiary, writeDiary, writeNote } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
+
+export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
+export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay']);
+export const RECALL_KIND_MAP = Object.freeze({
+  judgment: 'type:judgment', revise: 'type:revise', refusal: 'type:refusal', reunion: 'type:reunion', see: 'type:see',
+  self: 'tag:self-statement', diary: 'tag:diary', reflect: 'tag:reflect', replay: 'tag:replay',
+});
+export const RECALL_LIMIT_DEFAULT = 10;
+export const RECALL_LIMIT_MAX = 50;
+export const RECALL_MAX_CHARS = 4000;
+export const TEXT_MAX = 2000;
+
+const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion'];
+const STANCES = ['hold', 'adopt', 'doubt', 'reject', 'withdraw'];
+const VERDICTS = ['refuted', 'refined', 'confirmed'];
+const KIND_FIELDS = {
+  judgment: ['stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty'], self: ['unsure'], revise: ['verdict'], refusal: [], reunion: [],
+};
+const NOTE_FIELDS = ['unsure', 'verdict', 'stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty'];
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const REF_MSG = '指回去的那件事找不到或者不能引用';
+const INTERNAL_MSG = '内部出了岔子，等一下再试';
+
+const bad = (message = '传进来的东西不对，改对了再试') => ({ ok: false, why: 'bad-args', message });
+const fail = (why, message) => ({ ok: false, why, message });
+const isObj = (v) => { try { if (v === null || typeof v !== 'object' || Array.isArray(v)) return false; const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; } catch { return false; } };
+const isStrArr = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
+const uniq = (list) => [...new Set(list)];
+const textOk = (text) => typeof text === 'string' && text.trim() !== '' && text.length <= TEXT_MAX;
+const dayOk = (s) => { if (typeof s !== 'string' || !DAY.test(s)) return false; const ms = Date.parse(`${s}T00:00:00Z`); return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === s; };
+const readArgs = (args, keys) => { if (!isObj(args)) return null; const out = {}; try { for (const k of keys) out[k] = args[k]; } catch { return null; } return out; };
+const readerOk = (r) => { try { return isObj(r) && (r.viewer === 'owner' || r.viewer === 'guest') && typeof r.instanceId === 'string' && r.instanceId.trim() !== ''; } catch { return false; } };
+
+/** deps 快照与校验：file 非空串（否则 internal）；reader 非法 denied；now 缺省时钟；toolUseId → <id>:result。 */
+function depsOf(deps) {
+  if (!isObj(deps)) return { err: fail('denied', '现在不能写') };
+  let raw;
+  try { raw = { file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants }; }
+  catch { return { err: fail('internal', INTERNAL_MSG) }; }
+  if (typeof raw.file !== 'string' || raw.file === '') return { err: fail('internal', INTERNAL_MSG) };
+  if (!readerOk(raw.reader)) return { err: fail('denied', '现在不能写') };
+  const now = raw.now === undefined ? () => new Date() : raw.now;
+  if (typeof now !== 'function') return { err: fail('internal', INTERNAL_MSG) };
+  const tu = raw.toolUseId;
+  return {
+    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], recallTaintRefs: raw.recallTaintRefs,
+    id: typeof tu === 'string' && tu.trim() !== '' ? `${tu}:result` : undefined,
+  };
+}
+
+/** 统一外壳：args 快照（getter 抛 → bad-args）；外层捕获 PerchError，永不抛。 */
+function wrap(args, keys, deps, body) {
+  const a = readArgs(args, keys);
+  if (a === null) return bad();
+  try {
+    const d = depsOf(deps);
+    if (d.err) return d.err;
+    return body(a, d);
+  } catch (error) {
+    if (isPerchError(error) && error.code === 'E_BAD_ARGUMENT') return bad(error.message);
+    return fail('internal', INTERNAL_MSG);
+  }
+}
+
+/** 读账本并计算可见事件：grants 来自 deps，now 传 null（与 visibility 口径一致）。 */
+function contextOf(d) {
+  const events = readEvents(d.file);
+  return { events, visible: filterVisible(d.reader, events, { grants: d.grants, now: null }) };
+}
+
+/** 公共引用校验：每个 id 须在可见事件里，非墓碑/被删/derived/derived-invalidated/diary；revise 与 replay 追加限制。 */
+function checkRefs(ctx, ids, revise = false, replay = false) {
+  const byId = new Map();
+  for (const e of ctx.visible) if (isObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);
+  const gone = new Set();
+  for (const e of ctx.events) {
+    if (isObj(e) && e.type === 'deleted' && Array.isArray(e.refs)) for (const r of e.refs) if (typeof r === 'string') gone.add(r);
+  }
+  for (const id of ids) {
+    const e = byId.get(id);
+    if (e === undefined || gone.has(id) || e.type === 'deleted' || e.type === 'derived'
+      || e.type === 'derived-invalidated' || isDiary(e)) return false;
+    const tags = Array.isArray(e.tags) ? e.tags : [];
+    if (revise) {
+      const self = e.type === 'think' && tags.includes('self-statement');
+      if (!(e.type === 'judgment' || e.type === 'refusal' || self)) return false;
+      if (!(isObj(e.source) && e.source.kind === 'her')) return false;
+    }
+    if (replay && tags.includes('replay')) return false;
+  }
+  return true;
+}
+
+/** 记一条判断/自述/改口/拒绝/重聚：参数与字段组合校验 → 引用校验 → writeNote。 */
+export function perchRemember(args, deps) {
+  const keys = ['text', 'kind', 'refs', 'unsure', 'verdict', 'stance', 'scope',
+    'evidence_refs', 'counterevidence_refs', 'uncertainty', 'happened_at'];
+  return wrap(args, keys, deps, (a, d) => {
+    const kind = a.kind;
+    if (!textOk(a.text) || !NOTE_KINDS.includes(kind)) return bad();
+    if (a.refs !== undefined && !isStrArr(a.refs)) return bad();
+    const refs = uniq(a.refs ?? []);
+    if (refs.length > 20) return bad();
+    for (const f of NOTE_FIELDS) if (a[f] !== undefined && !KIND_FIELDS[kind].includes(f)) return bad();
+    let evRefs; let ceRefs;
+    if (kind === 'judgment') {
+      if (a.stance !== undefined && !STANCES.includes(a.stance)) return bad();
+      for (const v of [a.scope, a.uncertainty]) if (v !== undefined && (typeof v !== 'string' || v.trim() === '')) return bad();
+      if (a.evidence_refs !== undefined && !isStrArr(a.evidence_refs)) return bad();
+      if (a.counterevidence_refs !== undefined && !isStrArr(a.counterevidence_refs)) return bad();
+      evRefs = uniq(a.evidence_refs ?? []); ceRefs = uniq(a.counterevidence_refs ?? []);
+      if (evRefs.some((x) => ceRefs.includes(x))) return bad();
+    } else if (kind === 'self') {
+      if (a.unsure !== undefined && typeof a.unsure !== 'boolean') return bad();
+      if (refs.length === 0) return bad();
+    } else if (kind === 'revise') {
+      if (!VERDICTS.includes(a.verdict) || refs.length === 0) return bad();
+    }
+    const ctx = contextOf(d);
+    if (!checkRefs(ctx, refs, kind === 'revise') || !checkRefs(ctx, [...(evRefs ?? []), ...(ceRefs ?? [])])) {
+      return fail('bad-refs', REF_MSG);
+    }
+    const event = writeNote({
+      file: d.file, kind, body: a.text, refs, unsure: a.unsure, verdict: a.verdict, stance: a.stance,
+      scope: a.scope, evidence_refs: evRefs, counterevidence_refs: ceRefs, uncertainty: a.uncertainty,
+      happened_at: a.happened_at, now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
+    });
+    return { ok: true, written: true, eventId: event.id };
+  });
+}
+
+/** 反思：refs 可选（给则校验）；maybeWriteReflection 有料才写，没料 {ok:true, written:false}。 */
+export function perchReflect(args, deps) {
+  return wrap(args, ['text', 'refs'], deps, (a, d) => {
+    if (!textOk(a.text)) return bad();
+    if (a.refs !== undefined && !isStrArr(a.refs)) return bad();
+    const refs = uniq(a.refs ?? []);
+    if (refs.length > 20) return bad();
+    const ctx = contextOf(d);
+    if (refs.length > 0 && !checkRefs(ctx, refs)) return fail('bad-refs', REF_MSG);
+    const res = maybeWriteReflection({
+      events: ctx.events, file: d.file, body: a.text, refs, unsure: refs.length === 0, tags: ['reflect'],
+      now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
+    });
+    if (res.wrote === true) return { ok: true, written: true, eventId: res.event?.id ?? null };
+    return { ok: true, written: false };
+  });
+}
+
+/** 重演：refs 必填非空；公共引用校验之外不得指向 replay 事件；调 writeReplay。 */
+export function perchReplay(args, deps) {
+  return wrap(args, ['text', 'refs'], deps, (a, d) => {
+    if (!textOk(a.text) || !isStrArr(a.refs)) return bad();
+    const refs = uniq(a.refs);
+    if (refs.length === 0) return bad();
+    const ctx = contextOf(d);
+    if (!checkRefs(ctx, refs, false, true)) return fail('bad-refs', REF_MSG);
+    const event = writeReplay({ file: d.file, body: a.text, refs, tags: ['replay'], now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs });
+    return { ok: true, written: true, eventId: event.id };
+  });
+}
+
+const itemKind = (e, kind) => {
+  const [form, val] = RECALL_KIND_MAP[kind].split(':');
+  return form === 'type' ? e.type === val : Array.isArray(e.tags) && e.tags.includes(val);
+};
+
+/** 翻旧事：先取足量 50 → 默认排除 diary / kind / 日期过滤 → 截 limit → 预算 4000 组装 items。 */
+export function perchRecall(args, deps) {
+  return wrap(args, ['query', 'limit', 'kind', 'since', 'until'], deps, (a, d) => {
+    if (typeof a.query !== 'string' || a.query.trim() === '') return bad();
+    const limit = a.limit === undefined ? RECALL_LIMIT_DEFAULT : a.limit;
+    if (!Number.isInteger(limit) || limit < 1 || limit > RECALL_LIMIT_MAX) return bad();
+    const kind = a.kind;
+    if (kind !== undefined && !RECALL_KINDS.includes(kind)) return bad();
+    if (a.since !== undefined && !dayOk(a.since)) return bad();
+    if (a.until !== undefined && !dayOk(a.until)) return bad();
+    if (a.since !== undefined && a.until !== undefined && a.since > a.until) return bad();
+    const events = readEvents(d.file);
+    const visible = filterVisible(d.reader, events, { grants: d.grants, now: null });
+    const res = search(visible, a.query, { limit: RECALL_LIMIT_MAX, readScopes: null, withTaint: true });
+    const hits = Array.isArray(res.results) ? res.results : [];
+    const byId = new Map();
+    for (const e of visible) if (isObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);
+    const items = [];
+    let budget = RECALL_MAX_CHARS;
+    for (const hit of hits) {
+      if (items.length >= limit) break;
+      const id = hit?.id;
+      if (typeof id !== 'string') continue;
+      const e = byId.get(id);
+      if (e === undefined) continue;
+      if (kind === undefined ? isDiary(e) : !itemKind(e, kind)) continue;
+      if (a.since !== undefined || a.until !== undefined) {
+        const day = String(e.happened_at ?? e.ts).slice(0, 10);
+        if (a.since !== undefined && day < a.since) continue;
+        if (a.until !== undefined && day > a.until) continue;
+      }
+      const item = { id, truncated: false, citable: !isDiary(e) };
+      if (typeof e.body === 'string' && e.body.length > 0) {
+        const chars = Array.from(e.body);
+        const take = Math.min(chars.length, budget);
+        if (take > 0) item.text = chars.slice(0, take).join('');
+        budget -= take;
+        item.truncated = take < chars.length;
+      }
+      if (Array.isArray(hit.ids) && hit.ids.length > 1) item.ids = [...hit.ids];
+      items.push(item);
+    }
+    return { ok: true, items };
+  });
+}
+
+/** 写日记：date 可选 YYYY-MM-DD 且不晚于 UTC 今天；日期进事件时间（该日 12:00Z）。 */
+export function perchDiary(args, deps) {
+  return wrap(args, ['text', 'date'], deps, (a, d) => {
+    if (!textOk(a.text)) return bad();
+    if (a.date !== undefined) {
+      if (!dayOk(a.date)) return bad();
+      const rawDate = d.now();
+      const nowDate = rawDate instanceof Date ? rawDate : new Date(rawDate);
+      if (Number.isNaN(nowDate.getTime())) return fail('internal', INTERNAL_MSG);
+      if (a.date > nowDate.toISOString().slice(0, 10)) return bad();
+    }
+    const now = a.date === undefined ? d.now : () => new Date(`${a.date}T12:00:00.000Z`);
+    const event = writeDiary({ file: d.file, body: a.text, now, id: d.id, recallTaintRefs: d.recallTaintRefs });
+    return { ok: true, written: true, eventId: event.id };
+  });
+}
