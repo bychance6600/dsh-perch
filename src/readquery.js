@@ -6,6 +6,7 @@
 import { filterVisible } from './visibility.js';
 import { graphView } from './graph.js';
 import { graphStatus } from './graphstatus.js';
+import { isDiary } from './capture.js';
 
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object') return false;
@@ -107,12 +108,27 @@ export function readOverview(events, reader, options = {}) {
 
 const failStatus = () => ({ ok: false, status: null, summary: null, overview: null });
 
-/** 记忆状态 + 总览统一组装：status = graphStatus(visibleNormalized, {window, mentionsNeeded}) 三清单（不输出 problems）；summary = 三清单长度；overview = graphView(visible).overview；过滤失败/异常 → ok:false 三 null。 */
+/** 排除日记（状态三清单不参与派生）：保序、不改入参、不抛；坏条目照旧交给下游。 */
+function withoutDiary(events) {
+  try {
+    if (!isArray(events)) return events;
+    const out = [];
+    for (let i = 0; i < events.length; i += 1) {
+      const event = readProp(events, i);
+      let diary = false;
+      try { diary = isDiary(event); } catch { diary = false; }
+      if (!diary) out.push(event);
+    }
+    return out;
+  } catch { return events; }
+}
+
+/** 记忆状态 + 总览统一组装：status = graphStatus(visibleNormalized 去日记, {window, mentionsNeeded}) 三清单（不输出 problems）；summary = 三清单长度；overview = graphView(visible).overview；过滤失败/异常 → ok:false 三 null。 */
 export function readMemoryStatus(events, reader, options = {}) {
   try {
     const f = filterResult(events, reader, options); if (!f.ok) return failStatus();
     const overview = graphView(f.events).overview; if (!isPlainObject(overview)) return failStatus();
-    const raw = graphStatus(normalizeSeq(f.events), { window: readOption(options, 'window'), mentionsNeeded: readOption(options, 'mentionsNeeded') });
+    const raw = graphStatus(normalizeSeq(withoutDiary(f.events)), { window: readOption(options, 'window'), mentionsNeeded: readOption(options, 'mentionsNeeded') });
     if (!isArray(raw.cold) || !isArray(raw.almostSolidified) || !isArray(raw.contradictions)) return failStatus();
     const status = { cold: raw.cold.slice(), almostSolidified: raw.almostSolidified.slice(), contradictions: raw.contradictions.map((pair) => ({ a: pair.a, b: pair.b })) };
     const summary = { cold: status.cold.length, almostSolidified: status.almostSolidified.length, contradictions: status.contradictions.length };

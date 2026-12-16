@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -83,6 +83,28 @@ test('graphView/readOverview/readMemoryStatus/readCatalog 派生不含 diary；r
   assert.equal(disp.ok, true);
   assert.deepEqual(disp.nodes.filter((n) => n.kind === 'memory').map((n) => n.id).sort(), [say.id, obs.id].sort());
   assert.equal(disp.stats.byKind.memory, 2);
+});
+
+test('readMemoryStatus：status 三清单（cold/almostSolidified/contradictions）也不含 diary', () => {
+  const ev = (seq, over = {}) => ({ ...BASE, id: `e${seq}`, seq, type: 'utterance', action: 'say', body: '正文', refs: [], tags: [], ...over });
+  const events = [
+    { ...BASE, id: 'd1', seq: 1, type: 'think', action: 'think', body: '日记', refs: [], tags: ['diary'] },
+    ev(2, { refs: ['d1'] }),
+    ev(3, { refs: ['d1'] }),
+    ev(4),
+    { ...BASE, id: 'd5', seq: 5, type: 'utterance', action: null, body: '日记矛盾', refs: ['e2'], tags: ['diary', 'contradicts'] },
+  ];
+  assert.equal(events.filter((e) => isDiary(e)).length, 2);
+  const narrow = readMemoryStatus(events, OWNER, { window: 1, mentionsNeeded: 3 });
+  assert.equal(narrow.ok, true);
+  assert.equal(narrow.overview.events, 3);
+  // 不过滤时 d1 会进 cold、d5 会进 contradictions、d1 被 e2/e3 提及两次会进 almostSolidified。
+  assert.deepEqual(narrow.status.cold, ['e2', 'e3']);
+  assert.deepEqual(narrow.status.almostSolidified, []);
+  assert.deepEqual(narrow.status.contradictions, []);
+  const wide = readMemoryStatus(events, OWNER, {});
+  assert.equal(wide.ok, true);
+  assert.deepEqual(wide.status.cold, [], '默认 window:50 对照：无冷区');
 });
 
 test('selfpage 四函数：传入含 diary 事件也不出日记条目，普通条目照常', () => {
