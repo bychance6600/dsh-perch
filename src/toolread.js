@@ -67,6 +67,12 @@ function cutText(raw, limit) {
   const text = r.text.length > limit ? r.text.slice(0, limit) : r.text;
   return { text, truncated: r.truncated === true || (typeof raw === 'string' && raw.length > text.length) };
 }
+/** watch/hear 的感知文本：转写不截 500；非串/空 → unreadable；truncated 只透传 res.truncated。 */
+function plainText(res) {
+  const raw = res.text;
+  if (typeof raw !== 'string' || raw.trim() === '') return { err: err('unreadable', '没拿到可用的文字') };
+  return { text: raw, truncated: res.truncated === true };
+}
 /** 写 see：from/taint 由调用方定；observe 抛（含坏账本、now 非法）一律 internal。 */
 function writeSee(d, body, from, tainted) {
   try {
@@ -145,11 +151,11 @@ export async function perchWatch(args, deps) {
     let res;
     try { res = await d.pull(a.url, { operation: 'video', frames, maxMinutes: Math.min(minutes, WATCH_ASR_CUT_MIN), transcriptOnly }); } catch { return err('pull-failed', '没拉到'); }
     if (!res || typeof res !== 'object' || res.ok === false) return err('pull-failed', '没拉到');
-    const c = cutText(res.text ?? res.body, READ_LIMIT_MAX);
+    const c = plainText(res);
     if (c.err) return c.err;
     const w = writeSee(d, c.text, WORLD, true);
     if (w.err) return w.err;
-    return { ok: true, seenId: w.id, text: c.text, truncated: c.truncated || res.truncated === true, partial: res.partial === true };
+    return { ok: true, seenId: w.id, text: c.text, truncated: c.truncated, partial: res.partial === true };
   } catch (e) { return errOf(e); }
 }
 
@@ -192,10 +198,10 @@ export async function perchHear(args, deps) {
     if (typeof res.durationSec === 'number' && res.durationSec > minutes * 60) return err('too-large', '太长了，听不了');
     const vp = res.voiceprint_state ?? null;
     if (vp !== null && !HEAR_VOICEPRINT_STATES.includes(vp)) return internal();
-    const c = cutText(res.text ?? res.body, READ_LIMIT_MAX);
+    const c = plainText(res);
     if (c.err) return c.err;
     const w = writeSee(d, c.text, WORLD, hasUrl);
     if (w.err) return w.err;
-    return { ok: true, seenId: w.id, text: c.text, truncated: c.truncated || res.truncated === true, voiceprint_state: vp, partial: res.partial === true };
+    return { ok: true, seenId: w.id, text: c.text, truncated: c.truncated, voiceprint_state: vp, partial: res.partial === true };
   } catch (e) { return errOf(e); }
 }

@@ -105,8 +105,13 @@ test('perchWatch：参数/能力/预算/授权闸 + ASR 截 10 分钟 + partial 
   assert.equal(r.ok, true); assert.equal(r.text, '外部内容'); assert.equal(r.partial, false); assert.equal(r.truncated, false); assert.match(r.seenId, /^ev-/);
   let s = h.sees().at(-1);
   assert.equal(s.action, 'see'); assert.equal(s.taint, 'untrusted'); assert.deepEqual(s.taint_refs, ['tu1:source']); assert.equal(s.source.kind, 'world'); assert.equal(s.body, '外部内容');
-  r = await W({ url: URLV }, { ...h.deps, pull: async () => ({ text: '字幕…', partial: true }) });
-  assert.equal(r.ok, true); assert.equal(r.text, '字幕…'); assert.equal(r.partial, true);
+  const long = '甲'.repeat(600);
+  r = await W({ url: URLV }, { ...h.deps, pull: async () => ({ text: long, partial: true }) });
+  assert.equal(r.ok, true); assert.equal(r.text, long); assert.equal(r.text.length, 600); assert.equal(r.truncated, false); assert.equal(r.partial, true);
+  assert.equal(h.sees().at(-1).body.length, 600); // 不截 500
+  r = await W({ url: URLV }, { ...h.deps, pull: async () => ({ text: '字幕…', truncated: true }) });
+  assert.equal(r.ok, true); assert.equal(r.truncated, true);
+  assert.equal((await W({ url: URLV }, { ...h.deps, pull: async () => ({ text: '' }) })).why, 'unreadable');
   assert.equal((await W({ url: URLV }, { ...h.deps, pull: async () => { throw new Error('x'); } })).why, 'pull-failed');
   assert.equal((await W({ url: URLV }, { ...h.deps, pull: async () => ({ ok: false }) })).why, 'pull-failed');
 });
@@ -141,6 +146,9 @@ test('perchHear：互斥/能力/大小/时长/声纹 + url/path see + 失败', a
   assert.deepEqual(h.calls.at(-1), { kind: 'path', path: join(h.root, 'workspace', good), maxMinutes: 5 });
   let s = h.sees().at(-1);
   assert.equal(s.type, 'see'); assert.equal(s.action, 'see'); assert.equal(s.taint, null); assert.deepEqual(s.taint_refs, []); assert.equal(s.source.kind, 'world'); assert.equal(s.body, '转写内容');
+  const long = '甲'.repeat(600);
+  r = await H({ path: good }, dw({ hear: async () => ({ ok: true, text: long }) }));
+  assert.equal(r.ok, true); assert.equal(r.text, long); assert.equal(r.text.length, 600); assert.equal(r.truncated, false); assert.equal(h.sees().at(-1).body.length, 600); // 转写不截 500
   r = await H({ url: 'https://example.com/a.mp3' }, dw({ hear: async (input) => { h.calls.push(input); return { ok: true, text: '转写内容', voiceprint_state: 'other', partial: true, truncated: true }; } }));
   assert.equal(r.ok, true); assert.equal(r.voiceprint_state, 'other'); assert.equal(r.partial, true); assert.equal(r.truncated, true);
   assert.deepEqual(h.calls.at(-1), { kind: 'url', url: 'https://example.com/a.mp3', maxMinutes: 10 });
