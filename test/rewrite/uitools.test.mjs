@@ -46,6 +46,7 @@ test('注册 10 个 perch_* 工具：名字、描述、schema、render', (t) => 
   assert.deepEqual(seen.registered.map((x) => x.name), [...PERCH_TOOLS]);
   assert.deepEqual(TOOL_DEFINITIONS.map((x) => x.name), [...PERCH_TOOLS]);
   assert.ok(Object.isFrozen(TOOL_DEFINITIONS));
+  assert.ok(Object.isFrozen(TOOL_DEFINITIONS[0].parameters.properties));
   for (const tool of seen.registered) {
     assert.ok(typeof tool.description === 'string' && tool.description.length > 0);
     assert.equal(tool.parameters.type, 'object');
@@ -154,6 +155,22 @@ test('缺 send 时留话仍 queued，indexFile 缺省派生', async (t) => {
   apply(ctx, cfgOf(t, { send: undefined, indexFile: undefined }));
   const say = await toolNamed(seen, 'perch_say').execute({ text: '留话', to: 'owner' }, { callId: 's1' });
   assert.deepEqual(say, { ok: true, queued: true, intentId: 's1:intent' });
+});
+
+test('guard 安装失败即中止：apply 抛错、不 restrict、不注册', () => {
+  const seen = { registered: 0, restricts: 0 };
+  const ctx = {
+    webServer: { register: () => () => {} },
+    effect(fn) { return fn(); },
+    tools: {
+      guard() { throw new Error('guard installation failed'); },
+      restrict() { seen.restricts += 1; return () => {}; },
+      register() { seen.registered += 1; return () => {}; },
+    },
+  };
+  assert.throws(() => apply(ctx, {}), /guard installation failed/);
+  assert.equal(seen.registered, 0);
+  assert.equal(seen.restricts, 0);
 });
 
 test('无 tools：apply 不抛、路由照常 10 条、清理不崩', (t) => {

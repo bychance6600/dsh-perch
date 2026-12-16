@@ -36,7 +36,15 @@ const SPEC = {
   perch_hear: ['听一段声音，转成文字（path/url/max_minutes）。', { path: STR, url: STR, max_minutes: INT }],
 };
 
+const deepFreeze = (value) => {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const key of Object.keys(value)) deepFreeze(value[key]);
+    Object.freeze(value);
+  }
+  return value;
+};
+
 export const TOOL_DEFINITIONS = Object.freeze(PERCH_TOOLS.map((name) => {
   const [description, properties] = SPEC[name];
-  return Object.freeze({ name, description, parameters: { type: 'object', properties, additionalProperties: true } });
+  return deepFreeze({ name, description, parameters: { type: 'object', properties, additionalProperties: true } });
 }));

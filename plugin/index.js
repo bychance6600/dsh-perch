@@ -271,26 +271,24 @@ export function apply(ctx, config = {}) {
   let tools = null;
   try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }
   if (!tools || typeof tools.register !== 'function') return;
-  try {
-    ctx.effect(() => {
-      const offs = [];
-      const add = (off) => { if (typeof off === 'function') offs.push(off); };
-      try { add(tools.guard(toolGuard)); } catch { /* guard unavailable */ }
-      try { add(tools.restrict({ allow: [...ALLOWED_HOST_TOOLS] })); } catch { /* 宿主没有某些继承工具时忽略，guard 兜底 */ }
-      for (const name of PERCH_TOOLS) {
-        const def = TOOL_DEF_BY_NAME.get(name);
-        if (!def) continue;
-        try {
-          add(tools.register({
-            name,
-            description: def.description,
-            parameters: def.parameters,
-            output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-            execute: async (args, exec) => runPerchTool(name, args, exec, config),
-          }));
-        } catch { /* 单个注册失败不挡其它 */ }
-      }
-      return () => { for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
-    }, 'perch: tools');
-  } catch { /* registration failure never propagates */ }
+  ctx.effect(() => {
+    const offs = [];
+    const add = (off) => { if (typeof off === 'function') offs.push(off); };
+    add(tools.guard(toolGuard)); // fail-closed：守卫装不上就中止工具初始化，异常向外抛
+    try { add(tools.restrict({ allow: [...ALLOWED_HOST_TOOLS] })); } catch { /* 宿主没有某些继承工具时忽略，guard 兜底 */ }
+    for (const name of PERCH_TOOLS) {
+      const def = TOOL_DEF_BY_NAME.get(name);
+      if (!def) continue;
+      try {
+        add(tools.register({
+          name,
+          description: def.description,
+          parameters: def.parameters,
+          output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+          execute: async (args, exec) => runPerchTool(name, args, exec, config),
+        }));
+      } catch { /* 单个注册失败不挡其它 */ }
+    }
+    return () => { for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
+  }, 'perch: tools');
 }
