@@ -44,9 +44,9 @@ function host() {
   apply(ctx, {});
   return { seen, route: seen.routes.find((r) => r.path === A) };
 }
-test('路由：GET /perch/assets 四 name → 200 SVG + cache/nosniff；exact 注册进 effect（12 条，清理）', () => {
+test('路由：GET /perch/assets 四 name → 200 SVG + cache/nosniff；exact 注册进 effect（13 条，清理）', () => {
   const { seen, route } = host();
-  assert.equal(seen.routes.length, 12);
+  assert.equal(seen.routes.length, 13);
   assert.equal(route.kind, 'exact'); assert.equal(typeof route.handler, 'function');
   for (const n of NAMES) {
     const res = ask(route, A + '?name=' + n);
@@ -58,7 +58,7 @@ test('路由：GET /perch/assets 四 name → 200 SVG + cache/nosniff；exact �
     assert.equal(res.body, svg(n), n + ' 内容即随包文件');
   }
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 12);
+  assert.equal(seen.disposed, 13);
 });
 test('路由：缺失/未知/遍历 name → 400 bad-asset；非 GET → 405 Allow GET；异常 → 500 不抛；读失败分支 404', () => {
   const { route } = host();

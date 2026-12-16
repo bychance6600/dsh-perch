@@ -18,6 +18,8 @@ import { createOneBotClient } from '../src/qqclient.js';
 import { createToolRuntime } from '../src/toolruntime.js';
 import { ingestLookSeen } from '../src/lookintake.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
+import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
+import { readSettingsStore, writeSettingsStore } from '../src/settingsstore.js';
 
 export const inject = ['webServer', 'tools'];
 
@@ -175,6 +177,8 @@ const REVISIONS_PATH = '/perch/api/revisions', SOURCES_PATH = '/perch/api/source
 const CATALOG_PATH = '/perch/api/catalog', CATALOG_REF_PATH = '/perch/api/catalog-ref', GRAPH_PATH = '/perch/api/graph';
 const QQ_STATUS_PATH = '/perch/api/qq-status';
 const ASSETS_PATH = '/perch/assets';
+const SETTINGS_PATH = '/perch/api/settings';
+const MAX_BODY = 64 * 1024;
 const ASSET_NAMES = new Set(['lake', 'window', 'feather', 'wordmark']);
 const SVG_TYPE = 'image/svg+xml; charset=utf-8';
 const JSON_TYPE = 'application/json; charset=utf-8';
@@ -355,6 +359,63 @@ function graphHandler(config) {
   });
 }
 
+function sendJson(res, status, data) { res.statusCode = status; res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(data)); }
+const plainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+function readBody(req) {
+  return new Promise((resolve) => {
+    try {
+      if (req && (typeof req.body === 'string' || Buffer.isBuffer(req.body))) { const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body, 'utf8'); resolve(raw.length > MAX_BODY ? { ok: false, why: 'too-large' } : { ok: true, raw: raw.toString('utf8') }); return; }
+      if (!req || typeof req.on !== 'function') { resolve({ ok: true, raw: '' }); return; }
+      let size = 0, done = false; const chunks = []; const finish = (r) => { if (!done) { done = true; resolve(r); } };
+      req.on('data', (c) => { if (done) return; const b = Buffer.isBuffer(c) ? c : Buffer.from(String(c), 'utf8'); size += b.length; if (size > MAX_BODY) finish({ ok: false, why: 'too-large' }); else chunks.push(b); });
+      req.on('end', () => finish({ ok: true, raw: Buffer.concat(chunks).toString('utf8') }));
+      req.on('error', () => finish({ ok: false, why: 'io' }));
+    } catch { resolve({ ok: false, why: 'io' }); }
+  });
+}
+function currentSettingsOf(config) {
+  try {
+    const c = plainObj(config) ? config : {};
+    if (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '') {
+      const r = readSettingsStore({ root: c.settingsRoot, fsImpl: c.fsImpl, secretKey: c.secretKey });
+      return r.ok ? { ok: true, settings: r.settings, hasAccessToken: r.hasAccessToken === true } : { ok: false, why: r.why === 'corrupt' ? 'corrupt' : 'io' };
+    }
+    let src = plainObj(c.settings) ? c.settings : {};
+    if (c.hasAccessToken === true) src = { ...src, qq: { ...(plainObj(src.qq) ? src.qq : {}), hasAccessToken: true } };
+    const s = readSettings(src).settings; return { ok: true, settings: s, hasAccessToken: s.qq.hasAccessToken === true };
+  } catch { return { ok: false, why: 'io' }; }
+}
+function settingsHandler(config) {
+  return async function handler(req, res, peer) {
+    try {
+      const acc = readerForRequest(peer, config);
+      if (!acc) { sendJson(res, 401, { ok: false, reason: 'unauthenticated' }); return; }
+      if (!acc.reader || acc.reader.viewer !== 'owner') { sendJson(res, 403, { ok: false, reason: 'forbidden' }); return; }
+      const method = req && req.method;
+      if (method === 'GET') {
+        const cur = currentSettingsOf(config);
+        if (!cur.ok) { sendJson(res, 500, { ok: false, why: cur.why }); return; }
+        sendJson(res, 200, { ok: true, schema: getSettingsSchema(), settings: cur.settings, hasAccessToken: cur.hasAccessToken === true }); return;
+      }
+      if (method === 'POST') {
+        const b = await readBody(req);
+        if (!b.ok) { sendJson(res, b.why === 'too-large' ? 413 : 400, { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' }); return; }
+        let body; try { body = JSON.parse(b.raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
+        const c = plainObj(config) ? config : {};
+        if (typeof c.settingsRoot !== 'string' || c.settingsRoot.trim() === '') { sendJson(res, 400, { ok: false, reason: 'no-store' }); return; }
+        const r = writeSettingsStore({ root: c.settingsRoot, patch: body, fsImpl: c.fsImpl, secretKey: c.secretKey });
+        if (r.ok) { sendJson(res, 200, { ok: true, settings: r.settings, hasAccessToken: r.hasAccessToken === true }); return; }
+        const why = r.why;
+        if (['invalid', 'unknown-field', 'fixed-field', 'read-only', 'bad-args'].includes(why)) sendJson(res, 400, { ok: false, why, errors: Array.isArray(r.errors) ? r.errors : [] });
+        else if (why === 'no-key') sendJson(res, 400, { ok: false, why: 'no-key' });
+        else sendJson(res, 500, { ok: false, why: why === 'corrupt' ? 'corrupt' : 'io' });
+        return;
+      }
+      res.statusCode = 405; res.setHeader('Allow', 'GET, POST'); res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify({ ok: false, reason: 'method-not-allowed' }));
+    } catch { fail(res); }
+  };
+}
 export function apply(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
@@ -413,6 +474,7 @@ export function apply(ctx, config = {}) {
     ctx.effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
     ctx.effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqState)) }), 'perch: qq-status route');
     ctx.effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
+    ctx.effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config) }), 'perch: settings route');
   } catch { /* registration failure never propagates */ }
   let tools = null;
   try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }

@@ -10,7 +10,7 @@ import { PERCH_TOOLS } from '../../src/toolsurface.js';
 
 // 第 7 层端到端联调：真实 plugin/index.js + 假 ctx + 真实临时账本（只走真实路由 handler / 工具 execute）。
 const PATHS = ['/perch/api/entry', '/perch/api/today', '/perch/api/bodies', '/perch/api/overview', '/perch/api/revisions',
-  '/perch/api/sources', '/perch/api/memory-status', '/perch/api/catalog', '/perch/api/catalog-ref', '/perch/api/graph', '/perch/api/qq-status', '/perch/assets'];
+  '/perch/api/sources', '/perch/api/memory-status', '/perch/api/catalog', '/perch/api/catalog-ref', '/perch/api/graph', '/perch/api/qq-status', '/perch/assets', '/perch/api/settings'];
 const DAY = '2026-12-16';
 const NOW = () => new Date('2026-12-16T04:00:00Z');
 const PUB = 'PUBLIC_SAY_BODY_9', PRIV = 'PRIVATE_BODY_9', OBS = 'OBS_BODY_9', REV = 'REVISE_BODY_9', DIARY = 'DIARY_BODY_9';
@@ -40,12 +40,12 @@ function host(file, dir) {
   return { seen, routes, get, tool };
 }
 
-test('装配：假 ctx 上 12 条路由 + 工具/监听器，空账本 entry first，disposer 清理计数', (t) => {
+test('装配：假 ctx 上 13 条路由 + 工具/监听器，空账本 entry first，disposer 清理计数', (t) => {
   const dir = tmpDir(t), file = path.join(dir, 'events.jsonl');
   const { seen, routes, get } = host(file, dir);
   assert.equal(existsSync(file), false, '路由注册阶段不建账本');
   assert.deepEqual(seen.routes.map((r) => r.path), PATHS);
-  assert.equal(seen.routes.length, 12);
+  assert.equal(seen.routes.length, 13);
   for (const r of seen.routes) { assert.equal(r.kind, 'exact'); assert.notEqual(r.auth, 'anonymous'); assert.equal(typeof r.handler, 'function'); }
   const entry = get('/perch/api/entry');
   assert.deepEqual(entry, { ok: true, mode: 'first', show: true, reason: 'no-binding', target: null, openSession: null, stop: null });
@@ -54,9 +54,9 @@ test('装配：假 ctx 上 12 条路由 + 工具/监听器，空账本 entry fir
   assert.equal(seen.guards.length, 1);
   assert.equal(seen.restricts.length, 1);
   assert.equal(typeof seen.listeners['tools/result'], 'function');
-  assert.equal(seen.disposers.length, 13);
+  assert.equal(seen.disposers.length, 14);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 26, '12 路由 + guard + restrict + 11 工具 + 1 监听器');
+  assert.equal(seen.disposed, 27, '13 路由 + guard + restrict + 11 工具 + 1 监听器');
   assert.equal(existsSync(file), false, '只读路由不写账本');
 });
 
