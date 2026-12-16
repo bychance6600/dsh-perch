@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
       ' .perch-app .perch-status-group{margin:16px 0} .perch-app .perch-status-count{margin-left:6px;color:#FFDA9E;font-size:14px;font-weight:400} .perch-app .perch-status-item{margin:0 0 12px;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-status-src-btn{margin:6px 0 0}' +
       ' .perch-app .perch-cat-sec{margin:16px 0} .perch-app .perch-cat-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-cat-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-cat-row{margin:0 0 10px} .perch-app .perch-cat-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-cat-name{color:#FFDA9E;margin-right:8px} .perch-app .perch-cat-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-cat-body{display:block;white-space:pre-wrap;word-break:break-word;margin:4px 0} .perch-app .perch-cat-refs{display:block;color:#C1D6E1;font-size:12px} .perch-app .perch-cat-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-cat-field{margin:4px 0;white-space:pre-wrap;word-break:break-word}' +
       ' .perch-app .perch-graph-h{font-size:18px;margin:12px 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-graph-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-graph-row{margin:0 0 8px} .perch-app .perch-graph-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-graph-field{display:block;margin:2px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-graph-edge{margin:0 0 6px;padding:6px 10px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-graph-edge-kind{color:#FFDA9E;margin-left:8px;font-size:13px} .perch-app .perch-graph-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-graph-body{white-space:pre-wrap;word-break:break-word;margin:6px 0 0} .perch-app .perch-graph-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px}' +
-      ' .perch-app .perch-star{position:relative;width:100%;height:min(62vh,560px);min-height:280px;margin:12px 0;border:1px solid rgba(255,218,158,.25);border-radius:12px;overflow:hidden;background:#071727} .perch-app .perch-star-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab} .perch-app .perch-star-canvas-off{display:none} .perch-app .perch-star-note{padding:10px 14px;margin:0}';
+      ' .perch-app .perch-star{position:relative;width:100%;height:min(62vh,560px);min-height:280px;margin:12px 0;border:1px solid rgba(255,218,158,.25);border-radius:12px;overflow:hidden;background:#071727} .perch-app .perch-star-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab} .perch-app .perch-star-canvas-off{display:none} .perch-app .perch-star-note{padding:10px 14px;margin:0} .perch-app .perch-star-off{height:auto;min-height:0}';
 
     const STOP_TEXT = {
       'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新',
@@ -556,9 +556,7 @@ window.__ModuleLoader__.load({
         graphFields(n, graphNodeKeys(n)), body,
         h('button', { type: 'button', className: 'perch-btn perch-graph-close', onClick: onClose }, '关闭详情'));
     }
-    const BG = '#071727';
-    const dustPalette = ['#f6f3eb', '#c2e5dc', '#f3dbb3', '#d4d0e4', '#e9bfbe'];
-    const starPalette = ['#fff1d8', '#e4f1ec', '#d8e5f6', '#e6dcf5', '#f0dce3', '#d0e9e2', '#f0dfb6', '#cedce5'];
+    const BG = '#071727', dustPalette = ['#f6f3eb', '#c2e5dc', '#f3dbb3', '#d4d0e4', '#e9bfbe'], starPalette = ['#fff1d8', '#e4f1ec', '#d8e5f6', '#e6dcf5', '#f0dce3', '#d0e9e2', '#f0dfb6', '#cedce5'];
     const eventColors = { utterance: '#f3e8d5', heard: '#c8e1dc', meta: '#e2dfd8', voice: '#e5c7cb', revise: '#ecd9b6', reflect: '#d9d5e4', narration: '#ead2c4', openq: '#bce6dd', answer: '#c9e0e5', ask: '#d6d5e5', refusal: '#e1c2c2', named: '#e4d6b6', seed: '#f3e8d5', absence: '#cbd7dc', grant_offer: '#c9e1d2' };
     const edgeColors = { revise: '#edce9b', respond: '#a9d4d0', reflects: '#c8baf1', narrates: '#8cb3bd', openq: '#edb4be', reference: '#93aabc', revision: '#edce9b', contradiction: '#edb4be', source: '#a9d4d0' };
     const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i += 1) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
@@ -573,16 +571,18 @@ window.__ModuleLoader__.load({
       let seed = 0x91e10da5;
       const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
       const noise = () => rand() + rand() + rand() + rand() - 2;
-      const mem = nodes.filter((n) => n.kind === 'memory').sort((a, b) => String(a.ts || '').localeCompare(String(b.ts || '')) || a.id.localeCompare(b.id));
-      for (let i = 0; i < mem.length; i += 1) {
-        const m = mem[i], progress = (i + .5) / mem.length;
-        const maxRadius = .32 + progress * 1.16, core = rand() < .34;
-        const radius = core ? Math.sqrt(rand()) * .5 : Math.pow(rand(), 1.08) * maxRadius;
-        const onArm = rand() < .62, arm = Math.floor(rand() * 2);
-        const angle = onArm ? arm * Math.PI - radius * 1.95 + noise() * (.1 + radius * .045) : rand() * Math.PI * 2;
+      const rng = (id) => { let a = hash(id); return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+      const rg = g && g.range && typeof g.range === 'object' ? g.range : null, t0 = rg && typeof rg.start === 'string' ? Date.parse(rg.start) : NaN, t1 = rg && typeof rg.end === 'string' ? Date.parse(rg.end) : NaN, span = t1 - t0;
+      const progressOf = (ts) => { const t = typeof ts === 'string' ? Date.parse(ts) : NaN; if (Number.isFinite(span) && span > 0 && Number.isFinite(t)) return Math.max(0, Math.min(1, (t - t0) / span)); if (!Number.isFinite(t)) return .5; const d = new Date(t); return Math.max(0, Math.min(1, (d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600 + d.getUTCMilliseconds() / 3600000) / 24)); };
+      const mem = nodes.filter((n) => n.kind === 'memory');
+      for (const m of mem) {
+        const progress = progressOf(m.ts), nr = rng(m.id), nz = () => nr() + nr() + nr() + nr() - 2, maxRadius = .32 + progress * 1.16, core = nr() < .34;
+        const radius = core ? Math.sqrt(nr()) * .5 : Math.pow(nr(), 1.08) * maxRadius;
+        const onArm = nr() < .62, arm = Math.floor(nr() * 2);
+        const angle = onArm ? arm * Math.PI - radius * 1.95 + nz() * (.1 + radius * .045) : nr() * Math.PI * 2;
         const jitter = onArm ? .04 + progress * .025 : .055 + progress * .045;
-        m.x = Math.cos(angle) * radius + noise() * jitter; m.y = Math.sin(angle) * radius * .76 + noise() * jitter * .75;
-        m.z = noise() * (.14 + radius * .08) + Math.sin(angle * 1.3 + radius) * .07 * radius;
+        m.x = Math.cos(angle) * radius + nz() * jitter; m.y = Math.sin(angle) * radius * .76 + nz() * jitter * .75;
+        m.z = nz() * (.14 + radius * .08) + Math.sin(angle * 1.3 + radius) * .07 * radius;
       }
       for (const n of nodes) {
         if (n.kind === 'memory') continue;
@@ -633,7 +633,8 @@ window.__ModuleLoader__.load({
       }, [date, tick]);
       useEffect(() => {
         const cv = cvRef.current, g = view.data;
-        if (!cv || typeof cv.getContext !== 'function' || !g) return undefined;
+        if (!cv || typeof cv.getContext !== 'function') { setStarOk(false); return undefined; }
+        if (!g) return undefined;
         const ctx = cv.getContext('2d');
         if (!ctx) { setStarOk(false); return undefined; }
         setStarOk(true);
@@ -646,7 +647,8 @@ window.__ModuleLoader__.load({
         function project(p) {
           const ox = p.x * Math.cos(orbit) - p.y * Math.sin(orbit), oy = p.x * Math.sin(orbit) + p.y * Math.cos(orbit);
           const x = ox * Math.cos(rot) + p.z * Math.sin(rot), z = p.z * Math.cos(rot) - ox * Math.sin(rot), y = oy * Math.cos(pitch) - z * Math.sin(pitch), depth = z * Math.cos(pitch) + oy * Math.sin(pitch);
-          const k = Math.min(.415 * width, .62 * height) * scale / (1 - depth * .19);
+          const fov = Math.min(.44 * width, .66 * height) * scale;
+          const k = fov / (1 - depth * .19);
           return { ...p, sx: width * .545 + (x * .95 + y * .29) * k, sy: height * .52 + (y * .64 - x * .24) * k, depth };
         }
         function hit(x, y) { let best = null, dist = 20; for (const n of data.nodes) { const p = project(n), d = Math.hypot(p.sx - x, p.sy - y); if (d < dist) { dist = d; best = p; } } return best; }
@@ -693,7 +695,6 @@ window.__ModuleLoader__.load({
           const dpr0 = (typeof devicePixelRatio === 'number' ? devicePixelRatio : (win && win.devicePixelRatio)) || 1;
           dpr = Math.min(2, dpr0, Math.sqrt(6000000 / Math.max(1, width * height)));
           cv.width = Math.round(width * dpr); cv.height = Math.round(height * dpr);
-          if (cv.style) { cv.style.width = width + 'px'; cv.style.height = height + 'px'; }
           paint();
         }
         function tick(t) {
@@ -753,7 +754,7 @@ window.__ModuleLoader__.load({
         const onVis = () => { if (!alive) return; if (doc && doc.hidden) { if (frame) caf(frame); frame = 0; last = 0; } else wake(); };
         add(doc, 'visibilitychange', onVis);
         let ro = null;
-        if (typeof ResizeObserver === 'function') { ro = new ResizeObserver(() => { if (alive) resize(); }); if (typeof ro.observe === 'function') ro.observe(cv); } else add(win, 'resize', resize);
+        if (typeof ResizeObserver === 'function') { ro = new ResizeObserver(() => { if (alive) resize(); }); if (typeof ro.observe === 'function') ro.observe(cv.parentElement || cv); } else add(win, 'resize', resize);
         if (mq && typeof mq.addEventListener === 'function') add(mq, 'change', () => { spin = !(mq && mq.matches); if (spin) wake(); });
         resize(); if (spin) wake();
         return () => {
@@ -813,7 +814,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'perch-graph-edge-kind' }, (GR_EDGE[kind] || kind) + '（' + kind + '）')));
           }
           content = h('div', null,
-            h('div', { className: 'perch-star' },
+            h('div', { className: 'perch-star' + (starOk ? '' : ' perch-star-off') },
               h('canvas', { className: 'perch-star-canvas' + (starOk ? '' : ' perch-star-canvas-off'), ref: cvRef, 'aria-label': '星图' }),
               starOk ? null : h('p', { className: 'perch-note perch-star-note' }, '这个环境画不了星图，下面是列表')),
             g.truncated === true ? h('p', { className: 'perch-note perch-graph-more' }, GR_MORE) : null,

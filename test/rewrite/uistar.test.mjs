@@ -116,8 +116,8 @@ function boot(opts = {}) {
 }
 test('static: 冻结视觉常量/公式/降级与停帧标记/无外链与 sink/禁词/CSS 根限定', () => {
   const frozen = ['#071727', '#f6f3eb', '#c2e5dc', '#f3dbb3', '#d4d0e4', '#e9bfbe', '#fff1d8', '#e4f1ec', '#d8e5f6', '#e6dcf5', '#f0dce3', '#d0e9e2', '#f0dfb6', '#cedce5',
-    'dustPalette', 'starPalette', '7600', '8500', '1400', '.48', '.70', '.87', '.94', 'onArm = rand() < .62', 'Math.floor(rand() * 2)', 'radius * 1.95', '(.1 + radius * .045)',
-    '2166136261', '16777619', 'pitch=.3', 'scale=1.16', '.44*width', '.66*height', '.415 * width', '.62 * height', '2.35', '1.55', '2.3', '5.2', '5.4',
+    'dustPalette', 'starPalette', '7600', '8500', '1400', '.48', '.70', '.87', '.94', 'onArm = nr() < .62', 'Math.floor(rand() * 2)', 'radius * 1.95', '(.1 + radius * .045)',
+    '2166136261', '16777619', 'pitch=.3', 'scale=1.16', '.44*width', '.66*height', '.44 * width', '.66 * height', 'progressOf', 'resize()', 'perch-star-off', '2.35', '1.55', '2.3', '5.2', '5.4',
     'prefers-reduced-motion', 'visibilitychange', "getContext('2d')", 'requestAnimationFrame', 'cancelAnimationFrame', 'ResizeObserver', 'decor: true', '这个环境画不了星图，下面是列表'];
   for (const s of frozen) assert.ok(src.includes(s), s);
   assert.ok(!src.includes('decor: false'));
@@ -141,7 +141,7 @@ test('canvas 冒烟: 星图页绘制、rAF 2 帧、列表回退在下方、悬�
   const B = boot(); const urls = []; B.sandbox.fetch = fakeFetch(urls);
   let el = await B.enterGraph();
   assert.ok(B.calls.arc > 7600 && B.calls.fillRect > 0 && B.calls.clearRect > 0, JSON.stringify({ arc: B.calls.arc, fillRect: B.calls.fillRect }));
-  assert.equal(B.canvas.width, 800); assert.equal(B.canvas.height, 520); assert.equal(B.canvas.style.width, '800px');
+  assert.equal(B.canvas.width, 800); assert.equal(B.canvas.height, 520); assert.equal(B.canvas.style.width, undefined, '不写内联 style.width');
   assert.ok(text(el).includes('m1') && text(el).includes('personId：p1') && text(el).includes('只显示了部分节点'));
   assert.ok(B.rafQ.size === 1, '自动旋转已排帧');
   const before = B.calls.arc; B.runFrames(2); assert.ok(B.rafQ.size === 1, '2 帧后继续自动旋转'); assert.ok(B.calls.arc > before, '每帧重绘');
@@ -169,17 +169,18 @@ test('canvas 冒烟: 星图页绘制、rAF 2 帧、列表回退在下方、悬�
   B.canvas.fire('pointerup', { clientX: 90, clientY: 50, pointerId: 2 });
   assert.ok(B.rafQ.size >= 1);
 });
-test('确定性布局：同一输入两次进入星图，首帧绘制一致', async () => {
-  const A = boot(); A.sandbox.fetch = fakeFetch([]); await A.enterGraph();
-  const B = boot(); B.sandbox.fetch = fakeFetch([]); await B.enterGraph();
+test('确定性布局：同一输入两次进入星图，首帧绘制一致；增删 memory 不移动已有节点', async () => {
+  const A = boot(); A.sandbox.fetch = fakeFetch([]); await A.enterGraph(); const B = boot(); B.sandbox.fetch = fakeFetch([]); await B.enterGraph();
   assert.equal(A.calls.arc, B.calls.arc); assert.equal(A.calls.sig, B.calls.sig);
+  const c = {}; vm.runInNewContext(src.slice(src.indexOf('const BG ='), src.indexOf('function GraphView(props)')) + ';globalThis.layout=starLayout;', c);
+  const one = c.layout({ nodes: [{ id: 'k1', kind: 'memory', ts: '2026-12-15T01:00:00.000Z' }], edges: [] }).map.get('k1'), two = c.layout({ nodes: [{ id: 'k0', kind: 'memory', ts: '2026-12-15T00:10:00.000Z' }, { id: 'k1', kind: 'memory', ts: '2026-12-15T01:00:00.000Z' }, { id: 'k2', kind: 'memory', ts: '2026-12-15T02:00:00.000Z' }], edges: [] }).map.get('k1');
+  assert.deepEqual([one.x, one.y, one.z], [two.x, two.y, two.z]);
 });
 test('降级: getContext 返回 null 不抛、提示文案出现、列表仍在', async () => {
   const B = boot({ noCtx: true }); const urls = []; B.sandbox.fetch = fakeFetch(urls);
-  let el = await B.enterGraph();
-  el = B.render({ api: B.api });
+  let el = await B.enterGraph(); el = B.render({ api: B.api });
   const out = text(el);
-  assert.ok(out.includes('这个环境画不了星图，下面是列表'), '降级提示');
+  assert.ok(out.includes('这个环境画不了星图，下面是列表') && find(el, (e) => e.props && typeof e.props.className === 'string' && e.props.className.includes('perch-star-off')), '降级提示与收紧容器');
   for (const s of ['m1', 'personId：p1', 'ref：im1', 'm2 → m3', '连线']) assert.ok(out.includes(s), s);
   assert.equal(B.rafQ.size, 0, '无 2d 上下文时不排帧');
   assert.equal(B.calls.arc || 0, 0);
