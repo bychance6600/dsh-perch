@@ -37,7 +37,7 @@ export function createToolRuntime({ host } = {}) {
   async function readBytes(p, maxBytes) {
     try {
       const c = checkPath(p); if (c.err) return c.err;
-      const max = pos(maxBytes) ?? pos(h.maxBytes) ?? MAX_BYTES;
+      const cap = pos(h.maxBytes) ?? MAX_BYTES, max = Math.min(cap, pos(maxBytes) ?? cap);
       if (typeof h.readBytes !== 'function' && statTooLarge(c.target, max)) return fail('too-large', '文件太大了，读不了');
       let out = typeof h.readBytes === 'function' ? await h.readBytes(c.target) : fsOf().readFileSync(c.target);
       if (typeof out === 'string') out = Buffer.from(out, 'utf8');

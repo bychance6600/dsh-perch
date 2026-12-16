@@ -34,8 +34,9 @@ test('toolruntime: pull/hear 注入能力与安全失败、readFile/readBytes wo
   const r = createToolRuntime({ host: { workspaceRoot: dir } });
   assert.equal(await r.readFile(join(ws, 'a.txt')), 'hello'); assert.ok(Buffer.isBuffer(await r.readBytes(join(ws, 'a.txt'))));
   assert.equal((await r.readFile(join(dir, 'outside.txt'))).why, 'denied'); assert.equal((await r.readBytes('../../x')).why, 'denied'); assert.equal((await r.readFile(join(ws, 'missing.txt'))).why, 'unreadable');
-  assert.equal((await createToolRuntime({ host: { workspaceRoot: dir, maxBytes: 4 } }).readFile(join(ws, 'a.txt'))).why, 'too-large');
-  assert.equal((await createToolRuntime({ host: { workspaceRoot: dir, maxBytes: 4 } }).readBytes(join(ws, 'a.txt'))).why, 'too-large');
+  const f5 = join(ws, 'five.txt'); writeFileSync(f5, '12345'); const capRt = createToolRuntime({ host: { workspaceRoot: dir, maxBytes: 4 } });
+  assert.equal((await capRt.readFile(f5)).why, 'too-large'); assert.equal((await capRt.readBytes(f5)).why, 'too-large'); assert.equal((await capRt.readBytes(f5, 8)).why, 'too-large');
+  assert.equal((await createToolRuntime({ host: { workspaceRoot: dir } }).readBytes(f5, 4)).why, 'too-large'); assert.equal((await createToolRuntime({ host: { workspaceRoot: dir } }).readBytes(f5, 8)).byteLength, 5);
   try { symlinkSync(join(dir, 'outside.txt'), join(ws, 'link.txt'), 'file'); assert.equal((await r.readFile(join(ws, 'link.txt'))).why, 'denied'); } catch (e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e; }
   assert.equal((await createToolRuntime({}).readFile(join(ws, 'a.txt'))).why, 'not-configured');
   assert.equal(await createToolRuntime({ host: { workspaceRoot: dir, readFile: async () => 'HOST' } }).readFile(join(ws, 'a.txt')), 'HOST');
@@ -44,6 +45,9 @@ test('deliverysemantics: 配对/每轮 1 提交/只 sent 结算/冷却/表情/�
   const events = [ev('turn:tu:1:intent', 'speech-intent', 'hi', NOW, { tags: ['sticker'] }), ev('turn:tu:1:attempt', 'delivery-attempt', 'hi'), ev('turn:tu:1:result', 'delivery-result', 'outcome:delivered'), ev('turn:tu:1:corrected:0', 'delivery-corrected', 'outcome:blocked_by_platform', undefined, { refs: ['turn:tu:1:result'] }), ...triple('tu2', 'delivery_unknown', NOW, [])];
   const pairs = pairDeliveries(events), a = pairs.find((p) => p.toolUseId === 'turn:tu:1'), b = pairs.find((p) => p.toolUseId === 'tu2');
   assert.equal(pairs.length, 2); assert.equal(a.attempt.id, 'turn:tu:1:attempt'); assert.equal(a.result.id, 'turn:tu:1:result'); assert.equal(a.corrected.length, 1); assert.equal(a.outcome, 'blocked_by_platform'); assert.equal(a.status, 'failed'); assert.equal(a.kind, 'sticker'); assert.equal(b.outcome, 'delivery_unknown'); assert.equal(b.status, 'unknown');
+  const hostEvs = [ev('tu:intent', 'speech-intent'), ev('tu:attempt', 'delivery-attempt'), ev('host-receipt-1', 'delivery-result', 'outcome:delivered', undefined, { refs: ['tu:attempt'] })], hp = pairDeliveries(hostEvs).find((p) => p.toolUseId === 'tu');
+  assert.equal(hp.outcome, 'delivered'); assert.equal(hp.result.id, 'host-receipt-1');
+  const hp2 = pairDeliveries([...hostEvs, ev('c-later', 'delivery-corrected', 'outcome:blocked_by_platform', '2026-12-16T10:05:00.000Z', { refs: ['host-receipt-1'] }), ev('c-earlier', 'delivery-corrected', 'outcome:delivered', '2026-12-16T10:01:00.000Z', { refs: ['host-receipt-1'] })]).find((p) => p.toolUseId === 'tu'); assert.deepEqual(hp2.corrected.map((c) => c.id), ['c-earlier', 'c-later']); assert.equal(hp2.outcome, 'blocked_by_platform');
   const round = [ev('a:intent', 'speech-intent'), ev('b:intent', 'speech-intent', '', NOW, { turn_id: 't2' }), ev('c:intent', 'speech-suppressed'), ev('d:intent', 'speech-intent', '', NOW, { tags: ['deferred_by_policy'] })];
   assert.equal(roundSubmissions(round, { turnId: 't1' }), 1); assert.deepEqual(roundVerdict(round, { turnId: 't1' }), { ok: true, allowed: false, count: 1 }); assert.deepEqual(roundVerdict(round, { turnId: 't9' }), { ok: true, allowed: true, count: 0 });
   assert.deepEqual(roundVerdict([...events, ev('x:intent', 'speech-intent')], { turnId: 't1' }), { ok: true, allowed: false, count: 3 }); assert.equal(SPLIT_MESSAGES, false);
@@ -75,16 +79,14 @@ test('lookintake: 每屏一条 see、摘要 ≤2000 含截断、untrusted 标牌
   assert.ok(e.tags.includes('host-see') && e.tags.includes('look')); assert.equal(e.taint, 'untrusted'); assert.ok(e.taint_refs.length > 0); assert.deepEqual(e.audience, { kind: 'group', id: 'g1' }); assert.equal(evs.some((x) => x.type === 'heard' || x.type === 'utterance'), false);
   const ing = ingestLookSeen({ items, source: 'bilibili', what: 'home', deps: { file, now: () => new Date(NOW), audience: { kind: 'group', id: 'g1' } }, toolUseId: 'tu9' });
   assert.equal(ing.ok, true); const stored = readEvents(file); assert.equal(stored.length, 1); assert.equal(stored[0].type, 'see'); assert.equal(stored[0].body.includes('SECRET_BODY'), false); assert.ok(stored[0].self_hash);
-  assert.equal(ingestLookSeen({ items, source: 'bilibili', what: 'home', deps: { file: join(dir, 'no-dir', 'e.jsonl') }, toolUseId: 't9' }).why, 'io');
-  assert.equal(ingestLookSeen({ items, source: 'bilibili', what: 'home', deps: {} }).why, 'io');
+  assert.equal(ingestLookSeen({ items, source: 'bilibili', what: 'home', deps: { file: join(dir, 'no-dir', 'e.jsonl') }, toolUseId: 't9' }).why, 'io'); assert.equal(ingestLookSeen({ items, source: 'bilibili', what: 'home', deps: {} }).why, 'io');
   writeFileSync(file, '{bad\n'); assert.equal(ingestLookSeen({ items, source: 'bilibili', what: 'home', deps: { file }, toolUseId: 't8' }).why, 'io');
 });
 test('toolsay: 不投递不写 attempt/result、selfLoop→unknown、每轮 1 提交、表情 20/h 只数 delivered、plugin 接线', async (t) => {
   const h = mkSayDeps(t, { activeConversation: null, groupInput: { whitelisted: false, participation: 'balanced', sinceLastGroupMin: 10, groupSentToday: 0, hour: 10, sentThisRound: 0, mentionStrangers: false } });
   assert.equal((await perchSay({ text: '被挡', to: 'group', target: 'g0' }, h.deps)).outcome, 'deferred_by_policy'); assert.deepEqual(h.events().map((e) => e.type), ['speech-suppressed']);
   const leave = mkSayDeps(t, { activeConversation: null }); await perchSay({ text: '留话', to: 'owner' }, leave.deps); assert.deepEqual(leave.events().map((e) => e.type), ['speech-intent']);
-  const loop = mkSayDeps(t, { send: async () => ({ ok: true, confirmed: true, selfLoop: true }) });
-  assert.equal((await perchSay({ text: '回流', to: 'owner' }, loop.deps)).outcome, 'delivery_unknown'); assert.equal(settledDeliveryCount(loop.events(), { nowMs: Date.parse(NOW), windowMs: 3600000 }), 0);
+  const loop = mkSayDeps(t, { send: async () => ({ ok: true, confirmed: true, selfLoop: true }) }); assert.equal((await perchSay({ text: '回流', to: 'owner' }, loop.deps)).outcome, 'delivery_unknown'); assert.equal(settledDeliveryCount(loop.events(), { nowMs: Date.parse(NOW), windowMs: 3600000 }), 0);
   const fail = mkSayDeps(t, { send: async () => ({ ok: false, error: 'x' }) });
   assert.equal((await perchSay({ text: '失败', to: 'owner' }, fail.deps)).outcome, 'blocked_by_platform'); assert.deepEqual(fail.events().map((e) => e.type), ['speech-intent', 'delivery-attempt', 'delivery-result']); assert.equal(settledDeliveryCount(fail.events(), { nowMs: Date.parse(NOW), windowMs: 3600000 }), 0);
   const r = mkSayDeps(t, { turnId: 't1' });
