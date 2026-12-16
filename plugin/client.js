@@ -6,8 +6,8 @@ window.__ModuleLoader__.load({
     const { useState, useEffect } = React;
 
     const CSS = '.perch-app{box-sizing:border-box;height:100%;overflow:auto;padding:28px 24px;background:linear-gradient(165deg,#081729 0%,#071727 58%,#081729 100%);color:#FFF3DC;font-family:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei UI",sans-serif;line-height:1.78}' +
-      '.perch-title{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-weight:500;letter-spacing:.045em;font-size:28px;margin:0 0 8px;color:#FFF3DC}.perch-date{margin:0;color:#C1D6E1;font-size:13px}.perch-art{max-width:360px;margin:10px 0 12px}.perch-art svg{display:block;width:100%;height:auto}' +
-      '.perch-note{margin:8px 0;color:#C1D6E1;font-size:14px}.perch-error{color:#FFDA9E}.perch-btn{font:inherit;line-height:1.78;margin-top:8px;padding:8px 22px;border:0;border-radius:10px;background:#FFDA9E;color:#081729;cursor:pointer}.perch-btn:disabled{opacity:.6;cursor:default}';
+      '.perch-app .perch-title{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-weight:500;letter-spacing:.045em;font-size:28px;margin:0 0 8px;color:#FFF3DC} .perch-app .perch-date{margin:0;color:#C1D6E1;font-size:13px} .perch-app .perch-art{max-width:360px;margin:10px 0 12px} .perch-app .perch-art svg{display:block;width:100%;height:auto}' +
+      '.perch-app .perch-note{margin:8px 0;color:#C1D6E1;font-size:14px} .perch-app .perch-error{color:#FFDA9E} .perch-app .perch-btn{font:inherit;line-height:1.78;margin-top:8px;padding:8px 22px;border:0;border-radius:10px;background:#FFDA9E;color:#081729;cursor:pointer} .perch-app .perch-btn:disabled{opacity:.6;cursor:default}';
 
     const STOP_TEXT = {
       'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新',
@@ -51,9 +51,10 @@ window.__ModuleLoader__.load({
         setBusy(true); setError('');
         try {
           const r = await api.fetchEntry();
+          setEntry(r || { ok: false });
           const ok = r && r.ok === true && r.mode === 'continue' && r.target && r.target.sessionId && api.openSession(r.target.sessionId);
           if (!ok) setError('现在没法继续，稍后再试');
-        } catch { setError('现在没法继续，稍后再试'); }
+        } catch { setEntry({ ok: false }); setError('现在没法继续，稍后再试'); }
         setBusy(false);
       }
 

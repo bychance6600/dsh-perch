@@ -141,6 +141,38 @@ test('client: loader, factory, slots registration and cleanup', () => {
   assert.equal(el.type, 'div'); assert.equal(el.props.className, 'perch-app');
 });
 
+test('client: click re-queries entry and updates view to stop', async () => {
+  const { captured, sandbox } = loadClient();
+  let st = [], cursor = 0, fx = [], ran = {}, calls = 0;
+  const seq = [
+    { ok: true, mode: 'continue', target: { sessionId: 's1' } },
+    { ok: true, mode: 'stop', reason: 'swap-incomplete', target: null },
+  ];
+  const fakeReact = {
+    createElement(type, props, ...ch) { const out = { ...(props || {}) }; if (ch.length) out.children = ch.length === 1 ? ch[0] : ch; return { type, props: out }; },
+    useState(init) { const i = cursor++; if (!(i in st)) st[i] = init; return [st[i], (v) => { st[i] = typeof v === 'function' ? v(st[i]) : v; }]; },
+    useEffect(fn) { const i = cursor++; fx.push({ i, fn }); },
+  };
+  const mod = captured.factory(() => fakeReact);
+  sandbox.document = { head: { appendChild() {} }, createElement() { return { setAttribute() {}, remove() {} }; } };
+  let main;
+  mod.apply({ effect(fn) { return fn(); }, slots: { inject(n, cb) { return cb(); }, register(o, c) { if (o.name === 'main') main = { o, c }; return () => {}; } }, get() { return undefined; } });
+  const api = { fetchEntry: async () => seq[calls++], openSession: () => true };
+  const render = () => { cursor = 0; fx = []; const el = main.c({ api }); for (const e of fx) if (!ran[e.i]) { ran[e.i] = true; e.fn(); } return el; };
+  const find = (el, pred) => { if (!el || typeof el !== 'object') return null; if (Array.isArray(el)) { for (const c of el) { const r = find(c, pred); if (r) return r; } return null; } if (pred(el)) return el; return el.props ? find(el.props.children, pred) : null; };
+  const text = (el) => el == null ? '' : typeof el !== 'object' ? String(el) : Array.isArray(el) ? el.map(text).join('') : text(el.props && el.props.children);
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  render(); await tick();
+  const b = find(render(), (e) => e.type === 'button');
+  assert.ok(b && text(b.props.children) === '继续聊天');
+  await b.props.onClick();
+  const after = render();
+  assert.equal(find(after, (e) => e.type === 'button'), null);
+  assert.ok(text(after).includes('换个地方还没收拾好'));
+  assert.ok(text(after).includes('现在没法继续，稍后再试'));
+  assert.equal(calls, 2);
+});
+
 test('client: degrades without fetch or workspace', async () => {
   const { captured, sandbox } = loadClient();
   const mod = captured.factory(() => ({ createElement: () => null, useState: (v) => [v, () => {}], useEffect() {} }));
@@ -163,6 +195,8 @@ test('static: palette, fonts, package fields', () => {
   assert.ok(code.includes('"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei UI",sans-serif'));
   assert.ok(code.includes('letter-spacing:.045em')); assert.ok(code.includes('font-weight:500')); assert.ok(code.includes('line-height:1.78'));
   assert.ok(!code.includes('http://') && !code.includes('https://') && !code.includes('document.body'));
+  assert.doesNotMatch(code, /}[.]perch-/, 'selector must be scoped under .perch-app');
+  for (const s of ['.perch-app .perch-title{', '.perch-app .perch-date{', '.perch-app .perch-art{', '.perch-app .perch-art svg{', '.perch-app .perch-note{', '.perch-app .perch-error{', '.perch-app .perch-btn{', '.perch-app .perch-btn:disabled{']) assert.ok(code.includes(s), s);
   const pkg = JSON.parse(read('../../package.json'));
   assert.equal(pkg.main, 'plugin/index.js'); assert.equal(pkg.exports['.'], './plugin/index.js'); assert.equal(pkg.exports['./client'], './plugin/client.js');
   assert.equal(pkg.dsh.client.platform, 'web'); assert.equal(pkg.dsh.client.immediately, true);
