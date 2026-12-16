@@ -27,12 +27,18 @@ test('H17 normalizeSticker / collectSticker：scope 必填合法，缺/坏 bad-i
   assert.deepEqual(S.collectSticker([], { fingerprint: 'abc' }, T), { ok: false, why: 'bad-input' });
 });
 test('H17 stickerUsable / pickSticker：public|owner 全场合法目标、person/group 精确、none 不可用', () => {
-  const pub = mk('p', 'public'), own = mk('o', 'owner'), per = mk('u', 'private:p1'), grp = mk('g', 'group:g1'), none = { ...mk('n', 'public'), visibility: 'none' };
+  const pub = mk('p', 'public'), own = mk('o', 'owner'), per = mk('u', 'private:p1'), grp = mk('g', 'group:g1'), none = { ...mk('n', 'public'), scope: null, visibility: 'none' };
   for (const t of ['owner', 'private:owner', 'private:p1', 'group:g1']) { assert.equal(S.stickerUsable(pub, t), true); assert.equal(S.stickerUsable(own, t), true); assert.equal(S.stickerUsable(none, t), false); }
   assert.equal(S.stickerUsable(per, 'private:p1'), true); for (const t of ['owner', 'private:owner', 'group:g1']) assert.equal(S.stickerUsable(per, t), false);
   assert.equal(S.stickerUsable(grp, 'group:g1'), true); for (const t of ['owner', 'private:g1', 'group:g2']) assert.equal(S.stickerUsable(grp, t), false);
   for (const t of ['', null, undefined, 'public', 'g:1', 'private:', 'private:  ', 7]) assert.equal(S.stickerUsable(pub, t), false);
   for (const v of ['weird', 'none', 'person:', undefined]) assert.equal(S.stickerUsable({ visibility: v }, 'group:g1'), false);
+  assert.equal(S.stickerUsable({ scope: null, visibility: 'owner' }, 'group:g1'), false);
+  assert.equal(S.stickerUsable({ scope: 'public', visibility: 'none' }, 'group:g1'), true);
+  assert.equal(S.stickerUsable({ scope: 'private:p1', visibility: 'owner' }, 'group:g1'), false);
+  assert.equal(S.stickerUsable({ scope: 'private:p1', visibility: 'owner' }, 'private:p1'), true);
+  assert.equal(S.pickSticker([{ id: 'st_forged', scope: null, visibility: 'owner', caption: '' }], { targetScope: 'group:g1' }).sticker, null);
+  assert.deepEqual(S.pickSticker([{ id: 'st_forged2', scope: 'public', visibility: 'none', caption: '' }], { targetScope: 'group:g1' }), { ok: true, sticker: { id: 'st_forged2', caption: '', visibility: 'public' } });
   const lib = [none, per, grp, pub, own].map((s, i) => ({ ...s, lastUsedAt: i }));
   assert.equal(S.pickSticker(lib, { targetScope: 'group:g1' }).sticker.id, grp.id);
   assert.equal(S.pickSticker(lib, { targetScope: 'private:p1' }).sticker.id, per.id);
@@ -63,9 +69,9 @@ function tsay(t, over = {}) {
 test('H17 toolsay 库模式：none/无 visibility 表情 denied、available/pick 跳过', async (t) => {
   const lib = [
     { id: 'st_a0000000000000aa', fingerprint: 'a', label: '无源', visibility: 'none' },
-    { id: 'st_b0000000000000bb', fingerprint: 'b', label: '公共', visibility: 'public' },
+    { id: 'st_b0000000000000bb', fingerprint: 'b', label: '公共', scope: 'public', visibility: 'public' },
     { id: 'st_c0000000000000cc', fingerprint: 'c', label: '老图' },
-    { id: 'st_d0000000000000dd', fingerprint: 'd', label: '群图', visibility: 'group:g0' },
+    { id: 'st_d0000000000000dd', fingerprint: 'd', label: '群图', scope: 'group:g0', visibility: 'group:g0' },
   ];
   const h = tsay(t, { stickerLibrary: lib });
   assert.deepEqual(await M.perchSticker({ name: '无源' }, h.deps), { ok: false, why: 'denied', message: '这张表情现在用不了' });
@@ -75,6 +81,6 @@ test('H17 toolsay 库模式：none/无 visibility 表情 denied、available/pick
   assert.equal(u.why, 'unknown-sticker'); assert.deepEqual([...u.available].sort(), ['公共', '群图'].sort());
   const ok = tsay(t, { stickerLibrary: lib });
   assert.deepEqual(await M.perchSticker({}, ok.deps), { ok: true }); assert.equal(ok.events()[0].body, 'st_b0000000000000bb');
-  const gap = tsay(t, { stickerLibrary: lib.map((s) => (s.visibility === 'public' || s.visibility === 'group:g0' ? { ...s, visibility: 'none' } : s)) });
+  const gap = tsay(t, { stickerLibrary: lib.map((s) => (s.visibility === 'public' || s.visibility === 'group:g0' ? { ...s, scope: null, visibility: 'none' } : s)) });
   assert.deepEqual(await M.perchSticker({}, gap.deps), { ok: false, why: 'no-sticker', message: '现在没有能发的表情' }); assert.equal(gap.events().length, 0);
 });

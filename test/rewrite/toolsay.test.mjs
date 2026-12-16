@@ -235,9 +235,9 @@ test('幂等结果与 activeConversation 无关；contact 拒绝 say；person→
 });
 test('sticker 库模式：scope/name 命中、denied 不写不计数、unknown+available、no-conversation、stickerScope 覆盖', async (t) => {
   const lib = [
-    { id: 'st_aaaaaaaaaaaaaaaa', fingerprint: 'a', label: '猫', visibility: 'owner' },
-    { id: 'st_bbbbbbbbbbbbbbbb', fingerprint: 'b', label: '群图', visibility: 'group:g0' },
-    { id: 'st_cccccccccccccccc', fingerprint: 'c', label: '私图', visibility: 'person:p1' },
+    { id: 'st_aaaaaaaaaaaaaaaa', fingerprint: 'a', label: '猫', scope: 'owner', visibility: 'owner' },
+    { id: 'st_bbbbbbbbbbbbbbbb', fingerprint: 'b', label: '群图', scope: 'group:g0', visibility: 'group:g0' },
+    { id: 'st_cccccccccccccccc', fingerprint: 'c', label: '私图', scope: 'private:p1', visibility: 'person:p1' },
   ];
   const base = { stickerLibrary: lib, channelCaps: { sticker: true }, activeConversation: { audience: { kind: 'group', id: 'g0' } } };
   assert.ok(M.SAY_TOOL_WHY.includes('no-sticker'));
@@ -262,13 +262,13 @@ test('sticker 库模式：scope/name 命中、denied 不写不计数、unknown+a
 });
 test('sticker 库模式：降级发图、pickSticker 无 name、no-sticker、unsupported、20/h、幂等、contact、onStickerUsed', async (t) => {
   const lib = [
-    { id: 'st_aaaaaaaaaaaaaaaa', fingerprint: 'a', label: '猫', visibility: 'owner', relPath: 'media/stickers/20261216/st_aaaaaaaaaaaaaaaa_qq.png' },
-    { id: 'st_bbbbbbbbbbbbbbbb', fingerprint: 'b', label: '狗', visibility: 'owner', lastUsedAt: 5, mime: 'image/png' },
+    { id: 'st_aaaaaaaaaaaaaaaa', fingerprint: 'a', label: '猫', scope: 'owner', visibility: 'owner', relPath: 'media/stickers/20261216/st_aaaaaaaaaaaaaaaa_qq.png' },
+    { id: 'st_bbbbbbbbbbbbbbbb', fingerprint: 'b', label: '狗', scope: 'owner', visibility: 'owner', lastUsedAt: 5, mime: 'image/png' },
   ];
   const base = { stickerLibrary: lib, activeConversation: { audience: { kind: 'owner', id: null } } };
   const h = mk(t, { ...base, channelCaps: { sticker: true } });
   assert.deepEqual(await M.perchSticker({}, h.deps), { ok: true }); assert.equal(h.events()[0].body, 'st_aaaaaaaaaaaaaaaa');
-  const hx = mk(t, { ...base, stickerLibrary: [{ id: 'st_dddddddddddddddd', fingerprint: 'd', visibility: 'group:other' }], channelCaps: { sticker: true } });
+  const hx = mk(t, { ...base, stickerLibrary: [{ id: 'st_dddddddddddddddd', fingerprint: 'd', scope: 'group:other', visibility: 'group:other' }], channelCaps: { sticker: true } });
   assert.deepEqual(await M.perchSticker({}, hx.deps), { ok: false, why: 'no-sticker', message: '现在没有能发的表情' }); assert.equal(hx.events().length, 0);
   const used = [];
   const hi = mk(t, { ...base, channelCaps: { send: ['image'] }, onStickerUsed: (id) => { used.push(id); } });

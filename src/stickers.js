@@ -153,13 +153,13 @@ function legalTarget(s) {
   const m = /^(private|group):(.+)$/.exec(s);
   return m !== null && m[2].trim() !== '';
 }
-/** 当前 targetScope 能不能发/挑：public/owner 任意合法 targetScope；person:<id> 仅 private:<id>；group:<id> 仅 group:<id>；none/未知/坏 → false。永不抛。 */
+/** 当前 targetScope 能不能发/挑：一律按 sticker.scope 现推可见性（不信任存储的 visibility 字段）：public/owner 任意合法 targetScope；person:<id> 仅 private:<id>；group:<id> 仅 group:<id>；无/未知 scope → false。永不抛。 */
 export function stickerUsable(sticker, targetScope) {
   try {
     if (!isPlain(sticker) || !legalTarget(targetScope)) return false;
-    const v = sticker.visibility;
+    const v = visibilityForScope(typeof sticker.scope === 'string' ? sticker.scope : null);
     if (v === 'public' || v === 'owner') return true;
-    const m = typeof v === 'string' ? /^(person|group):(.+)$/.exec(v) : null;
+    const m = /^(person|group):(.+)$/.exec(v);
     if (m === null) return false;
     return m[1] === 'person' ? targetScope === `private:${m[2]}` : targetScope === `group:${m[2]}`;
   } catch { return false; }
@@ -188,7 +188,7 @@ export function pickSticker(library, opts, now) {
       if (best === null || t < bestT) { best = item; bestT = t; }
     }
     if (best === null) return { ok: true, sticker: null };
-    const picked = { id: best.id, caption: typeof best.caption === 'string' ? best.caption : '', visibility: best.visibility };
+    const picked = { id: best.id, caption: typeof best.caption === 'string' ? best.caption : '', visibility: visibilityForScope(typeof best.scope === 'string' ? best.scope : null) };
     if (strOrNull(best.path) !== null) picked.path = best.path;
     return { ok: true, sticker: picked };
   } catch { return { ...BAD }; }

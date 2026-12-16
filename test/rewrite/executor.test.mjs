@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs'; import { tmpdir } from 'node:os'; import { join, win32 } from 'node:path';
+import fs from 'node:fs'; import { tmpdir } from 'node:os'; import { join, win32, resolve } from 'node:path';
 import { resolveImageInput, resolveFfmpeg, extractFrameArgs, framesFor, speechAssets, describeSpeechAssets, hearVerdict } from '../../src/executor.js';
 const mkdir = (t) => { const d = fs.mkdtempSync(join(tmpdir(), 'exec-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 const rev = (o) => { const r = Proxy.revocable(o, {}); r.revoke(); return r.proxy; };
@@ -34,6 +34,18 @@ test('resolveImageInput：workspace/media/attachment 三源与 multimodal→read
   assert.equal(resolveImageInput({ source: src, caps: MM, host: { get workspaceRoot() { throw new Error('x'); } } }).why, 'source-not-allowed');
   for (const b of [null, undefined, {}, 7, rev({})]) assert.equal(resolveImageInput(b).why, 'source-not-allowed');
   assert.deepEqual(src, { kind: 'workspace', path: inside }); assert.deepEqual(host, { workspaceRoot: root });
+  assert.equal(resolveImageInput({ source: { kind: 'workspace', path: join(ws, 'new', 'a.png') }, caps: MM, host }).ok, true);
+});
+test('resolveImageInput realPath：只对 ENOENT/ENOTDIR 回退；EACCES/ELOOP 等拒绝', (t) => {
+  const root = mkdir(t), ws = join(root, 'workspace'); fs.mkdirSync(ws);
+  const src = { kind: 'workspace', path: join(ws, 'out', 'image.png') }, caps = { multimodal: true };
+  const err = (code) => ({ realpathSync() { const e = new Error(code); e.code = code; throw e; } });
+  assert.deepEqual(resolveImageInput({ source: src, caps, host: { workspaceRoot: root, fsImpl: err('EACCES') } }), { ok: false, why: 'source-not-allowed' });
+  assert.equal(resolveImageInput({ source: src, caps, host: { workspaceRoot: root, fsImpl: err('ELOOP') } }).why, 'source-not-allowed');
+  assert.equal(resolveImageInput({ source: { kind: 'media', path: join(root, 'media', 'a.png') }, caps, host: { mediaRoot: join(root, 'media'), fsImpl: err('EACCES') } }).why, 'source-not-allowed');
+  const enoent = { realpathSync(p) { if (p === resolve(root) || p === resolve(root, 'workspace')) return p; const e = new Error('missing'); e.code = 'ENOENT'; throw e; } };
+  assert.equal(resolveImageInput({ source: src, caps, host: { workspaceRoot: root, fsImpl: enoent } }).ok, true);
+  assert.equal(resolveImageInput({ source: { kind: 'workspace', path: join(root, 'other', 'x.png') }, caps, host: { workspaceRoot: root, fsImpl: enoent } }).why, 'source-not-allowed');
 });
 test('resolveFfmpeg：env 显式只认它不回落 → bundled → PATH（windows .exe/PATHEXT）→ 降级', () => {
   const existing = new Set(), fake = { existsSync: (p) => existing.has(p) };

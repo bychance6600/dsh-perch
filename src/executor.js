@@ -9,7 +9,7 @@
 import fs from 'node:fs'; import path from 'node:path';
 
 const pickFs = (v) => (v && typeof v === 'object' ? v : fs);
-/** 路径 realpath：不存在就从最深的已存在祖先 realpath 再拼回尾巴（同 home.js 口径）。 */
+/** 路径 realpath：仅 ENOENT/ENOTDIR 从最深的已存在祖先 realpath 再拼回尾巴（同 home.js 口径）；其它错误（EACCES/ELOOP 等）→ null。永不抛。 */
 function realPath(f, target) {
   let cur = path.resolve(target);
   const tail = [];
@@ -17,9 +17,10 @@ function realPath(f, target) {
     try {
       const rp = typeof f.realpathSync === 'function' ? f.realpathSync(cur) : cur;
       return tail.length === 0 ? rp : path.join(rp, ...tail.reverse());
-    } catch {
+    } catch (e) {
+      if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) return null;
       const parent = path.dirname(cur);
-      if (parent === cur) return path.resolve(target);
+      if (parent === cur) return null;
       tail.push(path.basename(cur));
       cur = parent;
     }
@@ -31,8 +32,9 @@ function insideDir(f, base, target, relAlternates = []) {
   try {
     if (typeof base !== 'string' || base.trim() === '' || typeof target !== 'string' || target.trim() === '') return false;
     const rb = realPath(f, path.resolve(base));
+    if (rb === null) return false;
     const cands = path.isAbsolute(target) ? [target] : [path.resolve(base, target), ...relAlternates.map((a) => path.resolve(a, target))];
-    for (const c of cands) if (isWithin(rb, realPath(f, c))) return true;
+    for (const c of cands) { const rt = realPath(f, c); if (rt !== null && isWithin(rb, rt)) return true; }
     return false;
   } catch { return false; }
 }
