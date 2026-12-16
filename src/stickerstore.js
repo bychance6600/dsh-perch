@@ -163,6 +163,25 @@ export function rebuildStickerLibrary(opts = {}) {
     return { ok: true, library: out };
   } catch (e) { return { ...BAD(isOutside(e) ? 'outside-media' : 'io'), library: [] }; }
 }
+/** 删一张：索引移除条目 + 只删 media 内文件（guardPath 防逃逸）+ 原子写索引；坏参/不存在/越界/io 均不抛。 */
+export function removeSticker(opts = {}) {
+  try {
+    const o = opts && typeof opts === 'object' ? opts : {}, f = pickFs(o.fsImpl), root = o.root, id = o.id;
+    if (typeof root !== 'string' || root.trim() === '' || typeof id !== 'string' || id.trim() === '') return BAD('bad-args');
+    if (!guardPath(f, root, stickerLibPath(root))) return BAD('outside-media');
+    const library = loadStickerLibrary({ root, fsImpl: f });
+    const hit = library.find((s) => s && s.id === id);
+    if (!hit) return BAD('not-found');
+    const rp = typeof hit.relPath === 'string' && hit.relPath !== '' ? hit.relPath : typeof hit.path === 'string' && hit.path !== '' ? hit.path : mediaPathFor(root, hit);
+    const abs = typeof rp === 'string' && rp !== '' ? (isAbsolute(rp) ? rp : resolve(root, rp)) : '';
+    const g = abs ? guardPath(f, root, abs) : null;
+    if (!g) return BAD('outside-media');
+    try { f.unlinkSync(g.target); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
+    const next = library.filter((s) => !(s && s.id === id));
+    writeIndex(f, root, next);
+    return { ok: true, removed: true, library: next };
+  } catch (e) { return BAD(isOutside(e) ? 'outside-media' : 'io'); }
+}
 /** 淘汰（30 天/上限）+ 删 media 内被淘汰文件 + 写索引；越界/软链拒。永不抛。 */
 export function pruneStickerLibrary(opts = {}) {
   try {

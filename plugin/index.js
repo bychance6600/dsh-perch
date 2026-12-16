@@ -25,6 +25,9 @@ import { readOwnerDm, filtersForAudit } from '../src/ownerdm.js';
 import { appendOwnerReadAudit, readOwnerReadAudit, deleteOwnerReadAudit, viewRecordsFile } from '../src/readaudit.js';
 import { readHealth, restartChannel, readRestartStatus, readHelpSteps } from '../src/maintenance.js';
 import { aboutInfo, buildDiagnosticPreview, exportDiagnosticBundle, issueNewUrl } from '../src/aboutfeedback.js';
+import { createLoginManager } from '../src/loginmanager.js';
+import { redactUrl } from '../src/sourcecollect.js';
+import { assetsStatus, listStickers, importSticker, deleteSticker, STICKER_RULES } from '../src/settingsapi.js';
 
 export const inject = ['webServer', 'tools'];
 
@@ -188,6 +191,8 @@ const OWNER_DM_PATH = '/perch/api/owner-dm', OWNER_DM_AUDIT_PATH = '/perch/api/o
 const HEALTH_PATH = '/perch/api/health', RESTART_PATH = '/perch/api/restart', RESTART_STATUS_PATH = '/perch/api/restart-status';
 const HELP_PATH = '/perch/api/help', ABOUT_PATH = '/perch/api/about';
 const DIAG_PREVIEW_PATH = '/perch/api/diagnostic-preview', DIAG_EXPORT_PATH = '/perch/api/diagnostic-export', ISSUE_URL_PATH = '/perch/api/issue-url';
+const LOGIN_STATUS_PATH = '/perch/api/login/status', BILI_BEGIN_PATH = '/perch/api/login/bilibili/begin', BILI_CANCEL_PATH = '/perch/api/login/bilibili/cancel', DOUYIN_OPEN_PATH = '/perch/api/login/douyin/open';
+const STICKERS_PATH = '/perch/api/stickers', STICKER_IMPORT_PATH = '/perch/api/stickers/import', STICKER_DELETE_PATH = '/perch/api/stickers/delete', ASSETS_STATUS_PATH = '/perch/api/assets-status';
 const MAX_BODY = 64 * 1024;
 const ASSET_NAMES = new Set(['lake', 'window', 'feather', 'wordmark']);
 const SVG_TYPE = 'image/svg+xml; charset=utf-8';
@@ -430,7 +435,7 @@ const reply = (status, body) => ({ status, body });
 const rootOf = (c) => (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '' ? c.settingsRoot : '');
 const ledgerEvents = (c) => (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? readEvents(c.ledgerFile) : []);
 /** owner-only 路由统一壳：先鉴权（401/403）再判方法（405+Allow），POST/DELETE 走 readBody ≤64KB；响应 no-store。 */
-function ownerRoute(config, allow, run) {
+function ownerRoute(config, allow, run, emptyBody = false) {
   const methods = allow.split(', ');
   return async function handler(req, res, peer) {
     try {
@@ -452,7 +457,7 @@ function ownerRoute(config, allow, run) {
         } else {
           const b = await readBody(req);
           if (!b.ok) { sendJson(res, b.why === 'too-large' ? 413 : 400, { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' }); return; }
-          if (b.raw.trim() === '') { if (method === 'POST') { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
+          if (b.raw.trim() === '') { if (method === 'POST' && !emptyBody) { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
           else { try { body = JSON.parse(b.raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
         }
       }
@@ -557,6 +562,33 @@ function issueUrlHandler(x) {
   if (r && r.ok === true) return reply(200, { ok: true, url: r.url });
   return reply(400, { ok: false, reason: 'bad-args' });
 }
+/** 登录/资产/表情路由：只组装白名单字段，cookie/token/绝对路径不进响应。 */
+function loginFail(r) {
+  const why = r && r.why === 'not-configured' ? 'not-configured' : 'login-failed';
+  return reply(why === 'not-configured' ? 400 : 500, { ok: false, why, message: r && typeof r.message === 'string' ? r.message : '请稍后再试' });
+}
+function stickersListHandler(x) {
+  const c = cfgOf(x.config); const r = listStickers({ config: c, fsImpl: c.fsImpl });
+  return r && r.ok === true ? reply(200, { ok: true, items: r.items, rules: STICKER_RULES }) : reply(500, { ok: false, why: 'io' });
+}
+function stickerImportHandler(x) {
+  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {};
+  const r = importSticker({ config: c, input: x.body, bytesBase64: b.bytesBase64, fsImpl: c.fsImpl, now: Date.now() });
+  if (r && r.ok === true) return reply(200, r);
+  const why = r && typeof r.why === 'string' ? r.why : 'io';
+  return reply(why === 'io' ? 500 : 400, { ok: false, why });
+}
+function stickerDeleteHandler(x) {
+  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {};
+  const r = deleteSticker({ config: c, id: b.id, fsImpl: c.fsImpl });
+  if (r && r.ok === true) return reply(200, r);
+  const why = r && typeof r.why === 'string' ? r.why : 'io';
+  return reply(why === 'not-found' ? 404 : why === 'io' ? 500 : 400, { ok: false, why });
+}
+function assetsStatusHandler(x) {
+  const c = cfgOf(x.config); const r = assetsStatus({ config: c, fsImpl: c.fsImpl });
+  return r && r.ok === true ? reply(200, r) : reply(500, { ok: false, why: 'io' });
+}
 export function apply(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
@@ -616,7 +648,7 @@ export function apply(ctx, config = {}) {
     ctx.effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqState)) }), 'perch: qq-status route');
     ctx.effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
     ctx.effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config) }), 'perch: settings route');
-    const add = (path, allow, run) => ctx.effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run) }), `perch: ${path.slice(11)} route`);
+    const add = (path, allow, run, emptyBody = false) => ctx.effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, emptyBody) }), `perch: ${path.slice(11)} route`);
     add(OWNER_NOTES_PATH, 'GET', notesHandler);
     add(OWNER_NOTES_READ_PATH, 'POST', noteReadHandler);
     add(OWNER_DM_PATH, 'GET', ownerDmHandler);
@@ -629,6 +661,23 @@ export function apply(ctx, config = {}) {
     add(DIAG_PREVIEW_PATH, 'GET', diagPreviewHandler);
     add(DIAG_EXPORT_PATH, 'POST', diagExportHandler);
     add(ISSUE_URL_PATH, 'POST', issueUrlHandler);
+    let login = null;
+    const mgr = () => {
+      if (login) return login;
+      const c = cfgOf(config);
+      if (plainObj(c.loginManager)) { login = c.loginManager; return login; }
+      login = createLoginManager({ biliRequest: c.biliRequest, douyinRequest: c.douyinRequest, now: () => Date.now(), onCookie: typeof c.onCookie === 'function' ? c.onCookie : undefined });
+      return login;
+    };
+    const LOGIN_ERR = reply(500, { ok: false, why: 'login-failed' });
+    add(LOGIN_STATUS_PATH, 'GET', () => { try { const r = mgr().status(); if (!r || r.ok !== true) return loginFail(r); const b = r.bilibili || {}, d = r.douyin || {}; return reply(200, { ok: true, bilibili: { state: typeof b.state === 'string' ? b.state : 'idle', loggedIn: b.loggedIn === true }, douyin: { loggedIn: d.loggedIn === true } }); } catch { return LOGIN_ERR; } });
+    add(BILI_BEGIN_PATH, 'POST', async () => { try { const r = await mgr().biliBegin(); return r && r.ok === true ? reply(200, { ok: true, state: r.state, url: redactUrl(r.url), key: typeof r.key === 'string' ? r.key : null }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
+    add(BILI_CANCEL_PATH, 'POST', () => { try { const r = mgr().biliCancel(); return r && r.ok === true ? reply(200, { ok: true, state: 'idle' }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
+    add(DOUYIN_OPEN_PATH, 'POST', async () => { try { const r = await mgr().douyinOpen(); return r && r.ok === true ? reply(200, { ok: true, state: r.state }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
+    add(STICKERS_PATH, 'GET', stickersListHandler);
+    add(STICKER_IMPORT_PATH, 'POST', stickerImportHandler);
+    add(STICKER_DELETE_PATH, 'POST', stickerDeleteHandler);
+    add(ASSETS_STATUS_PATH, 'GET', assetsStatusHandler);
   } catch { /* registration failure never propagates */ }
   let tools = null;
   try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }
