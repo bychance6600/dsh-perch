@@ -27,7 +27,7 @@ export const TOOL_CAPABILITY = Object.freeze({
 export const KNOWN_TOOL_NAMES = Object.freeze([...ALLOWED_HOST_TOOLS, ...SCHEDULE_TOOLS]);
 export const PERCH_TOOLS = Object.freeze([
   'perch_remember', 'perch_reflect', 'perch_replay', 'perch_recall', 'perch_diary',
-  'perch_say', 'perch_read', 'perch_watch', 'perch_sticker', 'perch_hear',
+  'perch_say', 'perch_read', 'perch_watch', 'perch_sticker', 'perch_hear', 'perch_look',
 ]);
 export const OWN_TOOLS_ALWAYS_VISIBLE = true;
 const PERCH_SET = new Set(PERCH_TOOLS);
@@ -209,7 +209,7 @@ export function ownToolVerdict(name, capabilities, options = {}) {
   } catch { return { ok: false, why: 'capability-off' }; }
 }
 
-/** 提示词用的同一份工具 manifest：自有 10 项在前 + 可见宿主工具；读失败时宿主部分为空、自有仍 10 项；永不抛。 */
+/** 提示词用的同一份工具 manifest：自有 11 项在前 + 可见宿主工具；读失败时宿主部分为空、自有仍 11 项；永不抛。 */
 export function promptToolList(options = {}) {
   try {
     let host = [];

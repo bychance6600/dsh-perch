@@ -1,5 +1,5 @@
 /**
- * 第 3 层 · 自有工具 manifest（core-181）：10 个 perch_* 的静态 ToolDefinition 部分。
+ * 第 3 层 · 自有工具 manifest（core-181）：11 个 perch_* 的静态 ToolDefinition 部分。
  * 名字只来自 toolsurface.PERCH_TOOLS（不另存名字数组）；parameters 只做说明，语义校验在执行器。
  */
 import { PERCH_TOOLS } from './toolsurface.js';
@@ -34,6 +34,10 @@ const SPEC = {
   }],
   perch_sticker: ['在聊天回复里发一个表情（name）。', { name: STR }],
   perch_hear: ['听一段声音，转成文字（path/url/max_minutes）。', { path: STR, url: STR, max_minutes: INT }],
+  perch_look: ['看看网上有什么：逛一圈列表、搜一下，或点开某条看详情和评论（source/what/query/id/limit）。', {
+    source: ENUM('bilibili', 'douyin'), what: ENUM('home', 'rank', 'search', 'video', 'comments', 'hot'),
+    query: STR, id: STR, limit: INT,
+  }],
 };
 
 const deepFreeze = (value) => {

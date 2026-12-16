@@ -11,6 +11,7 @@ import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
 import { perchSay, perchSticker } from '../src/toolsay.js';
 import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
+import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
 import { createOneBotClient } from '../src/qqclient.js';
 
@@ -109,6 +110,13 @@ function toolDeps(config, exec, qqState) {
     onStickerUsed: typeof c.onStickerUsed === 'function' ? c.onStickerUsed : undefined,
     channelCaps: { sticker: c.capabilities?.sticker === true },
     recallTaintRefs: [],
+    look: fn('look', async () => ({ ok: false })),
+    lookState: c.lookState,
+    lookDay: typeof c.lookDay === 'string' ? c.lookDay : new Date().toISOString().slice(0, 10),
+    lookQuota: Number.isInteger(c.lookQuota) ? c.lookQuota : undefined,
+    lookWindow: c.lookWindow,
+    lookBlacklist: c.lookBlacklist,
+    lookSeen: Array.isArray(c.lookSeen) ? c.lookSeen : [],
   };
 }
 
@@ -128,6 +136,7 @@ async function runPerchTool(name, args, exec, config, qqState) {
       case 'perch_read': return await perchRead(args, deps);
       case 'perch_watch': return await perchWatch(args, deps);
       case 'perch_hear': return await perchHear(args, deps);
+      case 'perch_look': return await perchLook(args, deps);
       default: return { ok: false, why: 'internal', message: '这个工具还没接好' };
     }
   } catch { return { ok: false, why: 'internal', message: TOOL_INTERNAL }; }

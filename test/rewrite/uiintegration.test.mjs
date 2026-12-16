@@ -49,14 +49,14 @@ test('装配：假 ctx 上 10 条路由 + 工具/监听器，空账本 entry fir
   for (const r of seen.routes) { assert.equal(r.kind, 'exact'); assert.notEqual(r.auth, 'anonymous'); assert.equal(typeof r.handler, 'function'); }
   const entry = get('/perch/api/entry');
   assert.deepEqual(entry, { ok: true, mode: 'first', show: true, reason: 'no-binding', target: null, openSession: null, stop: null });
-  assert.equal(seen.registered.length, 10);
+  assert.equal(seen.registered.length, 11);
   assert.deepEqual(seen.registered.map((x) => x.name), [...PERCH_TOOLS]);
   assert.equal(seen.guards.length, 1);
   assert.equal(seen.restricts.length, 1);
   assert.equal(typeof seen.listeners['tools/result'], 'function');
   assert.equal(seen.disposers.length, 12);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 24, '11 路由 + guard + restrict + 10 工具 + 1 监听器');
+  assert.equal(seen.disposed, 25, '11 路由 + guard + restrict + 11 工具 + 1 监听器');
   assert.equal(existsSync(file), false, '只读路由不写账本');
 });
 

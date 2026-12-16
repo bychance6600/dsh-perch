@@ -214,7 +214,7 @@ test('plugin 接线：tools/result 监听器存在，read 成功入账，perch_r
   const { ctx, seen } = makeCtx();
   apply(ctx, { ledgerFile: file });
   assert.equal(typeof seen.listeners['tools/result'], 'function');
-  assert.equal(seen.registered.length, 10);
+  assert.equal(seen.registered.length, 11);
   assert.equal(seen.routes.length, 11);
   assert.ok(seen.order.indexOf('guard') < seen.order.indexOf('restrict'));
   const fire = seen.listeners['tools/result'];
@@ -235,18 +235,18 @@ test('plugin 接线：tools/result 监听器存在，read 成功入账，perch_r
   assert.deepEqual(all[1].taint_refs, ['c4:host-source']);
   for (const d of seen.disposers) if (typeof d === 'function') d();
   assert.equal(seen.onOff, 1);
-  assert.equal(seen.disposed, 11 + 1 + 1 + 10);
+  assert.equal(seen.disposed, 11 + 1 + 1 + 11);
 });
 
-test('plugin：ctx.on 缺失不抛、工具仍注册 10；ctx.tools 缺失 → 无监听器不抛', (t) => {
+test('plugin：ctx.on 缺失不抛、工具仍注册 11；ctx.tools 缺失 → 无监听器不抛', (t) => {
   const file = join(dirOf(t), 'ledger.jsonl');
   const a = makeCtx({ noOn: true });
   assert.doesNotThrow(() => apply(a.ctx, { ledgerFile: file }));
-  assert.equal(a.seen.registered.length, 10);
+  assert.equal(a.seen.registered.length, 11);
   assert.equal(a.seen.routes.length, 11);
   assert.equal(a.seen.disposed, 0);
   for (const d of a.seen.disposers) if (typeof d === 'function') d();
-  assert.equal(a.seen.disposed, 11 + 10 + 2);
+  assert.equal(a.seen.disposed, 11 + 11 + 2);
   const b = makeCtx({ noTools: true });
   assert.doesNotThrow(() => apply(b.ctx, { ledgerFile: file }));
   assert.equal(b.seen.listeners['tools/result'], undefined);

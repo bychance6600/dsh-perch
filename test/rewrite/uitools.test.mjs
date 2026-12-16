@@ -38,11 +38,11 @@ function cfgOf(t, extra = {}) {
 
 const toolNamed = (seen, name) => seen.registered.find((tool) => tool.name === name);
 
-test('注册 10 个 perch_* 工具：名字、描述、schema、render', (t) => {
+test('注册 11 个 perch_* 工具：名字、描述、schema、render', (t) => {
   assert.deepEqual(inject, ['webServer', 'tools']);
   const { ctx, seen } = makeCtx();
   apply(ctx, cfgOf(t));
-  assert.equal(seen.registered.length, 10);
+  assert.equal(seen.registered.length, 11);
   assert.deepEqual(seen.registered.map((x) => x.name), [...PERCH_TOOLS]);
   assert.deepEqual(TOOL_DEFINITIONS.map((x) => x.name), [...PERCH_TOOLS]);
   assert.ok(Object.isFrozen(TOOL_DEFINITIONS));
@@ -64,6 +64,7 @@ test('注册 10 个 perch_* 工具：名字、描述、schema、render', (t) => 
     ['perch_diary', ['text', 'date']], ['perch_say', ['text', 'to', 'target']], ['perch_sticker', ['name']],
     ['perch_reflect', ['text', 'refs']], ['perch_replay', ['text', 'refs']], ['perch_read', ['source_type', 'url', 'path', 'text', 'limit']],
     ['perch_watch', ['url', 'frames', 'max_minutes', 'transcript_only']], ['perch_hear', ['path', 'url', 'max_minutes']],
+    ['perch_look', ['source', 'what', 'query', 'id', 'limit']],
   ]) for (const k of keys) assert.ok(def[tool][k] !== undefined, `${tool}.${k}`);
 });
 
@@ -90,14 +91,14 @@ test('guard 先于 restrict：白名单放行、其余拒、restrict 抛错不�
 
   const bad = makeCtx({ restrictThrows: true });
   apply(bad.ctx, cfgOf(t));
-  assert.equal(bad.seen.registered.length, 10);
+  assert.equal(bad.seen.registered.length, 11);
   assert.equal(bad.seen.guards.length, 1);
   assert.deepEqual(bad.seen.restricts[0].allow, [...ALLOWED_HOST_TOOLS]);
   for (const d of bad.seen.disposers) if (typeof d === 'function') d();
-  assert.equal(bad.seen.disposed, 22);
+  assert.equal(bad.seen.disposed, 23);
 
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 23);
+  assert.equal(seen.disposed, 24);
 });
 
 test('execute 分派：记住/翻旧事/日记/反思/重演/留话/表情/读/看/听', async (t) => {
