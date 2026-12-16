@@ -17,6 +17,8 @@ window.__ModuleLoader__.load({
       ' .perch-app .perch-star{position:relative;width:100%;height:min(62vh,560px);min-height:280px;margin:12px 0;border:1px solid rgba(255,218,158,.25);border-radius:12px;overflow:hidden;background:#071727} .perch-app .perch-star-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab} .perch-app .perch-star-canvas-off{display:none} .perch-app .perch-star-note{padding:10px 14px;margin:0} .perch-app .perch-star-off{height:auto;min-height:0}' +
       '@keyframes perch-float{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-8px) rotate(3deg)}}' +
       '@media (max-width:600px){.perch-app{padding:16px 14px;line-height:1.7;overflow-x:hidden} .perch-app .perch-hero{grid-template-columns:minmax(0,1fr);gap:12px} .perch-app .perch-title{font-size:24px} .perch-app .perch-nav{gap:6px;margin:6px 0} .perch-app .perch-btn{margin-top:4px;padding:7px 16px} .perch-app .perch-art{max-width:100%} .perch-app .perch-art-feather{display:none} .perch-app .perch-art-window{width:22%} .perch-app .perch-btn,.perch-app .perch-entry,.perch-app .perch-cat-item,.perch-app .perch-graph-item{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere} .perch-app .perch-star{height:min(52vh,400px);min-height:220px} .perch-app .perch-rel-side{flex-basis:100%}}' +
+      '.perch-app .perch-set-group{margin:14px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-set-h{font-size:18px;margin:0 0 8px;font-weight:500;color:#FFDA9E} .perch-app .perch-set-field{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0} .perch-app .perch-set-label{min-width:150px;color:#C1D6E1;font-size:13px} .perch-app .perch-set-in{font:inherit;flex:1 1 180px;min-width:0;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid rgba(255,218,158,.35);border-radius:8px;background:#081729;color:#FFF3DC} .perch-app .perch-set-ro{margin:4px 0;color:#C1D6E1;font-size:13px;overflow-wrap:anywhere} .perch-app .perch-set-ok{color:#BCE6DD;font-size:13px} .perch-app .perch-set-item{margin:10px 0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px;overflow-wrap:anywhere} .perch-app .perch-set-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-set-link{color:#FFDA9E}' +
+      '@media (max-width:600px){.perch-app .perch-set-label{min-width:0;flex-basis:100%} .perch-app .perch-set-in{flex-basis:100%}}' +
       '@media (prefers-reduced-motion:reduce){.perch-app .perch-art-feather{animation:none}}';
 
     const STOP_TEXT = {
@@ -29,6 +31,14 @@ window.__ModuleLoader__.load({
         if (typeof fetch !== 'function') return null;
         const res = await fetch(url, { cache: 'no-store' });
         if (!res || res.ok === false || (typeof res.status === 'number' && res.status !== 200)) return null;
+        const data = await res.json();
+        return data && typeof data === 'object' ? data : null;
+      } catch { return null; }
+    }
+    async function postJson(url, body) {
+      try {
+        if (typeof fetch !== 'function') return null;
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', body: JSON.stringify(body == null ? {} : body) });
         const data = await res.json();
         return data && typeof data === 'object' ? data : null;
       } catch { return null; }
@@ -841,6 +851,251 @@ window.__ModuleLoader__.load({
         content);
     }
 
+    const SET_FAIL = '没读出来，稍后再试', SET_HL = { ok: '正常', warn: '注意', fail: '异常', unknown: '未知' }, SET_RCH = ['qq', 'bilibili', 'douyin'];
+    const SET_WHY = { 'fixed-field': '固定项不能改', 'read-only': '只读项不能改', invalid: '格式或范围不对', 'unknown-field': '不认识的设置项' };
+    const SET_QQ = [['connected', '已连接'], ['bridge', '桥'], ['accountOnline', '账号在线'], ['identityMatch', '身份匹配'], ['canSend', '可发送']];
+    function setText(v) {
+      if (v === true) return '开'; if (v === false) return '关'; if (Array.isArray(v)) return v.join('，') || '—';
+      if (v && typeof v === 'object') { const ks = Object.keys(v); return ks.length ? ks.map((k) => k + ':' + v[k]).join('，') : '—'; }
+      return v === null || v === undefined || v === '' ? '—' : String(v);
+    }
+    function setInit(v, type) { if (type === 'stringList') return (Array.isArray(v) ? v : []).join('\n'); if (type === 'map') return v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).map((k) => k + ':' + v[k]).join('\n') : ''; return v === null || v === undefined ? '' : String(v); }
+    function setFormOf(schema, settings, only) {
+      const out = {};
+      for (const g of (schema && Array.isArray(schema.groups) ? schema.groups : [])) for (const f of (g && !(only && g.id !== only) && Array.isArray(g.fields) ? g.fields : [])) {
+        if (!f || typeof f.key !== 'string' || f.fixed === true || f.readOnly === true) continue;
+        const k = g.id + '.' + f.key, gs = settings && settings[g.id] && typeof settings[g.id] === 'object' ? settings[g.id] : {};
+        if (f.secret === true) { out[k] = ''; continue; }
+        const v = Object.prototype.hasOwnProperty.call(gs, f.key) ? gs[f.key] : f.default;
+        out[k] = f.type === 'bool' ? v === true : setInit(v, f.type);
+      }
+      return out;
+    }
+    function setRead(f, v) {
+      if (f.type === 'bool') return v === true;
+      const s = v === null || v === undefined ? '' : String(v);
+      if (f.type === 'int') { const n = Number(s); return s.trim() !== '' && Number.isFinite(n) ? n : s; }
+      if (f.type === 'stringList') return s.split(/[\n,，]/).map((x) => x.trim()).filter((x) => x !== '');
+      if (f.type === 'map') { const o = {}; for (const line of s.split('\n')) { const t = line.trim(); if (!t) continue; const i = t.indexOf(':'); const k = (i < 0 ? t : t.slice(0, i)).trim(); if (k !== '') o[k] = (i < 0 ? '' : t.slice(i + 1)).trim(); } return o; }
+      return s;
+    }
+    function setLabelOf(schema, full) { for (const g of (schema && Array.isArray(schema.groups) ? schema.groups : [])) for (const f of (g && Array.isArray(g.fields) ? g.fields : [])) if (g.id + '.' + f.key === full) return typeof f.label === 'string' ? f.label : ''; return ''; }
+    function biliTextOf(b) { if (b && b.loggedIn === true) return '已登录'; const s = b && b.state; return s === 'pending' || s === 'scanned' ? '扫码中' : s === 'expired' ? '已过期' : s === 'failed' ? '失败' : '未登录'; }
+    function setFieldNode(g, f, form, change, cur, hasToken) {
+      const k = g.id + '.' + f.key, label = typeof f.label === 'string' && f.label !== '' ? f.label : String(f.key);
+      if (f.fixed === true || f.readOnly === true) return h('p', { className: 'perch-set-ro', key: k }, label + '：' + setText(cur[f.key]) + '（' + (f.fixed === true ? '固定' : '只读') + '）');
+      const v = form[k], sv = v === undefined || v === null ? '' : String(v), on = (e) => change(k, e && e.target ? e.target.value : ''), cls = 'perch-set-in';
+      let input;
+      if (f.secret === true) input = h('input', { type: 'password', name: k, className: cls, value: sv, placeholder: hasToken ? '已配置' : '未配置', autoComplete: 'off', onChange: on });
+      else if (f.type === 'bool') input = h('select', { name: k, className: cls, value: v === true ? 'true' : 'false', onChange: (e) => change(k, !!(e && e.target && e.target.value === 'true')) }, h('option', { value: 'true' }, '开'), h('option', { value: 'false' }, '关'));
+      else if (f.type === 'int') input = h('input', { type: 'number', name: k, className: cls, min: f.min, max: f.max, value: sv, onChange: on });
+      else if (f.type === 'stringList' || f.type === 'map') input = h('textarea', { name: k, className: cls, rows: 2, value: sv, placeholder: f.type === 'map' ? '每行一条：gid:quiet' : '逗号或换行分隔', onChange: on });
+      else if (Array.isArray(f.enum)) input = h('select', { name: k, className: cls, value: sv, onChange: on }, f.enum.map((x) => h('option', { key: String(x), value: String(x) }, String(x))));
+      else input = h('input', { type: 'text', name: k, className: cls, value: sv, placeholder: f.type === 'hhmm' ? 'HH:MM' : f.key === 'bridgeUrl' ? 'wss://…' : '', onChange: on });
+      return h('label', { className: 'perch-set-field', key: k }, h('span', { className: 'perch-set-label' }, label + '（可改）'), input);
+    }
+    function SettingsView(props) {
+      const alive = useRef(true);
+      const [st, setSt] = useState({ busy: true }), [form, setForm] = useState({}), [sec, setSec] = useState({}), [imp, setImp] = useState({ scope: 'owner' }), [saving, setSaving] = useState('');
+      const put = (k, v) => setSec((s) => Object.assign({}, s, { [k]: v }));
+      const patch = (k, p) => setSec((s) => Object.assign({}, s, { [k]: Object.assign({}, s[k] && typeof s[k] === 'object' ? s[k] : {}, p) }));
+      const note = (t) => h('p', { className: 'perch-note' }, t), fail = () => h('p', { className: 'perch-note perch-error', role: 'alert' }, SET_FAIL);
+      const ld = (p, k, pick) => getJson(p).then((d) => { if (alive.current) put(k, d && d.ok === true ? pick(d) : { fail: true }); });
+      const impMsg = (m) => setImp((s) => Object.assign({}, s, { msg: m }));
+      const change = (k, v) => setForm((f) => Object.assign({}, f, { [k]: v }));
+      function loadLogin() {
+        getJson('/perch/api/login/status').then((d) => {
+          if (!alive.current) return;
+          if (!d || d.ok !== true) { put('login', { fail: true }); return; }
+          const b = d.bilibili && typeof d.bilibili === 'object' ? d.bilibili : {}, y = d.douyin && typeof d.douyin === 'object' ? d.douyin : {};
+          setSec((s) => { const o = s.login && typeof s.login === 'object' ? s.login : {}; return Object.assign({}, s, { login: { fail: false, bili: { state: typeof b.state === 'string' ? b.state : 'idle', loggedIn: b.loggedIn === true }, douyin: { loggedIn: y.loggedIn === true }, url: typeof o.url === 'string' ? o.url : '', key: typeof o.key === 'string' ? o.key : '', msg: typeof o.msg === 'string' ? o.msg : '' } }); });
+        });
+      }
+      function loadStickers() { ld('/perch/api/stickers', 'stickers', (d) => Array.isArray(d.items) ? { items: d.items, rules: d.rules && typeof d.rules === 'object' ? d.rules : {} } : { fail: true }); }
+      function loadHealth() { ld('/perch/api/health', 'health', (d) => ({ items: Array.isArray(d.items) ? d.items : [], checkedAt: d.checkedAt })); }
+      function loadHelp() { put('help', { busy: true }); ld('/perch/api/help', 'help', (d) => Array.isArray(d.steps) ? { steps: d.steps } : { fail: true }); }
+      function biliBegin() { postJson('/perch/api/login/bilibili/begin', {}).then((r) => { if (!alive.current) return; if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'pending', loggedIn: false }, url: typeof r.url === 'string' ? r.url : '', key: typeof r.key === 'string' ? r.key : '', msg: '' }); else patch('login', { msg: '扫码没开始，稍后再试' }); }); }
+      function biliCancel() { postJson('/perch/api/login/bilibili/cancel', {}).then((r) => { if (!alive.current) return; if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: false }, url: '', key: '', msg: '' }); else patch('login', { msg: '没取消成，稍后再试' }); }); }
+      function douyinOpen() { postJson('/perch/api/login/douyin/open', {}).then((r) => { if (!alive.current) return; if (r && r.ok === true) { patch('login', { msg: '已在默认浏览器打开，完成后刷新' }); loadLogin(); } else patch('login', { msg: '没打开浏览器，稍后再试' }); }); }
+      function stickerDel(id) { postJson('/perch/api/stickers/delete', { id }).then((r) => { if (!alive.current) return; if (r && r.ok === true) loadStickers(); else put('stkErr', '没删成，稍后再试'); }); }
+      function stickerFile(e) {
+        const file = e && e.target && e.target.files && e.target.files[0]; if (!file) return;
+        try { const fr = new FileReader(); fr.onload = () => { const s = String(fr.result || ''), i = s.indexOf(','); setImp((x) => Object.assign({}, x, { b64: i >= 0 ? s.slice(i + 1) : '', mime: typeof file.type === 'string' ? file.type : '', msg: '' })); }; fr.onerror = () => impMsg('没导入成，稍后再试'); fr.readAsDataURL(file); } catch { impMsg('没导入成，稍后再试'); }
+      }
+      function stickerImport() {
+        if (imp.busy === true) return; if (typeof imp.b64 !== 'string' || imp.b64 === '') { impMsg('先选一个文件'); return; }
+        const scope = typeof imp.scope === 'string' && imp.scope !== '' ? imp.scope : 'owner', body = { bytesBase64: imp.b64, mime: typeof imp.mime === 'string' && imp.mime !== '' ? imp.mime : 'application/octet-stream', scope };
+        if (typeof imp.label === 'string' && imp.label !== '') body.label = imp.label; if (typeof imp.caption === 'string' && imp.caption !== '') body.caption = imp.caption;
+        setImp((x) => Object.assign({}, x, { busy: true, msg: '' }));
+        postJson('/perch/api/stickers/import', body).then((r) => { if (!alive.current) return; if (r && r.ok === true) { setImp({ scope, msg: '已导入' }); loadStickers(); } else setImp((x) => Object.assign({}, x, { busy: false, msg: '没导入成，稍后再试' })); });
+      }
+      function doRestart(key) {
+        patch('rst-' + key, { phase: 'running', msg: '处理中…', jobId: '' });
+        postJson('/perch/api/restart', { channelId: key }).then((r) => {
+          if (!alive.current) return;
+          if (!r || r.ok !== true || typeof r.jobId !== 'string' || r.jobId === '') { patch('rst-' + key, { phase: 'fail', msg: '重启失败，稍后再试' }); return; }
+          patch('rst-' + key, { phase: 'running', msg: '处理中…', jobId: r.jobId });
+          getJson('/perch/api/restart-status?jobId=' + encodeURIComponent(r.jobId)).then((j) => {
+            if (!alive.current) return; const job = j && j.ok === true && j.job && typeof j.job === 'object' ? j.job : null;
+            if (!job) patch('rst-' + key, { phase: 'fail', msg: SET_FAIL });
+            else if (job.status === 'done') patch('rst-' + key, { phase: 'ok', msg: typeof job.message === 'string' && job.message !== '' ? job.message : '重启完成' });
+            else if (job.status === 'running') patch('rst-' + key, { phase: 'running', msg: '处理中…' });
+            else patch('rst-' + key, { phase: 'fail', msg: '重启失败，稍后再试' });
+          });
+        });
+      }
+      function saveGroup(g) {
+        if (saving) return; const body = {};
+        for (const f of (Array.isArray(g.fields) ? g.fields : [])) {
+          if (!f || typeof f.key !== 'string' || f.fixed === true || f.readOnly === true) continue;
+          const k = g.id + '.' + f.key;
+          if (f.secret === true) { const t = form[k]; if (typeof t === 'string' && t.trim() !== '') body[k] = t; continue; }
+          body[k] = setRead(f, form[k]);
+        }
+        setSaving(g.id); setSec((s) => { const n = Object.assign({}, s); delete n['err-' + g.id]; n.saved = ''; return n; });
+        postJson('/perch/api/settings', body).then((r) => {
+          if (!alive.current) return;
+          setSaving('');
+          if (r && r.ok === true && r.settings && typeof r.settings === 'object') {
+            setSt((s) => Object.assign({}, s, { settings: r.settings, hasToken: r.hasAccessToken === true })); setForm((old) => Object.assign({}, old, setFormOf(st.schema, r.settings, g.id)));
+            setSec((s) => Object.assign({}, s, { saved: g.id }));
+            return;
+          }
+          const texts = [];
+          for (const e of (r && Array.isArray(r.errors) ? r.errors : [])) {
+            if (!e || typeof e !== 'object') continue;
+            const lab = setLabelOf(st.schema, typeof e.field === 'string' ? e.field : ''), t = (lab ? lab + '：' : '') + (SET_WHY[e.why] || '值不符合要求');
+            if (texts.indexOf(t) < 0) texts.push(t);
+          }
+          put('err-' + g.id, texts.length > 0 ? texts.join('；') : '没保存成，稍后再试');
+        });
+      }
+      useEffect(() => {
+        alive.current = true; getJson('/perch/api/settings').then((d) => {
+          if (!alive.current) return;
+          if (!d || d.ok !== true || !d.schema || !Array.isArray(d.schema.groups)) { setSt({ busy: false, fail: true }); return; }
+          setSt({ busy: false, schema: d.schema, settings: d.settings && typeof d.settings === 'object' ? d.settings : {}, hasToken: d.hasAccessToken === true });
+          setForm(setFormOf(d.schema, d.settings || {}));
+        });
+        loadLogin(); ld('/perch/api/qq-status', 'qq', (d) => d.status && typeof d.status === 'object' ? { status: d.status } : { fail: true });
+        ld('/perch/api/assets-status', 'assets', (d) => Array.isArray(d.items) ? { items: d.items } : { fail: true });
+        ld('/perch/api/about', 'about', (d) => d.info && typeof d.info === 'object' ? { info: d.info } : { fail: true });
+        loadStickers(); loadHealth();
+        return () => { alive.current = false; };
+      }, []);
+      function loginBlock() {
+        const lg = sec.login;
+        if (!lg) return note('正在读登录状态…');
+        if (lg.fail) return fail();
+        const b = lg.bili || {}, dy = lg.douyin || {}, scanning = (typeof lg.url === 'string' && lg.url !== '') || b.state === 'pending' || b.state === 'scanned';
+        return h('div', { className: 'perch-set-login' },
+          h('p', null, 'B 站：' + biliTextOf(b)),
+          lg.url ? h('p', null, h('a', { className: 'perch-set-link', href: lg.url, target: '_blank', rel: 'noopener noreferrer' }, '打开二维码')) : null,
+          typeof lg.key === 'string' && lg.key !== '' ? h('p', { className: 'perch-note' }, 'key：' + lg.key) : null,
+          h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn', onClick: biliBegin }, '扫码登录'), scanning ? h('button', { type: 'button', className: 'perch-btn', onClick: biliCancel }, '取消') : null, h('button', { type: 'button', className: 'perch-btn', onClick: loadLogin }, '刷新登录状态')),
+          h('p', null, '抖音：' + (dy.loggedIn === true ? '已登录' : '未登录')),
+          h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn', onClick: douyinOpen }, '抖音用默认浏览器登录')),
+          lg.msg ? h('p', { className: 'perch-note' }, lg.msg) : null);
+      }
+      function qqBlock() { const q = sec.qq; if (!q) return note('正在读 QQ 状态…'); if (q.fail) return fail(); const s = q.status || {}; return h('div', { className: 'perch-set-qq' }, SET_QQ.map(([k, l]) => h('p', { key: k, className: 'perch-note' }, l + '：' + (s[k] === true ? '是' : '否')))); }
+      function stickersBlock() {
+        const sk = sec.stickers; let body;
+        if (!sk) body = note('正在读表情库…');
+        else if (sk.fail) body = fail();
+        else {
+          const rules = sk.rules || {}, rows = [];
+          for (const it of (Array.isArray(sk.items) ? sk.items : [])) {
+            if (!it || typeof it.id !== 'string' || it.id === '') continue;
+            rows.push(h('li', { key: it.id, className: 'perch-set-item perch-set-sticker' }, h('span', { className: 'perch-set-name' }, typeof it.label === 'string' && it.label !== '' ? it.label : '未命名'), h('p', { className: 'perch-note' }, (typeof it.caption === 'string' ? it.caption : '') + ' ｜ 可见性：' + String(it.visibility || '—') + ' ｜ 用过 ' + String(typeof it.usedCount === 'number' ? it.usedCount : 0) + ' 次'), h('button', { type: 'button', className: 'perch-btn perch-set-del', onClick: () => stickerDel(it.id) }, '删除')));
+          }
+          body = h('div', null, note('规则：上限 ' + String(rules.limit != null ? rules.limit : '—') + ' 个；' + String(rules.idleDays != null ? rules.idleDays : '—') + ' 天未用淘汰'), rows.length > 0 ? h('ul', { className: 'perch-set-list' }, rows) : note('还没有表情'));
+        }
+        const inp = (k, hint) => h('input', { type: 'text', name: 'stickers.' + k, className: 'perch-set-in', value: typeof imp[k] === 'string' ? imp[k] : '', placeholder: hint, onChange: (e) => setImp((x) => Object.assign({}, x, { [k]: e && e.target ? e.target.value : '' })) });
+        const fld = (label, node) => h('label', { className: 'perch-set-field' }, h('span', { className: 'perch-set-label' }, label), node);
+        return h('div', { className: 'perch-set-extra' }, body, sec.stkErr ? h('p', { className: 'perch-note perch-error', role: 'alert' }, sec.stkErr) : null,
+          h('div', { className: 'perch-set-import' },
+            fld('选择文件', h('input', { type: 'file', name: 'stickers.file', className: 'perch-set-in', onChange: stickerFile })),
+            fld('范围', h('select', { name: 'stickers.scope', className: 'perch-set-in', value: typeof imp.scope === 'string' ? imp.scope : 'owner', onChange: (e) => setImp((x) => Object.assign({}, x, { scope: e && e.target ? e.target.value : 'owner' })) }, h('option', { value: 'owner' }, 'owner'), h('option', { value: 'public' }, 'public'))),
+            fld('标签', inp('label', '可选')), fld('说明', inp('caption', '可选')),
+            h('button', { type: 'button', className: 'perch-btn perch-set-import-btn', disabled: imp.busy === true, onClick: stickerImport }, imp.busy === true ? '正在导入…' : '导入'),
+            imp.msg ? h('p', { className: 'perch-note' }, imp.msg) : null));
+      }
+      function assetsBlock() {
+        const as = sec.assets; if (!as) return note('正在读资产状态…'); if (as.fail) return fail();
+        const items = Array.isArray(as.items) ? as.items : []; if (items.length === 0) return note('没有资产信息');
+        return h('ul', { className: 'perch-set-list perch-set-assets' }, items.map((it, i) => {
+          if (!it || typeof it !== 'object') return null;
+          const label = typeof it.label === 'string' && it.label !== '' ? it.label : String(it.key || ''), d = typeof it.detail === 'string' && it.detail !== '' ? it.detail : '', e = typeof it.effect === 'string' && it.effect !== '' && it.effect !== d ? it.effect : '';
+          return h('li', { key: String(it.key || i), className: 'perch-set-item' }, h('span', null, label + '：' + (it.available === true ? '可用' : '不可用')), d ? h('p', { className: 'perch-note' }, d) : null, e ? h('p', { className: 'perch-note' }, e) : null);
+        }));
+      }
+      function otherBlock() {
+        const a = sec.about; let infoNode;
+        if (!a) infoNode = note('正在读版本信息…'); else if (a.fail) infoNode = fail();
+        else {
+          const info = a.info || {}, links = info.links && typeof info.links === 'object' ? info.links : {}, v = typeof info.versionLabel === 'string' && info.versionLabel.trim() !== '' ? info.versionLabel : '版本 ' + (typeof info.version === 'string' ? info.version : ''), ln = [];
+          const link = (k, href, txt) => h('a', { key: k, className: 'perch-set-link', href, target: '_blank', rel: 'noopener noreferrer' }, txt);
+          if (typeof links.repo === 'string' && links.repo !== '') ln.push(link('repo', links.repo, '查看更新'));
+          if (typeof links.githubIssue === 'string' && links.githubIssue !== '') ln.push(link('issue', links.githubIssue, '反馈'));
+          infoNode = h('div', { className: 'perch-set-about' }, h('p', { className: 'perch-note' }, v), ln.length > 0 ? h('p', { className: 'perch-actions' }, ln) : null);
+        }
+        /* other.heartbeatEnabled 由 schema 渲染为可改开关，随所在组保存；此处只放告知文案 */
+        return h('div', { className: 'perch-set-extra' }, infoNode, note('匿名月活心跳（只含随机安装 ID + 版本号）；默认开启，可关闭'));
+      }
+      function helpBlock() {
+        const hp = sec.help; if (!hp) return null; if (hp.busy === true) return note('正在读…'); if (hp.fail) return fail();
+        const steps = Array.isArray(hp.steps) ? hp.steps : [];
+        return steps.length === 0 ? note('没有求助步骤') : h('ol', { className: 'perch-set-steps' }, steps.map((s, i) => s && typeof s === 'object' ? h('li', { key: 'step-' + i }, h('b', null, String(s.title || '') + '：'), String(s.detail || '')) : null));
+      }
+      function healthBlock() {
+        const hl = sec.health; let inner;
+        if (!hl) inner = note('正在读自检结果…'); else if (hl.fail) inner = fail();
+        else {
+          const items = Array.isArray(hl.items) ? hl.items : [];
+          inner = items.length === 0 ? note('没有自检项') : h('ul', { className: 'perch-set-list' }, items.map((it) => {
+            if (!it || typeof it.key !== 'string') return null;
+            const label = typeof it.label === 'string' && it.label !== '' ? it.label : it.key, row = sec['rst-' + it.key] || {}, can = it.retryable === true && SET_RCH.indexOf(it.key) >= 0;
+            return h('li', { key: it.key, className: 'perch-set-item perch-set-health-item' },
+              h('p', null, label + '：' + (SET_HL[it.status] || SET_HL.unknown)),
+              h('p', { className: 'perch-note' }, typeof it.message === 'string' ? it.message : ''),
+              it.checkedAt ? h('p', { className: 'perch-note' }, '最近检查：' + String(it.checkedAt)) : null,
+              !can ? null : row.phase === 'confirm' ? h('div', null, h('p', { className: 'perch-note perch-warn' }, '只会短暂影响' + label + '，不动账本和设置'), h('button', { type: 'button', className: 'perch-btn', onClick: () => doRestart(it.key) }, '确认重启'), h('button', { type: 'button', className: 'perch-btn', onClick: () => put('rst-' + it.key, {}) }, '取消'))
+                : h('div', null, row.phase ? h('p', { className: 'perch-note' }, typeof row.msg === 'string' ? row.msg : '') : null, h('button', { type: 'button', className: 'perch-btn perch-set-restart', disabled: row.phase === 'running', onClick: () => patch('rst-' + it.key, { phase: 'confirm' }) }, '重启')));
+          }));
+        }
+        return h('section', { className: 'perch-set-group perch-set-health' }, h('h2', { className: 'perch-set-h' }, '自检'),
+          h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn perch-set-recheck', onClick: loadHealth }, '重新检查'), h('button', { type: 'button', className: 'perch-btn perch-set-help-btn', onClick: loadHelp }, '求助步骤')),
+          hl && !hl.fail && hl.checkedAt ? h('p', { className: 'perch-note' }, '检查时间：' + String(hl.checkedAt)) : null, inner, helpBlock());
+      }
+      function extraOf(g) {
+        if (g.id === 'world') return loginBlock();
+        if (g.id === 'qq') return qqBlock();
+        if (g.id === 'stickers') return stickersBlock();
+        if (g.id === 'data') return h('div', { className: 'perch-set-extra' }, note('重置与完全删除由单独的确认流程处理。'), h('button', { type: 'button', className: 'perch-btn perch-set-dm', onClick: props.onDm }, '主动查阅私聊'));
+        if (g.id === 'assets') return assetsBlock();
+        if (g.id === 'other') return otherBlock();
+        return null;
+      }
+      let mainBody;
+      if (st.busy) mainBody = note('正在读…');
+      else if (st.fail) mainBody = fail();
+      else {
+        const groups = Array.isArray(st.schema.groups) ? st.schema.groups : [];
+        mainBody = groups.length === 0 ? note('没有可显示的设置') : groups.map((g) => {
+          if (!g || typeof g.id !== 'string') return null;
+          const cur = st.settings && st.settings[g.id] && typeof st.settings[g.id] === 'object' ? st.settings[g.id] : {}, err = sec['err-' + g.id];
+          return h('section', { key: g.id, className: 'perch-set-group perch-set-' + g.id },
+            h('h2', { className: 'perch-set-h' }, typeof g.label === 'string' && g.label !== '' ? g.label : g.id),
+            (Array.isArray(g.fields) ? g.fields : []).map((f) => f && typeof f.key === 'string' ? setFieldNode(g, f, form, change, cur, st.hasToken === true) : null),
+            h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn perch-set-save', disabled: saving === g.id, onClick: () => saveGroup(g) }, saving === g.id ? '正在保存…' : '保存'), sec.saved === g.id ? h('span', { className: 'perch-set-ok' }, '已保存') : null),
+            err ? h('p', { className: 'perch-note perch-error', role: 'alert' }, err) : null, extraOf(g));
+        });
+      }
+      return h('div', { className: 'perch-app' },
+        h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
+        h('h1', { className: 'perch-title' }, '设置'), mainBody, healthBlock());
+    }
+
     function PerchApp(props) {
       const api = (props && props.api) || {};
       const [page, setPage] = useState('home');
@@ -872,6 +1127,7 @@ window.__ModuleLoader__.load({
       if (page === 'relations') return h(RelationsView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'status') return h(MemoryStatusView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
+      if (page === 'settings') return h(SettingsView, { onHome: () => setPage('home'), onDm: () => setPage('dm') });
 
       const now = new Date();
       const dateText = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + '日一二三四五六'.charAt(now.getDay());
@@ -889,7 +1145,8 @@ window.__ModuleLoader__.load({
             action,
             error ? h('p', { className: 'perch-note perch-error', role: 'alert' }, error) : null,
             h('button', { type: 'button', className: 'perch-btn perch-today-btn', onClick: () => setPage('today') }, '看看今天'),
-            h('button', { type: 'button', className: 'perch-btn perch-map-btn', onClick: () => setPage('map') }, '记忆图谱')),
+            h('button', { type: 'button', className: 'perch-btn perch-map-btn', onClick: () => setPage('map') }, '记忆图谱'),
+            h('button', { type: 'button', className: 'perch-btn perch-set-btn', onClick: () => setPage('settings') }, '设置')),
           h(PerchArt)));
     }
 
