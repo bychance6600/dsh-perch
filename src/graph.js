@@ -7,6 +7,22 @@
 import { selfPage, selfStatements, boundaries, milestones } from './selfpage.js';
 import { impressions, peopleKnown } from './impression.js';
 import { aliasTable } from './indexing.js';
+import { isDiary } from './capture.js';
+
+/** 入口排除日记（不参与派生）：保序、不改入参、不抛；坏条目照旧交给下游记 problems。 */
+function withoutDiary(events) {
+  try {
+    if (!Array.isArray(events)) return events;
+    const out = [];
+    for (let i = 0; i < events.length; i += 1) {
+      const event = events[i];
+      let diary = false;
+      try { diary = isDiary(event); } catch { diary = false; }
+      if (!diary) out.push(event);
+    }
+    return out;
+  } catch { return events; }
+}
 
 const ACTIONS = ['say', 'see', 'think', 'do'];
 
@@ -157,18 +173,19 @@ export function graphView(events) {
     };
   }
   const problems = [];
-  const { overview, revises } = scan(events, problems);
+  const scoped = withoutDiary(events);
+  const { overview, revises } = scan(scoped, problems);
   const revisionLinks = linksOf(revises, problems);
-  const self = safeCall('self', { statements: [], boundaries: [], milestones: [] }, problems, () => selfPage(events));
+  const self = safeCall('self', { statements: [], boundaries: [], milestones: [] }, problems, () => selfPage(scoped));
   // selfPage 只给三个清单、不暴露 problems；这里用同一输入取三个子口径的 problems（纯函数，同值）。
   const selfProblems = [
-    ...safeCall('self', [], problems, () => selfStatements(events).problems),
-    ...safeCall('self', [], problems, () => boundaries(events).problems),
-    ...safeCall('self', [], problems, () => milestones(events).problems),
+    ...safeCall('self', [], problems, () => selfStatements(scoped).problems),
+    ...safeCall('self', [], problems, () => boundaries(scoped).problems),
+    ...safeCall('self', [], problems, () => milestones(scoped).problems),
   ];
-  const imp = safeCall('impressions', { items: [], problems: [] }, problems, () => impressions(events));
-  const ppl = safeCall('people', { people: [], problems: [] }, problems, () => peopleKnown(events));
-  const ali = safeCall('aliases', { aliases: {}, problems: [] }, problems, () => aliasTable(events));
+  const imp = safeCall('impressions', { items: [], problems: [] }, problems, () => impressions(scoped));
+  const ppl = safeCall('people', { people: [], problems: [] }, problems, () => peopleKnown(scoped));
+  const ali = safeCall('aliases', { aliases: {}, problems: [] }, problems, () => aliasTable(scoped));
   const merged = [];
   pushFrom(merged, 'self', selfProblems);
   pushFrom(merged, 'impressions', imp.problems);

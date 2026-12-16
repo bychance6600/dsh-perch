@@ -8,6 +8,7 @@ import { fail, isPerchError } from './errors.js';
 import { openLedger } from './ledger.js';
 import { readEvents } from './snapshot.js';
 import { computeWriteTaint } from './taintwrite.js';
+import { isDiary } from './capture.js';
 
 const SIGNAL_TAGS = ['conflict', 'promise', 'milestone'];
 const SIGNAL_NAMES = ['revise', 'conflict', 'promise', 'milestone'];
@@ -57,6 +58,8 @@ export function reflectionMarker(events) {
   let marker = 0;
   for (const event of events) {
     if (!isPlainObject(event)) continue;
+    let diary = false; try { diary = isDiary(event); } catch { diary = false; }
+    if (diary) continue; // 日记不是反思：不推高 sinceSeq
     if (event.type !== 'think' || event.action !== 'think' || event.source?.kind !== 'her') continue;
     if (Array.isArray(event.tags) && event.tags.includes('replay')) continue;
     if (Number.isInteger(event.seq) && event.seq > marker) marker = event.seq;

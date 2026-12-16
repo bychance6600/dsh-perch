@@ -28,6 +28,7 @@ import { runL4 } from './l4.js';
 import { fail } from './errors.js';
 import { filterReadable } from './acl.js';
 import { taintState } from './taint.js';
+import { isDiary } from './capture.js';
 
 const MAX = Number.MAX_SAFE_INTEGER;
 
@@ -60,10 +61,24 @@ function readReadScopes(value) {
   } catch { return null; }
 }
 
+/** 检索前排除日记（默认）：保序、不改入参、不抛；坏条目不进检索（fail-closed）。 */
+function withoutDiary(events) {
+  if (!safeIsArray(events)) return events;
+  const out = [];
+  let length = 0; try { length = events.length; } catch { return out; }
+  for (let i = 0; i < length; i += 1) {
+    try {
+      const event = events[i];
+      if (!isDiary(event)) out.push(event);
+    } catch { /* 坏条目不进检索 */ }
+  }
+  return out;
+}
+
 /** 读选项：options 非对象按全默认；limit 读取抛错 → E_BAD_ARGUMENT；其余读不出按缺省。 */
 function readOptions(options) {
   const defaults = {
-    limit: 10, embed: null, expand: null, aliases: null, readScopes: null, withTaint: false,
+    limit: 10, embed: null, expand: null, aliases: null, readScopes: null, withTaint: false, includeDiary: false,
   };
   if (options === null || (typeof options !== 'object' && typeof options !== 'function')) return defaults;
   let rawLimit;
@@ -82,6 +97,7 @@ function readOptions(options) {
     aliases: read('aliases'),
     readScopes: readReadScopes(read('readScopes')),
     withTaint: read('withTaint') === true,
+    includeDiary: read('includeDiary') === true,
   };
 }
 
@@ -199,24 +215,27 @@ const badInput = () => ({ results: [], abstained: true, reason: 'bad-input', lay
 
 /**
  * 检索入口：search(events, query, { limit = 10, embed = null, expand = null, aliases = null,
- *   readScopes = null, withTaint = false })
+ *   readScopes = null, withTaint = false, includeDiary = false })
  * → { results, abstained, reason, layersUsed, guesses }（withTaint 生效时多一个 tainted）。
+ * includeDiary 缺省 false：检索前排除 isDiary 事件（日记不参与普通召回）；true 才保留（kind='diary' 用）。
  */
 export function search(events, query, options = {}) {
-  const { limit, embed, expand, aliases, readScopes, withTaint } = readOptions(options);
+  const { limit, embed, expand, aliases, readScopes, withTaint, includeDiary } = readOptions(options);
   if (!Number.isInteger(limit) || limit < 0) {
     fail('E_BAD_ARGUMENT', `search：limit 必须是 ≥0 的整数，收到 ${describeValue(limit)}`);
   }
   if (!safeIsArray(events) || typeof query !== 'string') {
     return finish(events, badInput(), readScopes, withTaint);
   }
+  // core-183：检索默认排除日记（includeDiary:true 保留）；各层、ACL 视图、taint 统一看 scoped。
+  const scoped = includeDiary ? events : withoutDiary(events);
 
   const parsed = parseQuery(query, { aliases });
   const attempts = [];
 
   // L3 优先：纯指代查询（零内容词）不走词面/标签/图/换词。
   if (isDeixisOnly(query)) {
-    const r3 = resolveL3(events, query, { limit });
+    const r3 = resolveL3(scoped, query, { limit });
     return finish(events, {
       results: safeIsArray(r3?.results) ? r3.results : [],
       abstained: r3?.abstained === true,
@@ -229,13 +248,13 @@ export function search(events, query, options = {}) {
   // L0 级联：词面命中 → 否定过滤 → 去重 → 按 episode 聚合 → 可选 L1 重排。
   if (parsed.positive !== '') {
     attempts.push('L0');
-    let hits = safeCall(() => rankL0(events, parsed.positive, { limit: MAX }).results, []);
+    let hits = safeCall(() => rankL0(scoped, parsed.positive, { limit: MAX }).results, []);
     if (!safeIsArray(hits)) hits = [];
-    hits = safeCall(() => filterNegated(events, hits, parsed.negated), []);
-    hits = safeCall(() => dedupeHits(events, hits), hits);
-    const map = safeCall(() => episodeMap(events).bySeq, {});
+    hits = safeCall(() => filterNegated(scoped, hits, parsed.negated), []);
+    hits = safeCall(() => dedupeHits(scoped, hits), hits);
+    const map = safeCall(() => episodeMap(scoped).bySeq, {});
     const agg = safeCall(
-      () => aggregateByEpisode({ events, hits, bySeq: map, limit: MAX }).results,
+      () => aggregateByEpisode({ events: scoped, hits, bySeq: map, limit: MAX }).results,
       hits,
     );
     const candidates = safeIsArray(agg) ? agg : [];
@@ -243,7 +262,7 @@ export function search(events, query, options = {}) {
     let l1Used = false;
     if (typeof embed === 'function') {
       const rr = safeCall(
-        () => rerankL1({ events, hits: candidates, query: parsed.positive, embed }),
+        () => rerankL1({ events: scoped, hits: candidates, query: parsed.positive, embed }),
         null,
       );
       if (rr !== null && rr.degraded === false && safeIsArray(rr.results)) {
@@ -256,7 +275,7 @@ export function search(events, query, options = {}) {
     if (l1Used) attempts.push('L1');
     const top = safeIsArray(ordered) ? ordered.slice(0, limit) : [];
     if (top.length > 0) {
-      return finish(events, {
+      return finish(scoped, {
         results: top,
         abstained: false,
         reason: null,
@@ -270,11 +289,11 @@ export function search(events, query, options = {}) {
   const labels = parsed.labels;
   if (labels.emotion.length > 0 || labels.scene.length > 0) {
     attempts.push('label');
-    const lm = safeCall(() => labelMatches(events, labels), null);
+    const lm = safeCall(() => labelMatches(scoped, labels), null);
     const lmResults = safeIsArray(lm?.results) ? lm.results : [];
-    const top = safeCall(() => filterNegated(events, lmResults, parsed.negated), []).slice(0, limit);
+    const top = safeCall(() => filterNegated(scoped, lmResults, parsed.negated), []).slice(0, limit);
     if (top.length > 0) {
-      return finish(events,
+      return finish(scoped,
         { results: top, abstained: false, reason: null, layersUsed: ['label'], guesses: [] },
         readScopes, withTaint);
     }
@@ -284,11 +303,11 @@ export function search(events, query, options = {}) {
 
   // L2 图。
   attempts.push('L2');
-  const r2 = safeCall(() => resolveL2({ events, query: fallbackQuery, limit: MAX }), null);
+  const r2 = safeCall(() => resolveL2({ events: scoped, query: fallbackQuery, limit: MAX }), null);
   const r2Results = safeIsArray(r2?.results) ? r2.results : [];
-  const top2 = safeCall(() => filterNegated(events, r2Results, parsed.negated), []).slice(0, limit);
+  const top2 = safeCall(() => filterNegated(scoped, r2Results, parsed.negated), []).slice(0, limit);
   if (top2.length > 0) {
-    return finish(events,
+    return finish(scoped,
       { results: top2, abstained: false, reason: null, layersUsed: ['L2'], guesses: [] },
       readScopes, withTaint);
   }
@@ -297,18 +316,18 @@ export function search(events, query, options = {}) {
   let guesses = [];
   if (typeof expand === 'function') {
     attempts.push('L4');
-    const r4 = safeCall(() => runL4({ events, query: fallbackQuery, expand, limit }), null);
+    const r4 = safeCall(() => runL4({ events: scoped, query: fallbackQuery, expand, limit }), null);
     guesses = safeIsArray(r4?.guesses) ? r4.guesses : [];
     const r4Results = safeIsArray(r4?.results) ? r4.results : [];
-    const top4 = safeCall(() => filterNegated(events, r4Results, parsed.negated), []).slice(0, limit);
+    const top4 = safeCall(() => filterNegated(scoped, r4Results, parsed.negated), []).slice(0, limit);
     if (top4.length > 0) {
-      return finish(events,
+      return finish(scoped,
         { results: top4, abstained: false, reason: null, layersUsed: ['L4'], guesses },
         readScopes, withTaint);
     }
   }
 
-  return finish(events,
+  return finish(scoped,
     { results: [], abstained: true, reason: 'no-match', layersUsed: attempts, guesses },
     readScopes, withTaint);
 }

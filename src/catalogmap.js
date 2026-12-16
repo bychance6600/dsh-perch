@@ -6,6 +6,7 @@ import { filterVisible, sanitizeItem } from './visibility.js';
 import { graphView } from './graph.js';
 import { graphStatus } from './graphstatus.js';
 import { dayRange } from './dayread.js';
+import { isDiary } from './capture.js';
 function isPlainObject(value) { if (value === null || typeof value !== 'object') return false; try { const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; } catch { return false; } }
 const isArray = (value) => { try { return Array.isArray(value); } catch { return false; } };
 const nonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
@@ -158,6 +159,8 @@ export function readGraphSlice(events, reader, options = {}) {
     const f = filterResult(events, reader, options); if (!f.ok) return failSlice();
     const slice = []; const msList = [];
     forEachSafe(f.events, (ev) => {
+      let diary = false; try { diary = isDiary(ev); } catch { diary = false; }
+      if (diary) return;
       const ts = readProp(ev, 'ts'); if (typeof ts !== 'string') return;
       const ms = Date.parse(ts);
       if (Number.isNaN(ms) || !(ms < endMs)) return;

@@ -6,9 +6,24 @@
  * - 边界：type 'refusal' 且来源 her、body 非空；里程碑：来源 her 且 tags 含 `milestone`、body 非空。
  * - 不扫句式、不算分、不裁决；纯函数：不读时钟、不碰 fs、不改入参；属性读取抛错只进 problems，永不抛。
  */
+import { isDiary } from './capture.js';
 export const SELF_TAG = 'self-statement';
 export const UNSURE_TAG = 'unsure';
 const MILESTONE_TAG = 'milestone';
+
+/** 入口排除日记（日记不参与派生）；非数组 / 坏条目按原样交给下游；不改入参、保序、不抛。 */
+function withoutDiary(events) {
+  try {
+    if (!Array.isArray(events)) return events;
+    const out = [];
+    for (let i = 0; i < events.length; i += 1) {
+      const event = events[i];
+      let diary = false; try { diary = isDiary(event); } catch { diary = false; }
+      if (!diary) out.push(event);
+    }
+    return out;
+  } catch { return events; }
+}
 
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object') return false;
@@ -76,7 +91,7 @@ export function selfStatements(events) {
   const statements = [];
   const problems = [];
   const revises = [];
-  for (const { event, index } of plainEvents(events, problems)) {
+  for (const { event, index } of plainEvents(withoutDiary(events), problems)) {
     try {
       const { id, seq, type, ts, body, refs, tags } = event;
       const kind = sourceKind(event);
@@ -111,7 +126,7 @@ export function selfStatements(events) {
 function buildItems(events, candidate, bodyWhy) {
   const items = [];
   const problems = [];
-  for (const { event, index } of plainEvents(events, problems)) {
+  for (const { event, index } of plainEvents(withoutDiary(events), problems)) {
     try {
       if (!candidate(event)) continue;
       const { id, seq, ts, body, refs } = event;
@@ -142,8 +157,9 @@ export function milestones(events) {
 
 /** 她是谁的一页：三个清单，不带任何汇总数字 / 分数 / 计数。 */
 export function selfPage(events) {
-  const self = selfStatements(events);
-  const edge = boundaries(events);
-  const mark = milestones(events);
+  const scoped = withoutDiary(events);
+  const self = selfStatements(scoped);
+  const edge = boundaries(scoped);
+  const mark = milestones(scoped);
   return { statements: self.statements, boundaries: edge.items, milestones: mark.items };
 }

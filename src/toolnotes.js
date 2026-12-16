@@ -182,7 +182,8 @@ export function perchRecall(args, deps) {
     if (a.since !== undefined && a.until !== undefined && a.since > a.until) return bad();
     const events = readEvents(d.file);
     const visible = filterVisible(d.reader, events, { grants: d.grants, now: null });
-    const res = search(visible, a.query, { limit: RECALL_LIMIT_MAX, readScopes: null, withTaint: true });
+    // core-183：search 默认排除日记，只有 kind==='diary' 显式放进检索；其后过滤 / citable:false 不变。
+    const res = search(visible, a.query, { limit: RECALL_LIMIT_MAX, readScopes: null, withTaint: true, includeDiary: kind === 'diary' });
     const hits = Array.isArray(res.results) ? res.results : [];
     const byId = new Map();
     for (const e of visible) if (isObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);

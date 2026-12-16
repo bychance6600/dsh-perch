@@ -44,8 +44,8 @@ test('host: overview exact route registered, default auth, ok counts and range',
     const j = J(res);
     assert.equal(j.ok, true);
     const o = j.overview;
-    assert.equal(o.events, 4);
-    assert.deepEqual(o.byAction, { say: 1, see: 1, think: 1, do: 1 });
+    assert.equal(o.events, 3, '日记不参与派生（core-183）');
+    assert.deepEqual(o.byAction, { say: 1, see: 1, think: 0, do: 1 });
     assert.equal(o.noAction, 0);
     const iso = (m) => new Date(f.base + m * 60000).toISOString();
     assert.equal(o.firstTs, iso(0)); assert.equal(o.lastTs, iso(3));

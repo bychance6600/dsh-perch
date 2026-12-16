@@ -81,10 +81,10 @@ test('端到端：today/overview/bodies/revisions/sources/memory-status/catalog/
   assert.ok(!JSON.stringify(today).includes(PRIV), '今天页不得泄漏私聊正文');
   assert.equal(today.items.find((x) => x.id === rev.id).action, 'think');
 
-  // overview：events = owner 可见数（4），私聊不计。
+  // overview：events = owner 可见且非日记数（3），私聊不计；core-183 起日记不参与派生。
   const ov = h.get('/perch/api/overview');
-  assert.equal(ov.ok, true); assert.equal(ov.overview.events, 4);
-  assert.deepEqual(ov.overview.byAction, { say: 1, see: 1, think: 2, do: 0 });
+  assert.equal(ov.ok, true); assert.equal(ov.overview.events, 3);
+  assert.deepEqual(ov.overview.byAction, { say: 1, see: 1, think: 1, do: 0 });
   assert.equal(ov.overview.noAction, 0);
   assert.equal(ov.overview.firstTs, '2026-12-16T04:00:00.000Z');
 
@@ -111,7 +111,7 @@ test('端到端：today/overview/bodies/revisions/sources/memory-status/catalog/
   assert.equal(mem.ok, true);
   assert.deepEqual(Object.keys(mem.status).sort(), ['almostSolidified', 'cold', 'contradictions']);
   assert.deepEqual(mem.summary, { cold: 0, almostSolidified: 0, contradictions: 0 });
-  assert.equal(mem.overview.events, 4);
+  assert.equal(mem.overview.events, 3);
 
   const cat = h.get('/perch/api/catalog');
   assert.equal(cat.ok, true);
@@ -119,13 +119,14 @@ test('端到端：today/overview/bodies/revisions/sources/memory-status/catalog/
   assert.deepEqual(h.get('/perch/api/catalog-ref?ref=missing'), { ok: false, kind: null, id: null, entry: null });
   assert.deepEqual(h.get('/perch/api/catalog-ref'), { ok: false, reason: 'bad-request' });
 
-  // graph：当日切片 ok、memory 节点只来自可见事件，含当日条目，不含私聊节点/正文。
+  // graph：当日切片 ok、memory 节点只来自可见且非日记事件，含当日条目，不含私聊/日记节点/正文。
   const g = h.get(`/perch/api/graph?date=${DAY}&tz=UTC`);
   assert.equal(g.ok, true);
   assert.equal(g.range.date, DAY); assert.equal(g.range.timeZone, 'UTC');
   const memIds = g.nodes.filter((n) => n.kind === 'memory').map((n) => n.id).sort();
-  assert.deepEqual(memIds, [say.id, obs.id, rev.id, diary.id].sort());
-  assert.equal(g.stats.byKind.memory, 4);
+  assert.deepEqual(memIds, [say.id, obs.id, rev.id].sort());
+  assert.ok(!g.nodes.some((n) => n.id === diary.id), '星图切片不含日记');
+  assert.equal(g.stats.byKind.memory, 3);
   assert.ok(g.nodes.some((n) => n.id === say.id && n.kind === 'memory' && n.ts === '2026-12-16T04:00:00.000Z'));
   assert.ok(!g.nodes.some((n) => n.id === 'ev-p1'));
   assert.ok(!JSON.stringify(g).includes(PRIV));
@@ -159,7 +160,7 @@ test('工具 execute：perch_remember / perch_read(text) / perch_diary 真实写
 
   const td = await h.tool('perch_diary').execute({ text: 'TOOL_DIARY_BODY_9' }, { callId: 'c-diary' });
   assert.deepEqual(td, { ok: true, written: true, eventId: 'c-diary:result' });
-  assert.equal(h.get('/perch/api/overview').overview.events, base + 3);
+  assert.equal(h.get('/perch/api/overview').overview.events, base + 2, '日记不计入派生 overview');
   const dEv = readEvents(file).find((e) => e.id === 'c-diary:result');
   assert.equal(dEv.type, 'think'); assert.deepEqual(dEv.tags, ['diary']); assert.equal(dEv.audience.kind, 'owner');
   const dDay = dEv.ts.slice(0, 10);
