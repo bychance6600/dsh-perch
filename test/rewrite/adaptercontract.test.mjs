@@ -21,7 +21,7 @@ const noScore = (r) => {
 };
 
 test('常量：冻结且值对', () => {
-  assert.deepEqual(ADAPTER_CAPABILITIES, ['text', 'at', 'reply', 'image', 'audio', 'file', 'pull', 'group']);
+  assert.deepEqual(ADAPTER_CAPABILITIES, ['text', 'at', 'reply', 'image', 'audio', 'file', 'pull', 'group', 'sticker']);
   assert.deepEqual(INBOUND_REQUIRED_FIELDS, ['channel', 'messageId', 'scope', 'ts', 'sender', 'text']);
   assert.deepEqual(INBOUND_FIELDS, ['channel', 'messageId', 'scope', 'ts', 'sender', 'text', 'refs']);
   assert.deepEqual(DELIVERY_STATUSES, ['sent', 'failed']);
@@ -34,13 +34,22 @@ test('常量：冻结且值对', () => {
 
 test('adapterCapabilities：严格 true 才算有，其余按 false', () => {
   const r = adapterCapabilities({ text: true, at: true });
-  assert.deepEqual(r, { ok: true, capabilities: { text: true, at: true, reply: false, image: false, audio: false, file: false, pull: false, group: false } });
+  assert.deepEqual(r, { ok: true, capabilities: { text: true, at: true, reply: false, image: false, audio: false, file: false, pull: false, group: false, sticker: false } });
   assert.deepEqual(Object.keys(r.capabilities), ADAPTER_CAPABILITIES);
   noScore(r);
   for (const input of [undefined, {}]) {
     const all = adapterCapabilities(input);
     assert.equal(all.ok, true);
-    assert.deepEqual(Object.values(all.capabilities), Array(8).fill(false));
+    assert.deepEqual(Object.values(all.capabilities), Array(9).fill(false));
+    assert.equal(Object.keys(all.capabilities).length, 9);
+  }
+  assert.equal(ADAPTER_CAPABILITIES.length, 9);
+  assert.equal(ADAPTER_CAPABILITIES[8], 'sticker');
+  assert.equal(adapterCapabilities({ sticker: true }).capabilities.sticker, true);
+  assert.equal(adapterCapabilities().capabilities.sticker, false);
+  assert.equal(adapterCapabilities({}).capabilities.sticker, false);
+  for (const v of [1, 'true', null, {}, [], Symbol('x'), () => true]) {
+    assert.equal(adapterCapabilities({ sticker: v }).capabilities.sticker, false);
   }
   for (const v of [1, 'true', null, {}, [], Symbol('x'), () => true]) {
     assert.equal(adapterCapabilities({ text: v, pull: v }).capabilities.text, false);

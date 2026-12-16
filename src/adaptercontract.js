@@ -4,7 +4,7 @@
  * 真实 WS/HTTP 传输、pull 执行、事件落账归集成层。
  */
 
-export const ADAPTER_CAPABILITIES = Object.freeze(['text', 'at', 'reply', 'image', 'audio', 'file', 'pull', 'group']);
+export const ADAPTER_CAPABILITIES = Object.freeze(['text', 'at', 'reply', 'image', 'audio', 'file', 'pull', 'group', 'sticker']);
 export const INBOUND_REQUIRED_FIELDS = Object.freeze(['channel', 'messageId', 'scope', 'ts', 'sender', 'text']);
 export const INBOUND_FIELDS = Object.freeze(['channel', 'messageId', 'scope', 'ts', 'sender', 'text', 'refs']);
 export const DELIVERY_STATUSES = Object.freeze(['sent', 'failed']);

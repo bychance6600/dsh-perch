@@ -21,16 +21,24 @@ test('常量：七条规则/默认值/留话形态/事件类型均冻结', () =>
   assert.equal(GROUP_COOLDOWN_MIN, 10);
   assert.equal(SUPPRESSED_EVENT, 'speech-suppressed');
   assert.ok(Object.isFrozen(LEAVE_FORM));
+  assert.equal(LEAVE_FORM.tool, 'perch_say');
+  assert.equal(LEAVE_FORM.to, 'owner');
+  assert.equal(LEAVE_FORM.async, true);
+  assert.equal(LEAVE_FORM.inbox, false);
+  assert.equal('via' in LEAVE_FORM, false);
   assert.deepEqual({ ...LEAVE_FORM },
-    { tool: 'her_say', to: 'owner', via: 'qq-private', async: true, inbox: false });
+    { tool: 'perch_say', to: 'owner', async: true, inbox: false });
   assert.ok(Object.isFrozen(LEAVE_EVENT_TYPES));
   assert.deepEqual([...LEAVE_EVENT_TYPES], ['speech-intent', 'delivery-attempt', 'delivery-result']);
   const s = leaveShape();
   assert.deepEqual(s, LEAVE_FORM);
+  assert.deepEqual(s, { tool: 'perch_say', to: 'owner', async: true, inbox: false });
   assert.notEqual(s, LEAVE_FORM);
   s.to = 'x';
   assert.equal(LEAVE_FORM.to, 'owner');
   assert.equal(Object.isFrozen(leaveShape()), false);
+  assert.equal('via' in leaveShape(), false);
+  assert.equal(leaveShape().tool, 'perch_say');
 });
 
 test('resolveGroupPolicy：默认/边界/坏值回落/永不抛/新对象', () => {

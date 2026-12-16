@@ -1,12 +1,13 @@
 /**
  * 第 3 层 · 工具面（能力开关 + 收窄机制），纯函数。
  * 按能力类开关（web/files/draw/meme/present/stickers/schedule）算可见宿主工具，只减不加；
+ * 自有工具（PERCH_TOOLS）恒可见，能力关在运行时由 ownToolVerdict 拒（capability-off）；
  * 收窄：unknown-name / denied / capability-off 报错不静默，registry 没登记齐就整批延后；
  * 上网总闸：web 不为 true → web_search/web_fetch 不可见；永不抛、不改入参、不算分、不碰 fs。
  */
 export const ALLOWED_HOST_TOOLS = Object.freeze([
   'read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch',
-  'comfy_draw', 'comfy_edit', 'comfy_refs', 'comfy_status', 'search_meme_wiki', 'present', 'send_sticker',
+  'comfy_draw', 'comfy_edit', 'comfy_refs', 'comfy_status', 'search_meme_wiki', 'present', 'read_image',
 ]);
 export const SCHEDULE_TOOLS = Object.freeze(['schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view']);
 export const DENIED_HOST_TOOLS = Object.freeze([
@@ -17,12 +18,19 @@ export const DEFAULT_CAPABILITIES = Object.freeze({
   web: true, files: true, draw: true, meme: true, present: true, stickers: true, schedule: false,
 });
 export const TOOL_CAPABILITY = Object.freeze({
-  read: 'files', write: 'files', edit: 'files', glob: 'files', grep: 'files', web_search: 'web', web_fetch: 'web',
+  read: 'files', write: 'files', edit: 'files', glob: 'files', grep: 'files', read_image: 'files',
+  web_search: 'web', web_fetch: 'web',
   comfy_draw: 'draw', comfy_edit: 'draw', comfy_refs: 'draw', comfy_status: 'draw', search_meme_wiki: 'meme',
-  present: 'present', send_sticker: 'stickers',
+  present: 'present',
   schedule_create: 'schedule', schedule_edit: 'schedule', schedule_list: 'schedule', schedule_view: 'schedule',
 });
 export const KNOWN_TOOL_NAMES = Object.freeze([...ALLOWED_HOST_TOOLS, ...SCHEDULE_TOOLS]);
+export const PERCH_TOOLS = Object.freeze([
+  'perch_remember', 'perch_reflect', 'perch_replay', 'perch_recall', 'perch_diary',
+  'perch_say', 'perch_read', 'perch_watch', 'perch_sticker', 'perch_hear',
+]);
+export const OWN_TOOLS_ALWAYS_VISIBLE = true;
+const PERCH_SET = new Set(PERCH_TOOLS);
 
 const KNOWN_SET = new Set(KNOWN_TOOL_NAMES);
 const DENIED_SET = new Set(DENIED_HOST_TOOLS);
@@ -164,4 +172,48 @@ export function promptToolsMatch(promptTools, visibleTools) {
     for (const name of a) if (!b.has(name)) return false;
     return true;
   } catch { return false; }
+}
+
+/** 自有工具清单：恒可见，不受能力影响（能力关在运行时由 ownToolVerdict 拒）；每次返回新数组。 */
+export function visibleOwnTools() {
+  return [...PERCH_TOOLS];
+}
+
+/** 按能力判一个自有工具能不能用：{ok, why}；永不抛、不改入参。
+ * 能力缺省用 DEFAULT_CAPABILITIES，只有严格 true 算开；读抛/坏一律算关。
+ * perch_read 缺省 sourceType 视为 text（ok）；perch_hear 缺省/未知 sourceType fail-closed。 */
+export function ownToolVerdict(name, capabilities, options = {}) {
+  try {
+    if (!isString(name) || !PERCH_SET.has(name)) return { ok: false, why: 'unknown-name' };
+    const caps = capabilities === undefined ? DEFAULT_CAPABILITIES : capabilities;
+    if (name === 'perch_sticker') return capabilityOn(caps, 'stickers') ? { ok: true, why: null } : { ok: false, why: 'capability-off' };
+    if (name === 'perch_watch') return capabilityOn(caps, 'web') ? { ok: true, why: null } : { ok: false, why: 'capability-off' };
+    if (name === 'perch_read') {
+      const src = readOption(options, 'sourceType');
+      if (!src.ok) return { ok: false, why: 'capability-off' };
+      const type = src.value;
+      if (type === undefined || type === 'text') return { ok: true, why: null };
+      if (type === 'url') return capabilityOn(caps, 'web') ? { ok: true, why: null } : { ok: false, why: 'capability-off' };
+      if (type === 'path') return capabilityOn(caps, 'files') ? { ok: true, why: null } : { ok: false, why: 'capability-off' };
+      return { ok: false, why: 'capability-off' };
+    }
+    if (name === 'perch_hear') {
+      const src = readOption(options, 'sourceType');
+      if (!src.ok) return { ok: false, why: 'capability-off' };
+      const type = src.value;
+      if (type === 'url') return capabilityOn(caps, 'web') ? { ok: true, why: null } : { ok: false, why: 'capability-off' };
+      if (type === 'path') return capabilityOn(caps, 'files') ? { ok: true, why: null } : { ok: false, why: 'capability-off' };
+      return { ok: false, why: 'capability-off' };
+    }
+    return { ok: true, why: null };
+  } catch { return { ok: false, why: 'capability-off' }; }
+}
+
+/** 提示词用的同一份工具 manifest：自有 10 项在前 + 可见宿主工具；读失败时宿主部分为空、自有仍 10 项；永不抛。 */
+export function promptToolList(options = {}) {
+  try {
+    let host = [];
+    try { host = visibleHostTools(options); } catch { host = []; }
+    return [...PERCH_TOOLS, ...host];
+  } catch { return [...PERCH_TOOLS]; }
 }

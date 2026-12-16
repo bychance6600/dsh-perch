@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ALLOWED_HOST_TOOLS, SCHEDULE_TOOLS, DENIED_HOST_TOOLS, DEFAULT_CAPABILITIES, TOOL_CAPABILITY,
-  KNOWN_TOOL_NAMES, isDeniedTool, isKnownHostTool, visibleHostTools, narrowTools, webGateOpen, promptToolsMatch,
+  KNOWN_TOOL_NAMES, PERCH_TOOLS, OWN_TOOLS_ALWAYS_VISIBLE,
+  isDeniedTool, isKnownHostTool, visibleHostTools, narrowTools, webGateOpen, promptToolsMatch,
+  visibleOwnTools, ownToolVerdict, promptToolList,
 } from '../../src/toolsurface.js';
 
-const ALLOWED_14 = ['read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'comfy_draw', 'comfy_edit', 'comfy_refs', 'comfy_status', 'search_meme_wiki', 'present', 'send_sticker'];
+const ALLOWED_14 = ['read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'comfy_draw', 'comfy_edit', 'comfy_refs', 'comfy_status', 'search_meme_wiki', 'present', 'read_image'];
 const SCHEDULE_4 = ['schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view'];
 const DENIED_13 = ['pwsh', 'subagent', 'subagent_fork', 'workflow', 'send_message', 'list_agents', 'skill', 'skill_search', 'plugin_manager', 'create_goal', 'enter_worktree', 'ask_user_question', 'load_workspace_dependencies'];
-const FILES_5 = ['read', 'write', 'edit', 'glob', 'grep'];
+const FILES_6 = ['read', 'write', 'edit', 'glob', 'grep', 'read_image'];
+const PERCH_10 = ['perch_remember', 'perch_reflect', 'perch_replay', 'perch_recall', 'perch_diary', 'perch_say', 'perch_read', 'perch_watch', 'perch_sticker', 'perch_hear'];
 const FULL = [...ALLOWED_14, ...SCHEDULE_4];
 const cap = (patch = {}) => ({ ...DEFAULT_CAPABILITIES, ...patch });
 const errOf = (res, tool) => res.errors.find((e) => e.tool === tool);
@@ -24,10 +27,21 @@ test('冻结常量：白名单 14 / 看情况 4 / 不给 13 / 能力映射齐全
   assert.deepEqual(DEFAULT_CAPABILITIES, { web: true, files: true, draw: true, meme: true, present: true, stickers: true, schedule: false });
   assert.ok(Object.isFrozen(DEFAULT_CAPABILITIES) && Object.isFrozen(TOOL_CAPABILITY));
   assert.deepEqual(Object.keys(TOOL_CAPABILITY).sort(), [...FULL].sort());
-  for (const n of FILES_5) assert.equal(TOOL_CAPABILITY[n], 'files');
+  for (const n of FILES_6) assert.equal(TOOL_CAPABILITY[n], 'files');
   for (const n of ['web_search', 'web_fetch']) assert.equal(TOOL_CAPABILITY[n], 'web');
   for (const n of ['comfy_draw', 'comfy_edit', 'comfy_refs', 'comfy_status']) assert.equal(TOOL_CAPABILITY[n], 'draw');
-  assert.equal(TOOL_CAPABILITY.search_meme_wiki, 'meme'); assert.equal(TOOL_CAPABILITY.present, 'present'); assert.equal(TOOL_CAPABILITY.send_sticker, 'stickers');
+  assert.equal(TOOL_CAPABILITY.search_meme_wiki, 'meme'); assert.equal(TOOL_CAPABILITY.present, 'present');
+  assert.equal(TOOL_CAPABILITY.send_sticker, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(TOOL_CAPABILITY, 'send_sticker'), false);
+  assert.ok(!ALLOWED_HOST_TOOLS.includes('send_sticker'));
+  assert.ok(!KNOWN_TOOL_NAMES.includes('send_sticker'));
+  assert.ok(KNOWN_TOOL_NAMES.includes('read_image'));
+  assert.equal(Object.prototype.hasOwnProperty.call(DEFAULT_CAPABILITIES, 'image'), false);
+  for (const n of PERCH_10) {
+    assert.equal(Object.prototype.hasOwnProperty.call(TOOL_CAPABILITY, n), false);
+    assert.ok(!KNOWN_TOOL_NAMES.includes(n));
+    assert.equal(isKnownHostTool(n), false);
+  }
   for (const n of SCHEDULE_4) assert.equal(TOOL_CAPABILITY[n], 'schedule');
   for (const v of Object.values(DEFAULT_CAPABILITIES)) assert.equal(typeof v, 'boolean');
 });
@@ -49,12 +63,15 @@ test('能力开关：默认（web 开、schedule 关）、web 总闸、schedule�
   assert.equal(webGateOpen(revoked({ web: true })), false);
   assert.deepEqual(visibleHostTools({ capabilities: cap({ schedule: true }) }).filter((n) => n.startsWith('schedule_')), SCHEDULE_4);
   const noFiles = visibleHostTools({ capabilities: cap({ files: false }) });
-  for (const n of FILES_5) assert.ok(!noFiles.includes(n));
-  assert.equal(noFiles.length, 9);
+  for (const n of FILES_6) assert.ok(!noFiles.includes(n));
+  assert.equal(noFiles.length, 8);
+  assert.ok(!noFiles.includes('read_image'));
+  assert.ok(visibleHostTools().includes('read_image'));
   assert.deepEqual(visibleHostTools({ capabilities: cap({ draw: false }) }).filter((n) => n.startsWith('comfy_')), []);
   assert.ok(!visibleHostTools({ capabilities: cap({ meme: false }) }).includes('search_meme_wiki'));
   assert.ok(!visibleHostTools({ capabilities: cap({ present: false }) }).includes('present'));
   assert.ok(!visibleHostTools({ capabilities: cap({ stickers: false }) }).includes('send_sticker'));
+  assert.ok(visibleHostTools({ capabilities: cap({ stickers: false }) }).includes('read_image'));
   assert.deepEqual(visibleHostTools({ capabilities: cap({ hack: true }) }), ALLOWED_14);
   assert.deepEqual(visibleHostTools({ capabilities: cap({ web: false, files: false, draw: false, meme: false, present: false, stickers: false, schedule: false }) }), []);
   assert.deepEqual(visibleHostTools({ capabilities: null }), []);
@@ -229,4 +246,118 @@ test('纯函数：两次一致、无 score、永不抛', () => {
     assert.doesNotThrow(() => isKnownHostTool(bad));
   }
   assert.equal(JSON.stringify([visibleHostTools(), narrowTools(['read'], { registry: FULL }), webGateOpen(), promptToolsMatch([], [])]).includes('score'), false);
+});
+test('宿主白名单变更：read_image 归 files、send_sticker 已从 KNOWN 移除；narrowTools 随之判断', () => {
+  assert.deepEqual(narrowTools(['read_image', 'write'], { registry: FULL }).tools, ['read_image', 'write']);
+  const noFiles = narrowTools(['read_image'], { capabilities: cap({ files: false }), registry: FULL });
+  assert.deepEqual(noFiles.tools, []);
+  assert.deepEqual(errOf(noFiles, 'read_image'), { tool: 'read_image', why: 'capability-off' });
+  const noStickerHost = narrowTools(['send_sticker'], { registry: FULL });
+  assert.deepEqual(noStickerHost.tools, []);
+  assert.deepEqual(errOf(noStickerHost, 'send_sticker'), { tool: 'send_sticker', why: 'unknown-name' });
+  const ownRes = narrowTools(['perch_read', 'perch_say'], { registry: FULL });
+  assert.deepEqual(ownRes.tools, []);
+  assert.deepEqual(errOf(ownRes, 'perch_read'), { tool: 'perch_read', why: 'unknown-name' });
+  assert.deepEqual(errOf(ownRes, 'perch_say'), { tool: 'perch_say', why: 'unknown-name' });
+  // FULL 已随白名单更新：registry 里含 read_image 才算齐
+  const oldReg = [...ALLOWED_14.filter((n) => n !== 'read_image').concat(['send_sticker']), ...SCHEDULE_4];
+  assert.equal(narrowTools(['read'], { registry: oldReg }).deferred, true);
+});
+test('PERCH_TOOLS / OWN_TOOLS_ALWAYS_VISIBLE / visibleOwnTools：10 项恒可见', () => {
+  assert.deepEqual([...PERCH_TOOLS], PERCH_10);
+  assert.ok(Object.isFrozen(PERCH_TOOLS));
+  assert.equal(OWN_TOOLS_ALWAYS_VISIBLE, true);
+  const own = visibleOwnTools();
+  assert.deepEqual(own, PERCH_10);
+  assert.notEqual(own, PERCH_TOOLS);
+  own.push('pwsh');
+  assert.deepEqual(visibleOwnTools(), PERCH_10);
+  for (const n of PERCH_10) assert.equal(isDeniedTool(n), false);
+});
+test('ownToolVerdict：能力闸、sourceType、未知名字、失败闭合', () => {
+  const ok = { ok: true, why: null };
+  const off = { ok: false, why: 'capability-off' };
+  for (const n of ['perch_remember', 'perch_reflect', 'perch_replay', 'perch_recall', 'perch_diary', 'perch_say']) {
+    assert.deepEqual(ownToolVerdict(n, {}), ok, n);
+    assert.deepEqual(ownToolVerdict(n, {}), { ok: true, why: null });
+  }
+  assert.deepEqual(ownToolVerdict('perch_sticker', DEFAULT_CAPABILITIES), ok);
+  assert.deepEqual(ownToolVerdict('perch_sticker', cap({ stickers: false })), off);
+  assert.equal(ownToolVerdict('perch_sticker', { stickers: 'true' }).ok, false);
+  assert.equal(ownToolVerdict('perch_sticker', { stickers: true }).ok, true);
+  assert.deepEqual(ownToolVerdict('perch_sticker'), ok);
+  assert.deepEqual(ownToolVerdict('perch_watch', cap({ web: false })), off);
+  assert.deepEqual(ownToolVerdict('perch_watch', cap({ web: true })), ok);
+  assert.deepEqual(ownToolVerdict('perch_watch', { web: false }), off);
+  assert.deepEqual(ownToolVerdict('perch_read', cap({ web: false }), { sourceType: 'url' }), off);
+  assert.deepEqual(ownToolVerdict('perch_read', cap({ web: true }), { sourceType: 'url' }), ok);
+  assert.deepEqual(ownToolVerdict('perch_read', cap({ files: false }), { sourceType: 'path' }), off);
+  assert.deepEqual(ownToolVerdict('perch_read', cap({ files: true }), { sourceType: 'path' }), ok);
+  assert.deepEqual(ownToolVerdict('perch_read', cap({ files: false, web: false }), { sourceType: 'text' }), ok);
+  assert.deepEqual(ownToolVerdict('perch_read', cap({ files: false, web: false })), ok);
+  assert.deepEqual(ownToolVerdict('perch_read', {}, {}), ok);
+  assert.deepEqual(ownToolVerdict('perch_read', DEFAULT_CAPABILITIES, { sourceType: 'other' }), off);
+  assert.deepEqual(ownToolVerdict('perch_read', DEFAULT_CAPABILITIES, { sourceType: 'url' }), ok);
+  assert.deepEqual(ownToolVerdict('perch_hear', cap({ files: true }), { sourceType: 'path' }), ok);
+  assert.deepEqual(ownToolVerdict('perch_hear', cap({ files: false }), { sourceType: 'path' }), off);
+  assert.deepEqual(ownToolVerdict('perch_hear', cap({ web: true }), { sourceType: 'url' }), ok);
+  assert.deepEqual(ownToolVerdict('perch_hear', cap({ web: false }), { sourceType: 'url' }), off);
+  assert.deepEqual(ownToolVerdict('perch_hear', DEFAULT_CAPABILITIES), off);
+  assert.deepEqual(ownToolVerdict('perch_hear', DEFAULT_CAPABILITIES, {}), off);
+  assert.deepEqual(ownToolVerdict('perch_hear', DEFAULT_CAPABILITIES, { sourceType: 'text' }), off);
+  assert.deepEqual(ownToolVerdict('perch_hear', DEFAULT_CAPABILITIES, { sourceType: 'other' }), off);
+  assert.deepEqual(ownToolVerdict('perch_x', DEFAULT_CAPABILITIES), { ok: false, why: 'unknown-name' });
+  for (const bad of ['her_say', 'read_image', 'send_sticker', '', null, undefined, 7, {}, Symbol('x')]) {
+    assert.deepEqual(ownToolVerdict(bad, DEFAULT_CAPABILITIES), { ok: false, why: 'unknown-name' });
+  }
+  // 能力缺省 → DEFAULT；读抛/坏 → 全关（仅 === true 开）
+  assert.deepEqual(ownToolVerdict('perch_sticker'), ok);
+  const revCaps = revoked(DEFAULT_CAPABILITIES);
+  assert.deepEqual(ownToolVerdict('perch_sticker', revCaps), off);
+  assert.deepEqual(ownToolVerdict('perch_watch', revCaps), off);
+  assert.deepEqual(ownToolVerdict('perch_read', revCaps, { sourceType: 'url' }), off);
+  assert.deepEqual(ownToolVerdict('perch_read', revCaps, { sourceType: 'path' }), off);
+  assert.deepEqual(ownToolVerdict('perch_read', revCaps, { sourceType: 'text' }), ok);
+  assert.deepEqual(ownToolVerdict('perch_remember', revCaps), ok);
+  assert.deepEqual(ownToolVerdict('perch_watch', boom(['web'])), off);
+  assert.deepEqual(ownToolVerdict('perch_watch', null), off);
+  assert.deepEqual(ownToolVerdict('perch_watch', 'x'), off);
+  const big = { ...DEFAULT_CAPABILITIES, stickers: true };
+  assert.deepEqual(ownToolVerdict('perch_sticker', big), ok);
+  assert.deepEqual(ownToolVerdict('perch_sticker', cap({ stickers: false })), off);
+  // options 坏 / 冻结不改入参 / 永不抛
+  assert.deepEqual(ownToolVerdict('perch_read', DEFAULT_CAPABILITIES, boom(['sourceType'])), off);
+  assert.deepEqual(ownToolVerdict('perch_hear', DEFAULT_CAPABILITIES, boom(['sourceType'])), off);
+  assert.deepEqual(ownToolVerdict('perch_read', DEFAULT_CAPABILITIES, revoked({ sourceType: 'url' })), off);
+  assert.deepEqual(ownToolVerdict('perch_read', DEFAULT_CAPABILITIES, null), ok);
+  const frozenCaps = deepFreeze(cap({ web: false, files: false, stickers: false }));
+  const frozenOpts = deepFreeze({ sourceType: 'url' });
+  const before = JSON.stringify([frozenCaps, frozenOpts]);
+  assert.deepEqual(ownToolVerdict('perch_read', frozenCaps, frozenOpts), off);
+  assert.equal(JSON.stringify([frozenCaps, frozenOpts]), before);
+  for (const bad of [null, undefined, 0, 'x', [], boom(['web'])]) {
+    assert.doesNotThrow(() => ownToolVerdict('perch_watch', bad, bad));
+    assert.doesNotThrow(() => ownToolVerdict('perch_read', bad, bad));
+  }
+});
+test('promptToolList：自有 10 项在前 + visibleHostTools 同源；坏输入仍保自有 10 项', () => {
+  assert.deepEqual(promptToolList(), [...PERCH_TOOLS, ...visibleHostTools()]);
+  assert.deepEqual(promptToolList(), [...PERCH_10, ...ALLOWED_14]);
+  assert.equal(promptToolsMatch(promptToolList(), [...visibleOwnTools(), ...visibleHostTools()]), true);
+  const noFiles = promptToolList({ capabilities: cap({ files: false }) });
+  assert.deepEqual(noFiles.slice(0, 10), PERCH_10);
+  assert.ok(!noFiles.includes('read_image'));
+  assert.ok(noFiles.includes('perch_read'));
+  assert.equal(promptToolsMatch(noFiles, [...visibleOwnTools(), ...visibleHostTools({ capabilities: cap({ files: false }) })]), true);
+  const noOwn = [...visibleOwnTools()];
+  assert.equal(promptToolsMatch(promptToolList(), noOwn), false);
+  for (const bad of [null, undefined, 0, 'x', boom(['capabilities', 'baseTools']), revoked({ capabilities: {} })]) {
+    assert.doesNotThrow(() => promptToolList(bad));
+    assert.deepEqual(promptToolList(bad), [...PERCH_10, ...visibleHostTools(bad)]);
+  }
+  assert.deepEqual(promptToolList(boom(['capabilities', 'baseTools'])), PERCH_10);
+  const l1 = promptToolList();
+  l1.push('pwsh');
+  assert.deepEqual(promptToolList(), [...PERCH_10, ...ALLOWED_14]);
+  assert.equal(JSON.stringify(promptToolList()).includes('score'), false);
 });

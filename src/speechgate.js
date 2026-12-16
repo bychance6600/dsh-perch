@@ -11,7 +11,7 @@ export const GROUP_DELIVERY_RULES = Object.freeze([
 ]);
 export const GROUP_COOLDOWN_MIN = 10;
 export const SUPPRESSED_EVENT = 'speech-suppressed';
-export const LEAVE_FORM = Object.freeze({ tool: 'her_say', to: 'owner', via: 'qq-private', async: true, inbox: false });
+export const LEAVE_FORM = Object.freeze({ tool: 'perch_say', to: 'owner', async: true, inbox: false });
 export const LEAVE_EVENT_TYPES = Object.freeze(['speech-intent', 'delivery-attempt', 'delivery-result']);
 
 const isObject = (v) => v !== null && typeof v === 'object';
