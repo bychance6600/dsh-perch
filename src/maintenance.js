@@ -11,7 +11,8 @@ export const HEALTH_DEFAULT_MESSAGE = '暂时没有更多信息';
 const HEALTH_GENERIC_MESSAGE = '暂时出了点状况，请稍后再试';
 const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
 const nonEmpty = (v) => typeof v === 'string' && v.trim() !== '';
-const SENSITIVE = /\bsk-[A-Za-z0-9_-]+|\b(?:Bearer|Basic)\s+\S|(?:set-cookie|cookie|token|secret|password|passwd|api[_-]?key|key|authorization)\b\s*[:=]|[A-Za-z]:\\|\/(?:home|Users)\//i;
+const CRED = String.raw`(?:^|[^A-Za-z0-9_])["']?[A-Za-z0-9_-]*(?:token|secret|password|passwd|pwd|authorization|api[_-]?key|apikey|cookie|session|key)["']?\s*[:=：]`;
+const SENSITIVE = new RegExp(String.raw`\bsk-[A-Za-z0-9_-]+|\b(?:Bearer|Basic)\s+\S|[A-Za-z0-9+/]{40,}={0,2}|\b[A-Za-z]*Error\s*[:：]|[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+\\|\/(?:[A-Za-z0-9._-]+\/)+|${CRED}`, 'i');
 const STACK = /(?:^|\r?\n)\s*at\s/;
 /** 错误文案脱敏：非串/空 → 默认文案；命中凭据/绝对路径/堆栈 → 通用文案；其余压空白截 200 字。永不抛。 */
 export function sanitizeHealthMessage(msg) {

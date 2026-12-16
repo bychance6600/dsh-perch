@@ -44,7 +44,13 @@ test('域1b：sanitizeHealthMessage 凭据/路径/堆栈清除，空与非串默
   assert.equal(typeof def, 'string'); assert.ok(def.length > 0);
   assert.equal(sanitizeHealthMessage('   '), def); assert.equal(sanitizeHealthMessage(null), def); assert.equal(sanitizeHealthMessage({ a: 1 }), def);
   const raws = ['token=abc123 连接失败', 'Cookie: sid=secretcookie', 'Authorization: Bearer xyz.abc', 'key=sk-xxxxyyyy', '启动失败 C:\\Users\\me\\x.js',
-    '读 /home/alice/.config 失败', '读 /Users/bob/secret 失败', 'Error: boom\n    at run (D:\\app\\x.js:1:9)\n    at main (x.js:2:3)', 'Error: x\n at foo.js:1'];
+    '读 /home/alice/.config 失败', '读 /Users/bob/secret 失败', 'Error: boom\n    at run (D:\\app\\x.js:1:9)\n    at main (x.js:2:3)', 'Error: x\n at foo.js:1',
+    JSON.stringify({ token: 'abc123' }), '"access_token": "acc-secret-1"', 'mytoken=abc', 'token：abc', '读取 /var/log/perch.log 失败', '读取 C:/Users/me/config.json 失败',
+    '语音转写启动失败：/usr/local/bin/ffmpeg 不存在，读 D:/app/x.js 超时', '\\\\server\\share\\x', '读 /etc/x 失败', '读 /tmp/x 失败', '读 /root/x 失败', 'Error: raw boom'];
+  for (const raw of [JSON.stringify({ token: 'abc123' }), '读取 /var/log/perch.log 失败', '读取 C:/Users/me/config.json 失败', '语音转写启动失败：/usr/local/bin/ffmpeg 不存在，读 D:/app/x.js 超时', '\\\\server\\share\\x', 'mytoken=abc', 'token：abc', '"access_token": "acc-secret-1"', 'Error: raw boom']) {
+    const out = sanitizeHealthMessage(raw);
+    assert.notEqual(out, raw); assert.equal(/abc|acc-secret|server|token：|token":|usr\/|var\/log|C:\/|D:\/|raw boom/.test(out), false, `${raw} → ${out}`);
+  }
   for (const raw of raws) {
     const out = sanitizeHealthMessage(raw);
     assert.equal(typeof out, 'string'); assert.ok(out.length > 0 && out.length <= 200);
@@ -52,7 +58,8 @@ test('域1b：sanitizeHealthMessage 凭据/路径/堆栈清除，空与非串默
   }
   assert.equal(sanitizeHealthMessage('QQ 桥没连上'), 'QQ 桥没连上');
   assert.equal(sanitizeHealthMessage('  QQ   桥没连上 '), 'QQ 桥没连上');
-  assert.equal(sanitizeHealthMessage('x'.repeat(500)).length, 200);
+  assert.equal(sanitizeHealthMessage('字'.repeat(500)).length, 200);
+  assert.notEqual(sanitizeHealthMessage('x'.repeat(60)), 'x'.repeat(60), '长 base64 串');
 });
 
 test('域2：restartChannel owner/范围/not-configured/already-running/失败安全/不碰账本设置/永不 reject', async () => {
