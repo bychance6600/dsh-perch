@@ -63,7 +63,7 @@ function boot(fetchImpl) {
 }
 
 test('静态：禁词/无 innerHTML/无外链/导航入口/仅 schema 驱动/CSS 根限定', () => {
-  for (const bad of ['他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场', 'innerHTML', 'dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', '备份', '导出', '自动更新']) assert.ok(!client.includes(bad), bad); assert.doesNotMatch(client, /}[.]perch-/);
+  for (const bad of ['他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场', 'innerHTML', 'dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', '备份', '自动更新']) assert.ok(!client.includes(bad), bad); assert.doesNotMatch(client, /}[.]perch-/);
   const flat = boot(mkFetch().fetchImpl).css().replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, ''); let rules = 0;
   for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) { rules += 1; const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel); }
   assert.ok(rules > 50 && client.includes('@media (max-width:600px)')); assert.ok(client.includes("page === 'settings'") && client.includes("setPage('settings')") && client.includes("onDm: () => setPage('dm')") && client.includes("className: 'perch-btn perch-set-btn'"));
@@ -120,7 +120,7 @@ test('登录/QQ/表情/资产/数据/其它 + 自检/重启/求助', async () =>
   const at = text(section(el, 'assets')); for (const s of ['ffmpeg：可用', '随包', '语音转写：不可用', '听不了语音', '声纹：不可用', '认不出谁说的']) assert.ok(at.includes(s), s);
   const ot = text(section(el, 'other')); assert.ok(ot.includes('版本 0.2.0') && ot.includes('匿名月活心跳（只含随机安装 ID + 版本号）；默认开启，可关闭'));
   assert.equal(find(section(el, 'other'), (e) => e.type === 'a' && text(e.props.children) === '查看更新').props.href, ABOUT.links.repo); assert.equal(find(section(el, 'other'), (e) => e.type === 'a' && text(e.props.children) === '反馈').props.href, ABOUT.links.githubIssue);
-  assert.deepEqual(all(section(el, 'other'), (e) => e.type === 'button').map((e) => text(e.props.children)), ['保存']);
+  assert.deepEqual(all(section(el, 'other'), (e) => e.type === 'button').map((e) => text(e.props.children)), ['保存', '关于与反馈']);
   named(el, 'other.heartbeatEnabled').props.onChange({ target: { value: 'false' } }); el = B.render(); btn(section(el, 'other'), '保存').props.onClick(); await B.settle(); el = B.render();
   const hp = mf.calls.filter((c) => c.url === '/perch/api/settings' && c.method === 'POST').pop(); assert.equal(hp.body['other.heartbeatEnabled'], false); assert.ok(!('other.updateMode' in hp.body) && !('other.version' in hp.body));
   let hs = healthSec(el), ht = text(hs); for (const s of ['面板：正常', 'QQ 渠道：异常', '连接断开', '最近检查：T0', '检查时间：T0', 'ffmpeg：未知']) assert.ok(ht.includes(s), s);

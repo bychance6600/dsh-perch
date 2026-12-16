@@ -23,6 +23,8 @@ window.__ModuleLoader__.load({
       '@media (max-width:600px){.perch-app .perch-notes-item{padding:10px 12px} .perch-app .perch-notes-act .perch-btn{flex:1 1 auto;margin-top:0}}' +
       ' .perch-app .perch-dm-filter{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0} .perch-app .perch-dm-field{display:flex;flex-direction:column;gap:4px;flex:1 1 160px;min-width:0;color:#C1D6E1;font-size:13px} .perch-app .perch-dm-in{font:inherit;min-width:0;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid rgba(255,218,158,.35);border-radius:8px;background:#081729;color:#FFF3DC} .perch-app .perch-dm-card{margin:14px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-dm-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-dm-list,.perch-app .perch-dm-audit-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-dm-item,.perch-app .perch-dm-audit-item{margin:0 0 12px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px;overflow-wrap:anywhere} .perch-app .perch-dm-meta{color:#C1D6E1;font-size:12px;margin:0 0 4px} .perch-app .perch-dm-person{color:#FFDA9E;font-size:13px;margin:0 0 4px} .perch-app .perch-dm-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-dm-audit-filter,.perch-app .perch-dm-audit-count{margin:2px 0;font-size:13px;overflow-wrap:anywhere}' +
       '@media (max-width:600px){.perch-app .perch-dm-field{flex-basis:100%} .perch-app .perch-dm-item,.perch-app .perch-dm-audit-item{padding:10px 12px}}' +
+      ' .perch-app .perch-about-card{margin:14px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-about-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-about-sys{color:#C1D6E1;font-size:12px;margin:4px 0;overflow-wrap:anywhere} .perch-app .perch-about-links{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0} .perch-app .perch-about-link{color:#FFDA9E;overflow-wrap:anywhere} .perch-app .perch-about-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-about-field{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 4px;font-size:13px;overflow-wrap:anywhere} .perch-app .perch-about-field b{color:#FFDA9E;font-weight:500} .perch-app .perch-about-meta{color:#C1D6E1;font-size:12px} .perch-app .perch-about-log{margin:6px 0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px;white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:220px;overflow:auto} .perch-app .perch-about-fb{display:flex;flex-direction:column;gap:4px;margin:8px 0;color:#C1D6E1;font-size:13px} .perch-app .perch-about-in{font:inherit;min-width:0;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid rgba(255,218,158,.35);border-radius:8px;background:#081729;color:#FFF3DC} .perch-app .perch-about-done{color:#BCE6DD;font-size:13px}' +
+      '@media (max-width:600px){.perch-app .perch-about-card{padding:10px 12px} .perch-app .perch-about-in{width:100%} .perch-app .perch-about-field{flex-direction:column;gap:0}}' +
       '@media (prefers-reduced-motion:reduce){.perch-app .perch-art-feather{animation:none}}';
 
     const STOP_TEXT = {
@@ -1083,7 +1085,7 @@ window.__ModuleLoader__.load({
           infoNode = h('div', { className: 'perch-set-about' }, h('p', { className: 'perch-note' }, v), ln.length > 0 ? h('p', { className: 'perch-actions' }, ln) : null);
         }
         /* other.heartbeatEnabled 由 schema 渲染为可改开关，随所在组保存；此处只放告知文案 */
-        return h('div', { className: 'perch-set-extra' }, infoNode, note('匿名月活心跳（只含随机安装 ID + 版本号）；默认开启，可关闭'));
+        return h('div', { className: 'perch-set-extra' }, infoNode, note('匿名月活心跳（只含随机安装 ID + 版本号）；默认开启，可关闭'), h('button', { type: 'button', className: 'perch-btn perch-set-about', onClick: props.onAbout }, '关于与反馈'));
       }
       function helpBlock() {
         const hp = sec.help; if (!hp) return null; if (hp.busy === true) return note('正在读…'); if (hp.fail) return fail();
@@ -1417,9 +1419,10 @@ window.__ModuleLoader__.load({
       if (page === 'relations') return h(RelationsView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'status') return h(MemoryStatusView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
-      if (page === 'settings') return h(SettingsView, { onHome: () => setPage('home'), onDm: () => setPage('dm') });
+      if (page === 'settings') return h(SettingsView, { onHome: () => setPage('home'), onDm: () => setPage('dm'), onAbout: () => setPage('about') });
       if (page === 'notes') return h(NotesView, { api, onHome: () => setPage('home') });
       if (page === 'dm') return h(DmView, { api, onHome: () => setPage('home') });
+      if (page === 'about') return h(AboutView, { onHome: () => setPage('home') });
 
       const now = new Date();
       const dateText = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + '日一二三四五六'.charAt(now.getDay());
@@ -1441,6 +1444,131 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'perch-btn perch-map-btn', onClick: () => setPage('map') }, '记忆图谱'),
             h('button', { type: 'button', className: 'perch-btn perch-set-btn', onClick: () => setPage('settings') }, '设置')),
           h(PerchArt)));
+    }
+
+    const ABOUT_FAIL = '没读出来，稍后再试', ABOUT_SAVED = '已保存', ABOUT_EXPORT_FAIL = '没保存下来，稍后再试', ABOUT_ISSUE_FAIL = '现在不能生成反馈链接';
+    const ABOUT_EXCL = { accounts: '账号', credentials: '凭据', ledger: '账本', body: '正文', transcript: '转写', paths: '路径', username: '用户名', voiceprint: '声纹', media: '媒体', transcripts: '转写文本', installId: '安装 ID', rawPayload: '原始载荷', ownerDm: '私聊内容', viewRecords: '查看记录' };
+    function aboutBytes(n) { const v = num(n); return v >= 1024 ? (v / 1024).toFixed(1) + ' KB' : v + ' 字节'; }
+    function AboutView(props) {
+      const alive = useRef(true), pseq = useRef(0), eseq = useRef(0), iseq = useRef(0);
+      const [ab, setAb] = useState({ phase: 'busy' });
+      const [dg, setDg] = useState({ phase: 'idle' });
+      const [fb, setFb] = useState({ title: '', body: '', phase: 'idle', url: '' });
+      useEffect(() => {
+        alive.current = true;
+        getJson('/perch/api/about').then((d) => {
+          if (!alive.current) return;
+          const info = d && d.ok === true && d.info && typeof d.info === 'object' ? d.info : null;
+          setAb(info ? { phase: 'ok', info } : { phase: 'fail' });
+        });
+        return () => { alive.current = false; pseq.current += 1; eseq.current += 1; iseq.current += 1; };
+      }, []);
+      function preview() {
+        const mine = (pseq.current += 1); eseq.current += 1;
+        setDg({ phase: 'busy' });
+        getJson('/perch/api/diagnostic-preview').then((d) => {
+          if (!alive.current || pseq.current !== mine) return;
+          const p = d && d.ok === true && d.preview && typeof d.preview === 'object' ? d.preview : null;
+          setDg(p ? { phase: 'ok', preview: p, confirm: false, busy: false, msg: '' } : { phase: 'fail' });
+        });
+      }
+      function doExport() {
+        if (dg.phase !== 'ok' || dg.confirm !== true || dg.busy === true) return;
+        const mine = (eseq.current += 1);
+        setDg((v) => Object.assign({}, v, { busy: true, msg: '' }));
+        postJson('/perch/api/diagnostic-export', { confirm: true }).then((r) => {
+          if (!alive.current || eseq.current !== mine) return;
+          if (r && r.ok === true && r.saved === true) setDg((v) => Object.assign({}, v, { busy: false, confirm: false, msg: ABOUT_SAVED }));
+          else setDg((v) => Object.assign({}, v, { busy: false, confirm: false, msg: ABOUT_EXPORT_FAIL }));
+        });
+      }
+      function genIssue() {
+        const title = fb.title.trim(), body = fb.body.trim();
+        if (title === '' || body === '' || fb.phase === 'busy') return;
+        const mine = (iseq.current += 1);
+        setFb((v) => Object.assign({}, v, { phase: 'busy', url: '' }));
+        postJson('/perch/api/issue-url', { title, body }).then((r) => {
+          if (!alive.current || iseq.current !== mine) return;
+          const url = r && r.ok === true && typeof r.url === 'string' && r.url !== '' ? r.url : '';
+          if (url) setFb((v) => Object.assign({}, v, { phase: 'ok', url }));
+          else setFb((v) => Object.assign({}, v, { phase: 'fail', url: '' }));
+        });
+      }
+      const setField = (k, e) => { iseq.current += 1; const v = e && e.target ? e.target.value : ''; setFb((x) => Object.assign({}, x, { [k]: typeof v === 'string' ? v : '', url: '', phase: 'idle' })); };
+      let infoNode;
+      if (ab.phase === 'busy') infoNode = h('p', { className: 'perch-note' }, '正在读…');
+      else if (ab.phase === 'fail') infoNode = h('p', { className: 'perch-note perch-error', role: 'alert' }, ABOUT_FAIL);
+      else {
+        const info = ab.info || {}, sys = info.system && typeof info.system === 'object' ? info.system : {}, links = info.links && typeof info.links === 'object' ? info.links : {};
+        const vl = typeof info.versionLabel === 'string' && info.versionLabel.trim() !== '' ? info.versionLabel.trim() : typeof info.version === 'string' && info.version !== '' ? '版本 ' + info.version : '版本未知';
+        const sysParts = [];
+        if (typeof sys.os === 'string' && sys.os !== '') sysParts.push(sys.os);
+        if (typeof sys.arch === 'string' && sys.arch !== '') sysParts.push(sys.arch);
+        if (typeof sys.node === 'string' && sys.node !== '') sysParts.push('Node ' + sys.node);
+        const link = (k, href, txt) => typeof href === 'string' && href !== '' ? h('a', { key: k, className: 'perch-about-link', href, target: '_blank', rel: 'noreferrer' }, txt) : null;
+        const ln = [link('upd', links.repo, '查看更新'), link('issue', links.githubIssue, 'GitHub 反馈'), link('qq', links.qqGroup, 'QQ 群')].filter(Boolean);
+        infoNode = h('div', { className: 'perch-about-info' },
+          h('p', null, vl),
+          sysParts.length > 0 ? h('p', { className: 'perch-about-sys' }, '系统：' + sysParts.join(' · ')) : null,
+          ln.length > 0 ? h('p', { className: 'perch-about-links' }, ln) : null);
+      }
+      const ready = dg.phase === 'ok';
+      let dgActions;
+      if (!ready) dgActions = h('div', { className: 'perch-actions' },
+        h('button', { type: 'button', className: 'perch-btn perch-about-preview', disabled: dg.phase === 'busy', onClick: preview }, '预览'),
+        h('button', { type: 'button', className: 'perch-btn perch-about-export', disabled: true }, '导出到本地'),
+        h('span', { className: 'perch-note' }, '先预览'));
+      else if (dg.confirm === true) dgActions = h('div', { className: 'perch-actions' },
+        h('button', { type: 'button', className: 'perch-btn perch-about-preview', disabled: dg.busy === true, onClick: preview }, '预览'),
+        h('button', { type: 'button', className: 'perch-btn perch-about-export-ok', disabled: dg.busy === true, onClick: doExport }, dg.busy === true ? '正在保存…' : '确认导出'),
+        h('button', { type: 'button', className: 'perch-btn perch-about-export-cancel', disabled: dg.busy === true, onClick: () => setDg((v) => Object.assign({}, v, { confirm: false })) }, '取消'));
+      else dgActions = h('div', { className: 'perch-actions' },
+        h('button', { type: 'button', className: 'perch-btn perch-about-preview', disabled: dg.busy === true, onClick: preview }, '预览'),
+        h('button', { type: 'button', className: 'perch-btn perch-about-export', disabled: dg.busy === true, onClick: () => setDg((v) => Object.assign({}, v, { confirm: true })) }, '导出到本地'));
+      let dgBody = null;
+      if (ready) {
+        const p = dg.preview || {};
+        const fields = Array.isArray(p.fields) ? p.fields.filter((f) => f && typeof f === 'object') : [];
+        const ex = Array.isArray(p.excluded) ? p.excluded.filter((x) => typeof x === 'string' && x !== '') : [];
+        const logs = Array.isArray(p.redactedLogs) ? p.redactedLogs.filter((x) => typeof x === 'string') : [];
+        const joined = logs.join('\n'), cut = joined.length > 2000, logText = cut ? joined.slice(0, 2000) : joined;
+        dgBody = h('div', { className: 'perch-about-preview' },
+          h('p', { className: 'perch-note' }, '大小：' + aboutBytes(p.sizeBytes) + (typeof p.generatedAt === 'string' && p.generatedAt !== '' ? ' · 生成于 ' + p.generatedAt : '')),
+          fields.length === 0 ? h('p', { className: 'perch-note' }, '没有可预览的字段') :
+            h('ul', { className: 'perch-about-list' }, fields.map((f, i) => h('li', { className: 'perch-about-field', key: 'f' + i },
+              h('b', null, (typeof f.category === 'string' && f.category !== '' ? f.category : '字段') + '：' + (typeof f.key === 'string' ? f.key : '')),
+              h('span', { className: 'perch-about-meta' }, (f.present === true ? '有' : '无') + ' · ' + aboutBytes(f.sizeBytes))))),
+          h('p', { className: 'perch-note' }, '排除项：' + (ex.length > 0 ? ex.map((x) => ABOUT_EXCL[x] || x).join('、') : '无')),
+          h('p', { className: 'perch-note' }, '脱敏日志' + (cut ? '（只显示前 2000 字）' : '')),
+          logs.length === 0 ? h('p', { className: 'perch-note' }, '没有日志') : h('pre', { className: 'perch-about-log' }, logText),
+          cut ? h('p', { className: 'perch-note' }, '已截断，只显示前 2000 字') : null);
+      } else if (dg.phase === 'busy') dgBody = h('p', { className: 'perch-note' }, '正在看…');
+      else if (dg.phase === 'fail') dgBody = h('p', { className: 'perch-note perch-error', role: 'alert' }, ABOUT_FAIL);
+      const dgMsgCls = dg.msg === ABOUT_SAVED ? 'perch-note perch-about-done' : 'perch-note perch-error';
+      const dgCard = h('section', { className: 'perch-about-card perch-about-dg' },
+        h('h2', { className: 'perch-about-h' }, '诊断包'),
+        h('p', { className: 'perch-note' }, '只含版本、系统、错误码和脱敏日志等白名单内容；不含账号、凭据、正文、转写、路径、用户名、声纹、媒体、安装 ID、原始载荷和私聊内容与查看记录。'),
+        dgActions,
+        ready && dg.confirm === true ? h('p', { className: 'perch-note perch-warn' }, '确认后保存到本地，不上传') : null,
+        dg.msg ? h('p', { className: dgMsgCls, role: dg.msg === ABOUT_SAVED ? undefined : 'alert' }, dg.msg) : null,
+        dgBody);
+      const canIssue = fb.title.trim() !== '' && fb.body.trim() !== '' && fb.phase !== 'busy';
+      const fbCard = h('section', { className: 'perch-about-card perch-about-fbcard' },
+        h('h2', { className: 'perch-about-h' }, '反馈'),
+        h('p', { className: 'perch-note' }, '提交前请先看一遍，公开可见。只发送你写的文字，不附带诊断包。'),
+        h('label', { className: 'perch-about-fb' }, h('span', null, '标题'), h('input', { type: 'text', name: 'title', className: 'perch-about-in', value: fb.title, placeholder: '一句话说明', onChange: (e) => setField('title', e) })),
+        h('label', { className: 'perch-about-fb' }, h('span', null, '说明'), h('textarea', { name: 'body', className: 'perch-about-in', rows: 4, value: fb.body, placeholder: '发生了什么，你期待什么', onChange: (e) => setField('body', e) })),
+        h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn perch-about-issue', disabled: !canIssue, onClick: genIssue }, fb.phase === 'busy' ? '正在生成…' : '生成反馈链接')),
+        !canIssue && fb.phase !== 'busy' ? h('p', { className: 'perch-note' }, '标题和说明都要填') : null,
+        fb.phase === 'fail' ? h('p', { className: 'perch-note perch-error', role: 'alert' }, ABOUT_ISSUE_FAIL) : null,
+        fb.phase === 'ok' && fb.url ? h('div', { className: 'perch-about-issue-out' },
+          h('a', { className: 'perch-about-link', href: fb.url, target: '_blank', rel: 'noreferrer' }, '打开 GitHub 新建 issue'),
+          h('p', { className: 'perch-note' }, '在新页面填写并自行提交，公开可见。')) : null);
+      return h('div', { className: 'perch-app' },
+        h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
+        h('h1', { className: 'perch-title' }, '关于与反馈'),
+        h('section', { className: 'perch-about-card perch-about-info-card' }, h('h2', { className: 'perch-about-h' }, '版本与链接'), infoNode),
+        dgCard, fbCard);
     }
 
     function PerchIcon({ size = 16 }) {
