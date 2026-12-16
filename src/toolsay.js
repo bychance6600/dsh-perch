@@ -152,7 +152,7 @@ export async function perchSay(args, deps) {
       if (look.state === 'conflict') return BAD();
       if (look.state === 'done') return doneRes(look.entry);
       if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
-      if (!leaveEvs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: ['leave'], audience: aud });
+      if (!leaveEvs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: ['leave', 'to:owner', 'no-active-conversation'], audience: aud });
       done({ queued: true, intentId });
       return { ok: true, queued: true, intentId };
     }

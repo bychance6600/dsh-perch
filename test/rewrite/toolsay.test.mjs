@@ -27,7 +27,7 @@ test('留话：queued 不调 send 不占 token，幂等与冲突', async (t) => 
   assert.deepEqual(await say(h.deps, '留一句话'), { ok: true, queued: true, intentId: 'tu1:intent' });
   assert.deepEqual(await say(h.deps, '留一句话'), { ok: true, queued: true, intentId: 'tu1:intent' });
   const evs = h.events();
-  assert.equal(evs.length, 1); assert.equal(evs[0].type, 'speech-intent'); assert.equal(evs[0].body, '留一句话'); assert.ok(evs[0].tags.includes('leave'));
+  assert.equal(evs.length, 1); assert.equal(evs[0].type, 'speech-intent'); assert.equal(evs[0].body, '留一句话'); assert.deepEqual(evs[0].tags, ['leave', 'to:owner', 'no-active-conversation']);
   assert.equal(h.calls.length, 0); assert.equal(tk, 0);
   assert.equal((await say(h.deps, '别的话')).why, 'bad-args'); assert.deepEqual(h.idx().map((e) => e.state), ['processing', 'done']); assert.equal(h.idx().at(-1).queued, true);
 });
