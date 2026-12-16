@@ -45,9 +45,26 @@ function identityOf(source) {
 export function readerForRequest(peer, config) {
   try {
     if (peer !== undefined && peer !== null) {
+      if (!isObj(peer)) return null;
+      if (peer.authenticated === false) return null; // 显式未认证：不回退 config，也不看 principal.kind
       const id = identityOf(peer);
-      if (id === null) return null;
-      const reader = readerFromHost(id);
+      if (id !== null) {
+        const reader = readerFromHost(id);
+        return reader === null ? null : { reader };
+      }
+      if (peer.authenticated === true && (peer.viewer === 'owner' || peer.viewer === 'guest')) return null;
+      const principal = isObj(peer.principal) ? peer.principal : null;
+      if (principal === null) return null;
+      if (principal.authenticated === false) return null;
+      if (principal.viewer === 'owner' || principal.viewer === 'guest') return null;
+      // DSH 宿主 peer：principal.kind（token/desktop 登录已由 webServer admission 认证）；未知/空 kind → null
+      let viewer = null;
+      if (principal.kind === 'owner') viewer = 'owner';
+      else if (principal.kind === 'guest' || principal.kind === 'user') viewer = 'guest';
+      if (viewer === null) return null;
+      let instanceId = 'dsh-perch';
+      if (isObj(config) && nonEmptyStr(config.instanceId)) instanceId = config.instanceId;
+      const reader = readerFromHost({ authenticated: true, viewer, instanceId });
       return reader === null ? null : { reader };
     }
     let host = { authenticated: true, viewer: 'owner', instanceId: 'dsh-perch' };

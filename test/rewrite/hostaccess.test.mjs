@@ -25,6 +25,29 @@ test('readerForRequest：peer 优先/未认证不回落/config 宿主身份/不�
   assert.equal(readerForRequest(null, { viewer: 'guest', instanceId: 'g1' }).reader.viewer, 'guest');
   assert.deepEqual(readerForRequest(null, { instanceId: 'i9', grants: [{ viewer: 'owner', instanceId: 'i9', scopes: ['person:p1'], purpose: 'x', expiresAt: 9e15 }] }).reader, R('owner', 'i9'));
 });
+test('readerForRequest：DSH peer 形状 principal.kind（owner/guest/user/未知）且 fail-closed', () => {
+  const cfg = { instanceId: 'i-dsh', page: { kind: 'owner', instanceId: 'evil' } };
+  assert.deepEqual(readerForRequest({ principal: { kind: 'owner' } }, cfg), { reader: R('owner', 'i-dsh') });
+  assert.deepEqual(readerForRequest({ principal: { kind: 'owner' } }), { reader: R('owner', 'dsh-perch') });
+  assert.deepEqual(readerForRequest({ principal: { kind: 'owner' }, id: 'x' }, cfg), { reader: R('owner', 'i-dsh') });
+  assert.deepEqual(readerForRequest({ principal: { kind: 'owner' } }, { instanceId: '  ' }), { reader: R('owner', 'dsh-perch') });
+  assert.deepEqual(readerForRequest({ principal: { kind: 'guest' } }, cfg), { reader: R('guest', 'i-dsh') });
+  assert.deepEqual(readerForRequest({ principal: { kind: 'user' } }), { reader: R('guest', 'dsh-perch') });
+  for (const bad of [{ principal: { kind: 'other' } }, { principal: {} }, { principal: { kind: '' } }, { principal: { kind: 7 } },
+    { principal: { kind: 'owner', authenticated: false } }, { principal: { kind: 'guest', authenticated: false } },
+    { principal: { viewer: 'owner' } }, {}, [], 'owner']) {
+    assert.equal(readerForRequest(bad, cfg), null, JSON.stringify(bad));
+  }
+  assert.equal(readerForRequest({ authenticated: false, principal: { kind: 'owner' } }, cfg), null);
+  assert.equal(readerForRequest({ principal: { kind: 'owner' }, authenticated: false }, cfg), null);
+  assert.equal(readerForRequest({ principal: { kind: 'guest' }, authenticated: false }, cfg), null);
+  assert.deepEqual(readerForRequest({ authenticated: true, viewer: 'owner', instanceId: 'i1' }, cfg), { reader: R('owner', 'i1') });
+  assert.deepEqual(readerForRequest({ principal: { authenticated: true, viewer: 'guest', instanceId: 'i2' } }, cfg), { reader: R('guest', 'i2') });
+  assert.equal(readerForRequest(null, { authenticated: false, instanceId: 'i-dsh' }), null);
+  assert.deepEqual(readerForRequest(null, cfg).reader, R('owner', 'i-dsh'));
+  assert.deepEqual(readerForRequest(undefined, { hostContext: { authenticated: true, viewer: 'guest', instanceId: 'h1' } }).reader, R('guest', 'h1'));
+  assert.deepEqual(readerForRequest(null, { hostContext: { authenticated: true, viewer: 'owner', instanceId: 'h2' } }).reader, R('owner', 'h2'));
+});
 test('toolScopesForConversation / toolAccessForConversation / filterAccessible', () => {
   assert.deepEqual(toolScopesForConversation(undefined), ['public', 'owner']);
   assert.deepEqual(toolScopesForConversation(null), ['public', 'owner']);
