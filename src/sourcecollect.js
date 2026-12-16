@@ -13,7 +13,6 @@ const STR = (v) => (typeof v === 'string' ? v : (typeof v === 'number' && Number
 const NUM = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const CUT = (v) => S(v).slice(0, 200);
 const md5 = (s) => createHash('md5').update(s).digest('hex');
-
 /** WBI 重排：imgKey+subKey 按表取 64 位再截前 32；坏输入 → ''。 */
 export function mixinKey(imgKey, subKey) {
   try {
@@ -42,37 +41,24 @@ export function wbiSign(params, keys, nowSec) {
     return { wts, w_rid: md5(query + mixin), query };
   } catch { return null; }
 }
-const biliVideo = (x) => {
-  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
-  const bvid = STR(x.bvid).trim(); if (bvid === '') return null;
-  const owner = x.owner && typeof x.owner === 'object' ? x.owner : {};
-  return { id: bvid, source: 'bilibili', url: `https://www.bilibili.com/video/${bvid}`, title: CUT(x.title), author: S(owner.name), durationSec: NUM(x.duration), desc: CUT(x.desc), cover: S(x.pic) || null };
-};
-const biliReply = (x) => {
-  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
-  const rpid = STR(x.rpid).trim(); if (rpid === '') return null;
-  const content = x.content && typeof x.content === 'object' ? x.content : {}; const member = x.member && typeof x.member === 'object' ? x.member : {};
-  return { id: rpid, source: 'bilibili', url: null, title: CUT(content.message), author: S(member.uname), durationSec: null, desc: '', cover: null };
-};
-const dyItem = (x) => {
-  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
-  const aid = STR(x.aweme_id).trim(); if (aid === '') return null;
-  const author = x.author && typeof x.author === 'object' ? x.author : {}; const dur = NUM(x.duration); const share = S(x.share_url);
-  return { id: aid, source: 'douyin', url: share || `https://www.douyin.com/video/${aid}`, title: CUT(x.desc), author: S(author.nickname), durationSec: dur === null ? null : dur / 1000, desc: CUT(x.desc), cover: S(x.cover) || null };
-};
-const dyComment = (x) => {
-  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
-  const cid = STR(x.cid).trim(); if (cid === '') return null;
-  const user = x.user && typeof x.user === 'object' ? x.user : {};
-  return { id: cid, source: 'douyin', url: null, title: CUT(x.text), author: S(user.nickname), durationSec: null, desc: '', cover: null };
-};
+/** 登录 url 脱敏：query/hash 中参数名匹配 token/secret/auth/ticket/cookie/access_token 的值换 ***；非串/解析失败 → null。 */
+export function redactUrl(u) {
+  try {
+    if (typeof u !== 'string' || u === '') return null;
+    const x = new URL(u), RE = /token|secret|auth|ticket|cookie|access_token/i;
+    const mask = (p) => { for (const k of [...p.keys()]) if (RE.test(k)) p.set(k, '***'); };
+    mask(x.searchParams);
+    if (x.hash.length > 1) { const hp = new URLSearchParams(x.hash.slice(1)); mask(hp); x.hash = '#' + hp.toString(); }
+    return x.href;
+  } catch { return null; }
+}
+const biliVideo = (x) => { if (!x || typeof x !== 'object' || Array.isArray(x)) return null; const bvid = STR(x.bvid).trim(); if (bvid === '') return null; const owner = x.owner && typeof x.owner === 'object' ? x.owner : {}; return { id: bvid, source: 'bilibili', url: `https://www.bilibili.com/video/${bvid}`, title: CUT(x.title), author: S(owner.name), durationSec: NUM(x.duration), desc: CUT(x.desc), cover: S(x.pic) || null }; };
+const biliReply = (x) => { if (!x || typeof x !== 'object' || Array.isArray(x)) return null; const rpid = STR(x.rpid).trim(); if (rpid === '') return null; const content = x.content && typeof x.content === 'object' ? x.content : {}, member = x.member && typeof x.member === 'object' ? x.member : {}; return { id: rpid, source: 'bilibili', url: null, title: CUT(content.message), author: S(member.uname), durationSec: null, desc: '', cover: null }; };
+const dyItem = (x) => { if (!x || typeof x !== 'object' || Array.isArray(x)) return null; const aid = STR(x.aweme_id).trim(); if (aid === '') return null; const author = x.author && typeof x.author === 'object' ? x.author : {}, dur = NUM(x.duration), share = S(x.share_url); return { id: aid, source: 'douyin', url: share || `https://www.douyin.com/video/${aid}`, title: CUT(x.desc), author: S(author.nickname), durationSec: dur === null ? null : dur / 1000, desc: CUT(x.desc), cover: S(x.cover) || null }; };
+const dyComment = (x) => { if (!x || typeof x !== 'object' || Array.isArray(x)) return null; const cid = STR(x.cid).trim(); if (cid === '') return null; const user = x.user && typeof x.user === 'object' ? x.user : {}; return { id: cid, source: 'douyin', url: null, title: CUT(x.text), author: S(user.nickname), durationSec: null, desc: '', cover: null }; };
 const hitRisk = (data) => !!(data && typeof data === 'object' && (RISK_RETCODES.includes(data.code) || RISK_RETCODES.includes(data.retcode)));
 const pickList = (data, key) => (data && typeof data === 'object' && Array.isArray(data[key]) ? data[key] : null);
-const mapItems = (arr, fn, limit) => {
-  const out = [];
-  for (let i = 0; i < arr.length && out.length < limit; i += 1) { let it = null; try { it = fn(arr[i]); } catch { it = null; } if (it !== null) out.push(it); }
-  return out;
-};
+const mapItems = (arr, fn, limit) => { const out = []; for (let i = 0; i < arr.length && out.length < limit; i += 1) { let it = null; try { it = fn(arr[i]); } catch { it = null; } if (it !== null) out.push(it); } return out; };
 function readArgs(args) {
   try {
     if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
@@ -81,42 +67,31 @@ function readArgs(args) {
     if (!actions || typeof what !== 'string' || !actions.includes(what)) return null;
     if (what === 'search' && !(typeof query === 'string' && query.trim() !== '')) return null;
     if ((what === 'video' || what === 'comments') && !(typeof id === 'string' && id.trim() !== '')) return null;
-    let lim = COLLECT_MAX_ITEMS;
-    if (limit !== undefined) { if (!Number.isInteger(limit) || limit < 1 || limit > COLLECT_MAX_ITEMS) return null; lim = limit; }
-    return { source, what, query: typeof query === 'string' ? query : undefined, id: typeof id === 'string' ? id : undefined, limit: lim };
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > COLLECT_MAX_ITEMS)) return null;
+    return { source, what, query: typeof query === 'string' ? query : undefined, id: typeof id === 'string' ? id : undefined, limit: limit === undefined ? COLLECT_MAX_ITEMS : limit };
   } catch { return null; }
 }
-const biliParams = (what, a) => {
-  if (what === 'home' || what === 'rank') return { page_size: a.limit };
-  if (what === 'search') return { keyword: a.query, page: 1, page_size: a.limit };
-  if (what === 'video') return { bvid: a.id };
-  return { bvid: a.id, page: 1, page_size: a.limit };
-};
-const dyParams = (what, a) => {
-  if (what === 'home') return { count: a.limit };
-  if (what === 'search') return { keyword: a.query, count: a.limit };
-  if (what === 'video') return { aweme_id: a.id };
-  if (what === 'comments') return { aweme_id: a.id, count: a.limit };
-  return {};
-};
+const biliParams = (what, a) => (what === 'home' || what === 'rank' ? { page_size: a.limit } : what === 'search' ? { keyword: a.query, page: 1, page_size: a.limit } : what === 'video' ? { bvid: a.id } : { bvid: a.id, page: 1, page_size: a.limit });
+const dyParams = (what, a) => (what === 'home' ? { count: a.limit } : what === 'search' ? { keyword: a.query, count: a.limit } : what === 'video' ? { aweme_id: a.id } : what === 'comments' ? { aweme_id: a.id, count: a.limit } : {});
 function normalizeData(source, what, data, limit) {
   try {
     if (!data || typeof data !== 'object') return null;
     if (source === 'bilibili') {
       if (what === 'video') { const it = biliVideo(data); return it === null ? null : [it].slice(0, limit); }
-      if (what === 'comments') { const arr = pickList(data, 'replies'); return arr === null ? null : mapItems(arr, biliReply, limit); }
-      const arr = pickList(data, 'list'); return arr === null ? null : mapItems(arr, biliVideo, limit);
+      const arr = pickList(data, what === 'comments' ? 'replies' : 'list');
+      return arr === null ? null : mapItems(arr, what === 'comments' ? biliReply : biliVideo, limit);
     }
     if (what === 'video') {
-      if (Array.isArray(data.item)) return mapItems(data.item, dyItem, limit);
-      const it = dyItem(data.item); return it === null ? null : [it].slice(0, limit);
+      const raw = data.item !== undefined && data.item !== null ? data.item : data.list;
+      if (Array.isArray(raw)) return mapItems(raw, dyItem, limit);
+      const it = dyItem(raw); return it === null ? null : [it].slice(0, limit);
     }
-    if (what === 'comments') { const arr = pickList(data, 'comments'); return arr === null ? null : mapItems(arr, dyComment, limit); }
-    const arr = pickList(data, 'list'); return arr === null ? null : mapItems(arr, dyItem, limit);
+    const arr = pickList(data, what === 'comments' ? 'comments' : 'list');
+    return arr === null ? null : mapItems(arr, what === 'comments' ? dyComment : dyItem, limit);
   } catch { return null; }
 }
 const WBI_OPS = Object.freeze(['search', 'comments', 'rank']);
-/** 采集器：注入 {bilibili,douyin} transport（request({op,params})，bilibili 可带 keys()）与 now（秒）；look 永不 reject。 */
+/** 采集器：注入 {bilibili,douyin} transport（request({op,params})，bilibili 可带 keys() 同步/异步）与 now（秒）；look 永不 reject。 */
 export function createCollector(opts) {
   const o = opts && typeof opts === 'object' ? opts : {};
   const nowFn = typeof o.now === 'function' ? o.now : () => 0;
@@ -129,10 +104,7 @@ export function createCollector(opts) {
       if (!tr || typeof tr.request !== 'function') return { ok: false, why: 'failed' };
       let params = a.source === 'bilibili' ? biliParams(a.what, a) : dyParams(a.what, a);
       if (a.source === 'bilibili' && WBI_OPS.includes(a.what) && typeof tr.keys === 'function') {
-        try {
-          const keys = tr.keys();
-          if (keys && typeof keys === 'object') { const sig = wbiSign(params, keys, nowSec()); if (sig !== null) params = { ...params, wts: sig.wts, w_rid: sig.w_rid }; }
-        } catch { /* 未签继续 */ }
+        try { const keys = await tr.keys(); if (keys && typeof keys === 'object') { const sig = wbiSign(params, keys, nowSec()); if (sig !== null) params = { ...params, wts: sig.wts, w_rid: sig.w_rid }; } } catch { /* 未签继续 */ }
       }
       let res;
       try { res = await tr.request({ op: a.what, params }); } catch { return { ok: false, why: 'failed' }; }
@@ -147,7 +119,7 @@ export function createCollector(opts) {
   }
   return { look };
 }
-/** B站扫码登录状态机：cookie 只在 cookie() 返回，不进 status/返回值；request 失败/抛 → failed 不抛。 */
+/** B站扫码登录状态机：cookie 只在 cookie() 返回，不进 status/返回值；离开 success 即清 cookie；request 失败/抛 → failed 不抛。 */
 export function createBiliLogin(opts) {
   const o = opts && typeof opts === 'object' ? opts : {};
   const request = o.request;
@@ -157,14 +129,16 @@ export function createBiliLogin(opts) {
     try { return await (params === undefined ? request({ op }) : request({ op, params })); } catch { return null; }
   };
   async function start() {
+    cookieVal = null;
     try {
       const r = await call('qr.start');
       if (!r || r.ok !== true || !(typeof r.key === 'string' && r.key !== '') || !(typeof r.url === 'string' && r.url !== '')) { state = 'failed'; key = null; return { ok: false, state: 'failed' }; }
-      key = r.key; state = 'pending'; cookieVal = null;
-      return { ok: true, key: r.key, url: r.url, state: 'pending' };
-    } catch { state = 'failed'; return { ok: false, state: 'failed' }; }
+      key = r.key; state = 'pending';
+      return { ok: true, key: r.key, url: redactUrl(r.url), state: 'pending' };
+    } catch { state = 'failed'; key = null; return { ok: false, state: 'failed' }; }
   }
   async function poll(k) {
+    cookieVal = null;
     try {
       const useKey = typeof k === 'string' && k !== '' ? k : (typeof key === 'string' ? key : null);
       if (useKey === null) { state = 'failed'; return { ok: false, state: 'failed' }; }
@@ -184,25 +158,27 @@ export function createBiliLogin(opts) {
   const reset = () => { state = 'idle'; key = null; cookieVal = null; };
   return { start, poll, status, cookie, reset };
 }
-/** 抖音浏览器登录状态机：status 只有 {loggedIn}；cookie 只在 cookie()；不暴露 url/token。 */
+/** 抖音浏览器登录状态机：status 只有 {loggedIn}；cookie 只在 cookie()；离开 success 即清 cookie；不暴露 url/token。 */
 export function createDouyinLogin(opts) {
   const o = opts && typeof opts === 'object' ? opts : {};
   const request = o.request;
   let state = 'idle', cookieVal = null;
   const call = async (op) => { if (typeof request !== 'function') return null; try { return await request({ op }); } catch { return null; } };
   async function start() {
+    cookieVal = null;
     try {
       const r = await call('browser.start');
       if (!r || r.ok !== true) { state = 'failed'; return { ok: false, state: 'failed' }; }
-      state = 'pending'; cookieVal = null; return { ok: true, state: 'pending' };
+      state = 'pending'; return { ok: true, state: 'pending' };
     } catch { state = 'failed'; return { ok: false, state: 'failed' }; }
   }
   async function check() {
+    cookieVal = null;
     try {
       const r = await call('browser.check');
       if (!r || r.ok !== true) { state = 'failed'; return { ok: false, loggedIn: false, state: 'failed' }; }
       if (r.loggedIn === true) {
-        if (typeof r.cookie !== 'string' || r.cookie === '') { state = 'failed'; cookieVal = null; return { ok: false, loggedIn: false, state: 'failed' }; }
+        if (typeof r.cookie !== 'string' || r.cookie === '') { state = 'failed'; return { ok: false, loggedIn: false, state: 'failed' }; }
         cookieVal = r.cookie; state = 'success'; return { ok: true, loggedIn: true, state: 'success' };
       }
       state = 'pending'; return { ok: true, loggedIn: false, state: 'pending' };
