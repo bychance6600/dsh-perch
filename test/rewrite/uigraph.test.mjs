@@ -34,9 +34,9 @@ test('host: graph 200 shape, date/tz, bad-request/read-failed, 405/500, routes/c
     assert.equal(res.statusCode, 200); assert.equal(res.headers['content-type'], JSON_TYPE); assert.equal(res.headers['cache-control'], 'no-store');
     const j = J(res);
     assert.equal(j.ok, true); assert.equal(j.range.date, '2026-12-15'); assert.equal(j.range.timeZone, 'UTC'); assert.equal(j.range.start, '2026-12-15T00:00:00.000Z'); assert.equal(j.range.end, '2026-12-16T00:00:00.000Z');
-    assert.deepEqual(j.stats, { totalNodes: 5, totalEdges: 2, byKind: { memory: 3, person: 1, entity: 1 }, byEdgeKind: { revision: 0, contradiction: 0, source: 2 } });
+    assert.deepEqual(j.stats, { totalNodes: 5, totalEdges: 2, byKind: { memory: 3, person: 1, entity: 1, milestone: 0 }, byEdgeKind: { revision: 0, contradiction: 0, source: 2 } });
     assert.equal(j.nodes.length, 5); assert.equal(j.edges.length, 2); assert.equal(j.truncated, false);
-    assert.deepEqual(j.limits, { nodes: 300, edges: 600, quotas: { memory: 240, person: 40, entity: 20 } }); assert.equal(j.listPath, 'list'); assert.equal(j.decorationNotNode, true);
+    assert.deepEqual(j.limits, { nodes: 300, edges: 600, quotas: { memory: 240, person: 40, entity: 20, milestone: 6 } }); assert.equal(j.listPath, 'list'); assert.equal(j.decorationNotNode, true);
     assert.deepEqual(j.nodes.map((n) => n.kind).sort(), ['entity', 'memory', 'memory', 'memory', 'person']);
     assert.ok(j.edges.every((e) => j.nodes.some((n) => n.id === e.from) && j.nodes.some((n) => n.id === e.to)));
     assert.equal(J(ask(r, G + '?date=2026-12-15&tz=Asia%2FShanghai')).range.timeZone, 'Asia/Shanghai');

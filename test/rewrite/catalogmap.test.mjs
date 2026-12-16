@@ -115,8 +115,9 @@ test('readGraphSlice：可见事件截至日切片、memory 节点、改口/矛�
     grants: [{ viewer: 'owner', instanceId: 'i1', scopes: ['person:p1'], purpose: 'x', expiresAt: GRANT_NOW + 1000 }],
   });
   assert.equal(granted.ok, true);
-  assert.deepEqual(granted.nodes.map((n) => n.id), ['e1', 'r1', 'e3', 'h1', 'person:p1']);
+  assert.deepEqual(granted.nodes.map((n) => n.id), ['e1', 'r1', 'e3', 'h1', 'person:p1', 'milestone:first-person']);
   assert.deepEqual(granted.nodes[4], { id: 'person:p1', personId: 'p1', kind: 'person', lastTs: '2026-12-15T02:00:00.000Z' });
+  assert.deepEqual(granted.nodes[5], { id: 'milestone:first-person', kind: 'milestone', label: '认识第一个人', quote: 'p1', body: 'p1', at: '2026-12-15T02:00:00.000Z', refs: ['h1'], milestoneKind: 'first-person', ring: true });
   assert.deepEqual(granted.edges, r.edges);
   const expired = readGraphSlice(events, OWNER, { date: '2026-12-15', now: GRANT_NOW, grants: [{ viewer: 'owner', instanceId: 'i1', scopes: ['person:p1'], purpose: 'x', expiresAt: GRANT_NOW }] });
   assert.deepEqual(expired.nodes.map((n) => n.id), ['e1', 'r1', 'e3']);
@@ -187,4 +188,19 @@ test('catalogmap：深冻结 / 坏输入 / 不抛 / 不改入参 / 两次一致 
   const revoked = revokedProxy();
   assert.doesNotThrow(() => readGraphSlice(events, OWNER, revoked));
   assert.deepEqual(readGraphSlice([revoked], OWNER, { date: '2026-12-15' }).ok, true);
+});
+test('readGraphSlice：milestone 节点只从同一可见切片派生（≤6、ring:true、不连边）', () => {
+  const events = [
+    ev('j1', 1, { ts: '2026-12-15T01:00:00.000Z', type: 'judgment', action: null, body: '第一条判断' }),
+    ev('rp', 2, { ts: '2026-12-15T02:00:00.000Z', type: 'repair-accepted', action: null, body: '和好' }),
+    ev('hid', 3, { ts: '2026-12-15T00:30:00.000Z', type: 'judgment', audience: P1, source: { kind: 'guest', person_id: 'p1' }, body: '看不见的判断' }),
+    ev('d1', 4, { ts: '2026-12-15T00:10:00.000Z', type: 'judgment', tags: ['diary'], audience: OWN, body: '日记判断' }),
+  ];
+  const r = readGraphSlice(events, OWNER, { date: '2026-12-15', timeZone: 'UTC' });
+  assert.equal(r.ok, true);
+  const ms = r.nodes.filter((n) => n.kind === 'milestone');
+  assert.deepEqual(ms.map((n) => n.id), ['milestone:first-memory', 'milestone:first-repair']);
+  assert.deepEqual(ms[0].refs, ['j1']); assert.equal(ms[0].quote, '第一条判断'); assert.equal(ms[0].ring, true); assert.equal(ms[0].milestoneKind, 'first-memory');
+  assert.equal(r.edges.some((e) => String(e.from).startsWith('milestone:') || String(e.to).startsWith('milestone:')), false);
+  assert.equal(readGraphSlice([], OWNER, { date: '2026-12-15', timeZone: 'UTC' }).nodes.length, 0);
 });

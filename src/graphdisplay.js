@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import { readGraphSlice } from './catalogmap.js';
 export const GRAPH_NODE_LIMIT = 300;
 export const GRAPH_EDGE_LIMIT = 600;
-export const GRAPH_QUOTAS = Object.freeze({ memory: 240, person: 40, entity: 20 });
+export const GRAPH_QUOTAS = Object.freeze({ memory: 240, person: 40, entity: 20, milestone: 6 });
 export const DECORATION_NOT_NODE = true;
 export const GRAPH_LIST_PATH = 'list';
-const NODE_KINDS = ['memory', 'person', 'entity']; const EDGE_KINDS = ['revision', 'contradiction', 'source'];
+const NODE_KINDS = ['memory', 'person', 'entity', 'milestone']; const EDGE_KINDS = ['revision', 'contradiction', 'source'];
 const isArray = (v) => { try { return Array.isArray(v); } catch { return false; } };
 const readProp = (o, k) => { try { return o[k]; } catch { return undefined; } };
 const isPlainObject = (v) => { if (v === null || typeof v !== 'object') return false; try { const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; } catch { return false; } };
@@ -27,32 +27,32 @@ function shallowCopy(item) {
   } catch { return null; }
 }
 const compareHash = (a, b) => (a.hash !== b.hash ? (a.hash < b.hash ? -1 : 1) : a.sid !== b.sid ? (a.sid < b.sid ? -1 : 1) : a.index - b.index);
-const zeroStats = () => ({ totalNodes: 0, totalEdges: 0, byKind: { memory: 0, person: 0, entity: 0 }, byEdgeKind: { revision: 0, contradiction: 0, source: 0 } });
+const zeroStats = () => ({ totalNodes: 0, totalEdges: 0, byKind: { memory: 0, person: 0, entity: 0, milestone: 0 }, byEdgeKind: { revision: 0, contradiction: 0, source: 0 } });
 /** 对完整授权切片 nodes/edges 计数（不是选集；未知 kind 不进；零值键也在）；坏输入/元素读抛 → 全零计数（fail-closed）；永不抛。 */
 export function summarizeGraph(slice) {
-  const byKind = { memory: 0, person: 0, entity: 0 }; const byEdgeKind = { revision: 0, contradiction: 0, source: 0 };
+  const byKind = { memory: 0, person: 0, entity: 0, milestone: 0 }; const byEdgeKind = { revision: 0, contradiction: 0, source: 0 };
   try {
     const nodes = slice === null || slice === undefined ? undefined : slice.nodes; const edges = slice === null || slice === undefined ? undefined : slice.edges;
     if (!isArray(nodes) || !isArray(edges)) return zeroStats();
     for (let i = 0; i < nodes.length; i += 1) { const kind = nodes[i] === null || nodes[i] === undefined ? undefined : nodes[i].kind; if (NODE_KINDS.includes(kind)) byKind[kind] += 1; }
     for (let i = 0; i < edges.length; i += 1) { const kind = edges[i] === null || edges[i] === undefined ? undefined : edges[i].kind; if (EDGE_KINDS.includes(kind)) byEdgeKind[kind] += 1; }
   } catch { return zeroStats(); }
-  return { totalNodes: byKind.memory + byKind.person + byKind.entity, totalEdges: byEdgeKind.revision + byEdgeKind.contradiction + byEdgeKind.source, byKind, byEdgeKind };
+  return { totalNodes: byKind.memory + byKind.person + byKind.entity + byKind.milestone, totalEdges: byEdgeKind.revision + byEdgeKind.contradiction + byEdgeKind.source, byKind, byEdgeKind };
 }
 function quotasOf(options) {
-  const q = { memory: GRAPH_QUOTAS.memory, person: GRAPH_QUOTAS.person, entity: GRAPH_QUOTAS.entity };
+  const q = { memory: GRAPH_QUOTAS.memory, person: GRAPH_QUOTAS.person, entity: GRAPH_QUOTAS.entity, milestone: GRAPH_QUOTAS.milestone };
   const raw = optionOf(options, 'quotas');
   if (raw !== null && typeof raw === 'object') {
-    q.memory = nonNegInt(readProp(raw, 'memory'), q.memory); q.person = nonNegInt(readProp(raw, 'person'), q.person); q.entity = nonNegInt(readProp(raw, 'entity'), q.entity);
+    q.memory = nonNegInt(readProp(raw, 'memory'), q.memory); q.person = nonNegInt(readProp(raw, 'person'), q.person); q.entity = nonNegInt(readProp(raw, 'entity'), q.entity); q.milestone = nonNegInt(readProp(raw, 'milestone'), q.milestone);
   }
   return q;
 }
-/** 配额 + stableHash(id) 升序选集：person/entity/memory 均受 nodeLimit 约束，memory 吃 person/entity 余量；缺 id/空白 id/非普通对象跳过；未知 kind 忽略；truncated = 有效候选数 > 输出数。 */
+/** 配额 + stableHash(id) 升序选集：person/entity/milestone/memory 均受 nodeLimit 约束；memory 吃 person/entity 余量；milestone 独立配额（不吃余量）；缺 id/空白 id/非普通对象跳过；未知 kind 忽略；truncated = 有效候选数 > 输出数。 */
 export function selectGraphNodes(nodes, options = {}) {
   try {
     if (!isArray(nodes)) return { ok: false, nodes: null, truncated: false };
     const q = quotasOf(options); const nodeLimit = nonNegInt(optionOf(options, 'nodeLimit'), GRAPH_NODE_LIMIT);
-    const buckets = { memory: [], person: [], entity: [] }; let candidates = 0;
+    const buckets = { memory: [], person: [], entity: [], milestone: [] }; let candidates = 0;
     let length = 0; try { length = nodes.length; } catch { return { ok: false, nodes: null, truncated: false }; }
     for (let i = 0; i < length; i += 1) {
       const node = readProp(nodes, i); if (!isPlainObject(node)) continue;
@@ -63,9 +63,10 @@ export function selectGraphNodes(nodes, options = {}) {
     for (const kind of NODE_KINDS) buckets[kind].sort(compareHash);
     const person = buckets.person.slice(0, Math.min(q.person, nodeLimit));
     const entity = buckets.entity.slice(0, Math.min(q.entity, nodeLimit - person.length));
+    const milestone = buckets.milestone.slice(0, Math.max(0, Math.min(q.milestone, nodeLimit - person.length - entity.length)));
     const unused = Math.max(0, q.person - person.length) + Math.max(0, q.entity - entity.length);
-    const memCap = Math.max(0, Math.min(q.memory + unused, nodeLimit - person.length - entity.length));
-    const selected = [...person, ...entity, ...buckets.memory.slice(0, memCap)].sort(compareHash);
+    const memCap = Math.max(0, Math.min(q.memory + unused, nodeLimit - person.length - entity.length - milestone.length));
+    const selected = [...person, ...entity, ...milestone, ...buckets.memory.slice(0, memCap)].sort(compareHash);
     const out = [];
     for (let i = 0; i < selected.length; i += 1) { const copy = shallowCopy(selected[i].node); if (copy !== null) out.push(copy); }
     return { ok: true, nodes: out, truncated: candidates > out.length };
@@ -108,7 +109,7 @@ export function readGraphDisplay(events, reader, options = {}) {
     const edgeSel = selectGraphEdges(slice.edges, nodeSet); if (!edgeSel.ok) return failDisplay();
     return { ok: true, range: slice.range, stats, nodes: nodeSel.nodes, edges: edgeSel.edges,
       truncated: nodeSel.truncated || edgeSel.truncated,
-      limits: { nodes: GRAPH_NODE_LIMIT, edges: GRAPH_EDGE_LIMIT, quotas: { memory: GRAPH_QUOTAS.memory, person: GRAPH_QUOTAS.person, entity: GRAPH_QUOTAS.entity } },
+      limits: { nodes: GRAPH_NODE_LIMIT, edges: GRAPH_EDGE_LIMIT, quotas: { memory: GRAPH_QUOTAS.memory, person: GRAPH_QUOTAS.person, entity: GRAPH_QUOTAS.entity, milestone: GRAPH_QUOTAS.milestone } },
       listPath: GRAPH_LIST_PATH, decorationNotNode: DECORATION_NOT_NODE };
   } catch { return failDisplay(); }
 }

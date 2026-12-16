@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stableHash, summarizeGraph, selectGraphNodes, selectGraphEdges, readGraphDisplay, GRAPH_NODE_LIMIT, GRAPH_EDGE_LIMIT, GRAPH_QUOTAS, DECORATION_NOT_NODE, GRAPH_LIST_PATH } from '../../src/graphdisplay.js';
 const OWNER = { viewer: 'owner', instanceId: 'i1' }; const HER = { kind: 'her', person_id: null }; const PUB = { kind: 'public', id: null };
-const ZERO = { totalNodes: 0, totalEdges: 0, byKind: { memory: 0, person: 0, entity: 0 }, byEdgeKind: { revision: 0, contradiction: 0, source: 0 } };
+const ZERO = { totalNodes: 0, totalEdges: 0, byKind: { memory: 0, person: 0, entity: 0, milestone: 0 }, byEdgeKind: { revision: 0, contradiction: 0, source: 0 } };
 const FAIL_DISPLAY = { ok: false, range: null, stats: null, nodes: null, edges: null, truncated: false, limits: null, listPath: null, decorationNotNode: true };
 function revokedProxy(target = {}) { const r = Proxy.revocable(target, {}); r.revoke(); return r.proxy; }
 function deepFreeze(v) { if (v !== null && typeof v === 'object') { for (const k of Object.keys(v)) deepFreeze(v[k]); Object.freeze(v); } return v; }
@@ -14,15 +14,15 @@ const nodesOf = () => [...mk('memory', 260), ...mk('person', 50), ...mk('entity'
 const opts = { date: '2026-12-15', timeZone: 'UTC' };
 test('常量、stableHash、summarizeGraph', () => {
   assert.equal(GRAPH_NODE_LIMIT, 300); assert.equal(GRAPH_EDGE_LIMIT, 600); assert.equal(DECORATION_NOT_NODE, true); assert.equal(GRAPH_LIST_PATH, 'list');
-  assert.deepEqual(GRAPH_QUOTAS, { memory: 240, person: 40, entity: 20 }); assert.equal(Object.isFrozen(GRAPH_QUOTAS), true);
+  assert.deepEqual(GRAPH_QUOTAS, { memory: 240, person: 40, entity: 20, milestone: 6 }); assert.equal(Object.isFrozen(GRAPH_QUOTAS), true);
   const hx = stableHash('x');
   assert.match(hx, /^[0-9a-f]{64}$/); assert.equal(hx.length, 64); assert.equal(stableHash('x'), hx); assert.notEqual(hx, stableHash('y'));
   for (const bad of [undefined, null, 7, {}, revokedProxy(), Symbol('s')]) assert.doesNotThrow(() => stableHash(bad));
   function boomString() { return { toString() { throw new Error('boom'); } }; }
   assert.equal(stableHash(boomString()), ''); assert.equal(stableHash(revokedProxy()), ''); assert.match(stableHash(Symbol('s')), /^[0-9a-f]{64}$/);
-  const nodes = [{ kind: 'memory' }, { kind: 'memory' }, { kind: 'memory' }, { kind: 'person' }, { kind: 'person' }, { kind: 'entity' }, { kind: 'stardust' }, null];
+  const nodes = [{ kind: 'memory' }, { kind: 'memory' }, { kind: 'memory' }, { kind: 'person' }, { kind: 'person' }, { kind: 'entity' }, { kind: 'milestone' }, { kind: 'milestone' }, { kind: 'stardust' }, null];
   const edges = [{ kind: 'revision' }, { kind: 'revision' }, { kind: 'contradiction' }, { kind: 'source' }, { kind: 'source' }, { kind: 'source' }, { kind: 'other' }];
-  assert.deepEqual(summarizeGraph({ nodes, edges }), { totalNodes: 6, totalEdges: 6, byKind: { memory: 3, person: 2, entity: 1 }, byEdgeKind: { revision: 2, contradiction: 1, source: 3 } });
+  assert.deepEqual(summarizeGraph({ nodes, edges }), { totalNodes: 8, totalEdges: 6, byKind: { memory: 3, person: 2, entity: 1, milestone: 2 }, byEdgeKind: { revision: 2, contradiction: 1, source: 3 } });
   for (const bad of [null, undefined, 7, 'x', [], revokedProxy(), new Array(3), { get nodes() { throw new Error('x'); }, edges: 1 }, { nodes: revokedProxy(nodes), edges: revokedProxy(edges) }, { nodes: [revokedProxy({ kind: 'memory' })], edges: [] }, { nodes: [{ get kind() { throw new Error('x'); } }], edges: [] }]) assert.deepEqual(summarizeGraph(bad), ZERO);
 });
 test('selectGraphNodes：配额、余量给 memory、stableHash 升序、截断、坏输入', () => {
@@ -79,10 +79,10 @@ test('readGraphDisplay：完整授权统计、选中集内边、限制/列表/�
   ];
   const before = JSON.stringify(events); const d = readGraphDisplay(events, OWNER, opts);
   assert.equal(d.ok, true); assert.equal(d.range.date, '2026-12-15'); assert.equal(d.range.timeZone, 'UTC');
-  assert.deepEqual(d.stats, { totalNodes: 7, totalEdges: 6, byKind: { memory: 5, person: 1, entity: 1 }, byEdgeKind: { revision: 1, contradiction: 1, source: 4 } });
+  assert.deepEqual(d.stats, { totalNodes: 7, totalEdges: 6, byKind: { memory: 5, person: 1, entity: 1, milestone: 0 }, byEdgeKind: { revision: 1, contradiction: 1, source: 4 } });
   assert.equal(d.nodes.length, 7); assert.equal(d.truncated, false);
   const nodeSet = new Set(d.nodes.map((n) => n.id)); assert.equal(d.edges.every((e) => nodeSet.has(e.from) && nodeSet.has(e.to)), true);
-  assert.deepEqual(d.limits, { nodes: 300, edges: 600, quotas: { memory: 240, person: 40, entity: 20 } }); assert.notEqual(d.limits.quotas, GRAPH_QUOTAS);
+  assert.deepEqual(d.limits, { nodes: 300, edges: 600, quotas: { memory: 240, person: 40, entity: 20, milestone: 6 } }); assert.notEqual(d.limits.quotas, GRAPH_QUOTAS);
   assert.equal(d.listPath, 'list'); assert.equal(d.decorationNotNode, true); assert.equal(JSON.stringify(events), before);
   assert.deepEqual(readGraphDisplay(events, OWNER, opts), d); assert.equal(/"(seq|score|weight|confidence|rank)"/.test(JSON.stringify(d)), false);
   for (const r of [null, {}, { viewer: 'owner' }, { viewer: 'owner', instanceId: ' ' }, { viewer: 'admin', instanceId: 'i1' }, revokedProxy(OWNER)]) assert.deepEqual(readGraphDisplay(events, r, opts), FAIL_DISPLAY);
@@ -98,7 +98,7 @@ test('readGraphDisplay：完整授权统计、选中集内边、限制/列表/�
 test('readGraphDisplay：335 节点截断与完整 stats、600 边截断、时间轴不洗牌', () => {
   const many = []; for (let i = 0; i < 335; i += 1) many.push(ev(`e${i}`, { ts: '2026-12-15T01:00:00.000Z' }));
   const d = readGraphDisplay(many, OWNER, opts);
-  assert.equal(d.ok, true); assert.equal(d.truncated, true); assert.deepEqual(d.stats.byKind, { memory: 335, person: 0, entity: 0 }); assert.equal(d.stats.totalNodes, 335);
+  assert.equal(d.ok, true); assert.equal(d.truncated, true); assert.deepEqual(d.stats.byKind, { memory: 335, person: 0, entity: 0, milestone: 0 }); assert.equal(d.stats.totalNodes, 335);
   assert.equal(d.nodes.length, 300); assert.equal(d.nodes.every((n) => n.kind === 'memory'), true);
   assert.deepEqual(d.nodes.map((n) => n.id), sortIds(many.map((e) => e.id)).slice(0, 300));
   const edgeEvents = []; for (let i = 0; i < 40; i += 1) { const refs = []; for (let j = 0; j < i; j += 1) refs.push(`k${j}`); edgeEvents.push(ev(`k${i}`, { ts: '2026-12-15T02:00:00.000Z', refs })); }
@@ -113,4 +113,36 @@ test('readGraphDisplay：335 节点截断与完整 stats、600 边截断、时�
   const i14 = d14.nodes.map((n) => n.id); const i15 = d15.nodes.map((n) => n.id);
   assert.deepEqual(i14, sortIds(['b0', 'b1', 'b2', 'b3', 'b4'])); assert.deepEqual(i15, sortIds(['b0', 'b1', 'b2', 'b3', 'b4', 'a1', 'a2']));
   assert.deepEqual(i15.filter((id) => id.startsWith('b')), i14); assert.equal(d14.truncated, false); assert.equal(d15.truncated, false);
+});
+test('milestone 桶：独立配额 6、不占 memory 余量、nodeLimit 限制、ring/milestoneKind 保留', () => {
+  const ms = (n) => Array.from({ length: n }, (_, i) => ({ id: `milestone:k-${i}`, kind: 'milestone', ring: true, milestoneKind: 'first-memory' }));
+  const all = [...mk('memory', 260), ...mk('person', 50), ...mk('entity', 25), ...ms(10)];
+  const r = selectGraphNodes(all); const of = (x, k) => x.nodes.filter((n) => n.kind === k);
+  assert.equal(r.ok, true); assert.equal(r.nodes.length, 300); assert.equal(r.truncated, true);
+  assert.equal(of(r, 'person').length, 40); assert.equal(of(r, 'entity').length, 20); assert.equal(of(r, 'memory').length, 234);
+  assert.deepEqual(of(r, 'milestone').map((n) => n.id), sortIds(ms(10).map((n) => n.id)).slice(0, 6));
+  for (const n of of(r, 'milestone')) { assert.equal(n.ring, true); assert.equal(n.milestoneKind, 'first-memory'); }
+  const lim = selectGraphNodes(all, { nodeLimit: 100 });
+  assert.equal(lim.nodes.length, 100); assert.equal(of(lim, 'milestone').length, 6); assert.equal(of(lim, 'memory').length, 34);
+  const tiny = selectGraphNodes([...ms(10), ...mk('memory', 10)], { nodeLimit: 5 });
+  assert.equal(tiny.nodes.length, 5); assert.equal(of(tiny, 'milestone').length, 5);
+  const ind = selectGraphNodes([...mk('memory', 260), ...ms(10)], { quotas: { milestone: 2 } });
+  assert.equal(of(ind, 'milestone').length, 2); assert.equal(of(ind, 'memory').length, 260);
+  const spare = selectGraphNodes([...mk('memory', 300), ...ms(10)]);
+  assert.equal(of(spare, 'memory').length, 294); assert.equal(of(spare, 'milestone').length, 6); assert.equal(spare.truncated, true);
+});
+test('readGraphDisplay：milestone 节点与金环进入节点集、不新造边、统计含 milestone', () => {
+  const events = [
+    ev('j1', { ts: '2026-12-15T01:00:00.000Z', type: 'judgment', action: null, body: '第一条判断' }),
+    ev('e2', { ts: '2026-12-15T02:00:00.000Z' }),
+    ev('hid', { ts: '2026-12-15T00:30:00.000Z', type: 'judgment', audience: { kind: 'person', id: 'p9' }, source: { kind: 'guest', person_id: 'p9' }, body: '不可见判断' }),
+  ];
+  const d = readGraphDisplay(events, OWNER, opts);
+  assert.equal(d.ok, true);
+  const m = d.nodes.filter((n) => n.kind === 'milestone');
+  assert.equal(m.length, 1);
+  assert.equal(m[0].id, 'milestone:first-memory'); assert.equal(m[0].ring, true); assert.equal(m[0].milestoneKind, 'first-memory');
+  assert.equal(m[0].quote, '第一条判断'); assert.deepEqual(m[0].refs, ['j1']);
+  assert.deepEqual(d.stats.byKind, { memory: 2, person: 0, entity: 0, milestone: 1 });
+  assert.equal(d.stats.totalNodes, 3); assert.equal(d.edges.length, 0);
 });

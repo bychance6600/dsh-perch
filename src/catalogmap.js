@@ -7,6 +7,7 @@ import { graphView } from './graph.js';
 import { graphStatus } from './graphstatus.js';
 import { dayRange } from './dayread.js';
 import { isDiary } from './capture.js';
+import { milestoneKindNodes } from './milestonekind.js';
 function isPlainObject(value) { if (value === null || typeof value !== 'object') return false; try { const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; } catch { return false; } }
 const isArray = (value) => { try { return Array.isArray(value); } catch { return false; } };
 const nonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
@@ -199,6 +200,10 @@ export function readGraphSlice(events, reader, options = {}) {
       const clean = sanitizeItem(item, sliceIds); if (clean === null) return;
       const id = readProp(clean, 'id'); if (!nonEmptyString(id)) return;
       addNode('entity:' + id, { ...clean, id: 'entity:' + id, ref: id, kind: 'entity' });
+    });
+    forEachSafe(milestoneKindNodes(slice), (node) => {
+      if (!isPlainObject(node)) return;
+      addNode(readProp(node, 'id'), node);
     });
     const edges = []; const edgeSeen = new Set();
     const addEdge = (from, to, kind) => {
