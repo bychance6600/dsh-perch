@@ -20,6 +20,7 @@ test('readerForRequest：peer 优先/未认证不回落/config 宿主身份/不�
   assert.deepEqual(readerForRequest(undefined, { hostContext: { authenticated: true, viewer: 'guest', instanceId: 'h1' } }).reader, R('guest', 'h1'));
   assert.equal(readerForRequest(null, { hostContext: { authenticated: false, viewer: 'owner', instanceId: 'h1' } }), null);
   assert.equal(readerForRequest(null, { authenticated: false, viewer: 'owner', instanceId: 'x' }), null, 'config.authenticated:false → null');
+  assert.equal(readerForRequest(null, { authenticated: false, hostContext: { authenticated: true, viewer: 'owner', instanceId: 'i1' } }), null, 'authenticated:false 优先于 hostContext');
   assert.deepEqual(readerForRequest(null, { page: { authenticated: true, viewer: 'guest', instanceId: 'evil' } }).reader, R('owner', 'dsh-perch'));
   assert.equal(readerForRequest(null, { viewer: 'guest', instanceId: 'g1' }).reader.viewer, 'guest');
   assert.deepEqual(readerForRequest(null, { instanceId: 'i9', grants: [{ viewer: 'owner', instanceId: 'i9', scopes: ['person:p1'], purpose: 'x', expiresAt: 9e15 }] }).reader, R('owner', 'i9'));
@@ -77,6 +78,7 @@ test('ownerReviewAccess：仅宿主认证 owner；只出 person:* 且筛选正�
   const run = (extra = {}) => ownerReviewAccess({ peer: ownerPeer, events, viewLogFile: 'view-records.jsonl', now, fsImpl: fsOk, ...extra });
   assert.deepEqual(ownerReviewAccess({ peer: { authenticated: true, viewer: 'guest', instanceId: 'i1' }, config: { instanceId: 'i1' }, events, viewLogFile: 'v.jsonl', now, fsImpl: fsOk }), { ok: false, why: 'forbidden' });
   assert.deepEqual(ownerReviewAccess({ config: { authenticated: false }, events, viewLogFile: 'v.jsonl', now, fsImpl: fsOk }), { ok: false, why: 'forbidden' });
+  assert.deepEqual(ownerReviewAccess({ config: { authenticated: false, hostContext: { authenticated: true, viewer: 'owner', instanceId: 'i1' } }, events, viewLogFile: 'v.jsonl', now, fsImpl: fsOk }), { ok: false, why: 'forbidden' });
   assert.equal(ownerReviewAccess({ peer: { authenticated: false, viewer: 'owner', instanceId: 'i1' }, config: { viewer: 'owner', instanceId: 'i1' }, events, viewLogFile: 'v.jsonl', now, fsImpl: fsOk }).why, 'forbidden');
   assert.equal(ownerReviewAccess(null).ok, false);
   assert.equal(lines.length, 0, '拒绝时不写查看记录');
@@ -87,6 +89,10 @@ test('ownerReviewAccess：仅宿主认证 owner；只出 person:* 且筛选正�
   assert.equal(all.items[1].body, long, '主人专页正文不截断');
   assert.deepEqual(JSON.parse(lines.at(-1).data), { ts: now, viewer: 'owner', filters: {}, count: 3 });
   assert.ok(!lines.at(-1).data.includes('秘密') && !lines.at(-1).data.includes('字'.repeat(10)), '查看记录不记正文');
+  run({ now: '2026-12-16T12:00:00+08:00' });
+  assert.equal(JSON.parse(lines.at(-1).data).ts, '2026-12-16T04:00:00.000Z', 'ts 规范化为 ISO UTC');
+  run({ now: 'not-a-date' });
+  assert.match(JSON.parse(lines.at(-1).data).ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, '坏 now 落合法 ISO 默认');
   assert.deepEqual(run({ filters: { from: '2026-12-16T01:30:00.000Z', to: '2026-12-16T02:00:00.000Z' } }).items.map((x) => x.id), ['p1b', 'p2a']);
   assert.deepEqual(run({ filters: { personId: 'p1' } }).items.map((x) => x.id), ['p1a', 'p1b']);
   assert.deepEqual(run({ filters: { keyword: '秘密甲' } }).items.map((x) => x.id), ['p1a']);

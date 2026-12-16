@@ -39,8 +39,8 @@ function identityOf(source) {
 }
 /**
  * 读请求身份 → {reader} 或 null。peer 优先：给了就只用 peer，未认证 → null 不回退 config。
- * peer 缺省：config.hostContext（若有）否则 config 宿主集成身份（authenticated !== false → viewer/instanceId，
- * 默认 owner/'dsh-perch'）。config.authenticated === false（且无 peer/hostContext）→ null。永不抛。
+ * peer 缺省：先判 config.authenticated === false → null（优先于 hostContext）；否则 config.hostContext（若有，
+ * 无效 → null）或 config 宿主集成身份（viewer/instanceId，默认 owner/'dsh-perch'）。永不抛。
  */
 export function readerForRequest(peer, config) {
   try {
@@ -52,13 +52,12 @@ export function readerForRequest(peer, config) {
     }
     let host = { authenticated: true, viewer: 'owner', instanceId: 'dsh-perch' };
     if (isObj(config)) {
-      let hc;
-      try { hc = config.hostContext; } catch { return null; }
+      let authenticated; let hc; let viewer; let instanceId;
+      try { authenticated = config.authenticated; hc = config.hostContext; } catch { return null; }
+      if (authenticated === false) return null;
       if (hc !== undefined && hc !== null) host = hc;
       else {
-        let authenticated; let viewer; let instanceId;
-        try { authenticated = config.authenticated; viewer = config.viewer; instanceId = config.instanceId; } catch { return null; }
-        if (authenticated === false) return null;
+        try { viewer = config.viewer; instanceId = config.instanceId; } catch { return null; }
         host = { authenticated: true, viewer: viewer === 'guest' ? 'guest' : 'owner', instanceId: nonEmptyStr(instanceId) ? instanceId : 'dsh-perch' };
       }
     }
@@ -131,9 +130,11 @@ function timeMsOf(value) {
 }
 function isoOf(now) {
   try {
-    if (typeof now === 'string' && now.trim() !== '') return now;
-    if (now instanceof Date && Number.isFinite(now.getTime())) return now.toISOString();
-    if (typeof now === 'number' && Number.isFinite(now)) return new Date(now).toISOString();
+    let d = null;
+    if (typeof now === 'string' && now.trim() !== '') d = new Date(Date.parse(now));
+    else if (now instanceof Date) d = now;
+    else if (typeof now === 'number' && Number.isFinite(now)) d = new Date(now);
+    if (d !== null && Number.isFinite(d.getTime())) return d.toISOString();
   } catch { /* 落默认 */ }
   return new Date().toISOString();
 }
