@@ -4,7 +4,6 @@ export const REQUIRED_HOST_APIS = Object.freeze([
   Object.freeze({ api: 'webServer.register', label: '网页服务注册能力', critical: true }),
   Object.freeze({ api: 'effect', label: '生命周期挂载能力', critical: false }),
   Object.freeze({ api: 'tools.register', label: '工具注册能力', critical: false }),
-  Object.freeze({ api: 'tools.list', label: '工具清单能力', critical: false }),
   Object.freeze({ api: 'tools.guard', label: '工具守卫能力', critical: false }),
   Object.freeze({ api: 'tools.restrict', label: '工具白名单能力', critical: false }),
   Object.freeze({ api: 'on', label: '事件监听能力', critical: false }),

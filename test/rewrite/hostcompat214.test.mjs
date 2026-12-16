@@ -22,7 +22,7 @@ async function call(route, method, url, peer) {
   await route.handler({ method, url }, res, peer);
   return { s: res.statusCode, h: res.headers, j: res.body ? JSON.parse(res.body) : null };
 }
-const healthy = () => ({ webServer: { register() {} }, effect(fn) { return fn(); }, tools: { register() {}, list() {}, guard() {}, restrict() {} }, on() {} });
+const healthy = () => ({ webServer: { register() {} }, effect(fn) { return fn(); }, tools: { register() {}, guard() {}, restrict() {} }, on() {} });
 
 test('域1：engines.dsh 放宽无上限；about/diag version 缺省取包版本，config 非空覆盖，读失败留空串', async () => {
   assert.equal(pkg.engines.dsh, '>=0.2.0-rc.1');
@@ -45,12 +45,13 @@ test('域1：engines.dsh 放宽无上限；about/diag version 缺省取包版本
 test('域2：能力自检形状、critical 区分、坏 ctx 不抛', () => {
   assert.ok(Object.isFrozen(REQUIRED_HOST_APIS));
   const apis = REQUIRED_HOST_APIS.map((x) => x.api);
-  for (const a of ['webServer.register', 'effect', 'tools.register', 'tools.list']) assert.ok(apis.includes(a), a);
+  for (const a of ['webServer.register', 'effect', 'tools.register', 'tools.guard', 'tools.restrict', 'on']) assert.ok(apis.includes(a), a);
+  assert.ok(!apis.includes('tools.list')); // core-216：真实宿主工具只有 register/guard/restrict，无 list 仍 ok
   const yes = checkHostCompatibility(healthy());
   assert.deepEqual([yes.ok, yes.missing, yes.message, yes.criticalMissing], [true, [], '', false]);
   const nt = checkHostCompatibility({ webServer: { register() {} }, effect() {}, on() {} });
   assert.equal(nt.ok, false); assert.equal(nt.criticalMissing, false);
-  assert.ok(nt.missing.some((m) => m.api === 'tools.register') && nt.missing.some((m) => m.api === 'tools.list'));
+  assert.ok(nt.missing.some((m) => m.api === 'tools.register') && !nt.missing.some((m) => m.api === 'tools.list'));
   assert.ok(nt.message.startsWith('宿主版本不兼容/缺某能力：') && nt.message.includes('工具注册能力'));
   const noServer = { ...healthy() }; delete noServer.webServer;
   const ns = checkHostCompatibility(noServer);
