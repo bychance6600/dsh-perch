@@ -11,6 +11,8 @@ import { scopeOf } from './acl.js';
 import { isDiary } from './capture.js';
 
 export const NOTE_TAGS = Object.freeze({ leave: 'leave', toOwner: 'to:owner', noActive: 'no-active-conversation' });
+/** item.tags 只放行这三枚非敏感标记；其它附加 tag（secret:/account:/channel: 等）不进清单。 */
+export const NOTE_PUBLIC_TAGS = Object.freeze([NOTE_TAGS.leave, NOTE_TAGS.toOwner, NOTE_TAGS.noActive]);
 const NOTE_TYPE = 'speech-intent';
 const DEFAULT_SCOPES = ['public', 'owner'];
 const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
@@ -76,12 +78,14 @@ export function readOwnerNotes(args = {}) {
     for (let k = 0; k < take; k += 1) {
       try {
         const e = rows[k].e; const src = e.source;
+        const tags = [];
+        if (Array.isArray(e.tags)) for (const t of e.tags) if (NOTE_PUBLIC_TAGS.includes(t) && !tags.includes(t)) tags.push(t);
         items.push({
           id: e.id, ts: e.ts,
           source: isObj(src) ? { ...src } : null,
           refs: Array.isArray(e.refs) ? e.refs.slice() : [],
           qualifies: true,
-          tags: Array.isArray(e.tags) ? e.tags.slice() : [],
+          tags,
         });
       } catch { /* 坏项跳过 */ }
     }

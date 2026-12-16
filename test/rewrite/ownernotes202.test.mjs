@@ -102,6 +102,16 @@ test('域2：readOwnerNotes ACL 先行 / 资格 / 消失 / 排序 / limit / item
   assert.deepEqual(readOwnerNotes(null), { ok: false, why: 'bad-args' });
   assert.deepEqual(readOwnerNotes(), { ok: false, why: 'forbidden' });
   assert.deepEqual(readOwnerNotes({ events, reader: { get viewer() { throw new Error('x'); } } }), { ok: false, why: 'forbidden' });
+  // r1：item.tags 白名单过滤（敏感附加 tag 不进清单；去重保序；source 仍浅拷贝）
+  const secret = 'secret:private-message';
+  const S = E('S', '2026-12-16T10:30:00Z', { tags: [...TAGS, secret, 'account:a1', 'leave'] });
+  assert.equal(validateEvent(S).ok, true);
+  const rs = readOwnerNotes({ events: [S], reader: R });
+  assert.equal(rs.ok, true); assert.equal(rs.items.length, 1);
+  assert.deepEqual(rs.items[0].tags, TAGS);
+  assert.equal(rs.items[0].tags.includes(secret), false);
+  assert.equal(rs.items[0].source.kind, 'her');
+  assert.equal('body' in rs.items[0], false);
 });
 
 test('域3：已读持久 notes-read.json、坏文件、原子写 0600/0700、io、无未读计数', (t) => {
