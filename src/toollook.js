@@ -1,11 +1,5 @@
-/**
- * 第 5 层 · perch_look 工具执行器（core-190）：策略前置 → deps.look → 归一/过滤/去重/限额。
- * 永不 reject/throw；不向模型暴露配额/黑名单/被过滤数量；失败不扣；风控如实说「今天看不到」。
- */
-import {
-  SOURCE_NAMES, ROAM_ACTIONS, DAILY_ROAM_QUOTA_MAX, ROAM_MAX_ITEMS,
-  isRoamList, filterRoamItems, settleRoam, markRisk, windowAllowed, dedupeSeen, normalizeItem, normalizeState,
-} from './sourcepolicy.js';
+/** 第 5 层 · perch_look 工具执行器（core-190）：策略前置 → deps.look → 归一/过滤/去重/限额；永不 reject/throw；不暴露配额/黑名单；失败不扣。 */
+import { SOURCE_NAMES, ROAM_ACTIONS, DAILY_ROAM_QUOTA_MAX, ROAM_MAX_ITEMS, isRoamList, filterRoamItems, settleRoam, markRisk, windowAllowed, dedupeSeen, normalizeItem, normalizeState } from './sourcepolicy.js';
 export const LOOK_WHY = Object.freeze(['bad-args', 'quota', 'window', 'risk-cooldown', 'collect-failed', 'internal']);
 const MSG = Object.freeze({ 'bad-args': '参数不对', quota: '今天先不看这些了', window: '现在先不逛了', 'risk-cooldown': '今天看不到', 'collect-failed': '这次没取到', internal: '刚才没处理好' });
 const fail = (why) => ({ ok: false, why, message: MSG[why] });
@@ -66,6 +60,7 @@ export async function perchLook(args, deps) {
     const normalized = [];
     for (const raw of keptRaw) { const n = normalizeItem(raw, a.source); if (n !== null) normalized.push(n); }
     const dd = dedupeSeen(normalized, seen);
-    return { ok: true, source: a.source, what: a.what, items: dd.items.slice(0, a.limit), state: nextState, seenIds: dd.seenIds };
+    const out = dedupeSeen(dd.items.slice(0, a.limit), seen);
+    return { ok: true, source: a.source, what: a.what, items: out.items, state: nextState, seenIds: out.seenIds };
   } catch { return fail('internal'); }
 }

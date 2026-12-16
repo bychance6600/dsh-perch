@@ -20,7 +20,7 @@ test('冻结常量 / floorQuotaAfterRisk / isRoamList', () => {
   assert.deepEqual([...P.ROAM_ACTIONS.bilibili], ['home', 'rank', 'search', 'video', 'comments']); assert.deepEqual([...P.ROAM_ACTIONS.douyin], ['home', 'search', 'video', 'comments', 'hot']);
   assert.deepEqual([P.DAILY_ROAM_QUOTA_MAX, P.ROAM_MAX_ITEMS, P.SHORT_VIDEO_SECONDS, P.DETAIL_MAX_DESC_CHARS, P.RISK_COOLDOWN_MS], [6, 10, 60, 200, 1800000]);
   for (const a of [P.SOURCE_NAMES, P.ROAM_LIST_WHATS, P.ROAM_ACTIONS, P.ROAM_ACTIONS.bilibili, P.ROAM_ACTIONS.douyin]) assert.ok(Object.isFrozen(a));
-  assert.deepEqual([P.floorQuotaAfterRisk(6), P.floorQuotaAfterRisk(1), P.floorQuotaAfterRisk(0)], [3, 1, 1]); assert.equal(P.FLOOR_QUOTA_AFTER_RISK, P.floorQuotaAfterRisk);
+  assert.deepEqual([P.floorQuotaAfterRisk(6), P.floorQuotaAfterRisk(1), P.floorQuotaAfterRisk(0), P.floorQuotaAfterRisk(7), P.floorQuotaAfterRisk(-1)], [3, 1, 0, 3, 3]); assert.equal(P.FLOOR_QUOTA_AFTER_RISK, P.floorQuotaAfterRisk);
   for (const w of ['home', 'rank', 'search', 'hot']) assert.equal(P.isRoamList(w), true);
   for (const w of ['video', 'comments', 'feed', '', null, 7]) assert.equal(P.isRoamList(w), false);
 });
@@ -58,6 +58,7 @@ test('settleRoam：合并配额、失败不扣、换日重置、quota 0、风控
   const r3 = P.settleRoam({ day: DAY, used: 5, riskUntil: 0, riskHalved: false }, { what: 'home', ok: false, day: DAY, now: NOW }); assert.deepEqual([r3.allowed, r3.state.used], [true, 5]);
   const r4 = P.settleRoam({ day: '2026-12-15', used: 6, riskUntil: NOW + 999999, riskHalved: true }, { what: 'home', ok: true, day: DAY, now: NOW }); assert.deepEqual(r4.state, { day: DAY, used: 1, riskUntil: 0, riskHalved: false });
   const r5 = P.settleRoam({ day: DAY, used: 0, riskUntil: 0, riskHalved: false }, { what: 'home', ok: true, day: DAY, now: NOW, dailyQuota: 0 }); assert.deepEqual([r5.allowed, r5.why], [false, 'quota']);
+  assert.equal(P.settleRoam({ day: DAY, used: 0, riskUntil: 0, riskHalved: true }, { what: 'home', ok: true, day: DAY, now: NOW, dailyQuota: 0 }).allowed, false); assert.equal(P.settleRoam({ day: DAY, used: 6, riskUntil: 0, riskHalved: false }, { what: 'home', ok: true, day: DAY, now: NOW, dailyQuota: 7 }).allowed, false);
   const risk = P.markRisk({ day: DAY, used: 0, riskUntil: 0, riskHalved: false }, { now: NOW }); assert.deepEqual(risk, { day: DAY, used: 0, riskUntil: NOW + P.RISK_COOLDOWN_MS, riskHalved: true });
   assert.equal(P.markRisk({ day: DAY }, { now: 100, cooldownMs: 50 }).riskUntil, 150);
   assert.deepEqual([P.riskVisible(risk, NOW + 1), P.riskVisible(risk, NOW + P.RISK_COOLDOWN_MS), P.riskVisible(null, NOW)], [true, false, false]);
@@ -134,7 +135,7 @@ test('perchLook：失败不扣、risk 标冷却、成功逛 +1 并过滤去重�
   t = mkDeps({ lookState: base, lookBlacklist: { keywords: ['剧透'], uploaders: ['UP坏'] }, lookSeen: ['u:https://www.bilibili.com/video/BV5'], look: async (x) => { req = x; return { ok: true, items }; } });
   r = await perchLook({ source: 'bilibili', what: 'home', limit: 2 }, t.deps);
   assert.deepEqual(r.items.map((x) => x.id), ['1', '6']); assert.deepEqual([r.ok, r.source, r.what, r.items[0].desc, r.items[0].source, r.state.used, base.used, 'filtered' in r], [true, 'bilibili', 'home', '', 'bilibili', 3, 2, false]);
-  assert.ok(r.seenIds.includes('u:https://www.bilibili.com/video/BV1') && r.seenIds.includes('u:https://www.bilibili.com/video/BV6')); assert.deepEqual([req.source, req.what, req.limit], ['bilibili', 'home', 2]);
+  assert.ok(r.seenIds.includes('u:https://www.bilibili.com/video/BV1') && r.seenIds.includes('u:https://www.bilibili.com/video/BV6')); assert.equal(r.seenIds.some((k) => k.includes('BV7')), false); assert.deepEqual([req.source, req.what, req.limit], ['bilibili', 'home', 2]);
   t = mkDeps({ lookState: base, lookBlacklist: { keywords: ['剧透'] }, look: async () => ({ ok: true, items: [{ id: 'v', title: '剧透详情', url: 'https://www.bilibili.com/video/v', desc: 'x' }] }) });
   r = await perchLook({ source: 'bilibili', what: 'video', id: 'v' }, t.deps); assert.deepEqual([r.ok, r.items[0].title, r.state.used], [true, '剧透详情', 2]);
   t = mkDeps({ lookState: base, look: async () => ({ ok: true, items: [{ id: 'c1', title: '评' }] }) });
@@ -157,4 +158,11 @@ test('工具面 11 项含 perch_look 末尾；plugin 注册并可 execute', asyn
   apply(mkCtx(reg3), { ledgerFile: join(dir, 'e3.jsonl'), capabilities: {}, lookQuota: '6', look: async (x) => { req3 = x; return { ok: true, items: [] }; } });
   const r3 = await reg3.find((x) => x.name === 'perch_look').execute({ source: 'bilibili', what: 'home' }, { callId: 'look3' });
   assert.deepEqual([r3.ok, r3.state.day, r3.state.used, req3.limit], [true, new Date().toISOString().slice(0, 10), 1, 10]);
+  const reg4 = []; let n4 = 0;
+  const cfg4 = { ledgerFile: join(dir, 'e4.jsonl'), capabilities: {}, lookState: { day: DAY, used: 0, riskUntil: 0, riskHalved: false }, lookDay: DAY, lookSeen: [], look: async () => { n4 += 1; return { ok: true, items: [{ id: 'a', url: 'https://www.bilibili.com/video/a', durationSec: 60 }, { id: 'b', url: 'https://www.bilibili.com/video/b', durationSec: 60 }] }; } };
+  apply(mkCtx(reg4), cfg4); const t4 = reg4.find((x) => x.name === 'perch_look');
+  const r4 = await t4.execute({ source: 'bilibili', what: 'home', limit: 1 }, { callId: 'look4' }); const r5 = await t4.execute({ source: 'bilibili', what: 'home', limit: 1 }, { callId: 'look5' });
+  assert.deepEqual([r4.items.map((x) => x.id), r4.seenIds, r4.state.used], [['a'], ['u:https://www.bilibili.com/video/a'], 1]); assert.deepEqual([r5.items.map((x) => x.id), r5.state.used, n4], [['b'], 2, 2]);
+  const reg5 = []; apply(mkCtx(reg5), cfg4); const iso = await reg5.find((x) => x.name === 'perch_look').execute({ source: 'bilibili', what: 'home', limit: 1 }, { callId: 'look6' });
+  assert.deepEqual([iso.state.used, iso.seenIds], [1, ['u:https://www.bilibili.com/video/a']]);
 });

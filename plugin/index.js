@@ -78,7 +78,7 @@ function qqStatusOf(qqState) {
   return { ok: true, status: { connected: flag('connected'), bridge: flag('bridge'), accountOnline: flag('accountOnline'), identityMatch: flag('identityMatch'), canSend: flag('canSend') } };
 }
 
-function toolDeps(config, exec, qqState) {
+function toolDeps(config, exec, qqState, lookMemo) {
   const c = config || {};
   const ws = c.workspaceRoot ?? '.';
   const fn = (key, fallback) => (typeof c[key] === 'function' ? c[key] : fallback);
@@ -111,20 +111,20 @@ function toolDeps(config, exec, qqState) {
     channelCaps: { sticker: c.capabilities?.sticker === true },
     recallTaintRefs: [],
     look: fn('look', async () => ({ ok: false })),
-    lookState: c.lookState,
+    lookState: lookMemo ? lookMemo.state : c.lookState,
     lookDay: typeof c.lookDay === 'string' ? c.lookDay : new Date().toISOString().slice(0, 10),
     lookQuota: Number.isInteger(c.lookQuota) ? c.lookQuota : undefined,
     lookWindow: c.lookWindow,
     lookBlacklist: c.lookBlacklist,
-    lookSeen: Array.isArray(c.lookSeen) ? c.lookSeen : [],
+    lookSeen: lookMemo ? lookMemo.seen : (Array.isArray(c.lookSeen) ? c.lookSeen : []),
   };
 }
 
-async function runPerchTool(name, args, exec, config, qqState) {
+async function runPerchTool(name, args, exec, config, qqState, lookMemo) {
   try {
     const callId = exec?.callId;
     if (typeof callId !== 'string' || callId.trim() === '') return { ok: false, why: 'internal', message: '现在不能这样做' };
-    const deps = toolDeps(config, exec, qqState);
+    const deps = toolDeps(config, exec, qqState, lookMemo);
     switch (name) {
       case 'perch_remember': return await perchRemember(args, deps);
       case 'perch_reflect': return await perchReflect(args, deps);
@@ -136,7 +136,11 @@ async function runPerchTool(name, args, exec, config, qqState) {
       case 'perch_read': return await perchRead(args, deps);
       case 'perch_watch': return await perchWatch(args, deps);
       case 'perch_hear': return await perchHear(args, deps);
-      case 'perch_look': return await perchLook(args, deps);
+      case 'perch_look': {
+        const r = await perchLook(args, deps);
+        if (lookMemo && r && typeof r === 'object') { if (r.state && typeof r.state === 'object') lookMemo.state = r.state; if (Array.isArray(r.seenIds)) lookMemo.seen = r.seenIds; }
+        return r;
+      }
       default: return { ok: false, why: 'internal', message: '这个工具还没接好' };
     }
   } catch { return { ok: false, why: 'internal', message: TOOL_INTERNAL }; }
@@ -293,6 +297,7 @@ export function apply(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
   if (!server || typeof server.register !== 'function') return;
+  const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };
   try {
@@ -363,7 +368,7 @@ export function apply(ctx, config = {}) {
           description: def.description,
           parameters: def.parameters,
           output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
-          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState),
+          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState, lookMemo),
         }));
       } catch { /* 单个注册失败不挡其它 */ }
     }
