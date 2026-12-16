@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// 旧账迁移 CLI（仅副本）：--source F --target F --copy-root D [--mode dry-run|apply|rollback] [--manifest F] [--evaluations F]
+// 旧账迁移 CLI（仅副本）：--source F --target F --copy-root D [--mode dry-run|apply|rollback] [--manifest F] [--evaluations F] [--waive-lines csv] [--report F]（report 仅 dry-run）
 import fs from 'node:fs';
 import { assertCopyTarget, assertCopySource, planLegacyImport, applyLegacyImport, rollbackImport } from '../src/ledgerimport.js';
-const FLAGS = { '--source': 'source', '--target': 'target', '--copy-root': 'copyRoot', '--mode': 'mode', '--manifest': 'manifest', '--evaluations': 'evaluations' };
+const FLAGS = { '--source': 'source', '--target': 'target', '--copy-root': 'copyRoot', '--mode': 'mode', '--manifest': 'manifest', '--evaluations': 'evaluations', '--waive-lines': 'waiveLines', '--report': 'report' };
 const opts = { mode: 'dry-run' };
 const argv = process.argv.slice(2);
 const bail = (code, msg) => { console.error(msg); process.exit(code); };
@@ -15,15 +15,24 @@ if (!opts.target || !opts.copyRoot || !['dry-run', 'apply', 'rollback'].includes
 if (opts.mode !== 'rollback' && !opts.source) bail(2, 'bad-args');
 const guardOk = assertCopyTarget({ targetFile: opts.target, copyRoot: opts.copyRoot }).ok && (opts.mode === 'rollback' || assertCopySource({ sourceFile: opts.source, copyRoot: opts.copyRoot }).ok);
 if (!guardOk) { console.log(JSON.stringify({ ok: false, why: 'outside-copy' })); process.exit(3); }
-let evaluations;
+let evaluations, waiveLines;
 if (opts.evaluations) {
   try { evaluations = JSON.parse(fs.readFileSync(opts.evaluations, 'utf8')); } catch { bail(2, 'bad-evaluations'); }
 }
+if (opts.waiveLines !== undefined) {
+  const parts = opts.waiveLines.split(',').map((s) => s.trim());
+  waiveLines = parts.map(Number);
+  if (parts.some((s) => !/^\d+$/.test(s)) || waiveLines.some((n) => !Number.isSafeInteger(n) || n < 1)) bail(2, 'bad-waive-lines');
+}
 if (opts.mode === 'dry-run') {
+  if (opts.report !== undefined && !assertCopyTarget({ targetFile: opts.report, copyRoot: opts.copyRoot }).ok) { console.log(JSON.stringify({ ok: false, why: 'outside-copy' })); process.exit(3); }
   let rawText;
   try { rawText = fs.readFileSync(opts.source, 'utf8'); } catch { bail(2, 'bad-source'); }
-  const plan = planLegacyImport({ rawText, evaluations });
+  const plan = planLegacyImport({ rawText, evaluations, waiveLines });
   if (!plan.ok) bail(2, String(plan.why));
+  if (opts.report !== undefined) {
+    try { fs.writeFileSync(opts.report, JSON.stringify({ summary: plan.summary, reconciliation: plan.reconciliation, gate: plan.gate, references: plan.references }, null, 2), 'utf8'); } catch { bail(2, 'bad-report'); }
+  }
   console.log(JSON.stringify({
     summary: plan.summary, reconciliation: { totals: plan.reconciliation.report?.totals ?? null },
     gate: { pass: plan.gate.pass, reason: plan.gate.reason, categories: plan.gate.categories, failedCategories: plan.gate.failedCategories, affectedIds: (plan.gate.affectedIds ?? []).slice(0, 20) },
@@ -31,7 +40,7 @@ if (opts.mode === 'dry-run') {
   process.exit(0);
 }
 if (opts.mode === 'apply') {
-  const res = applyLegacyImport({ sourceFile: opts.source, targetFile: opts.target, copyRoot: opts.copyRoot, evaluations });
+  const res = applyLegacyImport({ sourceFile: opts.source, targetFile: opts.target, copyRoot: opts.copyRoot, evaluations, waiveLines });
   console.log(JSON.stringify(res));
   process.exit(res.ok ? 0 : res.why === 'outside-copy' ? 3 : 1);
 }

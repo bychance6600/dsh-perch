@@ -62,7 +62,7 @@ test('parse/plan：源计数、坏行、pending/rejected、对账、哈希/权�
   assert.equal(plan.gate.pass, false); assert.equal(plan.gate.reason, 'gate-blocked');
   for (const id of ['c', 'd', 'e', 'line:6', 'line:7', 'line:9']) assert.ok(plan.summary.affectedIds.includes(id), id);
   assert.deepEqual(plan.summary.failedCategories, ['data-integrity', 'retrieval', 'self-relation-evidence', 'continuity']);
-  const dangling = planLegacyImport({ rawText: rawOf([ev({ id: 'a', refs: ['nope'] })]) });
+  const dangling = planLegacyImport({ rawText: rawOf([ev({ id: 'a', refs: ['ev_nope'] })]) });
   assert.equal(dangling.gate.categories['provenance-access'], false); assert.equal(dangling.gate.categories['data-integrity'], true);
   assert.ok(dangling.summary.failedCategories.includes('provenance-access')); assert.ok(dangling.summary.affectedIds.includes('a')); assert.deepEqual(dangling.gate.affectedIds, []);
   const emptyBody = planLegacyImport({ rawText: rawOf([ev({ id: 'x', text: '' })]) });

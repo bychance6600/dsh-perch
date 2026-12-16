@@ -79,13 +79,32 @@ export function parseLegacyLedger(rawText) {
   });
   return { events, badLines };
 }
+export function classifyRef(ref) {
+  try {
+    if (typeof ref !== 'string') return 'external-other';
+    if (/^ev_/.test(ref)) return 'event';
+    if (/^BV[0-9A-Za-z]+$/.test(ref)) return 'external-bilibili';
+    if (/^inbound:/.test(ref)) return 'external-inbound';
+    return 'external-other';
+  } catch { return 'external-other'; }
+}
 export function planLegacyImport(input) {
   try {
     if (!isObj(input) || typeof input.rawText !== 'string') return { ok: false, why: 'bad-args' };
     const { rawText, evaluations } = input; const { events, badLines } = parseLegacyLedger(rawText);
-    const sourceEvents = events.length + badLines.length, ids = new Set(events.map((e) => e.id));
+    const sourceEventsTotal = events.length + badLines.length, lines = rawText.split('\n');
+    const badByLine = new Map(badLines.map((b) => [b.line, b]));
+    const waived = [], waivedIgnored = [], seenWaive = new Set();
+    for (const n of Array.isArray(input.waiveLines) ? input.waiveLines : []) {
+      if (!Number.isInteger(n) || n < 1 || seenWaive.has(n)) continue;
+      seenWaive.add(n);
+      const b = badByLine.get(n);
+      if (b) waived.push({ line: n, why: b.why, preview: (lines[n - 1] ?? '').slice(0, 80) }); else waivedIgnored.push(n);
+    }
+    const waivedSet = new Set(waived.map((w) => w.line)), keptBad = badLines.filter((b) => !waivedSet.has(b.line));
+    const sourceEvents = sourceEventsTotal - waived.length, ids = new Set(events.map((e) => e.id));
     const records = [], migratedEvents = [], pairs = [], pending = [], rejected = [];
-    const parseErrors = badLines.map(({ line, why }) => ({ line, why })); for (const b of badLines) rejected.push({ line: b.line, why: b.why });
+    const parseErrors = keptBad.map(({ line, why }) => ({ line, why })); for (const b of keptBad) rejected.push({ line: b.line, why: b.why });
     for (const o of events) {
       const line = o.line, conv = convertLegacyEvent(o), sourceHash = sha(typeof o.text === 'string' ? o.text : '');
       if (conv.ok) {
@@ -94,7 +113,7 @@ export function planLegacyImport(input) {
           sourceMapping: { oldType: o.type ?? null, newType: ev.type, source: ev.source, audience: ev.audience, action: ev.action }, acl: aclOf(ev.audience), taint: ev.taint === 'untrusted' ? ['untrusted'] : false, result: 'migrated' });
         if (!m.ok) { pending.push({ sourceId: o.id, line, why: m.reason }); continue; }
         records.push(m.record); migratedEvents.push(ev);
-        pairs.push({ old: o, ev, badProvenance: !sourceAudienceOk(ev) || ev.refs.some((r) => !ids.has(r)) });
+        pairs.push({ old: o, ev, badProvenance: !sourceAudienceOk(ev) || ev.refs.some((r) => classifyRef(r) === 'event' && !ids.has(r)) });
       } else {
         const isPending = conv.why === 'unknown-type' || conv.why === 'bad-ts' || conv.why === 'bad-body';
         const m = makeMigrationRecord({ sourceId: o.id, targetId: `rejected:${line}`, converterVersion: LEDGER_CONVERTER_VERSION, sourceHash, targetHash: sha(''),
@@ -109,24 +128,34 @@ export function planLegacyImport(input) {
     const badPrivacy = ({ old: o, ev }) => o.visibility === 'private' && ev.audience.kind !== 'owner' && ev.audience.kind !== 'person';
     const privacyViolations = pairs.filter(badPrivacy).length, provenanceErrors = pairs.filter((p) => p.badProvenance).length;
     const violationIds = pairs.filter((p) => p.badProvenance || badPrivacy(p)).map((p) => p.old.id);
+    const external = { bilibili: 0, inbound: 0, other: 0 }, missingEventRefs = []; let eventRefs = 0;
+    for (const p of pairs) for (const r of p.ev.refs) {
+      const kind = classifyRef(r);
+      if (kind === 'event') { eventRefs++; if (!ids.has(r)) missingEventRefs.push({ sourceId: p.old.id, ref: r }); }
+      else if (kind === 'external-bilibili') external.bilibili++; else if (kind === 'external-inbound') external.inbound++; else external.other++;
+    }
+    const externalTotal = external.bilibili + external.inbound + external.other;
+    const references = { total: eventRefs + externalTotal, eventRefs, missingEventRefs, external, externalTotal };
     const pick = (k) => { try { return isObj(evaluations) && Object.hasOwn(evaluations, k) && evaluations[k] !== undefined ? evaluations[k] : false; } catch { return false; } };
     const gate = evaluateMigrationGate({ records, data: { sourceEvents, migratedEvents: totals.migrated, hashMatches, hashTotal: sourceEvents }, access: { privacyViolations, provenanceErrors },
       retrieval: pick('retrieval'), selfRelation: pick('selfRelation'), continuity: pick('continuity') });
-    const affectedIds = [...new Set([...(Array.isArray(gate.affectedIds) ? gate.affectedIds : []), ...badLines.map((b) => `line:${b.line}`), ...violationIds])];
-    const summary = { migrated: totals.migrated, rejected: totals.rejected, tombstoned: totals.tombstoned, pendingHuman: totals.pendingHuman, byCategory: gate.categories, failedCategories: gate.failedCategories, affectedIds };
-    return { ok: true, converterVersion: LEDGER_CONVERTER_VERSION, sourceEvents, events, badLines, records, pending, rejected, parseErrors, migratedEvents, reconciliation, gate, summary };
+    const affectedIds = [...new Set([...(Array.isArray(gate.affectedIds) ? gate.affectedIds : []), ...keptBad.map((b) => `line:${b.line}`), ...violationIds])];
+    const summary = { migrated: totals.migrated, rejected: totals.rejected, tombstoned: totals.tombstoned, pendingHuman: totals.pendingHuman, byCategory: gate.categories, failedCategories: gate.failedCategories, affectedIds,
+      sourceEventsTotal, sourceEvents, waived: waived.map(({ line, why }) => ({ line, why })), waivedCount: waived.length, waivedIgnored, waivedPreview: waived.map(({ line, preview }) => ({ line, preview })),
+      references: { total: references.total, eventRefs, missingEventRefs: missingEventRefs.length, external: { ...external }, externalTotal } };
+    return { ok: true, converterVersion: LEDGER_CONVERTER_VERSION, sourceEvents, sourceEventsTotal, events, badLines, records, pending, rejected, parseErrors, migratedEvents, reconciliation, gate, waived, waivedIgnored, references, summary };
   } catch { return { ok: false, why: 'bad-args' }; }
 }
 function stampOf(now) { try { const raw = typeof now === 'function' ? now() : new Date(), d = raw instanceof Date ? raw : new Date(raw); if (!Number.isNaN(d.getTime())) return d.toISOString(); } catch { /* 忽略 */ } return new Date().toISOString(); }
 function unlinkQuiet(fsImpl, file) { try { fsImpl.unlinkSync(file); } catch { /* 忽略 */ } }
-export function applyLegacyImport({ sourceFile, targetFile, copyRoot, evaluations, now, fsImpl = fs } = {}) {
+export function applyLegacyImport({ sourceFile, targetFile, copyRoot, evaluations, now, waiveLines, fsImpl = fs } = {}) {
   if (!guarded(copyRoot, [targetFile])) return { ok: false, why: 'outside-copy' };
   if (!isNonEmpty(sourceFile)) return { ok: false, why: 'bad-source' }; if (!guarded(copyRoot, [sourceFile])) return { ok: false, why: 'outside-copy' };
   const target = path.resolve(targetFile); if (sameFile(sourceFile, target)) return { ok: false, why: 'same-file' };
   let tmp = null, manTmp = null, backup = null, replaced = false;
   try {
     let rawText; try { rawText = fsImpl.readFileSync(sourceFile, 'utf8'); } catch { return { ok: false, why: 'bad-source' }; }
-    const plan = planLegacyImport({ rawText, evaluations, now }); if (!plan.ok) return plan;
+    const plan = planLegacyImport({ rawText, evaluations, now, waiveLines }); if (!plan.ok) return plan;
     if (plan.gate.pass !== true) return { ok: false, why: 'gate-blocked', gate: plan.gate, summary: plan.summary };
     const at = stampOf(now);
     if (fsImpl.existsSync(target)) { backup = `${target}.bak-migrate-${at.replace(/[:.]/g, '-')}`; fsImpl.copyFileSync(target, backup); }
