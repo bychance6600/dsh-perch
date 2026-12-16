@@ -152,25 +152,29 @@ export function isDiary(event) {
 /** 追加一条她自己的话：utterance / say / 来源 her；不接受调用方传 source。 */
 export function herSpeak(args = {}) {
   return guarded('herSpeak', () => {
-    const { file, body, refs = [], tags = [], entities, audience = { kind: 'owner', id: null }, taint = null,
-      taint_refs = [], fidelity = 'original', now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
-    rejectSource('herSpeak', extra);
-    const snap = { file, body, refs: snapArray(refs), tags: snapArray(tags), audience: snapAudience(audience),
-      taint, taint_refs: snapArray(taint_refs), fidelity };
-    checkCommon('herSpeak', snap);
-    const finalId = checkId('herSpeak', id);
-    const finalTags = withEntityTags(snap.tags, entityTags('herSpeak', entities));
-    if (finalTags.includes(DIARY_TAG)) fail('E_BAD_ARGUMENT', 'herSpeak：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
-    checkTagVocab('herSpeak', finalTags);
-    const time = nowIso('herSpeak', now);
-    const computed = computeWriteTaint({ events: readEvents(snap.file), kind: 'herSpeak', refs: snap.refs, recallTaintRefs });
-    const merged = unionRefs(snap.taint_refs, computed.taint_refs);
-    return openLedger({ file: snap.file }).append({
-      id: finalId, turn_id: CAPTURE_TURN, type: 'utterance', action: 'say',
-      ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: finalTags, fidelity: snap.fidelity,
-      source: { kind: 'her', person_id: null }, audience: snap.audience,
-      taint: merged.length > 0 ? 'untrusted' : null, taint_refs: merged,
-    });
+  const { file, body, refs = [], tags = [], entities, audience = { kind: 'owner', id: null }, taint = null,
+    taint_refs = [], fidelity = 'original', now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
+  rejectSource('herSpeak', extra);
+  const snap = {
+    file, body, refs: snapArray(refs), tags: snapArray(tags), audience: snapAudience(audience),
+    taint, taint_refs: snapArray(taint_refs), fidelity,
+  };
+  checkCommon('herSpeak', snap);
+  const finalId = checkId('herSpeak', id);
+  const finalTags = withEntityTags(snap.tags, entityTags('herSpeak', entities));
+  if (finalTags.includes(DIARY_TAG)) {
+    fail('E_BAD_ARGUMENT', 'herSpeak：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
+  }
+  checkTagVocab('herSpeak', finalTags);
+  const time = nowIso('herSpeak', now);
+  const computed = computeWriteTaint({ events: readEvents(snap.file), kind: 'herSpeak', refs: snap.refs, recallTaintRefs });
+  const merged = unionRefs(snap.taint_refs, computed.taint_refs);
+  return openLedger({ file: snap.file }).append({
+    id: finalId, turn_id: CAPTURE_TURN, type: 'utterance', action: 'say',
+    ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: finalTags, fidelity: snap.fidelity,
+    source: { kind: 'her', person_id: null }, audience: snap.audience,
+    taint: merged.length > 0 ? 'untrusted' : null, taint_refs: merged,
+  });
   });
 }
 
@@ -217,21 +221,25 @@ export function observe({
 /** 追加一条日记：think / think / 来源 her / audience owner / tags:['diary'] / refs:[]；taint 走公共 helper。 */
 export function writeDiary(args = {}) {
   return guarded('writeDiary', () => {
-    const { file, body, now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
-    rejectSource('writeDiary', extra);
-    if (typeof file !== 'string' || file === '') fail('E_BAD_ARGUMENT', 'writeDiary：file 必须是账本文件的路径', { context: { field: 'file' } });
-    if (typeof body !== 'string' || body.trim() === '') fail('E_BAD_ARGUMENT', 'writeDiary：body 必须是非空字符串', { context: { field: 'body' } });
-    const finalId = checkId('writeDiary', id);
-    const tags = [DIARY_TAG];
-    checkTagVocab('writeDiary', tags);
-    const time = nowIso('writeDiary', now);
-    const computed = computeWriteTaint({ events: readEvents(file), kind: 'writeDiary', refs: [], recallTaintRefs });
-    return openLedger({ file }).append({
-      id: finalId, turn_id: CAPTURE_TURN, type: 'think', action: 'think',
-      ts: time, recorded_at: time, body, refs: [], tags, fidelity: 'original',
-      source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
-      taint: computed.taint, taint_refs: computed.taint_refs,
-    });
+  const { file, body, now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
+  rejectSource('writeDiary', extra);
+  if (typeof file !== 'string' || file === '') {
+    fail('E_BAD_ARGUMENT', 'writeDiary：file 必须是账本文件的路径', { context: { field: 'file' } });
+  }
+  if (typeof body !== 'string' || body.trim() === '') {
+    fail('E_BAD_ARGUMENT', 'writeDiary：body 必须是非空字符串', { context: { field: 'body' } });
+  }
+  const finalId = checkId('writeDiary', id);
+  const tags = [DIARY_TAG];
+  checkTagVocab('writeDiary', tags);
+  const time = nowIso('writeDiary', now);
+  const computed = computeWriteTaint({ events: readEvents(file), kind: 'writeDiary', refs: [], recallTaintRefs });
+  return openLedger({ file }).append({
+    id: finalId, turn_id: CAPTURE_TURN, type: 'think', action: 'think',
+    ts: time, recorded_at: time, body, refs: [], tags, fidelity: 'original',
+    source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
+    taint: computed.taint, taint_refs: computed.taint_refs,
+  });
   });
 }
 

@@ -4,7 +4,7 @@
  * 不另设字段 / 机制。纯函数不读时间、不碰 fs、不改入参；写盘只走 ledger.append（只追加）。
  */
 import { randomUUID } from 'node:crypto';
-import { fail } from './errors.js';
+import { fail, isPerchError } from './errors.js';
 import { openLedger } from './ledger.js';
 import { readEvents } from './snapshot.js';
 import { computeWriteTaint } from './taintwrite.js';
@@ -17,6 +17,10 @@ const isStringArray = (value) => Array.isArray(value) && value.every((item) => t
 function checkId(fn, id) {
   if (id !== undefined && (typeof id !== 'string' || id.trim() === '')) fail('E_BAD_ARGUMENT', `${fn}：id 给了就必须是非空字符串`, { context: { field: 'id' } });
   return id === undefined ? `ev-${randomUUID()}` : id;
+}
+/** 入参读取失败（getter 抛等）统一收成 E_BAD_ARGUMENT；PerchError 原样透传。 */
+export function guardedArg(fn, run) {
+  try { return run(); } catch (error) { if (isPerchError(error)) throw error; return fail('E_BAD_ARGUMENT', `${fn}：入参读取失败`, { cause: error }); }
 }
 const hasTag = (event, tag) => Array.isArray(event.tags) && event.tags.includes(tag);
 
@@ -77,18 +81,17 @@ function appendThink({ fn, file, body, refs, tags, audience, now, id, recallTain
 }
 
 /** 追加一条反思事件（type/action 都是 think，来源=她）；tags 默认空；返回追加后的完整事件。 */
-export function recordReflection({
-  file, body, refs = [], tags = [], audience = { kind: 'owner', id: null }, now = () => new Date(),
-  id, recallTaintRefs = [],
-} = {}) {
+export function recordReflection(args = {}) {
+  return guardedArg('recordReflection', () => {
+  const { file, body, refs = [], tags = [], audience = { kind: 'owner', id: null }, now = () => new Date(), id, recallTaintRefs = [] } = args ?? {};
   return appendThink({ fn: 'recordReflection', file, body, refs, tags, audience, now, id, recallTaintRefs });
+  });
 }
 
 /** 重演：她提到旧事时记一笔（同反思形状，tags 强制含 'replay'，refs 必须非空字符串数组）。 */
-export function recordReplay({
-  file, body, refs, tags = [], audience = { kind: 'owner', id: null }, now = () => new Date(),
-  id, recallTaintRefs = [],
-} = {}) {
+export function recordReplay(args = {}) {
+  return guardedArg('recordReplay', () => {
+  const { file, body, refs, tags = [], audience = { kind: 'owner', id: null }, now = () => new Date(), id, recallTaintRefs = [] } = args ?? {};
   if (!isStringArray(refs) || refs.length === 0) {
     fail('E_BAD_ARGUMENT', 'recordReplay：refs 必须是非空字符串数组（指向旧事）', { context: { field: 'refs' } });
   }
@@ -99,6 +102,7 @@ export function recordReplay({
   }
   const replayTags = tags.includes('replay') ? [...tags] : [...tags, 'replay'];
   return appendThink({ fn: 'recordReplay', file, body, refs, tags: replayTags, audience, now, id, recallTaintRefs });
+  });
 }
 
 /** 补记的唯一判据：ts 早于 recorded_at；相等 / 晚于 / 坏时间（或字段缺失）都 false，不抛。 */

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { isPerchError } from '../../src/errors.js';
 import { openLedger } from '../../src/ledger.js';
 import { herSpeak, observe, startEpisode, writeDiary, writeNote } from '../../src/capture.js';
-import { recordReflection } from '../../src/reflect.js';
+import { recordReplay, recordReflection } from '../../src/reflect.js';
 import { maybeWriteReflection, writeReflection, writeReplay } from '../../src/reflect-entry.js';
 const FIXED = new Date('2026-12-16T12:00:00Z');
 const NOW = () => FIXED;
@@ -135,4 +135,8 @@ test('writeNote：坏账本透传 E_LEDGER_PARSE；getter 抛收成 E_BAD_ARGUME
   Object.defineProperty(weird, 'refs', { get() { throw new Error('boom'); } });
   bad(() => writeNote(weird), 'getter 抛');
   assert.equal(existsSync(f2), false);
+  for (const fn of [writeReplay, writeReflection, maybeWriteReflection, recordReflection, recordReplay]) {
+    const o = {}; Object.defineProperty(o, 'id', { get() { throw new Error('boom'); } });
+    bad(() => fn(o), `${fn.name} id getter 抛`);
+  }
 });
