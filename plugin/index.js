@@ -670,7 +670,7 @@ export function apply(ctx, config = {}) {
       return login;
     };
     const LOGIN_ERR = reply(500, { ok: false, why: 'login-failed' });
-    add(LOGIN_STATUS_PATH, 'GET', () => { try { const r = mgr().status(); if (!r || r.ok !== true) return loginFail(r); const b = r.bilibili || {}, d = r.douyin || {}; return reply(200, { ok: true, bilibili: { state: typeof b.state === 'string' ? b.state : 'idle', loggedIn: b.loggedIn === true }, douyin: { loggedIn: d.loggedIn === true } }); } catch { return LOGIN_ERR; } });
+    add(LOGIN_STATUS_PATH, 'GET', async () => { let b = { state: 'failed', loggedIn: false }, d = { loggedIn: false }; try { const r = await mgr().biliStatus(); if (r && r.ok === true) b = { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: r.loggedIn === true }; } catch { /* 安全默认 */ } try { const r = await mgr().douyinStatus(); if (r && r.ok === true) d = { loggedIn: r.loggedIn === true }; } catch { /* 安全默认 */ } return reply(200, { ok: true, bilibili: b, douyin: d }); });
     add(BILI_BEGIN_PATH, 'POST', async () => { try { const r = await mgr().biliBegin(); return r && r.ok === true ? reply(200, { ok: true, state: r.state, url: redactUrl(r.url), key: typeof r.key === 'string' ? r.key : null }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
     add(BILI_CANCEL_PATH, 'POST', () => { try { const r = mgr().biliCancel(); return r && r.ok === true ? reply(200, { ok: true, state: 'idle' }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
     add(DOUYIN_OPEN_PATH, 'POST', async () => { try { const r = await mgr().douyinOpen(); return r && r.ok === true ? reply(200, { ok: true, state: r.state }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);

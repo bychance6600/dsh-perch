@@ -176,9 +176,9 @@ export function removeSticker(opts = {}) {
     const abs = typeof rp === 'string' && rp !== '' ? (isAbsolute(rp) ? rp : resolve(root, rp)) : '';
     const g = abs ? guardPath(f, root, abs) : null;
     if (!g) return BAD('outside-media');
-    try { f.unlinkSync(g.target); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
     const next = library.filter((s) => !(s && s.id === id));
     writeIndex(f, root, next);
+    try { f.unlinkSync(g.target); } catch { /* 索引已无条目，文件删不掉不致命 */ }
     return { ok: true, removed: true, library: next };
   } catch (e) { return BAD(isOutside(e) ? 'outside-media' : 'io'); }
 }

@@ -61,10 +61,8 @@ test('stickers：import 严校验/scope、list 无路径、delete 删文件+索�
   const root = tmp(t), conf = { settingsRoot: root }, base = { mime: 'image/png', label: '猫', caption: '一张', scope: 'owner' };
   assert.deepEqual(STICKER_RULES, { limit: 300, idleDays: 30 });
   const bad = (input, bytesBase64) => importSticker({ config: conf, input, bytesBase64 });
-  assert.deepEqual(bad(base, 'not base64!!'), { ok: false, why: 'bad-args' });
-  assert.deepEqual(bad(base, ''), { ok: false, why: 'bad-args' });
-  assert.deepEqual(bad({ ...base, scope: 'nobody' }, 'aGVsbG8='), { ok: false, why: 'bad-input' });
-  assert.deepEqual(bad({ ...base, scope: undefined }, 'aGVsbG8='), { ok: false, why: 'bad-input' });
+  assert.deepEqual(bad(base, 'not base64!!'), { ok: false, why: 'bad-args' }); assert.deepEqual(bad(base, ''), { ok: false, why: 'bad-args' });
+  assert.deepEqual(bad({ ...base, scope: 'nobody' }, 'aGVsbG8='), { ok: false, why: 'bad-input' }); assert.deepEqual(bad({ ...base, scope: undefined }, 'aGVsbG8='), { ok: false, why: 'bad-input' });
   assert.deepEqual(bad('x', 'aGVsbG8='), { ok: false, why: 'bad-args' });
   const r = importSticker({ config: conf, input: base, bytesBase64: 'aGVsbG8=', now: NOW, fsImpl: fs });
   assert.deepEqual([r.ok, r.status, r.sticker.label, r.sticker.scope, r.sticker.visibility], [true, 'added', '猫', 'owner', 'owner']);
@@ -80,8 +78,7 @@ test('stickers：import 严校验/scope、list 无路径、delete 删文件+索�
   noLeak(list, root, 'relPath', 'media');
   assert.deepEqual(deleteSticker({ config: conf, id }), { ok: true, removed: true });
   assert.equal(fs.existsSync(abs), false); assert.equal(loadStickerLibrary({ root }).length, 0);
-  assert.deepEqual(deleteSticker({ config: conf, id: 'nope' }), { ok: false, why: 'not-found' });
-  assert.deepEqual(deleteSticker({ config: conf, id: '' }), { ok: false, why: 'bad-args' });
+  assert.deepEqual(deleteSticker({ config: conf, id: 'nope' }), { ok: false, why: 'not-found' }); assert.deepEqual(deleteSticker({ config: conf, id: '' }), { ok: false, why: 'bad-args' });
   assert.deepEqual(removeSticker({ root, id }), { ok: false, why: 'not-found' });
   const root2 = tmp(t); fs.mkdirSync(path.join(root2, 'media', 'stickers'), { recursive: true });
   const outside = path.join(root2, 'outside.txt'); fs.writeFileSync(outside, 'keep');
@@ -91,30 +88,26 @@ test('stickers：import 严校验/scope、list 无路径、delete 删文件+索�
   assert.equal(fs.readFileSync(outside, 'utf8'), 'keep'); assert.equal(loadStickerLibrary({ root: root2 }).length, 1);
   const root3 = tmp(t); importSticker({ config: { settingsRoot: root3 }, input: base, bytesBase64: 'd29ybGQ=', now: NOW });
   const ioFs = new Proxy(fs, { get(t, k) { if (k === 'renameSync') return () => { throw new Error('disk'); }; const v = t[k]; return typeof v === 'function' ? v.bind(t) : v; } });
-  const id3 = JSON.parse(fs.readFileSync(path.join(root3, 'media', 'stickers', 'index.json'), 'utf8')).stickers[0].id;
+  const idx3 = JSON.parse(fs.readFileSync(path.join(root3, 'media', 'stickers', 'index.json'), 'utf8')).stickers, id3 = idx3[0].id, abs3 = path.join(root3, ...idx3[0].relPath.split('/'));
   assert.deepEqual(removeSticker({ root: root3, id: id3, fsImpl: ioFs }), { ok: false, why: 'io' });
-  assert.equal(loadStickerLibrary({ root: root3 }).length, 1, '索引未改');
+  assert.equal(loadStickerLibrary({ root: root3 }).length, 1, '索引未改'); assert.equal(fs.existsSync(abs3), true, '索引写失败时媒体文件保留');
+  const noUnlink = new Proxy(fs, { get(t, k) { if (k === 'unlinkSync') return () => { throw new Error('nope'); }; const v = t[k]; return typeof v === 'function' ? v.bind(t) : v; } });
+  assert.deepEqual(removeSticker({ root: root3, id: id3, fsImpl: noUnlink }), { ok: true, removed: true, library: [] });
+  assert.equal(fs.existsSync(abs3), true); assert.equal(loadStickerLibrary({ root: root3 }).length, 0);
 });
 test('assetsStatus：ffmpeg env/bundled/缺失、detail 无绝对路径；asr/voiceprint optional 与文案', (t) => {
   const dir = tmp(t), item = (r, k) => r.items.find((x) => x.key === k);
-  const ff = path.join(dir, 'ffbin'); fs.writeFileSync(ff, 'x');
-  const a = assetsStatus({ config: { env: { DSH_ROOST_FFMPEG: ff }, host: {} } });
-  assert.equal(a.ok, true); assert.equal(a.items.length, 3);
-  assert.deepEqual([item(a, 'ffmpeg').available, item(a, 'ffmpeg').source, item(a, 'ffmpeg').detail], [true, 'env', 'env']);
-  noLeak(a, dir, 'ffbin');
+  const ff = path.join(dir, 'ffbin'); fs.writeFileSync(ff, 'x'); const a = assetsStatus({ config: { env: { DSH_ROOST_FFMPEG: ff }, host: {} } });
+  assert.equal(a.ok, true); assert.equal(a.items.length, 3); assert.deepEqual([item(a, 'ffmpeg').available, item(a, 'ffmpeg').source, item(a, 'ffmpeg').detail], [true, 'env', 'env']); noLeak(a, dir, 'ffbin');
   const asr = item(a, 'asr'), vp = item(a, 'voiceprint');
-  assert.equal(asr.available, false); assert.equal(asr.optional, true); assert.ok(asr.effect.includes('听不了语音'));
-  assert.equal(vp.available, false); assert.equal(vp.optional, true); assert.ok(vp.effect.includes('voiceprint_state 未知'));
+  assert.equal(asr.available, false); assert.equal(asr.optional, true); assert.ok(asr.effect.includes('听不了语音')); assert.equal(vp.available, false); assert.equal(vp.optional, true); assert.ok(vp.effect.includes('voiceprint_state 未知'));
   const appDir = path.join(dir, 'app'), exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
-  fs.mkdirSync(path.join(appDir, 'bin', `${process.platform}-${process.arch}`), { recursive: true });
-  fs.writeFileSync(path.join(appDir, 'bin', `${process.platform}-${process.arch}`, exe), 'x');
+  fs.mkdirSync(path.join(appDir, 'bin', `${process.platform}-${process.arch}`), { recursive: true }); fs.writeFileSync(path.join(appDir, 'bin', `${process.platform}-${process.arch}`, exe), 'x');
   const b = assetsStatus({ config: { env: { PATH: '', PATHEXT: '.EXE' }, appDir, host: { speechToText: () => {}, voiceprint: () => {} } } });
   assert.deepEqual([item(b, 'ffmpeg').available, item(b, 'ffmpeg').source, item(b, 'ffmpeg').detail], [true, 'bundled', 'bundled']);
-  noLeak(b, dir);
-  assert.deepEqual([item(b, 'asr').available, item(b, 'asr').effect, item(b, 'voiceprint').available, item(b, 'voiceprint').effect], [true, 'ok', true, 'ok']);
+  noLeak(b, dir); assert.deepEqual([item(b, 'asr').available, item(b, 'asr').effect, item(b, 'voiceprint').available, item(b, 'voiceprint').effect], [true, 'ok', true, 'ok']);
   const c = assetsStatus({ config: { env: { PATH: '', PATHEXT: '.EXE' }, appDir: path.join(dir, 'empty') } });
-  assert.deepEqual([item(c, 'ffmpeg').available, item(c, 'ffmpeg').detail, 'source' in item(c, 'ffmpeg')], [false, '看视频用不了', false]);
-  noLeak(c, dir, 'empty'); assert.equal(assetsStatus().ok, true);
+  assert.deepEqual([item(c, 'ffmpeg').available, item(c, 'ffmpeg').detail, 'source' in item(c, 'ffmpeg')], [false, '看视频用不了', false]); noLeak(c, dir, 'empty'); assert.equal(assetsStatus().ok, true);
 });
 const NEW_ROUTES = [
   ['/perch/api/login/status', 'GET', 'GET', 'POST'], ['/perch/api/login/bilibili/begin', 'POST', 'POST', 'GET'],
@@ -134,9 +127,7 @@ test('路由：33 条；8 条 owner only 401/403、405+Allow、no-store；登录
     const w = await call(rt, bad, bad === 'POST' ? {} : undefined);
     assert.deepEqual([w.s, w.h.allow, w.h['cache-control']], [405, allow, 'no-store'], p);
   }
-  assert.deepEqual((await call(m['/perch/api/login/bilibili/begin'], 'POST')).s, 400);
-  assert.deepEqual((await call(m['/perch/api/login/bilibili/begin'], 'POST')).j.why, 'not-configured');
-  assert.deepEqual((await call(m['/perch/api/login/douyin/open'], 'POST')).s, 400);
+  const nc = await call(m['/perch/api/login/bilibili/begin'], 'POST'); assert.deepEqual([nc.s, nc.j.why, (await call(m['/perch/api/login/douyin/open'], 'POST')).s], [400, 'not-configured', 400]);
   const calls = [];
   const biliRequest = async (r) => { calls.push(r.op); return r.op === 'qr.start' ? { ok: true, key: 'KEY1', url: 'https://qr.example/login?token=SECRET_TOKEN&x=1' } : { ok: true, state: 'pending' }; };
   const douyinRequest = async (r) => { calls.push(r.op); return { ok: true }; };
@@ -150,7 +141,20 @@ test('路由：33 条；8 条 owner only 401/403、405+Allow、no-store；登录
   assert.deepEqual((await call(h.m['/perch/api/login/bilibili/cancel'], 'POST')).j, { ok: true, state: 'idle' });
   const open = await call(h.m['/perch/api/login/douyin/open'], 'POST');
   assert.equal(open.s, 200); assert.deepEqual(open.j, { ok: true, state: 'pending' }); noLeak(open, 'url', 'cookie');
-  assert.deepEqual(calls, ['qr.start', 'browser.start']);
+  assert.deepEqual(calls, ['qr.start', 'qr.poll', 'browser.start']);
+  const cookies2 = [], biliReq2 = async (r) => r.op === 'qr.start' ? { ok: true, key: 'k2', url: 'https://qr.example/login' } : { ok: true, state: 'success', cookie: 'SESSDATA=TEST' };
+  const dyReq2 = async (r) => r.op === 'browser.start' ? { ok: true } : { ok: true, loggedIn: true, cookie: 'sessionid=DY_SECRET' };
+  const h2 = host({ biliRequest: biliReq2, douyinRequest: dyReq2, onCookie: (ch, c) => cookies2.push([ch, c]) });
+  assert.equal((await call(h2.m['/perch/api/login/bilibili/begin'], 'POST')).s, 200);
+  const done1 = await call(h2.m['/perch/api/login/status'], 'GET'); assert.equal(done1.s, 200); assert.equal(done1.j.bilibili.loggedIn, true); assert.ok(!/SESSDATA|TEST|cookie/.test(done1.t));
+  assert.equal((await call(h2.m['/perch/api/login/douyin/open'], 'POST')).s, 200);
+  const done2 = await call(h2.m['/perch/api/login/status'], 'GET'); assert.equal(done2.j.douyin.loggedIn, true); assert.equal(done2.j.bilibili.loggedIn, true); assert.ok(!/sessionid|DY_SECRET|cookie/.test(done2.t));
+  assert.deepEqual(cookies2, [['bilibili', 'SESSDATA=TEST'], ['douyin', 'sessionid=DY_SECRET']]);
+  const h3 = host({ biliRequest: async () => { throw new Error('SECRET_FAIL'); }, douyinRequest: async () => { throw new Error('SECRET_FAIL'); } });
+  assert.deepEqual([(await call(h3.m['/perch/api/login/bilibili/begin'], 'POST')).s, (await call(h3.m['/perch/api/login/douyin/open'], 'POST')).s], [500, 500]);
+  const badSt = await call(h3.m['/perch/api/login/status'], 'GET'); assert.deepEqual([badSt.s, badSt.j], [200, { ok: true, bilibili: { state: 'failed', loggedIn: false }, douyin: { loggedIn: false } }]); noLeak(badSt, 'SECRET_FAIL');
+  const h4 = host({ loginManager: { status: () => { throw new Error('x'); }, biliStatus: () => { throw new Error('x'); }, douyinStatus: () => { throw new Error('x'); } } });
+  const st4 = await call(h4.m['/perch/api/login/status'], 'GET'); assert.deepEqual([st4.s, st4.j], [200, { ok: true, bilibili: { state: 'failed', loggedIn: false }, douyin: { loggedIn: false } }]);
   const P = '/perch/api/stickers', I = '/perch/api/stickers/import', D = '/perch/api/stickers/delete';
   const good = { bytesBase64: 'aGVsbG8=', mime: 'image/png', label: '猫', caption: '一张', scope: 'owner' };
   const imp = await call(h.m[I], 'POST', good);
