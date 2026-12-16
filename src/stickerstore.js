@@ -7,6 +7,8 @@ export const STICKER_BYTES_MAX = 5 * 1024 * 1024;
 export const STICKER_INDEX_VERSION = 1;
 const pickFs = (v) => (v && typeof v === 'object' ? v : fs);
 const BAD = (why = 'bad-input') => ({ ok: false, why });
+const outsideError = () => { const e = new Error('outside-media'); e.code = 'outside-media'; return e; };
+const isOutside = (e) => !!(e && e.code === 'outside-media');
 function canon(f, p) {
   let cur = resolve(p); const tail = [];
   for (;;) {
@@ -16,15 +18,26 @@ function canon(f, p) {
     tail.unshift(basename(cur)); cur = parent;
   }
 }
-/** target 的真实路径必须在 `<root>/media` 内（`..`/软链逃逸拒）；root/target 非串 → false。永不抛。 */
-export function isInsideMedia(root, target, fsImpl) {
+/** `<root>/media` 的真实路径：存在须真身就是 `<rootReal>/media`（软链/junction 指向外 → null）；不存在按 `<rootReal>/media` 预拼。 */
+function safeMedia(f, root) {
+  if (typeof root !== 'string' || root.trim() === '') return null;
+  const expected = join(canon(f, root), 'media'); let real = null;
+  try { real = f.realpathSync(join(root, 'media')); } catch (e) { if (!e || (e.code !== 'ENOENT' && e.code !== 'ENOTDIR')) return null; }
+  return real === null ? expected : real === expected ? expected : null;
+}
+/** target 必须词法在 `<root>/media` 下且「最近存在祖先 realpath + 余段」也在 media 真实路径下；否则 null。永不抛。 */
+function guardPath(f, root, target) {
   try {
-    if (typeof root !== 'string' || root.trim() === '' || typeof target !== 'string' || target.trim() === '') return false;
-    const f = pickFs(fsImpl);
-    const lexMedia = resolve(root, 'media'), lexTarget = resolve(target);
-    if (!lexTarget.startsWith(lexMedia + sep)) return false;
-    return canon(f, target).startsWith(join(canon(f, root), 'media') + sep);
-  } catch { return false; }
+    if (typeof target !== 'string' || target === '') return null;
+    const media = safeMedia(f, root); if (media === null) return null;
+    if (!resolve(target).startsWith(resolve(root, 'media') + sep)) return null;
+    const realT = canon(f, target);
+    return realT.startsWith(media + sep) ? { media, target: realT } : null;
+  } catch { return null; }
+}
+/** target 的真实路径必须在 `<root>/media` 内（`..`/软链/junction 逃逸拒）；坏入参 false。永不抛。 */
+export function isInsideMedia(root, target, fsImpl) {
+  try { return guardPath(pickFs(fsImpl), root, target) !== null; } catch { return false; }
 }
 /** png/jpg/jpeg/gif/webp → 对应扩展名；未知 → 'bin'。永不抛。 */
 export function stickerExt(mimeOrName) {
@@ -57,20 +70,19 @@ export function mediaPathFor(root, sticker, ext) {
 }
 /** 索引路径 `<root>/media/stickers/index.json`；坏 root → ''。永不抛。 */
 export function stickerLibPath(root) { return typeof root === 'string' && root !== '' ? join(root, 'media', 'stickers', 'index.json') : ''; }
-/** 读索引 → 条目数组；不存在/坏 JSON/坏结构 → []（不建文件）。永不抛。 */
+/** 读索引 → 条目数组；不存在/坏 JSON/坏结构/越界（media 软链或索引软链指外）→ []（不建文件）。永不抛。 */
 export function loadStickerLibrary(opts = {}) {
   try {
-    const o = opts && typeof opts === 'object' ? opts : {};
-    const p = stickerLibPath(o.root); if (!p) return [];
-    const j = JSON.parse(pickFs(o.fsImpl).readFileSync(p, 'utf8'));
-    if (!j || typeof j !== 'object' || !Array.isArray(j.stickers)) return [];
+    const o = opts && typeof opts === 'object' ? opts : {}, f = pickFs(o.fsImpl);
+    const p = stickerLibPath(o.root); if (!p || !guardPath(f, o.root, p)) return [];
+    const j = JSON.parse(f.readFileSync(p, 'utf8')); if (!j || typeof j !== 'object' || !Array.isArray(j.stickers)) return [];
     return j.stickers.filter((s) => s && typeof s === 'object' && !Array.isArray(s));
   } catch { return []; }
 }
 function writeIndex(f, root, library) {
   const idx = stickerLibPath(root), dir = dirname(idx);
-  f.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmp = `${idx}.tmp-${process.pid}-${Date.now()}`;
+  if (!guardPath(f, root, idx)) throw outsideError(); f.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!guardPath(f, root, dir)) throw outsideError(); const tmp = `${idx}.tmp-${process.pid}-${Date.now()}`; if (!guardPath(f, root, tmp)) throw outsideError();
   try { f.writeFileSync(tmp, JSON.stringify({ version: STICKER_INDEX_VERSION, stickers: library }), { mode: 0o600 }); f.renameSync(tmp, idx); }
   catch (e) { try { f.unlinkSync(tmp); } catch { /* 清理失败忽略 */ } throw e; }
 }
@@ -78,9 +90,8 @@ function dropEvicted(f, root, evicted) {
   for (const ev of Array.isArray(evicted) ? evicted : []) {
     try {
       const rp = ev && typeof ev.relPath === 'string' ? ev.relPath : ev && typeof ev.path === 'string' ? ev.path : null;
-      if (!rp) continue;
-      const abs = isAbsolute(rp) ? rp : resolve(root, rp);
-      if (isInsideMedia(root, abs, f)) { try { f.unlinkSync(abs); } catch { /* 已不存在 */ } }
+      if (!rp) continue; const abs = isAbsolute(rp) ? rp : resolve(root, rp);
+      if (guardPath(f, root, abs)) { try { f.unlinkSync(abs); } catch { /* 已不存在 */ } }
     } catch { /* 坏条目跳过 */ }
   }
 }
@@ -96,15 +107,12 @@ export function saveSticker(opts = {}) {
     const rawNow = o.now !== undefined ? o.now : input.now !== undefined ? input.now : Date.now();
     const nowMs = rawNow instanceof Date ? rawNow.getTime() : typeof rawNow === 'number' ? rawNow : NaN;
     if (!Number.isFinite(nowMs)) return BAD();
-    const mime = typeof val('mime') === 'string' ? val('mime') : null;
-    const channel = typeof val('channel') === 'string' ? val('channel') : null;
-    const scope = typeof val('scope') === 'string' ? val('scope') : null;
-    const label = typeof val('label') === 'string' ? val('label') : null;
+    const mime = typeof val('mime') === 'string' ? val('mime') : null, channel = typeof val('channel') === 'string' ? val('channel') : null;
+    const scope = typeof val('scope') === 'string' ? val('scope') : null, label = typeof val('label') === 'string' ? val('label') : null;
     const caption = typeof val('caption') === 'string' ? val('caption') : '';
-    const hex = createHash('sha256').update(bytes).digest('hex');
-    const id = `st_${hex.slice(0, 16)}`;
+    const hex = createHash('sha256').update(bytes).digest('hex'), id = `st_${hex.slice(0, 16)}`;
     const abs = mediaPathFor(root, { id, addedAt: nowMs, mime, source: val('source') }, stickerExt(mime));
-    if (!abs || !isInsideMedia(root, abs, f)) return BAD('outside-media');
+    if (!abs || !guardPath(f, root, abs) || !guardPath(f, root, stickerLibPath(root))) return BAD('outside-media');
     const library = loadStickerLibrary({ root, fsImpl: f });
     const dup = library.find((s) => s && s.fingerprint === hex);
     if (dup) return { ok: true, library, status: 'deduped', sticker: dup };
@@ -124,18 +132,18 @@ export function saveSticker(opts = {}) {
     dropEvicted(f, root, col.evicted);
     writeIndex(f, root, enriched);
     return { ok: true, library: enriched, status: col.status, sticker: enriched.find((s) => s && s.fingerprint === hex) || col.sticker, evicted: col.evicted || [] };
-  } catch { return BAD('io'); }
+  } catch (e) { return BAD(isOutside(e) ? 'outside-media' : 'io'); }
 }
-/** 无 index.json 时扫各 `<yyyymmdd>` 目录重建最小条目并写回索引；有索引直接用。永不抛。 */
+/** 无 index.json 时扫各 `<yyyymmdd>` 目录重建最小条目并写回索引；有索引直接用；越界/软链拒。永不抛。 */
 export function rebuildStickerLibrary(opts = {}) {
   try {
     const o = opts && typeof opts === 'object' ? opts : {}, f = pickFs(o.fsImpl), root = o.root;
     if (typeof root !== 'string' || root.trim() === '') return { ...BAD(), library: [] };
-    const idx = stickerLibPath(root);
+    const idx = stickerLibPath(root), base = join(root, 'media', 'stickers');
+    if (safeMedia(f, root) === null || !guardPath(f, root, idx) || !guardPath(f, root, base)) return { ...BAD('outside-media'), library: [] };
     let has = false; try { f.readFileSync(idx); has = true; } catch { has = false; }
     if (has) return { ok: true, library: loadStickerLibrary({ root, fsImpl: f }) };
-    const base = join(root, 'media', 'stickers'), out = [], seen = new Set();
-    let entries = [];
+    const out = [], seen = new Set(); let entries = [];
     try { entries = f.readdirSync(base, { withFileTypes: true }); } catch { return { ok: true, library: [] }; }
     for (const d of entries) {
       const dn = typeof d === 'string' ? d : d.name;
@@ -145,25 +153,25 @@ export function rebuildStickerLibrary(opts = {}) {
         const m = /^(st_[A-Za-z0-9]+)_([A-Za-z0-9_-]+)\.([A-Za-z0-9]+)$/.exec(String(fn));
         if (!m || seen.has(m[1])) continue;
         seen.add(m[1]);
-        const ext = m[3].toLowerCase();
-        const mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : null;
+        const ext = m[3].toLowerCase(), mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : null;
         const t = Date.UTC(+dn.slice(0, 4), +dn.slice(4, 6) - 1, +dn.slice(6, 8));
         out.push({ id: m[1], fingerprint: m[1].slice(3), channel: null, scope: null, visibility: 'owner', mime, label: null, caption: '', addedAt: Number.isFinite(t) ? t : 0, lastUsedAt: null, usedCount: 0, relPath: `media/stickers/${dn}/${fn}` });
       }
     }
     writeIndex(f, root, out);
     return { ok: true, library: out };
-  } catch { return { ok: false, why: 'io', library: [] }; }
+  } catch (e) { return { ...BAD(isOutside(e) ? 'outside-media' : 'io'), library: [] }; }
 }
-/** 淘汰（30 天/上限）+ 删 media 内被淘汰文件 + 写索引。永不抛。 */
+/** 淘汰（30 天/上限）+ 删 media 内被淘汰文件 + 写索引；越界/软链拒。永不抛。 */
 export function pruneStickerLibrary(opts = {}) {
   try {
     const o = opts && typeof opts === 'object' ? opts : {}, f = pickFs(o.fsImpl), root = o.root;
     if (typeof root !== 'string' || root.trim() === '') return BAD();
+    if (safeMedia(f, root) === null) return BAD('outside-media');
     const now = o.now !== undefined ? o.now : Date.now();
     const ev = evictStickers(loadStickerLibrary({ root, fsImpl: f }), now);
     dropEvicted(f, root, ev.evicted);
     writeIndex(f, root, ev.library);
     return { ok: true, library: ev.library, evicted: ev.evicted };
-  } catch { return BAD('io'); }
+  } catch (e) { return BAD(isOutside(e) ? 'outside-media' : 'io'); }
 }
