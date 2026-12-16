@@ -1,4 +1,4 @@
-/* 第 4 层 · QQ OneBot 11 标准子集 WebSocket 客户端；永不抛/永不 reject；凭据只进连接 url query，不进 status/错误文案。 */
+﻿/* 绗?4 灞?路 QQ OneBot 11 鏍囧噯瀛愰泦 WebSocket 瀹㈡埛绔紱姘镐笉鎶?姘镐笉 reject锛涘嚟鎹彧杩涜繛鎺?url query锛屼笉杩?status/閿欒鏂囨銆?*/
 import { inbound, outbound, backoffMs, qqCapabilities } from './qqadapter.js';
 import { deliveryResult } from './adaptercontract.js';
 export const ALLOWED_ACTIONS = Object.freeze(['send_private_msg', 'send_group_msg', 'send_msg', 'delete_msg', 'get_msg', 'get_forward_msg', 'get_login_info',
@@ -8,12 +8,15 @@ const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Arra
 const isStr = (v) => typeof v === 'string' && v.trim() !== '';
 const idStr = (v) => ((typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v !== '') ? String(v) : null);
 const ZERO = Object.freeze({ connected: false, bridge: false, accountOnline: false, identityMatch: false, canSend: false });
-
 export function createOneBotClient(options) {
   const opt = isObj(options) ? options : {};
   const rawWsUrl = rd(opt, 'wsUrl'), rawToken = rd(opt, 'accessToken'), rawExpected = rd(opt, 'expectedAccountId');
   const wsUrl = isStr(rawWsUrl) ? rawWsUrl.trim() : '', accessToken = isStr(rawToken) ? rawToken : '';
-  const WS = rd(opt, 'WebSocket'), backoffOpt = rd(opt, 'backoff'), onEvent = rd(opt, 'onEvent'), onStatus = rd(opt, 'onStatus');
+  const connUrl = (() => { let u = wsUrl; if (accessToken !== '') { let t = ''; try { t = encodeURIComponent(accessToken); } catch { t = ''; } if (t !== '') u += (u.includes('?') ? '&' : '?') + 'access_token=' + t; } return u; })();
+  const secrets = [connUrl, accessToken, wsUrl].filter((x) => x !== '');
+  const redact = (v) => { if (typeof v !== 'string' || v === '') return null; let s = v; for (const x of secrets) s = s.split(x).join('***'); return s.length > 500 ? s.slice(0, 500) : s; };
+  const rawWS = rd(opt, 'WebSocket'), backoffOpt = rd(opt, 'backoff'), onEvent = rd(opt, 'onEvent'), onStatus = rd(opt, 'onStatus');
+  const WS = typeof rawWS === 'function' ? rawWS : rawWS === undefined && typeof globalThis !== 'undefined' && typeof globalThis.WebSocket === 'function' ? globalThis.WebSocket : null;
   const expected = isStr(rawExpected) ? rawExpected : idStr(rawExpected);
   const nowRaw = rd(opt, 'now'), nowFn = typeof nowRaw === 'function' ? nowRaw : Date.now;
   const timersRaw = rd(opt, 'timers'), timers = isObj(timersRaw) ? timersRaw : {};
@@ -22,7 +25,6 @@ export function createOneBotClient(options) {
   const clearT = typeof clearRaw === 'function' ? (id) => clearRaw.call(timers, id) : (id) => clearTimeout(id);
   const pos = (k, d) => { const v = rd(opt, k); return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : d; };
   const callTimeoutMs = pos('callTimeoutMs', 15000), minSendIntervalMs = pos('minSendIntervalMs', 0);
-
   let running = false, connected = false, metaSeen = false, identityOk = false, sock = null, retry = 0, reTimer = null, seq = 0, nextAt = -Infinity;
   const pending = new Map(), rateJobs = [];
   const clr = (id) => { if (id != null) { try { clearT(id); } catch {} } };
@@ -39,11 +41,12 @@ export function createOneBotClient(options) {
     reTimer = t === undefined ? null : t;
   };
   const drainPending = (why) => { for (const [, p] of pending) { clr(p.timer); p.resolve({ ok: false, why }); } pending.clear(); };
-  const down = (s) => { if (s !== sock) return; sock = null; connected = false; metaSeen = false; identityOk = false; drainPending('closed'); notify(); scheduleReconnect(); };
+  const drainRate = () => { while (rateJobs.length > 0) { const j = rateJobs.shift(); clr(j.timer); j.resolve({ ok: false, why: 'closed' }); } };
+  const down = (s) => { if (s !== sock) return; sock = null; connected = false; metaSeen = false; identityOk = false; drainPending('closed'); drainRate(); try { if (typeof s.close === 'function') s.close(); } catch {} notify(); scheduleReconnect(); };
   const normalizeResp = (m) => {
     const rawSt = rd(m, 'status'), st = rawSt === 'ok' || rawSt === 'failed' || rawSt === 'async' ? rawSt : 'failed';
     const r = { ok: st === 'ok', status: st, retcode: rd(m, 'retcode'), data: rd(m, 'data') };
-    for (const k of ['message', 'wording']) { const v = rd(m, k); if (typeof v === 'string' && v !== '') r[k] = v; }
+    for (const k of ['message', 'wording']) { const v = redact(rd(m, k)); if (v !== null) r[k] = v; }
     return r;
   };
   const handleRaw = (data) => {
@@ -69,11 +72,9 @@ export function createOneBotClient(options) {
   };
   const connect = () => {
     if (sock !== null) return { ok: true, why: null };
-    let url = wsUrl;
-    if (accessToken !== '') { let tok = ''; try { tok = encodeURIComponent(accessToken); } catch { tok = ''; } if (tok !== '') url += (url.includes('?') ? '&' : '?') + 'access_token=' + tok; }
     if (typeof WS !== 'function') { scheduleReconnect(); return { ok: false, why: 'connect-failed' }; }
     let s;
-    try { s = new WS(url); if (s === null || s === undefined) throw new Error('no-socket'); sock = s; } catch { sock = null; scheduleReconnect(); return { ok: false, why: 'connect-failed' }; }
+    try { s = new WS(connUrl); if (s === null || s === undefined) throw new Error('no-socket'); sock = s; } catch { sock = null; scheduleReconnect(); return { ok: false, why: 'connect-failed' }; }
     const onOpen = () => { try { if (sock !== s) return; connected = true; retry = 0; notify(); } catch {} };
     const onMsg = (ev) => { try { if (sock !== s) return; handleRaw(isObj(ev) && rd(ev, 'data') !== undefined ? rd(ev, 'data') : ev); } catch {} };
     try { s.onopen = onOpen; s.onmessage = onMsg; s.onclose = () => { try { down(s); } catch {} }; s.onerror = () => { try { down(s); } catch {} }; }
@@ -95,8 +96,7 @@ export function createOneBotClient(options) {
       clr(reTimer); reTimer = null;
       const s = sock; sock = null;
       if (s) { try { if (typeof s.close === 'function') s.close(); } catch {} }
-      drainPending('closed');
-      while (rateJobs.length > 0) { const j = rateJobs.shift(); clr(j.timer); j.resolve({ ok: false, why: 'closed' }); }
+      drainPending('closed'); drainRate();
       nextAt = -Infinity; notify();
       return { ok: true, why: null };
     } catch { return { ok: false, why: 'internal-error' }; }
