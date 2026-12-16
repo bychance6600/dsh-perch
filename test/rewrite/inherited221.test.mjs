@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LEGACY_TYPE_MAP, convertLegacyEvent, isHerJudgment, assertCopyDir } from '../../src/ledgerimport.js';
+import { LEGACY_TYPE_MAP, convertLegacyEvent, isHerJudgment, assertCopyDir, assertCopySource } from '../../src/ledgerimport.js';
 import { INHERITED_VERSION, isDirtyInheritedText, inheritedDirtyReason, buildInheritedView, selfPageWithInherited } from '../../src/inheritedview.js';
 import { buildEvaluations, evaluateSelfRelation, buildMigratedEvents, materializeLedger } from '../../src/migrateeval.js';
 const oldEv = (over = {}) => ({ id: 'ev_1', v: 1, ts: '2026-12-17T00:00:00.000Z', type: 'utterance', source: 'system', text: '这是她说过的一句话。', refs: [], ...over });
@@ -45,8 +45,7 @@ test('归属：reflect→think+system；isHerJudgment 只认 judgment+her；eval
   assert.equal(withSysJudgment.counts.classes.judgment.migrated, 0);
 });
 test('buildInheritedView：kept 如实、脏数据/世界书过滤并记 reason、不输出 name、不改入参、坏入参不抛', () => {
-  const before = JSON.stringify(SNAP);
-  const v = buildInheritedView(SNAP);
+  const before = JSON.stringify(SNAP), v = buildInheritedView(SNAP);
   assert.equal(v.version, INHERITED_VERSION); assert.equal(v.source, 'inherited-6.2');
   assert.deepEqual(v.judgments.map((j) => j.text), ['好判断一', '好判断二']);
   assert.deepEqual(v.judgments[0], { text: '好判断一', from: 'beliefs', status: 'active', confidence: 0.5 });
@@ -55,8 +54,7 @@ test('buildInheritedView：kept 如实、脏数据/世界书过滤并记 reason�
   assert.deepEqual(v.impressions, [{ person: '煎饼', text: '主人。', count: 3550 }]);
   assert.deepEqual(v.notes, [{ text: '旧事约定一', at: 111 }, { text: '旧事约定二' }]);
   assert.deepEqual(v.milestones, [{ label: 'stage', value: 4 }, { label: 'stageName', value: '整合' }, { label: 'day', value: 43 }]);
-  assert.deepEqual(v.counts, { judgmentsKept: 2, impressionsKept: 1, impressionsPeople: 1, notesKept: 2, selfKept: 2, worldbookIgnored: 6,
-    judgmentsTotal: 6, peopleTotal: 3, impressionsNonEmpty: 2, notesTotal: 3, selfTotal: 2, boundariesTotal: 2 });
+  assert.deepEqual(v.counts, { judgmentsKept: 2, impressionsKept: 1, impressionsPeople: 1, notesKept: 2, selfKept: 2, worldbookIgnored: 6, judgmentsTotal: 6, peopleTotal: 3, impressionsNonEmpty: 2, notesTotal: 3, selfTotal: 2, boundariesTotal: 2 });
   assert.deepEqual([v.filtered.beliefs, v.filtered.selfStatements, v.filtered.boundaries, v.filtered.impressions, v.filtered.notes, v.filtered.worldbookIgnored], [4, 0, 1, 1, 1, 6]);
   assert.deepEqual(v.filtered.reasons.beliefs.map((r) => r.reason), ['name-mixed', 'wrong-name', 'mixed-identities', 'same-person']);
   assert.deepEqual(v.filtered.reasons.boundaries.map((r) => r.reason), ['mixed-identities']);
@@ -70,8 +68,7 @@ test('buildInheritedView：kept 如实、脏数据/世界书过滤并记 reason�
   assert.equal(inheritedDirtyReason('云雀和云湄是姐妹'), 'mixed-identities'); assert.equal(inheritedDirtyReason('把音量拧小和云雀'), 'mixed-identities');
   for (const t of ['正常的一句话', '', null, 7, undefined]) assert.equal(isDirtyInheritedText(t), false, String(t));
   for (const bad of [undefined, null, 7, {}, { snapshot: null }, { snapshot: { model: { beliefs: 'x' } } }]) {
-    assert.doesNotThrow(() => buildInheritedView(bad));
-    const b = buildInheritedView(bad);
+    assert.doesNotThrow(() => buildInheritedView(bad)); const b = buildInheritedView(bad);
     assert.equal(Array.isArray(b.judgments), true); assert.equal(b.version, INHERITED_VERSION);
   }
   const boom = buildInheritedView({ snapshot: { get model() { throw new Error('boom'); } } });
@@ -83,26 +80,22 @@ test('selfPageWithInherited：her judgment 事件 + inherited.judgments；impres
   const evs = [
     { id: 'e1', seq: 1, ts: 't', type: 'judgment', source: { kind: 'her', person_id: null }, body: '她的判断事件', tags: [], refs: [] },
     { id: 'e2', seq: 2, ts: 't', type: 'judgment', source: { kind: 'system', person_id: null }, body: '系统判断不算', tags: [], refs: [] },
-    { id: 'e3', seq: 3, ts: 't', type: 'think', source: { kind: 'her', person_id: null }, body: '想法不算', tags: [], refs: [] },
-  ];
+    { id: 'e3', seq: 3, ts: 't', type: 'think', source: { kind: 'her', person_id: null }, body: '想法不算', tags: [], refs: [] }];
   const page = selfPageWithInherited({ events: evs, inherited: v });
   assert.deepEqual(page.judgments.map((j) => [j.from, j.text]), [['event', '她的判断事件'], ['beliefs', '好判断一'], ['beliefs', '好判断二']]);
   assert.equal(page.judgments[0].id, 'e1');
   assert.deepEqual(page.impressions, v.impressions); assert.deepEqual(page.notes, v.notes); assert.equal(page.inherited, v);
   for (const k of ['statements', 'boundaries', 'milestones', 'judgments', 'impressions', 'notes']) assert.equal(Array.isArray(page[k]), true, k);
-  assert.doesNotThrow(() => selfPageWithInherited({ events: 'x', inherited: null }));
-  assert.doesNotThrow(() => selfPageWithInherited());
+  assert.doesNotThrow(() => selfPageWithInherited({ events: 'x', inherited: null })); assert.doesNotThrow(() => selfPageWithInherited());
   assert.deepEqual(selfPageWithInherited({ events: [], inherited: v }).judgments.map((j) => j.text), ['好判断一', '好判断二']);
 });
 test('buildEvaluations inherited：counts/filtered + 少量抽样（不全量落正文）；selfRelation 判断证据含继承', () => {
-  const v = buildInheritedView(SNAP);
-  const ev = buildEvaluations({ events: [], sourceEvents: [], inherited: v });
+  const v = buildInheritedView(SNAP), ev = buildEvaluations({ events: [], sourceEvents: [], inherited: v });
   assert.equal(ev.inherited.version, INHERITED_VERSION);
   assert.equal(ev.inherited.counts.judgmentsKept, 2); assert.equal(ev.inherited.filtered.worldbookIgnored, 6);
   assert.deepEqual(ev.inherited.samples.judgments.map((j) => j.text), ['好判断一', '好判断二']);
   const big = buildInheritedView({ snapshot: { model: { beliefs: Array.from({ length: 5 }, (_, i) => ({ text: '判断' + i })) } } });
-  const olds = [oldEv({ id: 'r', type: 'reflect', source: 'tool' }), oldEv({ id: 'a' })];
-  const mig = materializeLedger(buildMigratedEvents(olds).events).events;
+  const olds = [oldEv({ id: 'r', type: 'reflect', source: 'tool' }), oldEv({ id: 'a' })], mig = materializeLedger(buildMigratedEvents(olds).events).events;
   const ev2 = buildEvaluations({ events: mig, sourceEvents: olds, inherited: big });
   assert.equal(ev2.inherited.samples.judgments.length, 3);
   assert.equal(JSON.stringify(ev2).includes('判断4'), false); // 第 4 条起不进评测输出
@@ -161,5 +154,13 @@ test('审查 BLOCK：--inherited 目录/文件 junction 逃出 copyRoot 或真�
     assert.equal(r.status, 3, r.stdout + r.stderr); assert.equal(JSON.parse(r.stdout).why, 'outside-copy');
     assert.equal((r.stdout + r.stderr).includes('外部机密'), false); assert.equal(existsSync(out), false);
     assert.deepEqual(assertCopyDir({ dir: link, copyRoot: root }), { ok: false, why: 'outside-copy' }); // 库函数同样拒绝
+    assert.equal(assertCopySource({ sourceFile: join(link, 'derived-6.2', 'snapshot-6.2.json'), copyRoot: root }).ok, false); // 现有文件实链判定
   }
+  rmSync(link, { recursive: true, force: true });
+  const dd = join(root, 'inherited-6.2', 'derived-6.2'), leak = join(base, 'leak.json'); mkdirSync(dd, { recursive: true }); writeFileSync(leak, secret);
+  try { symlinkSync(leak, join(dd, 'snapshot-6.2.json'), 'file'); } catch { return; } // Windows 无权限建文件符号链接（EPERM）→ 跳过；realpath 判定已由上面 junction 两个用例覆盖
+  assert.equal(assertCopySource({ sourceFile: join(dd, 'snapshot-6.2.json'), copyRoot: root }).ok, false); // 文件自身符号链接→外部：库层拒绝
+  const r2 = spawnSync(process.execPath, [cli, '--source', src, '--copy-root', root, '--out', out], { encoding: 'utf8' });
+  assert.equal(r2.status, 3, r2.stdout + r2.stderr); assert.equal(JSON.parse(r2.stdout).why, 'outside-copy');
+  assert.equal((r2.stdout + r2.stderr).includes('外部机密'), false); assert.equal(existsSync(out), false);
 });

@@ -1,8 +1,4 @@
-/**
- * 第 9 层 · 继承 6.2 派生视图（core-221）：把 inherited-6.2/derived-6.2 接进新「她是谁」派生。
- * 纯函数：不改入参、不写盘、不读时钟、永不抛；worldbook 整体忽略（只记条数，不进任何 section）；
- * 脏文本（错名「把音量拧小」、云雀/云湄混写、同一个人）逐项计入 filtered 并给 reason，kept 计数如实。
- */
+/** 第 9 层 · 继承 6.2 派生视图（core-221）：纯函数、不改入参、不写盘、不读时钟、永不抛；worldbook 整体忽略只记条数；脏文本逐项计入 filtered 并给 reason，kept 如实。 */
 import { isHerJudgment } from './ledgerimport.js';
 import { selfPage } from './selfpage.js';
 export const INHERITED_VERSION = 'inherited-6.2:v1';

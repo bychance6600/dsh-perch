@@ -51,7 +51,10 @@ let inherited;
 let inhOk = false; try { inhOk = fs.statSync(inhDerived).isDirectory(); } catch { inhOk = false; }
 if (!inhOk) { errs.snapshot = errs.people = errs.notes = 'missing:inherited-6.2/derived-6.2'; inherited = buildInheritedView({ errors: errs }); inhGaps.push('inherited：missing:inherited-6.2/derived-6.2（目录缺失，空继承）'); }
 else {
-  const readInh = (key, name) => { let txt; try { txt = fs.readFileSync(path.join(inhDerived, name), 'utf8'); } catch { errs[key] = `missing:${name}`; inhGaps.push(`inherited：missing:${name}（空处理）`); return undefined; }
+  const readInh = (key, name) => { const file = path.join(inhDerived, name);
+    // core-221 r2：读取前复核文件自身 realpath（文件符号链接→copyRoot 外/.dsh* 链 → exit 3，不读不写）
+    if (fs.existsSync(file) && !assertCopySource({ sourceFile: file, copyRoot: opts.copyRoot }).ok) { console.log(JSON.stringify({ ok: false, why: 'outside-copy' })); process.exit(3); }
+    let txt; try { txt = fs.readFileSync(file, 'utf8'); } catch { errs[key] = `missing:${name}`; inhGaps.push(`inherited：missing:${name}（空处理）`); return undefined; }
     try { return JSON.parse(txt); } catch { errs[key] = `bad-json:${name}`; inhGaps.push(`inherited：bad-json:${name}（空处理）`); return undefined; } };
   inherited = buildInheritedView({ snapshot: readInh('snapshot', INH_FILES.snapshot), people: readInh('people', INH_FILES.people), notes: readInh('notes', INH_FILES.notes), worldbook: readInh('worldbook', INH_FILES.worldbook), errors: errs });
 }
