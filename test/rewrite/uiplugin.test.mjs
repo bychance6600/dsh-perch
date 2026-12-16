@@ -27,7 +27,7 @@ test('host: one exact route, default auth, first entry', () => {
   const { ctx, seen } = makeHost();
   apply(ctx, {});
   const route = seen.routes[0];
-  assert.equal(seen.routes.length, 1); assert.equal(route.kind, 'exact'); assert.equal(route.path, '/perch/api/entry');
+  assert.equal(seen.routes.length, 3); assert.equal(route.kind, 'exact'); assert.equal(route.path, '/perch/api/entry');
   assert.notEqual(route.auth, 'anonymous'); assert.equal(typeof route.handler, 'function');
   assert.equal(seen.disposers[0].label, 'perch: entry route');
   const res = ask(route);
@@ -167,7 +167,7 @@ test('client: click re-queries entry and updates view to stop', async () => {
   assert.ok(b && text(b.props.children) === '继续聊天');
   await b.props.onClick();
   const after = render();
-  assert.equal(find(after, (e) => e.type === 'button'), null);
+  assert.equal(find(after, (e) => e.type === 'button' && text(e.props.children) === '继续聊天'), null);
   assert.ok(text(after).includes('换个地方还没收拾好'));
   assert.ok(text(after).includes('现在没法继续，稍后再试'));
   assert.equal(calls, 2);

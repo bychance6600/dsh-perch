@@ -1,8 +1,11 @@
 import { continueEntry } from '../src/continueentry.js';
+import { readEvents } from '../src/snapshot.js';
+import { readToday } from '../src/dayread.js';
+import { readBodies } from '../src/readbodies.js';
 
 export const inject = ['webServer'];
 
-const ENTRY_PATH = '/perch/api/entry';
+const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_PATH = '/perch/api/bodies';
 const JSON_TYPE = 'application/json; charset=utf-8';
 
 function fail(res) {
@@ -12,6 +15,58 @@ function fail(res) {
     res.setHeader('Cache-Control', 'no-store');
     res.end('{"ok":false,"reason":"server-error"}');
   } catch { /* handler never throws */ }
+}
+
+function send(res, data) {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', JSON_TYPE);
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(data));
+}
+
+function eventsOf(config) {
+  try { if (!config || typeof config.ledgerFile !== 'string' || config.ledgerFile === '') return { ok: false }; return { ok: true, events: readEvents(config.ledgerFile) }; } catch { return { ok: false }; }
+}
+function readerOf(config) {
+  let id = 'dsh-perch';
+  try { if (config && typeof config.instanceId === 'string' && config.instanceId !== '') id = config.instanceId; } catch { /* keep default */ }
+  return { viewer: 'owner', instanceId: id };
+}
+function grantsOf(config) { try { return Array.isArray(config.grants) ? config.grants : []; } catch { return []; } }
+function getOnly(run) {
+  return function handler(req, res) {
+    try {
+      if (!req || req.method !== 'GET') { res.statusCode = 405; res.setHeader('Allow', 'GET'); res.end(); return; }
+      send(res, run(req));
+    } catch { fail(res); }
+  };
+}
+function todayHandler(config) {
+  return getOnly((req) => {
+    const q = new URL(req.url, 'http://x').searchParams;
+    const opts = { date: q.get('date'), timeZone: q.get('tz') || 'UTC', grants: grantsOf(config), now: Date.now() };
+    const ev = eventsOf(config);
+    const r = readToday(ev.ok ? ev.events : [], readerOf(config), opts);
+    if (ev.ok && r && r.ok === true) return r;
+    const why = r && r.ok === false && (r.reason || r.state);
+    if (why === 'unauthenticated' || why === 'bad-date') return { ok: false, reason: why };
+    return { ok: false, reason: 'read-failed' };
+  });
+}
+function bodiesHandler(config) {
+  return getOnly((req) => {
+    const q = new URL(req.url, 'http://x').searchParams;
+    let maxLen;
+    if (q.has('maxLen')) { maxLen = Number(q.get('maxLen')); if (!Number.isInteger(maxLen) || maxLen <= 0) return { ok: false, reason: 'bad-request' }; }
+    const raw = q.get('ids');
+    const ids = raw ? raw.split(',').map((s) => s.trim()).filter((s) => s !== '') : [];
+    const ev = eventsOf(config);
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const opts = { grants: grantsOf(config), now: Date.now() };
+    if (maxLen !== undefined) opts.maxLen = maxLen;
+    const r = readBodies(ev.events, ids, readerOf(config), opts);
+    return r && r.ok === true ? r : { ok: false, reason: 'bad-request' };
+  });
 }
 
 export function apply(ctx, config = {}) {
@@ -47,5 +102,9 @@ export function apply(ctx, config = {}) {
       },
     };
     ctx.effect(() => server.register(route), 'perch: entry route');
+  } catch { /* registration failure never propagates */ }
+  try {
+    ctx.effect(() => server.register({ kind: 'exact', path: TODAY_PATH, handler: todayHandler(config) }), 'perch: today route');
+    ctx.effect(() => server.register({ kind: 'exact', path: BODIES_PATH, handler: bodiesHandler(config) }), 'perch: bodies route');
   } catch { /* registration failure never propagates */ }
 }
