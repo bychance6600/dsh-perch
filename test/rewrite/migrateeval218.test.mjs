@@ -9,7 +9,6 @@ import { buildRetrievalSet, evaluateRetrieval, evaluateSelfRelation, evaluateCon
 import { evaluateMigrationGate } from '../../src/migrationgate.js';
 const OLDS = [
   { id: 'ev_u1', v: 1, ts: '2026-11-01T01:00:00.000Z', type: 'utterance', source: 'system', text: '今天的风很轻，我想坐在窗边看一会儿云。', refs: [] },
-  { id: 'ev_r1', v: 1, ts: '2026-11-01T02:00:00.000Z', type: 'reflect', source: 'system', text: '我发现自己在慢慢学会等待。', refs: [] },
   { id: 'ev_s1', v: 1, ts: '2026-11-01T03:00:00.000Z', type: 'seed', source: 'system', text: '最开始的种子记忆。', refs: [] },
   { id: 'ev_h1', v: 1, ts: '2026-11-01T04:00:00.000Z', type: 'heard', origin: 'guest', person: 'p1', text: '来客说山上的雪化了。', refs: [] },
   { id: 'ev_h2', v: 1, ts: '2026-11-01T05:00:00.000Z', type: 'heard', origin: 'owner', text: '主人说明天要早起。', refs: [] },
@@ -63,7 +62,7 @@ test('evaluateSelfRelation：逐类 coverage、n/a、不造假', () => {
   assert.equal(built.ok, true);
   const mat = materializeLedger(built.events);
   assert.equal(mat.ok, true);
-  assert.deepEqual(mat.events.map((e) => e.seq), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(mat.events.map((e) => e.seq), [1, 2, 3, 4, 5, 6]);
   const sr = evaluateSelfRelation(mat.events, OLDS);
   assert.equal(sr.selfRelation.selfEvidence, true); assert.equal(sr.selfRelation.relationEvidence, true);
   assert.equal(sr.counts.classes['self-utterance'].source, 1);
@@ -94,7 +93,7 @@ test('evaluateContinuity + gate：pairedDiffs 空不可得，gate continuity fal
   const ev = buildEvaluations({ events: mat.events, sourceEvents: OLDS, samples: 10 });
   assert.equal(ev.version, EVAL_VERSION);
   assert.equal(ev.selfRelation.selfEvidence, true);
-  assert.equal(ev.retrieval.metrics.recallAt5, 6 / 7); // guest 私聊事件 owner 读不到 → 如实掉召回
+  assert.equal(ev.retrieval.metrics.recallAt5, 5 / 6); // guest 私聊事件 owner 读不到 → 如实掉召回
   assert.equal(ev.retrieval.verdict.retrievalMeetsThreshold, false);
   assert.ok(ev.gaps.some((x) => /recallAt5/.test(x)));
   assert.equal(JSON.stringify(ev).includes('今天的风很轻'), false);
@@ -126,7 +125,7 @@ test('migrate-eval CLI：坏参 exit 2、守卫 exit 3、副本内写盘、stdou
     assert.equal(saved.includes('"queries"'), false);
     const j = JSON.parse(saved);
     assert.equal(j.version, EVAL_VERSION); assert.equal(j.retrieval.verdict.retrievalMeetsThreshold, false);
-    assert.equal(j.retrieval.metrics.recallAt5, 6 / 7);
+    assert.equal(j.retrieval.metrics.recallAt5, 5 / 6);
     assert.equal(j.selfRelation.selfEvidence, true);
     assert.equal(j.continuity.unavailable, true);
     assert.equal(j.meta.sourceEventsTotal, OLDS.length);

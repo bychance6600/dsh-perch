@@ -2,7 +2,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { convertLegacyEvent } from './ledgerimport.js';
+import { convertLegacyEvent, isHerJudgment } from './ledgerimport.js';
+import { asInheritedView } from './inheritedview.js';
 import { search } from './search.js';
 import { filterReadable } from './acl.js';
 import { openLedger } from './ledger.js';
@@ -160,7 +161,7 @@ function oldClass(o) {
 }
 const NEW_PRED = {
   'self-utterance': (e, s) => e.type === 'utterance' && s === 'her',
-  judgment: (e) => e.type === 'judgment',
+  judgment: (e) => isHerJudgment(e), // core-221：只认 her 的 judgment
   'identity-seed': (e, s, t) => e.type === 'utterance' && s === 'system' && t,
   // core-220：迁移后判定按 source.kind（与 audienceOf 修正对齐），不再依赖 audience
   'heard-guest': (e, s) => e.type === 'see' && s === 'other' && isObj(e.source) && typeof e.source.person_id === 'string' && e.source.person_id.trim() !== '',
@@ -173,25 +174,32 @@ function mappedOk(cls, e) {
   return Object.hasOwn(NEW_PRED, cls) ? NEW_PRED[cls](e, s, Array.isArray(e.tags) && e.tags.includes('old-account')) : false;
 }
 /** 自我/关系证据逐类 coverage：按旧事件分类、按 id 找迁移后事件验新口径；旧类为 0 → n/a 不判失败但写 gaps。永不抛。 */
-export function evaluateSelfRelation(events, sourceEvents) {
+export function evaluateSelfRelation(events, sourceEvents, inherited) {
   try {
     const cur = Array.isArray(events) ? events : [], old = Array.isArray(sourceEvents) ? sourceEvents : [];
     const curById = new Map();
     for (const e of cur) if (isObj(e) && typeof e.id === 'string' && !curById.has(e.id)) curById.set(e.id, e);
     const all = [...SELF_CLASSES, ...REL_CLASSES], source = {}, migrated = {}, counts = {}, gaps = [];
     for (const c of all) { source[c] = 0; migrated[c] = 0; }
+    // core-221：judgment 证据 = her 的 judgment 事件（过滤 source.kind）+ inherited.judgments；未传 inherited → 只算 her judgment 事件
+    let herJudgments = 0;
+    for (const e of cur) { try { if (isHerJudgment(e)) herJudgments += 1; } catch { /* 坏项跳过 */ } }
+    const inh = inherited === undefined ? null : asInheritedView(inherited);
+    const inhCount = inh && Array.isArray(inh.judgments) ? inh.judgments.length : 0;
     for (const o of old) {
       if (!isObj(o)) continue;
       const c = oldClass(o);
       if (c === null) continue;
       source[c] += 1;
+      if (c === 'judgment') continue; // 不再按 id 对 reflect→judgment（reflect 现为 think）
       const m = typeof o.id === 'string' ? curById.get(o.id) : undefined;
       if (m !== undefined && mappedOk(c, m)) migrated[c] += 1;
     }
+    migrated.judgment = herJudgments + inhCount;
     for (const c of all) {
       const s = source[c], m = migrated[c];
       if (s === 0) { counts[c] = { source: 0, migrated: m, ok: 'n/a' }; gaps.push(`selfRelation：旧账无 ${c} 记录（n/a，不判失败）${m > 0 ? `；迁移后却有 ${m} 条` : ''}`); }
-      else { const ok = s === m; counts[c] = { source: s, migrated: m, ok }; if (!ok) gaps.push(`selfRelation：${c} 覆盖不符 source=${s} migrated=${m}`); }
+      else { const ok = c === 'judgment' ? m >= s : s === m; counts[c] = { source: s, migrated: m, ok }; if (!ok) gaps.push(`selfRelation：${c} 覆盖不符 source=${s} migrated=${m}`); }
     }
     const selfEvidence = SELF_CLASSES.every((c) => counts[c].ok !== false) && SELF_CLASSES.some((c) => source[c] > 0);
     const relationEvidence = REL_CLASSES.every((c) => counts[c].ok !== false) && REL_CLASSES.some((c) => source[c] > 0);
@@ -257,7 +265,15 @@ export function evaluateGeneration(judged) {
   } catch { return { typeConfusionRate: null, evidenceFreeAssertionRate: null, generationMeetsThreshold: false, n: 0, gaps: ['生成型指标未测：需要答案评测 judged 样本'] }; }
 }
 /** evaluations JSON 形状（version/retrieval/selfRelation/continuity/generation/meta/gaps）；不含 query 原文/正文；可被 evaluateMigrationGate 接受。generation 未给（undefined）→ metrics 保持 null + gaps 未测；给了则回填 metrics 与 retrieval.generation（不并入 retrieval 布尔）。永不抛。 */
-export function buildEvaluations({ events, sourceEvents, limit = 5, samples = 150, abstainQueries, generation } = {}) {
+/** core-221：继承视图只写 counts/filtered + 少量抽样文本（不落全量正文）。永不抛。 */
+function inheritedSummary(inherited) {
+  try {
+    const v = asInheritedView(inherited), cut = (a, n) => (Array.isArray(a) ? a.slice(0, n) : []);
+    return { version: v.version, source: v.source, counts: v.counts || {}, filtered: v.filtered || {},
+      samples: { judgments: cut(v.judgments, 3), impressions: cut(v.impressions, 3), notes: cut(v.notes, 3), selfStatements: cut(v.selfStatements, 3), boundaries: cut(v.boundaries, 2), milestones: cut(v.milestones, 5) } };
+  } catch { return { version: 'inherited-6.2:v1', source: 'inherited-6.2', counts: {}, filtered: {}, samples: {}, gaps: ['inherited：摘要生成异常（未测）'] }; }
+}
+export function buildEvaluations({ events, sourceEvents, limit = 5, samples = 150, abstainQueries, generation, inherited } = {}) {
   try {
     const evs = Array.isArray(events) ? events : [];
     const set = buildRetrievalSet(evs, { samples });
@@ -270,13 +286,14 @@ export function buildEvaluations({ events, sourceEvents, limit = 5, samples = 15
       r.gaps = r.gaps.filter((g) => !/typeConfusionRate/.test(g));
       if (gen.gaps.length > 0) r.gaps.push(...gen.gaps);
     }
-    const sr = evaluateSelfRelation(evs, sourceEvents);
+    const sr = evaluateSelfRelation(evs, sourceEvents, inherited);
     const ct = evaluateContinuity();
+    const inh = inherited === undefined ? null : inheritedSummary(inherited);
     const meta = { evalVersion: EVAL_VERSION, samples: set.queries.length, critical: set.queries.filter((q) => q.critical).length,
       sourceEvents: Array.isArray(sourceEvents) ? sourceEvents.length : 0, migratedEvents: evs.length, limit, sampleNote: set.note, selfRelationCounts: sr.counts };
-    return { version: EVAL_VERSION, retrieval: r, selfRelation: sr.selfRelation, continuity: ct.continuity, generation: gen, meta, gaps: [...r.gaps, ...sr.gaps, ...ct.gaps] };
+    return { version: EVAL_VERSION, retrieval: r, selfRelation: sr.selfRelation, continuity: ct.continuity, generation: gen, inherited: inh, meta, gaps: [...r.gaps, ...sr.gaps, ...ct.gaps] };
   } catch {
     return { version: EVAL_VERSION, retrieval: { metrics: { typeConfusionRate: null, evidenceFreeAssertionRate: null }, verdict: { retrievalMeetsThreshold: false, keyEventCoverageMeets: false }, gaps: ['评测内部异常（未测）'], retrievalMeetsThreshold: false, keyEventCoverageMeets: false, generation: null },
-      selfRelation: { selfEvidence: false, relationEvidence: false }, continuity: { pairedDiffs: [], unavailable: true, reason: 'old-6.2-system-not-runnable-in-copy' }, generation: null, meta: {}, gaps: ['评测内部异常（未测）'] };
+      selfRelation: { selfEvidence: false, relationEvidence: false }, continuity: { pairedDiffs: [], unavailable: true, reason: 'old-6.2-system-not-runnable-in-copy' }, generation: null, inherited: null, meta: {}, gaps: ['评测内部异常（未测）'] };
   }
 }

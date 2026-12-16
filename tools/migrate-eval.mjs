@@ -1,11 +1,13 @@
 #!/usr/bin/env node
-// 迁移后评测 CLI（仅副本）：--source F --copy-root D [--out F] [--samples 150] [--waive-lines csv] [--limit 5] [--generation judged.json]
-// 流程：读旧账 → planLegacyImport → materializeLedger(tmp 分配 seq) → 三类评测 → 原子写副本内 out；stdout 不含正文。
+// 迁移后评测 CLI（仅副本）：--source F --copy-root D [--out F] [--samples 150] [--waive-lines csv] [--limit 5] [--generation judged.json] [--inherited dir]
+// 流程：读旧账 → planLegacyImport → materializeLedger(tmp 分配 seq) → 三类评测（--inherited 默认 <copyRoot>/inherited-6.2）→ 原子写副本内 out；stdout 不含正文。
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertCopySource, assertCopyTarget, planLegacyImport } from '../src/ledgerimport.js';
 import { materializeLedger, buildEvaluations } from '../src/migrateeval.js';
-const FLAGS = { '--source': 'source', '--copy-root': 'copyRoot', '--out': 'out', '--samples': 'samples', '--waive-lines': 'waiveLines', '--limit': 'limit', '--generation': 'generation' };
+import { buildInheritedView } from '../src/inheritedview.js';
+const FLAGS = { '--source': 'source', '--copy-root': 'copyRoot', '--out': 'out', '--samples': 'samples', '--waive-lines': 'waiveLines', '--limit': 'limit', '--generation': 'generation', '--inherited': 'inherited' };
+const INH_FILES = { snapshot: 'snapshot-6.2.json', people: 'people-6.2.json', notes: 'notes-6.2.json', worldbook: 'worldbook-6.2.json' };
 const opts = { samples: '150', limit: '5' };
 const argv = process.argv.slice(2);
 const bail = (code, msg) => { console.error(msg); process.exit(code); };
@@ -19,8 +21,10 @@ const samples = /^\d+$/.test(opts.samples) ? Number(opts.samples) : NaN;
 const limit = /^\d+$/.test(opts.limit) ? Number(opts.limit) : NaN;
 if (!Number.isSafeInteger(samples) || samples < 1 || !Number.isSafeInteger(limit) || limit < 1) bail(2, 'bad-args');
 const out = opts.out ?? path.join(opts.copyRoot, 'migration-evaluations.json');
+const inhDerived = path.join(opts.inherited ?? path.join(opts.copyRoot, 'inherited-6.2'), 'derived-6.2');
 const guard = assertCopySource({ sourceFile: opts.source, copyRoot: opts.copyRoot }).ok && assertCopyTarget({ targetFile: out, copyRoot: opts.copyRoot }).ok
-  && (opts.generation === undefined || assertCopyTarget({ targetFile: opts.generation, copyRoot: opts.copyRoot }).ok);
+  && (opts.generation === undefined || assertCopyTarget({ targetFile: opts.generation, copyRoot: opts.copyRoot }).ok)
+  && Object.values(INH_FILES).every((f) => assertCopySource({ sourceFile: path.join(inhDerived, f), copyRoot: opts.copyRoot }).ok); // --inherited 也必须在 copyRoot 内
 if (!guard) { console.log(JSON.stringify({ ok: false, why: 'outside-copy' })); process.exit(3); }
 let waiveLines;
 if (opts.waiveLines !== undefined) {
@@ -39,13 +43,23 @@ const plan = planLegacyImport({ rawText, waiveLines });
 if (!plan.ok) bail(2, String(plan.why));
 const mat = materializeLedger(plan.migratedEvents);
 if (!mat.ok) bail(2, 'bad-materialize');
-const ev = buildEvaluations({ events: mat.events, sourceEvents: plan.events, limit, samples, generation });
+const inhGaps = [];
+let inherited;
+let inhOk = false; try { inhOk = fs.statSync(inhDerived).isDirectory(); } catch { inhOk = false; }
+if (!inhOk) { inherited = buildInheritedView({}); inhGaps.push('inherited：目录缺失（空继承，未从 inherited-6.2 取到证据）'); }
+else {
+  const readInh = (name, label) => { let txt; try { txt = fs.readFileSync(path.join(inhDerived, name), 'utf8'); } catch { inhGaps.push(`inherited：缺 ${label}（空处理）`); return undefined; }
+    try { return JSON.parse(txt); } catch { inhGaps.push(`inherited：${label} 坏 JSON（空处理）`); return undefined; } };
+  inherited = buildInheritedView({ snapshot: readInh(INH_FILES.snapshot, 'snapshot'), people: readInh(INH_FILES.people, 'people'), notes: readInh(INH_FILES.notes, 'notes'), worldbook: readInh(INH_FILES.worldbook, 'worldbook') });
+}
+const ev = buildEvaluations({ events: mat.events, sourceEvents: plan.events, limit, samples, generation, inherited });
 const result = { ...ev, meta: { ...ev.meta, sourceEventsTotal: plan.summary.sourceEventsTotal, waived: plan.summary.waivedCount, converterVersion: plan.converterVersion, generatedAt: new Date().toISOString() } };
+if (inhGaps.length > 0) result.gaps.push(...inhGaps);
 try {
   const tmp = `${out}.tmp-${process.pid}`;
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(tmp, JSON.stringify(result, null, 2) + '\n', 'utf8');
   fs.renameSync(tmp, out);
 } catch { bail(2, 'bad-out'); }
-console.log(JSON.stringify({ retrieval: { verdict: result.retrieval.verdict, metrics: result.retrieval.metrics }, selfRelation: result.selfRelation, continuity: result.continuity, generation: result.generation, gaps: result.gaps, meta: { samples: result.meta.samples, critical: result.meta.critical, sourceEvents: result.meta.sourceEvents, migratedEvents: result.meta.migratedEvents, sourceEventsTotal: result.meta.sourceEventsTotal, waived: result.meta.waived, converterVersion: result.meta.converterVersion } }));
+console.log(JSON.stringify({ retrieval: { verdict: result.retrieval.verdict, metrics: result.retrieval.metrics }, selfRelation: result.selfRelation, continuity: result.continuity, generation: result.generation, inherited: result.inherited ? result.inherited.counts : null, gaps: result.gaps, meta: { samples: result.meta.samples, critical: result.meta.critical, sourceEvents: result.meta.sourceEvents, migratedEvents: result.meta.migratedEvents, sourceEventsTotal: result.meta.sourceEventsTotal, waived: result.meta.waived, converterVersion: result.meta.converterVersion } }));
 process.exit(0);

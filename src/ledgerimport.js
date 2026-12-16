@@ -9,7 +9,7 @@ import { makeMigrationRecord, valueReconciliation, evaluateMigrationGate } from 
 export const LEDGER_CONVERTER_VERSION = 'legacy-6.2-to-v1:1';
 export const LEGACY_TYPE_MAP = Object.freeze({
   utterance: 'utterance', voice: 'utterance', heard: 'see', revise: 'revise', refusal: 'refusal', ask: 'utterance', answer: 'utterance',
-  narration: 'utterance', seed: 'utterance', meta: 'think', openq: 'think', absence: 'think', grant_offer: 'utterance', grant: 'utterance', named: 'utterance', reflect: 'judgment',
+  narration: 'utterance', seed: 'utterance', meta: 'think', openq: 'think', absence: 'think', grant_offer: 'utterance', grant: 'utterance', named: 'utterance', reflect: 'think',
 });
 const ACTION_MAP = Object.freeze({ utterance: 'say', voice: 'say', narration: 'say', ask: 'say', answer: 'say', grant_offer: 'say', grant: 'say', named: 'say', seed: 'say',
   heard: 'see', meta: 'think', openq: 'think', absence: 'think', revise: null, refusal: null, reflect: null });
@@ -20,7 +20,12 @@ const sha = (text) => `sha256:${createHash('sha256').update(text, 'utf8').digest
 const normCase = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 const sourceOf = (o) => { const heard = o.type === 'heard';
   if (heard) return o.origin === 'owner' ? { kind: 'owner', person_id: null } : o.origin === 'guest' && isNonEmpty(o.person) ? { kind: 'other', person_id: o.person } : { kind: 'world', person_id: null };
-  return o.type === 'seed' || o.type === 'meta' ? { kind: 'system', person_id: null } : { kind: 'her', person_id: null }; };
+  // core-221：旧 reflect 是 source:'tool' 的工具复盘，不是她的话/判断 → think + 系统来源
+  return o.type === 'seed' || o.type === 'meta' || o.type === 'reflect' ? { kind: 'system', person_id: null } : { kind: 'her', person_id: null }; };
+/** core-221：只有 type==='judgment' 且 source.kind==='her' 的事件才算她的判断（think/heard/other/system 都不算）。永不抛。 */
+export function isHerJudgment(event) {
+  try { return isObj(event) && event.type === 'judgment' && isObj(event.source) && event.source.kind === 'her'; } catch { return false; }
+}
 const audienceOf = (o) => { const guest = o.origin === 'guest' && isNonEmpty(o.person);
   if (o.visibility === 'public') return { kind: 'public', id: null }; // 旧 visibility 优先：公开 heard 不收窄
   if (o.visibility === 'private' || o.type === 'heard') return guest ? { kind: 'person', id: o.person } : { kind: 'owner', id: null };

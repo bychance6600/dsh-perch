@@ -15,7 +15,7 @@ const rawOf = (items) => items.map((x) => (typeof x === 'string' ? x : JSON.stri
 const cli = fileURLToPath(new URL('../../tools/migrate-legacy.mjs', import.meta.url));
 test('映射：16 旧类型全映射且冻结；正文原样；source/audience/action/tags/taint；旧派生不搬；坏参 why', () => {
   assert.equal(LEDGER_CONVERTER_VERSION, 'legacy-6.2-to-v1:1');
-  assert.deepEqual(LEGACY_TYPE_MAP, { utterance: 'utterance', voice: 'utterance', heard: 'see', revise: 'revise', refusal: 'refusal', ask: 'utterance', answer: 'utterance', narration: 'utterance', seed: 'utterance', meta: 'think', openq: 'think', absence: 'think', grant_offer: 'utterance', grant: 'utterance', named: 'utterance', reflect: 'judgment' });
+  assert.deepEqual(LEGACY_TYPE_MAP, { utterance: 'utterance', voice: 'utterance', heard: 'see', revise: 'revise', refusal: 'refusal', ask: 'utterance', answer: 'utterance', narration: 'utterance', seed: 'utterance', meta: 'think', openq: 'think', absence: 'think', grant_offer: 'utterance', grant: 'utterance', named: 'utterance', reflect: 'think' });
   assert.equal(Object.isFrozen(LEGACY_TYPE_MAP), true); assert.equal(Object.keys(LEGACY_TYPE_MAP).length, 16);
   const actions = { utterance: 'say', voice: 'say', heard: 'see', revise: null, refusal: null, ask: 'say', answer: 'say', narration: 'say', seed: 'say', meta: 'think', openq: 'think', absence: 'think', grant_offer: 'say', grant: 'say', named: 'say', reflect: null };
   for (const [oldType, newType] of Object.entries(LEGACY_TYPE_MAP)) {
@@ -26,6 +26,7 @@ test('映射：16 旧类型全映射且冻结；正文原样；source/audience/a
   }
   assert.deepEqual(convertLegacyEvent(ev({ type: 'seed' })).event.source, { kind: 'system', person_id: null });
   assert.deepEqual(convertLegacyEvent(ev({ type: 'meta' })).event.source, { kind: 'system', person_id: null });
+  assert.deepEqual(convertLegacyEvent(ev({ type: 'reflect', source: 'tool' })).event.source, { kind: 'system', person_id: null }); // core-221：工具复盘不是她的判断
   assert.deepEqual(convertLegacyEvent(ev({ type: 'utterance' })).event.source, { kind: 'her', person_id: null });
   assert.deepEqual(convertLegacyEvent(ev()).event.audience, { kind: 'public', id: null });
   assert.deepEqual(convertLegacyEvent(ev({ visibility: 'private' })).event.audience, { kind: 'owner', id: null });
