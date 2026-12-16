@@ -33,7 +33,7 @@ test('host: revisions/sources/memory-status shapes, ids trim/dedupe/missing, no 
   try {
     const before = readFileSync(f.file, 'utf8');
     const { seen, routes } = host({ ledgerFile: f.file, instanceId: 'inst-1' });
-    assert.equal(seen.routes.length, 7);
+    assert.equal(seen.routes.length, 9);
     for (const p of [R, S, M]) { assert.equal(routes[p].kind, 'exact'); assert.notEqual(routes[p].auth, 'anonymous'); assert.equal(typeof routes[p].handler, 'function'); }
     const rr = ask(routes[R], R);
     assert.equal(rr.statusCode, 200); assert.equal(rr.headers['content-type'], JSON_TYPE); assert.equal(rr.headers['cache-control'], 'no-store');
@@ -48,7 +48,7 @@ test('host: revisions/sources/memory-status shapes, ids trim/dedupe/missing, no 
     for (const k of ['cold', 'almostSolidified', 'contradictions']) { assert.ok(Array.isArray(mj.status[k]), k); assert.equal(typeof mj.summary[k], 'number'); }
     assert.equal(typeof mj.overview, 'object'); assert.equal(readFileSync(f.file, 'utf8'), before);
     for (const x of seen.disposers) x.d();
-    assert.equal(seen.disposed, 7);
+    assert.equal(seen.disposed, 9);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
 test('host: 51 ids bad-request, empty ids ok, missing/corrupt ledger read-failed, 405/500, existing routes', () => {
@@ -150,7 +150,7 @@ test('client: graph entry has 关系; relations loads revisions/memory-status/bo
   sandbox.fetch = fakeFetch(urls);
   let el = render({ api }); await tick(); el = render({ api });
   btn(el, '记忆图谱').props.onClick(); el = render({ api });
-  const labels = all(el, (e) => e.type === 'button').map((b) => text(b.props.children)); assert.deepEqual(labels, ['返回首页', '总览', '关系', '记忆状态']);
+  const labels = all(el, (e) => e.type === 'button').map((b) => text(b.props.children)); assert.deepEqual(labels, ['返回首页', '总览', '关系', '记忆状态', '实体']);
   btn(el, '关系').props.onClick(); el = render({ api });
   assert.ok(text(el).includes('正在读…')); await tick(); await tick(); await tick(); el = render({ api });
   assert.ok(urls.includes(R)); assert.ok(urls.includes(M));

@@ -11,7 +11,8 @@ window.__ModuleLoader__.load({
       ' .perch-app .perch-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-entry{font:inherit;text-align:left;margin:8px 0;padding:14px 16px;border:1px solid #FFDA9E;border-radius:10px;background:rgba(255,218,158,.06);color:#FFF3DC;cursor:pointer} .perch-app .perch-stats{list-style:none;padding:0;margin:12px 0;display:flex;flex-wrap:wrap;gap:10px} .perch-app .perch-stat{padding:8px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-stat b{margin-left:8px;color:#FFDA9E;font-weight:600}' +
       ' .perch-app .perch-nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-day-date{font-family:"Noto Serif SC","Source Han Serif SC",SimSun,serif;font-size:20px} .perch-app .perch-day-list{list-style:none;padding:0;margin:12px 0} .perch-app .perch-day-item{margin:0 0 12px;padding:12px 14px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-day-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-day-ep{color:#FFDA9E;font-size:12px} .perch-app .perch-day-body{margin:6px 0 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-warn{color:#FFDA9E}' +
       ' .perch-app .perch-rel-item{margin:0 0 14px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-rel-title{font-size:18px;margin:0 0 6px;font-weight:500} .perch-app .perch-rel-label{margin:8px 0 2px;font-size:13px;color:#FFDA9E;font-weight:600} .perch-app .perch-rel-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-rel-src{color:#C1D6E1;font-size:12px;margin:4px 0} .perch-app .perch-rel-pair{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 12px} .perch-app .perch-rel-side{flex:1 1 220px;min-width:0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px} .perch-app .perch-rel-side-title{margin:0 0 4px;font-size:13px;color:#FFDA9E}' +
-      ' .perch-app .perch-status-group{margin:16px 0} .perch-app .perch-status-count{margin-left:6px;color:#FFDA9E;font-size:14px;font-weight:400} .perch-app .perch-status-item{margin:0 0 12px;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-status-src-btn{margin:6px 0 0}';
+      ' .perch-app .perch-status-group{margin:16px 0} .perch-app .perch-status-count{margin-left:6px;color:#FFDA9E;font-size:14px;font-weight:400} .perch-app .perch-status-item{margin:0 0 12px;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-status-src-btn{margin:6px 0 0}' +
+      ' .perch-app .perch-cat-sec{margin:16px 0} .perch-app .perch-cat-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-cat-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-cat-row{margin:0 0 10px} .perch-app .perch-cat-item{font:inherit;display:block;width:100%;text-align:left;padding:10px 12px;border:1px solid rgba(255,218,158,.35);border-radius:10px;background:transparent;color:#FFF3DC;cursor:pointer} .perch-app .perch-cat-name{color:#FFDA9E;margin-right:8px} .perch-app .perch-cat-ts{color:#C1D6E1;font-size:12px;margin-right:8px} .perch-app .perch-cat-body{display:block;white-space:pre-wrap;word-break:break-word;margin:4px 0} .perch-app .perch-cat-refs{display:block;color:#C1D6E1;font-size:12px} .perch-app .perch-cat-detail{margin:16px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-cat-field{margin:4px 0;white-space:pre-wrap;word-break:break-word}';
 
     const STOP_TEXT = {
       'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新',
@@ -53,6 +54,11 @@ window.__ModuleLoader__.load({
     }
     async function fetchRevisions() { const data = await getJson('/perch/api/revisions'); return data && data.ok === true ? data : { ok: false }; }
     async function fetchMemoryStatus() { const data = await getJson('/perch/api/memory-status'); return data && data.ok === true ? data : { ok: false }; }
+    async function fetchCatalog() { const data = await getJson('/perch/api/catalog'); return data && data.ok === true ? data : { ok: false }; }
+    async function fetchCatalogRef(id) {
+      const data = await getJson('/perch/api/catalog-ref?ref=' + encodeURIComponent(id == null ? '' : String(id)));
+      return data && (data.ok === true || (data.kind === null && data.id === null && data.entry === null)) ? data : { ok: false };
+    }
     async function fetchSources(ids) {
       const list = []; const seen = new Set();
       try { if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string' && id.trim() !== '' && !seen.has(id)) { seen.add(id); list.push(id); } } catch { return { ok: false }; }
@@ -164,7 +170,8 @@ window.__ModuleLoader__.load({
         h('p', { className: 'perch-note' }, '这里是她留下的痕迹，挑一处慢慢看。'),
         h('button', { type: 'button', className: 'perch-entry perch-map-overview', onClick: props.onOverview }, '总览'),
         h('button', { type: 'button', className: 'perch-entry perch-map-relations', onClick: props.onRelations }, '关系'),
-        h('button', { type: 'button', className: 'perch-entry perch-map-status', onClick: props.onStatus }, '记忆状态'));
+        h('button', { type: 'button', className: 'perch-entry perch-map-status', onClick: props.onStatus }, '记忆状态'),
+        h('button', { type: 'button', className: 'perch-entry perch-map-entities', onClick: props.onEntities }, '实体'));
     }
 
     const REL_FAIL = '关系读不出来，稍后再试';
@@ -403,6 +410,102 @@ window.__ModuleLoader__.load({
         content);
     }
 
+    const ENT_FAIL = '实体目录读不出来，稍后再试';
+    const ENT_OPEN_FAIL = '这条记录打不开';
+    const KIND_LABEL = { person: '人物', alias: '别名', impression: '印象', statement: '陈述', boundary: '边界', milestone: '节点' };
+    function displayName(personId, aliases) {
+      const names = []; try { if (aliases && typeof aliases === 'object') for (const k of Object.keys(aliases)) if (k.trim() !== '' && aliases[k] === personId) names.push(k); } catch { /* keep */ }
+      return names.length > 0 ? names.join('/') : '未命名人物';
+    }
+    function catRefs(refs) {
+      const ids = Array.isArray(refs) ? refs.filter((id) => typeof id === 'string' && id !== '') : [];
+      return ids.length > 0 ? '引用：' + ids.join(', ') : '';
+    }
+    function catField(k, v) {
+      if (v === undefined || v === null || (typeof v === 'object' && !Array.isArray(v))) return null;
+      return h('p', { className: 'perch-cat-field', key: 'f-' + k }, k + '：' + (Array.isArray(v) ? v.filter((x) => typeof x === 'string').join(', ') : String(v)));
+    }
+    function catDetail(detail, cat, aliases) {
+      if (!detail) return null;
+      let body;
+      if (detail.busy) body = h('p', { className: 'perch-note' }, '正在读…');
+      else if (detail.fail) body = h('p', { className: 'perch-note perch-error', role: 'alert' }, ENT_OPEN_FAIL);
+      else {
+        const d = detail.data || {}, entry = d.entry && typeof d.entry === 'object' ? d.entry : {}, kind = typeof d.kind === 'string' ? d.kind : '';
+        const fields = [];
+        for (const k of ['personId', 'lastTs', 'alias', 'canonical', 'subject', 'body', 'ts', 'refs', 'status']) { const f = catField(k, entry[k]); if (f) fields.push(f); }
+        const related = [];
+        if (kind === 'person' && Array.isArray(cat.impressions)) for (const imp of cat.impressions) {
+          if (!imp || imp.subject !== entry.personId || typeof imp.id !== 'string') continue;
+          const rl = catRefs(imp.refs);
+          related.push(h('li', { className: 'perch-cat-row', key: 'rel-' + imp.id }, h('span', { className: 'perch-cat-name' }, displayName(imp.subject, aliases)), h('span', { className: 'perch-cat-body' }, typeof imp.body === 'string' ? imp.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null));
+        }
+        const label = KIND_LABEL[kind] ? KIND_LABEL[kind] + '（' + kind + '）' : (kind || '—');
+        body = h('div', null, h('p', { className: 'perch-cat-kind' }, '类型：' + label), fields,
+          kind === 'person' ? h('div', { className: 'perch-cat-related' }, h('h3', { className: 'perch-cat-h' }, '关联印象'), related.length > 0 ? h('ul', { className: 'perch-cat-list' }, related) : h('p', { className: 'perch-note' }, '还没有印象')) : null);
+      }
+      return h('section', { className: 'perch-cat-detail' }, h('h2', { className: 'perch-cat-h' }, '详情'), body);
+    }
+    function EntitiesView(props) {
+      const api = props.api || {};
+      const [view, setView] = useState({ busy: true });
+      const [detail, setDetail] = useState(null);
+      const seq = useRef(0), dseq = useRef(0);
+      function load() {
+        const mine = seq.current + 1; seq.current = mine; dseq.current += 1; setView({ busy: true }); setDetail(null);
+        (async () => {
+          let r; try { r = await api.fetchCatalog(); } catch { r = null; }
+          if (seq.current !== mine) return;
+          setView(r && r.ok === true ? { busy: false, catalog: r } : { busy: false, fail: true });
+        })();
+      }
+      useEffect(() => { load(); return () => { seq.current += 1; dseq.current += 1; }; }, []);
+      function open(id) {
+        const mine = dseq.current + 1; dseq.current = mine; setDetail({ busy: true });
+        (async () => {
+          let r; try { r = await api.fetchCatalogRef(id); } catch { r = null; }
+          if (dseq.current !== mine) return;
+          setDetail(r && r.ok === true ? { busy: false, data: r } : { busy: false, fail: true });
+        })();
+      }
+      let content;
+      if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.fail) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, ENT_FAIL);
+      else {
+        const cat = view.catalog || {}, aliases = cat.aliases && typeof cat.aliases === 'object' ? cat.aliases : {}, people = Array.isArray(cat.people) ? cat.people : [], impressions = Array.isArray(cat.impressions) ? cat.impressions : [], self = cat.self && typeof cat.self === 'object' ? cat.self : {};
+        const section = (key, title, emptyText, rows) => h('section', { className: 'perch-cat-sec perch-cat-' + key, key }, h('h2', { className: 'perch-cat-h' }, title), rows.length > 0 ? h('ul', { className: 'perch-cat-list' }, rows) : h('p', { className: 'perch-note perch-cat-empty' }, emptyText));
+        const personRows = [], impressionRows = [];
+        for (const p of people) {
+          if (!p || typeof p.personId !== 'string' || p.personId === '') continue;
+          personRows.push(h('li', { key: 'p-' + p.personId, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-person', onClick: () => open(p.personId) }, h('span', { className: 'perch-cat-name' }, displayName(p.personId, aliases)), typeof p.lastTs === 'string' && p.lastTs !== '' ? h('span', { className: 'perch-cat-ts' }, p.lastTs) : null)));
+        }
+        for (const im of impressions) {
+          if (!im || typeof im.id !== 'string' || im.id === '') continue;
+          const rl = catRefs(im.refs);
+          impressionRows.push(h('li', { key: 'i-' + im.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-impression', onClick: () => open(im.id) }, h('span', { className: 'perch-cat-name' }, displayName(im.subject, aliases)), h('span', { className: 'perch-cat-body' }, typeof im.body === 'string' ? im.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
+        }
+        const group = (key, title, list) => {
+          const rows = [];
+          for (const it of (Array.isArray(list) ? list : [])) {
+            if (!it || typeof it.id !== 'string' || it.id === '') continue;
+            const rl = catRefs(it.refs);
+            rows.push(h('li', { key: key + '-' + it.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-' + key, onClick: () => open(it.id) }, typeof it.ts === 'string' && it.ts !== '' ? h('span', { className: 'perch-cat-ts' }, it.ts) : null, h('span', { className: 'perch-cat-body' }, typeof it.body === 'string' ? it.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
+          }
+          return section('self-' + key, title, '这一组没有记录', rows);
+        };
+        content = h('div', null,
+          section('people', '人物', '还没有人物', personRows),
+          section('impressions', '实体', '还没有印象', impressionRows),
+          h('div', { className: 'perch-cat-self' }, h('h2', { className: 'perch-cat-h' }, '她自己'), group('statements', '陈述', self.statements), group('boundaries', '边界', self.boundaries), group('milestones', '节点', self.milestones)),
+          catDetail(detail, cat, aliases));
+      }
+      return h('div', { className: 'perch-app' },
+        h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回图谱入口'), h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
+        h('h1', { className: 'perch-title' }, '实体'),
+        view.busy || view.fail ? h('button', { type: 'button', className: 'perch-btn', onClick: load }, '再试一次') : null,
+        content);
+    }
+
     function PerchApp(props) {
       const api = (props && props.api) || {};
       const [page, setPage] = useState('home');
@@ -428,7 +531,8 @@ window.__ModuleLoader__.load({
       }
 
       if (page === 'today') return h(TodayView, { api, onBack: () => setPage('home'), onMap: () => setPage('map') });
-      if (page === 'map') return h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview'), onRelations: () => setPage('relations'), onStatus: () => setPage('status') });
+      if (page === 'map') return h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview'), onRelations: () => setPage('relations'), onStatus: () => setPage('status'), onEntities: () => setPage('entities') });
+      if (page === 'entities') return h(EntitiesView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'overview') return h(OverviewView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'relations') return h(RelationsView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'status') return h(MemoryStatusView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
@@ -461,7 +565,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const api = {
-          fetchEntry, fetchToday, fetchBodies, fetchOverview, fetchRevisions, fetchMemoryStatus, fetchSources,
+          fetchEntry, fetchToday, fetchBodies, fetchOverview, fetchRevisions, fetchMemoryStatus, fetchSources, fetchCatalog, fetchCatalogRef,
           openSession(id) {
             try {
               const svc = ctx.get('uiWorkspace');

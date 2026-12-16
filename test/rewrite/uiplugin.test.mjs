@@ -27,7 +27,7 @@ test('host: one exact route, default auth, first entry', () => {
   const { ctx, seen } = makeHost();
   apply(ctx, {});
   const route = seen.routes[0];
-  assert.equal(seen.routes.length, 7); assert.equal(route.kind, 'exact'); assert.equal(route.path, '/perch/api/entry');
+  assert.equal(seen.routes.length, 9); assert.equal(route.kind, 'exact'); assert.equal(route.path, '/perch/api/entry');
   assert.notEqual(route.auth, 'anonymous'); assert.equal(typeof route.handler, 'function');
   assert.equal(seen.disposers[0].label, 'perch: entry route');
   const res = ask(route);
