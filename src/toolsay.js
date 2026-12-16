@@ -109,20 +109,21 @@ export async function perchSay(args, deps) {
     if (!fp) return BAD();
     const intentId = toolUseId + SPEECH_STAGES.intent;
     const done = (extra) => { if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', ...extra })) throw new Error('idem'); };
+    const doneRes = (e) => e.queued === true ? { ok: true, queued: true, intentId: e.intentId ?? intentId } : { ok: true, outcome: e.outcome ?? 'delivery_unknown' };
     if (aud.kind === 'owner' && ac === null) {
       const look = lookupIdem(indexFile, toolUseId, fp);
       if (look.state === 'conflict') return BAD();
-      if (look.state === 'done') return { ok: true, queued: true, intentId: look.entry.intentId ?? intentId };
-      if (look.state === 'processing' && readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) { done({ queued: true, intentId }); return { ok: true, queued: true, intentId }; }
-      appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: ['leave'], audience: aud });
+      if (look.state === 'done') return doneRes(look.entry);
+      if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
+      if (!readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: ['leave'], audience: aud });
       done({ queued: true, intentId });
       return { ok: true, queued: true, intentId };
     }
     return await withOutboundGate(async () => {
-      try {
+      let tk = null; try {
         const look = lookupIdem(indexFile, toolUseId, fp);
         if (look.state === 'conflict') return BAD();
-        if (look.state === 'done') return { ok: true, outcome: look.entry.outcome ?? 'delivery_unknown' };
+        if (look.state === 'done') return doneRes(look.entry);
         const evs = readEvents(file);
         if (look.state === 'processing') {
           const res = evs.find((e) => e.id === toolUseId + SPEECH_STAGES.result);
@@ -130,7 +131,7 @@ export async function perchSay(args, deps) {
           if (evs.some((e) => e.id === toolUseId + SPEECH_STAGES.attempt)) return { ok: true, outcome: 'delivery_unknown' };
         }
         if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
-        const tk = tokenFns(deps);
+        tk = tokenFns(deps);
         if (tk.acquire && (await tk.acquire()) === false) {
           appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: text, tags: ['token'], audience: aud });
           done({ outcome: 'deferred_by_policy' });
@@ -165,7 +166,7 @@ export async function perchSay(args, deps) {
         done({ outcome });
         await quiet(outcome === 'blocked_by_platform' ? tk.release : tk.consume);
         return { ok: true, outcome };
-      } catch { return INT(); }
+      } catch { await quiet(tk?.release); return INT(); }
     });
   } catch { return INT(); }
 }
@@ -194,19 +195,18 @@ export async function perchSticker(args, deps) {
         const look = lookupIdem(indexFile, toolUseId, fp);
         if (look.state === 'conflict') return BAD();
         if (look.state === 'done') return { ok: true };
-        if (look.state === 'processing' && readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) {
-          if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', eventId: intentId })) throw new Error('idem');
-          return { ok: true };
+        if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
+        if (!readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) {
+          if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
+          const nowMs = timeMs(deps);
+          const count = readEvents(file).filter((e) => {
+            if (e.type !== 'speech-intent' || !Array.isArray(e.tags) || !e.tags.includes('sticker')) return false;
+            const t = Date.parse(e.ts);
+            return t <= nowMs && t > nowMs - STICKER_WINDOW_MS;
+          }).length;
+          if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
+          appendSpeech(deps, { id: intentId, type: 'speech-intent', body: name, tags: ['sticker'], audience: aud });
         }
-        if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
-        const nowMs = timeMs(deps);
-        const count = readEvents(file).filter((e) => {
-          if (e.type !== 'speech-intent' || !Array.isArray(e.tags) || !e.tags.includes('sticker')) return false;
-          const t = Date.parse(e.ts);
-          return t <= nowMs && t > nowMs - STICKER_WINDOW_MS;
-        }).length;
-        if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
-        appendSpeech(deps, { id: intentId, type: 'speech-intent', body: name, tags: ['sticker'], audience: aud });
         if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', eventId: intentId })) throw new Error('idem');
         return { ok: true };
       } catch { return INT(); }
