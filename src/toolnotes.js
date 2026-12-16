@@ -4,6 +4,7 @@
  * 不注册工具、不写幂等索引、不外发。所有函数永不抛：失败 {ok:false, why, message}。
  */
 import { isPerchError } from './errors.js'; import { readEvents } from './snapshot.js'; import { filterVisible } from './visibility.js';
+import { filterAccessible } from './hostaccess.js';
 import { search } from './search.js';
 import { isDiary, writeDiary, writeNote } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
@@ -39,7 +40,7 @@ const readerOk = (r) => { try { return isObj(r) && (r.viewer === 'owner' || r.vi
 function depsOf(deps) {
   if (!isObj(deps)) return { err: fail('denied', '现在不能写') };
   let raw;
-  try { raw = { file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants }; }
+  try { raw = { file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants, allowedScopes: deps.allowedScopes }; }
   catch { return { err: fail('internal', INTERNAL_MSG) }; }
   if (typeof raw.file !== 'string' || raw.file === '') return { err: fail('internal', INTERNAL_MSG) };
   if (!readerOk(raw.reader)) return { err: fail('denied', '现在不能写') };
@@ -47,7 +48,7 @@ function depsOf(deps) {
   if (typeof now !== 'function') return { err: fail('internal', INTERNAL_MSG) };
   const tu = raw.toolUseId;
   return {
-    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], recallTaintRefs: raw.recallTaintRefs,
+    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], allowedScopes: raw.allowedScopes, recallTaintRefs: raw.recallTaintRefs,
     id: typeof tu === 'string' && tu.trim() !== '' ? `${tu}:result` : undefined,
   };
 }
@@ -66,10 +67,16 @@ function wrap(args, keys, deps, body) {
   }
 }
 
-/** 读账本并计算可见事件：grants 来自 deps，now 传 null（与 visibility 口径一致）。 */
+/** 可见事件：deps.allowedScopes 是数组 → 按对话受众 scope 白名单（core-194）；否则旧 reader+grants 规则（now 传 null，与 visibility 口径一致）。 */
+function visibleEventsFor(d, events) {
+  return Array.isArray(d.allowedScopes)
+    ? filterAccessible(events, d.allowedScopes)
+    : filterVisible(d.reader, events, { grants: d.grants, now: null });
+}
+/** 读账本并计算可见事件。 */
 function contextOf(d) {
   const events = readEvents(d.file);
-  return { events, visible: filterVisible(d.reader, events, { grants: d.grants, now: null }) };
+  return { events, visible: visibleEventsFor(d, events) };
 }
 
 /** 公共引用校验：每个 id 须在可见事件里，非墓碑/被删/derived/derived-invalidated/diary；revise 与 replay 追加限制。 */
@@ -181,7 +188,7 @@ export function perchRecall(args, deps) {
     if (a.until !== undefined && !dayOk(a.until)) return bad();
     if (a.since !== undefined && a.until !== undefined && a.since > a.until) return bad();
     const events = readEvents(d.file);
-    const visible = filterVisible(d.reader, events, { grants: d.grants, now: null });
+    const visible = visibleEventsFor(d, events);
     // core-183：search 默认排除日记，只有 kind==='diary' 显式放进检索；其后过滤 / citable:false 不变。
     const res = search(visible, a.query, { limit: RECALL_LIMIT_MAX, readScopes: null, withTaint: true, includeDiary: kind === 'diary' });
     const hits = Array.isArray(res.results) ? res.results : [];

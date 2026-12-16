@@ -14,6 +14,7 @@ import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
 import { createOneBotClient } from '../src/qqclient.js';
+import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 
 export const inject = ['webServer', 'tools'];
 
@@ -87,7 +88,8 @@ function toolDeps(config, exec, qqState, lookMemo) {
     indexFile: c.indexFile ?? (c.ledgerFile ? c.ledgerFile + '.idem.jsonl' : ''),
     toolUseId: String(exec?.callId ?? ''),
     now: () => new Date(),
-    reader: readerOf(c),
+    allowedScopes: toolScopesForConversation(c.conversation),
+    reader: readerForRequest(null, c)?.reader ?? { viewer: 'guest', instanceId: 'dsh-perch' },
     workspaceRoot: ws,
     capabilities: { web: c.capabilities?.web === true, files: c.capabilities?.files === true },
     authorized: c.authorized !== false,
@@ -171,26 +173,24 @@ function send(res, data) {
 function eventsOf(config) {
   try { if (!config || typeof config.ledgerFile !== 'string' || config.ledgerFile === '') return { ok: false }; return { ok: true, events: readEvents(config.ledgerFile) }; } catch { return { ok: false }; }
 }
-function readerOf(config) {
-  let id = 'dsh-perch';
-  try { if (config && typeof config.instanceId === 'string' && config.instanceId !== '') id = config.instanceId; } catch { /* keep default */ }
-  return { viewer: 'owner', instanceId: id };
-}
 function grantsOf(config) { try { return Array.isArray(config.grants) ? config.grants : []; } catch { return []; } }
 function getOnly(run) {
-  return function handler(req, res) {
+  return function handler(req, res, peer) {
     try {
       if (!req || req.method !== 'GET') { res.statusCode = 405; res.setHeader('Allow', 'GET'); res.end(); return; }
-      send(res, run(req));
+      send(res, run(req, peer));
     } catch { fail(res); }
   };
 }
+const UNAUTH = { ok: false, reason: 'unauthenticated' };
 function todayHandler(config) {
-  return getOnly((req) => {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
     const q = new URL(req.url, 'http://x').searchParams;
     const opts = { date: q.get('date'), timeZone: q.get('tz') || 'UTC', grants: grantsOf(config), now: Date.now() };
     const ev = eventsOf(config);
-    const r = readToday(ev.ok ? ev.events : [], readerOf(config), opts);
+    const r = readToday(ev.ok ? ev.events : [], acc.reader, opts);
     if (ev.ok && r && r.ok === true) return r;
     const why = r && r.ok === false && (r.reason || r.state);
     if (why === 'unauthenticated' || why === 'bad-date') return { ok: false, reason: why };
@@ -198,7 +198,9 @@ function todayHandler(config) {
   });
 }
 function bodiesHandler(config) {
-  return getOnly((req) => {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
     const q = new URL(req.url, 'http://x').searchParams;
     let maxLen;
     if (q.has('maxLen')) { maxLen = Number(q.get('maxLen')); if (!Number.isInteger(maxLen) || maxLen <= 0) return { ok: false, reason: 'bad-request' }; }
@@ -208,33 +210,39 @@ function bodiesHandler(config) {
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
     const opts = { grants: grantsOf(config), now: Date.now() };
     if (maxLen !== undefined) opts.maxLen = maxLen;
-    const r = readBodies(ev.events, ids, readerOf(config), opts);
+    const r = readBodies(ev.events, ids, acc.reader, opts);
     return r && r.ok === true ? r : { ok: false, reason: 'bad-request' };
   });
 }
 
 function overviewHandler(config) {
-  return getOnly((req) => {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
     void req.url; // 本路由不收查询参数；坏请求在这里进 500
     const ev = eventsOf(config);
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
-    const r = readOverview(ev.events, readerOf(config), { grants: grantsOf(config), now: Date.now() });
+    const r = readOverview(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
   });
 }
 
 function revisionsHandler(config) {
-  return getOnly((req) => {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
     void req.url;
     const ev = eventsOf(config);
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
-    const r = readRevisions(ev.events, readerOf(config), { grants: grantsOf(config), now: Date.now() });
+    const r = readRevisions(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
   });
 }
 
 function sourcesHandler(config) {
-  return getOnly((req) => {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
     const q = new URL(req.url, 'http://x').searchParams;
     const raw = q.get('ids');
     const ids = []; const seen = new Set();
@@ -242,53 +250,61 @@ function sourcesHandler(config) {
     if (ids.length > 50) return { ok: false, reason: 'bad-request' };
     const ev = eventsOf(config);
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
-    const r = readSources(ev.events, ids, readerOf(config), { grants: grantsOf(config), now: Date.now() });
+    const r = readSources(ev.events, ids, acc.reader, { grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
   });
 }
 
 function memoryStatusHandler(config) {
-  return getOnly((req) => {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
     void req.url;
     const ev = eventsOf(config);
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
-    const r = readMemoryStatus(ev.events, readerOf(config), { grants: grantsOf(config), now: Date.now() });
+    const r = readMemoryStatus(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
   });
 }
 
 function catalogHandler(config) {
-  return getOnly((req) => {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
     void req.url;
     const ev = eventsOf(config);
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
-    const r = readCatalog(ev.events, readerOf(config), { grants: grantsOf(config), now: Date.now() });
+    const r = readCatalog(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
   });
 }
 
 function catalogRefHandler(config) {
-  return getOnly((req) => {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
     const q = new URL(req.url, 'http://x').searchParams;
     const ref = (q.get('ref') || '').trim();
     if (ref === '') return { ok: false, reason: 'bad-request' };
     const ev = eventsOf(config);
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
-    const cat = readCatalog(ev.events, readerOf(config), { grants: grantsOf(config), now: Date.now() });
+    const cat = readCatalog(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
     if (!cat || cat.ok !== true) return { ok: false, reason: 'read-failed' };
     return resolveCatalogRef(cat, ref);
   });
 }
 
 function graphHandler(config) {
-  return getOnly((req) => {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
     const q = new URL(req.url, 'http://x').searchParams;
     const date = (q.get('date') || '').trim();
     if (date === '') return { ok: false, reason: 'bad-request' };
     const tz = q.get('tz') || 'UTC';
     const ev = eventsOf(config);
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
-    const r = readGraphDisplay(ev.events, readerOf(config), { date, timeZone: tz, grants: grantsOf(config), now: Date.now() });
+    const r = readGraphDisplay(ev.events, acc.reader, { date, timeZone: tz, grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
   });
 }
