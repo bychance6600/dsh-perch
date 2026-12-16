@@ -19,6 +19,8 @@ window.__ModuleLoader__.load({
       '@media (max-width:600px){.perch-app{padding:16px 14px;line-height:1.7;overflow-x:hidden} .perch-app .perch-hero{grid-template-columns:minmax(0,1fr);gap:12px} .perch-app .perch-title{font-size:24px} .perch-app .perch-nav{gap:6px;margin:6px 0} .perch-app .perch-btn{margin-top:4px;padding:7px 16px} .perch-app .perch-art{max-width:100%} .perch-app .perch-art-feather{display:none} .perch-app .perch-art-window{width:22%} .perch-app .perch-btn,.perch-app .perch-entry,.perch-app .perch-cat-item,.perch-app .perch-graph-item{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere} .perch-app .perch-star{height:min(52vh,400px);min-height:220px} .perch-app .perch-rel-side{flex-basis:100%}}' +
       '.perch-app .perch-set-group{margin:14px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-set-h{font-size:18px;margin:0 0 8px;font-weight:500;color:#FFDA9E} .perch-app .perch-set-field{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0} .perch-app .perch-set-label{min-width:150px;color:#C1D6E1;font-size:13px} .perch-app .perch-set-in{font:inherit;flex:1 1 180px;min-width:0;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid rgba(255,218,158,.35);border-radius:8px;background:#081729;color:#FFF3DC} .perch-app .perch-set-ro{margin:4px 0;color:#C1D6E1;font-size:13px;overflow-wrap:anywhere} .perch-app .perch-set-ok{color:#BCE6DD;font-size:13px} .perch-app .perch-set-item{margin:10px 0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px;overflow-wrap:anywhere} .perch-app .perch-set-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-set-link{color:#FFDA9E}' +
       '@media (max-width:600px){.perch-app .perch-set-label{min-width:0;flex-basis:100%} .perch-app .perch-set-in{flex-basis:100%}}' +
+      ' .perch-app .perch-notes-sec{margin:14px 0} .perch-app .perch-notes-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-notes-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-notes-item{margin:0 0 12px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-notes-ts{color:#C1D6E1;font-size:12px;margin:0 0 4px} .perch-app .perch-notes-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-notes-src{color:#C1D6E1;font-size:12px;margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-notes-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}' +
+      '@media (max-width:600px){.perch-app .perch-notes-item{padding:10px 12px} .perch-app .perch-notes-act .perch-btn{flex:1 1 auto;margin-top:0}}' +
       '@media (prefers-reduced-motion:reduce){.perch-app .perch-art-feather{animation:none}}';
 
     const STOP_TEXT = {
@@ -90,6 +92,19 @@ window.__ModuleLoader__.load({
           for (const item of data.items) items.push(item);
         }
         return { ok: true, items, missing: [] };
+      } catch { return { ok: false }; }
+    }
+    async function fetchOwnerNotes() {
+      try {
+        const data = await getJson('/perch/api/owner-notes?limit=50');
+        if (!data || data.ok !== true || !Array.isArray(data.notes)) return { ok: false };
+        return { ok: true, notes: data.notes, read: Array.isArray(data.read) ? data.read.filter((x) => typeof x === 'string') : [] };
+      } catch { return { ok: false }; }
+    }
+    async function markNoteRead(id) {
+      try {
+        const r = await postJson('/perch/api/owner-notes/read', { id });
+        return r && r.ok === true ? { ok: true, read: Array.isArray(r.read) ? r.read.filter((x) => typeof x === 'string') : null } : { ok: false };
       } catch { return { ok: false }; }
     }
 
@@ -1096,6 +1111,106 @@ window.__ModuleLoader__.load({
         h('h1', { className: 'perch-title' }, '设置'), mainBody, healthBlock());
     }
 
+    const NOTES_FAIL = '没读出来，稍后再试', NOTES_EMPTY = '还没有留话', NOTES_SRC_FAIL = '出处没取到', NOTES_MARK_FAIL = '没标上，稍后再试';
+    function noteTimeText(ts) {
+      const t = typeof ts === 'string' ? Date.parse(ts) : NaN;
+      if (!Number.isFinite(t)) return typeof ts === 'string' && ts !== '' ? ts : '—';
+      const d = new Date(t);
+      return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
+    }
+    function notesCard(n, view, mark, toggleSrc) {
+      const b = view.bodies[n.id];
+      if (!b || typeof b !== 'object') return null;
+      const isRead = view.readSet.has(n.id), refs = Array.isArray(n.refs) ? n.refs.filter((x) => typeof x === 'string' && x !== '') : [];
+      const exp = !!view.expanded[n.id], src = view.srcById[n.id];
+      let srcNode = null;
+      if (exp) {
+        if (!src) srcNode = h('p', { className: 'perch-notes-src' }, '正在找出处…');
+        else if (src.fail) srcNode = h('p', { className: 'perch-notes-src' }, NOTES_SRC_FAIL);
+        else srcNode = src.items.map((it, i) => h('p', { className: 'perch-notes-src', key: 's' + i }, relSrcLine(it)));
+      }
+      return h('li', { className: 'perch-notes-item', key: n.id },
+        h('p', { className: 'perch-notes-ts' }, noteTimeText(n.ts)),
+        h('p', { className: 'perch-notes-body' }, typeof b.body === 'string' ? b.body : ''),
+        b.truncated === true ? h('p', { className: 'perch-note' }, '仅显示部分原文') : null,
+        h('div', { className: 'perch-notes-act' },
+          isRead ? null : h('button', { type: 'button', className: 'perch-btn perch-notes-read-btn', onClick: () => mark(n.id) }, '读过了'),
+          refs.length > 0 ? h('button', { type: 'button', className: 'perch-btn perch-notes-src-btn', 'aria-expanded': exp, onClick: () => toggleSrc(n, exp) }, '出处') : null),
+        srcNode);
+    }
+    function NotesView(props) {
+      const api = props.api || {};
+      const alive = useRef(true), seq = useRef(0);
+      const [view, setView] = useState({ busy: true, expanded: {}, srcById: {} });
+      function load() {
+        const mine = seq.current + 1; seq.current = mine;
+        setView({ busy: true, expanded: {}, srcById: {} });
+        (async () => {
+          let r;
+          try { r = await api.fetchOwnerNotes(); } catch { r = null; }
+          if (!alive.current || seq.current !== mine) return;
+          if (!r || r.ok !== true) { setView({ busy: false, fail: true, expanded: {}, srcById: {} }); return; }
+          const notes = Array.isArray(r.notes) ? r.notes.filter((n) => n && typeof n.id === 'string' && n.id !== '') : [], read = Array.isArray(r.read) ? r.read.filter((x) => typeof x === 'string') : [];
+          let b = { ok: true, byId: {} };
+          if (notes.length > 0) {
+            try { b = await api.fetchBodies(notes.map((n) => n.id)); } catch { b = { ok: false }; }
+            if (!alive.current || seq.current !== mine) return;
+          }
+          if (!b || b.ok !== true || !b.byId || typeof b.byId !== 'object') { setView({ busy: false, fail: true, expanded: {}, srcById: {} }); return; }
+          setView({ busy: false, notes, bodies: b.byId, read, expanded: {}, srcById: {}, markErr: '' });
+        })();
+      }
+      useEffect(() => { alive.current = true; load(); return () => { alive.current = false; seq.current += 1; }; }, []);
+      function mark(id) {
+        (async () => {
+          let r;
+          try { r = await api.markNoteRead(id); } catch { r = null; }
+          if (!alive.current) return;
+          if (!r || r.ok !== true) { setView((v) => Object.assign({}, v, { markErr: NOTES_MARK_FAIL })); return; }
+          setView((v) => { const read = Array.isArray(r.read) ? r.read : (v.read.indexOf(id) >= 0 ? v.read : v.read.concat(id)); return Object.assign({}, v, { read, markErr: '' }); });
+        })();
+      }
+      function toggleSrc(n, isOpen) {
+        const id = n.id;
+        if (isOpen) { setView((v) => { const e = Object.assign({}, v.expanded); delete e[id]; return Object.assign({}, v, { expanded: e }); }); return; }
+        setView((v) => Object.assign({}, v, { expanded: Object.assign({}, v.expanded, { [id]: true }) }));
+        if (view.srcById[id]) return;
+        const mine = seq.current;
+        (async () => {
+          let r;
+          try { r = await api.fetchSources(n.refs); } catch { r = { ok: false }; }
+          if (!alive.current || seq.current !== mine) return;
+          const items = r && r.ok === true && Array.isArray(r.items) ? r.items : null;
+          const rec = items && items.length > 0 ? { items } : { fail: true };
+          setView((v) => Object.assign({}, v, { srcById: Object.assign({}, v.srcById, { [id]: rec }) }));
+        })();
+      }
+      let content;
+      if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.fail) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, NOTES_FAIL);
+      else {
+        const notes = Array.isArray(view.notes) ? view.notes : [], readSet = new Set(view.read || []);
+        const seen = { readSet, expanded: view.expanded || {}, srcById: view.srcById || {}, bodies: view.bodies || {} };
+        const newRows = [], readRows = [];
+        for (const n of notes) {
+          const card = notesCard(n, seen, mark, toggleSrc);
+          if (!card) continue;
+          (readSet.has(n.id) ? readRows : newRows).push(card);
+        }
+        const sec = (key, title, rows) => rows.length === 0 ? null : h('section', { className: 'perch-notes-sec perch-notes-' + key, key },
+          h('h2', { className: 'perch-notes-h' }, title), h('ul', { className: 'perch-notes-list' }, rows));
+        content = newRows.length + readRows.length === 0 ? h('p', { className: 'perch-note perch-empty' }, NOTES_EMPTY) :
+          h('div', null, sec('new', '还没读的', newRows), sec('read', '读过的', readRows));
+      }
+      return h('div', { className: 'perch-app' },
+        h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
+        h('h1', { className: 'perch-title' }, '便利贴'),
+        h('p', { className: 'perch-note' }, '留在这里的小纸条，看过的也还留着。'),
+        view.fail ? h('button', { type: 'button', className: 'perch-btn perch-notes-retry', onClick: load }, '再试一次') : null,
+        view.markErr ? h('p', { className: 'perch-note perch-error', role: 'alert' }, view.markErr) : null,
+        content);
+    }
+
     function PerchApp(props) {
       const api = (props && props.api) || {};
       const [page, setPage] = useState('home');
@@ -1128,6 +1243,7 @@ window.__ModuleLoader__.load({
       if (page === 'status') return h(MemoryStatusView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
       if (page === 'settings') return h(SettingsView, { onHome: () => setPage('home'), onDm: () => setPage('dm') });
+      if (page === 'notes') return h(NotesView, { api, onHome: () => setPage('home') });
 
       const now = new Date();
       const dateText = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + '日一二三四五六'.charAt(now.getDay());
@@ -1145,6 +1261,7 @@ window.__ModuleLoader__.load({
             action,
             error ? h('p', { className: 'perch-note perch-error', role: 'alert' }, error) : null,
             h('button', { type: 'button', className: 'perch-btn perch-today-btn', onClick: () => setPage('today') }, '看看今天'),
+            h('button', { type: 'button', className: 'perch-btn perch-notes-btn', onClick: () => setPage('notes') }, '便利贴'),
             h('button', { type: 'button', className: 'perch-btn perch-map-btn', onClick: () => setPage('map') }, '记忆图谱'),
             h('button', { type: 'button', className: 'perch-btn perch-set-btn', onClick: () => setPage('settings') }, '设置')),
           h(PerchArt)));
@@ -1160,7 +1277,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         const api = {
-          fetchEntry, fetchToday, fetchBodies, fetchGraph, fetchOverview, fetchRevisions, fetchMemoryStatus, fetchSources, fetchCatalog, fetchCatalogRef,
+          fetchEntry, fetchToday, fetchBodies, fetchGraph, fetchOverview, fetchRevisions, fetchMemoryStatus, fetchSources, fetchCatalog, fetchCatalogRef, fetchOwnerNotes, markNoteRead,
           openSession(id) {
             try {
               const svc = ctx.get('uiWorkspace');
