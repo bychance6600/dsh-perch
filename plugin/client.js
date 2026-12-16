@@ -32,10 +32,14 @@ window.__ModuleLoader__.load({
       forbidden: '现在没权限打开', 'no-host-support': '这个宿主不支持打开会话',
     };
 
+    function deniedOf(r) { return !!(r && r.ok !== true && (r.reason === 'unauthenticated' || r.reason === 'forbidden' || r.denied === true)); }
+    function readFail(data) { return deniedOf(data) ? { ok: false, denied: true } : { ok: false }; }
     async function getJson(url) {
       try {
         if (typeof fetch !== 'function') return null;
         const res = await fetch(url, { cache: 'no-store' });
+        const st = res && typeof res.status === 'number' ? res.status : 200;
+        if (st === 401 || st === 403) return { ok: false, denied: true };
         if (!res || res.ok === false || (typeof res.status === 'number' && res.status !== 200)) return null;
         const data = await res.json();
         return data && typeof data === 'object' ? data : null;
@@ -53,15 +57,16 @@ window.__ModuleLoader__.load({
     async function fetchToday(date, tz) {
       const data = await getJson('/perch/api/today?date=' + encodeURIComponent(date == null ? '' : date) + '&tz=' + encodeURIComponent(tz == null ? '' : tz));
       if (data && data.ok === true) return data;
+      if (deniedOf(data)) return { ok: false, denied: true };
       return { ok: false, reason: data && typeof data.reason === 'string' ? data.reason : '' };
     }
     async function fetchGraph(date, tz) {
       const data = await getJson('/perch/api/graph?date=' + encodeURIComponent(date == null ? '' : date) + '&tz=' + encodeURIComponent(tz == null ? '' : tz));
-      return data && data.ok === true ? data : { ok: false };
+      return data && data.ok === true ? data : readFail(data);
     }
     async function fetchOverview() {
       const data = await getJson('/perch/api/overview');
-      return data && data.ok === true ? data : { ok: false };
+      return data && data.ok === true ? data : readFail(data);
     }
     async function fetchBodies(ids) {
       const list = []; const seen = new Set();
@@ -71,18 +76,18 @@ window.__ModuleLoader__.load({
         for (let i = 0; i < list.length; i += 50) {
           const batch = list.slice(i, i + 50);
           const data = await getJson('/perch/api/bodies?ids=' + encodeURIComponent(batch.join(',')));
-          if (!data || data.ok !== true || !Array.isArray(data.items)) return { ok: false };
+          if (!data || data.ok !== true || !Array.isArray(data.items)) return readFail(data);
           for (const item of data.items) if (item && typeof item.id === 'string') byId[item.id] = item;
         }
         return { ok: true, byId };
       } catch { return { ok: false }; }
     }
-    async function fetchRevisions() { const data = await getJson('/perch/api/revisions'); return data && data.ok === true ? data : { ok: false }; }
-    async function fetchMemoryStatus() { const data = await getJson('/perch/api/memory-status'); return data && data.ok === true ? data : { ok: false }; }
-    async function fetchCatalog() { const data = await getJson('/perch/api/catalog'); return data && data.ok === true ? data : { ok: false }; }
+    async function fetchRevisions() { const data = await getJson('/perch/api/revisions'); return data && data.ok === true ? data : readFail(data); }
+    async function fetchMemoryStatus() { const data = await getJson('/perch/api/memory-status'); return data && data.ok === true ? data : readFail(data); }
+    async function fetchCatalog() { const data = await getJson('/perch/api/catalog'); return data && data.ok === true ? data : readFail(data); }
     async function fetchCatalogRef(id) {
       const data = await getJson('/perch/api/catalog-ref?ref=' + encodeURIComponent(id == null ? '' : String(id)));
-      return data && (data.ok === true || (data.kind === null && data.id === null && data.entry === null)) ? data : { ok: false };
+      return data && (data.ok === true || (data.kind === null && data.id === null && data.entry === null)) ? data : readFail(data);
     }
     async function fetchSources(ids) {
       const list = []; const seen = new Set();
@@ -92,7 +97,7 @@ window.__ModuleLoader__.load({
         const items = [];
         for (let i = 0; i < list.length; i += 50) {
           const data = await getJson('/perch/api/sources?ids=' + encodeURIComponent(list.slice(i, i + 50).join(',')));
-          if (!data || data.ok !== true || !Array.isArray(data.items)) return { ok: false };
+          if (!data || data.ok !== true || !Array.isArray(data.items)) return readFail(data);
           for (const item of data.items) items.push(item);
         }
         return { ok: true, items, missing: [] };
@@ -101,17 +106,16 @@ window.__ModuleLoader__.load({
     async function fetchOwnerNotes() {
       try {
         const data = await getJson('/perch/api/owner-notes?limit=50');
-        if (!data || data.ok !== true || !Array.isArray(data.notes)) return { ok: false };
+        if (!data || data.ok !== true || !Array.isArray(data.notes)) return readFail(data);
         return { ok: true, notes: data.notes, read: Array.isArray(data.read) ? data.read.filter((x) => typeof x === 'string') : [] };
       } catch { return { ok: false }; }
     }
     async function markNoteRead(id) {
       try {
         const r = await postJson('/perch/api/owner-notes/read', { id });
-        return r && r.ok === true ? { ok: true, read: Array.isArray(r.read) ? r.read.filter((x) => typeof x === 'string') : null } : { ok: false };
+        return r && r.ok === true ? { ok: true, read: Array.isArray(r.read) ? r.read.filter((x) => typeof x === 'string') : null } : readFail(r);
       } catch { return { ok: false }; }
     }
-    function dmDenied(r) { return !!(r && (r.denied === true || r.reason === 'unauthenticated' || r.reason === 'forbidden')); }
     async function dmReq(url, method, body) {
       try {
         if (typeof fetch !== 'function') return { ok: false };
@@ -120,7 +124,7 @@ window.__ModuleLoader__.load({
         let data = null;
         try { data = await res.json(); } catch { data = null; }
         const st = res && typeof res.status === 'number' ? res.status : 200;
-        if (st === 401 || st === 403 || dmDenied(data)) return { ok: false, denied: true };
+        if (st === 401 || st === 403 || deniedOf(data)) return { ok: false, denied: true };
         if (!res || res.ok === false || st !== 200 || !data || data.ok !== true) return { ok: false };
         return data;
       } catch { return { ok: false }; }
@@ -150,6 +154,7 @@ window.__ModuleLoader__.load({
 
     const EP = { fact: '事实', relay: '转述', inference: '推测' };
     const FAIL_TEXT = '今天的记录没读出来，稍后再试';
+    const DENY_TEXT = '现在不能看这些';
     function two(n) { return (n < 10 ? '0' : '') + n; }
     function ymd(d) { return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()); }
     function localTz() { try { return (Intl.DateTimeFormat().resolvedOptions().timeZone) || 'UTC'; } catch { return 'UTC'; } }
@@ -171,6 +176,7 @@ window.__ModuleLoader__.load({
           let r;
           try { r = await api.fetchToday(date, localTz()); } catch { r = { ok: false }; }
           if (!alive || seq.current !== mine) return;
+          if (deniedOf(r)) { setView({ busy: false, denied: true }); return; }
           if (!r || r.ok !== true) { setView({ busy: false, fail: true }); return; }
           const ids = [];
           for (const it of (Array.isArray(r.items) ? r.items : [])) if (it && typeof it.id === 'string' && it.id !== '' && ids.indexOf(it.id) < 0) ids.push(it.id);
@@ -179,6 +185,7 @@ window.__ModuleLoader__.load({
             try { b = await api.fetchBodies(ids); } catch { b = { ok: false }; }
             if (!alive || seq.current !== mine) return;
           }
+          if (deniedOf(b)) { setView({ busy: false, denied: true }); return; }
           if (!b || b.ok !== true) { setView({ busy: false, fail: true }); return; }
           setView({ busy: false, today: r, bodies: b.byId || {} });
         })();
@@ -188,6 +195,7 @@ window.__ModuleLoader__.load({
       const shownDate = (t && t.range && t.range.date) || date;
       let content;
       if (view.busy) content = h('p', { className: 'perch-note' }, '正在翻今天的记录…');
+      else if (view.denied) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DENY_TEXT);
       else if (view.fail || !t) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, FAIL_TEXT);
       else if (t.state === 'no-visible') content = h('p', { className: 'perch-note' }, '今天没有可看的记录');
       else if (t.state === 'visible-no-speech' && t.coverage === 'complete') content = h('p', { className: 'perch-note' }, '今天有活动，但她没开口');
@@ -266,6 +274,7 @@ window.__ModuleLoader__.load({
           let r, m;
           try { [r, m] = await Promise.all([api.fetchRevisions(), api.fetchMemoryStatus()]); } catch { r = null; m = null; }
           if (seq.current !== mine) return;
+          if (deniedOf(r) || deniedOf(m)) { setView({ busy: false, denied: true }); return; }
           if (!r || r.ok !== true || !m || m.ok !== true) { setView({ busy: false, fail: true }); return; }
           const revisions = Array.isArray(r.revisions) ? r.revisions : [];
           const st = m.status && typeof m.status === 'object' ? m.status : {};
@@ -279,6 +288,7 @@ window.__ModuleLoader__.load({
             try { [b, s] = await Promise.all([api.fetchBodies(ids), api.fetchSources(ids)]); } catch { b = null; s = null; }
             if (seq.current !== mine) return;
           }
+          if (deniedOf(b) || deniedOf(s)) { setView({ busy: false, denied: true }); return; }
           if (!b || b.ok !== true || !s || s.ok !== true) { setView({ busy: false, fail: true }); return; }
           const src = {};
           if (Array.isArray(s.items)) for (const item of s.items) if (item && typeof item.id === 'string') src[item.id] = item;
@@ -288,6 +298,7 @@ window.__ModuleLoader__.load({
       useEffect(() => { load(); return () => { seq.current += 1; }; }, []);
       let content;
       if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.denied) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DENY_TEXT);
       else if (view.fail) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, REL_FAIL);
       else {
         const rows = [];
@@ -359,6 +370,7 @@ window.__ModuleLoader__.load({
           let m;
           try { m = await api.fetchMemoryStatus(); } catch { m = null; }
           if (seq.current !== mine) return;
+          if (deniedOf(m)) { setView({ busy: false, denied: true, expanded: {}, sourcesById: {} }); return; }
           if (!m || m.ok !== true || !m.status || typeof m.status !== 'object') { setView({ busy: false, fail: true, expanded: {}, sourcesById: {} }); return; }
           const st = m.status;
           const cold = Array.isArray(st.cold) ? st.cold : [];
@@ -374,6 +386,7 @@ window.__ModuleLoader__.load({
             try { b = await api.fetchBodies(ids); } catch { b = { ok: false }; }
             if (seq.current !== mine) return;
           }
+          if (deniedOf(b)) { setView({ busy: false, denied: true, expanded: {}, sourcesById: {} }); return; }
           const okB = !!(b && b.ok === true && b.byId && typeof b.byId === 'object');
           setView({ busy: false, status: { cold, almost, pairs }, bodies: okB ? b.byId : {}, bodiesFail: !okB, expanded: {}, sourcesById: {} });
         })();
@@ -388,6 +401,7 @@ window.__ModuleLoader__.load({
           let r;
           try { r = await api.fetchSources([id]); } catch { r = { ok: false }; }
           if (seq.current !== mine) return;
+          if (deniedOf(r)) { seq.current += 1; setView({ busy: false, denied: true, expanded: {}, sourcesById: {} }); return; }
           const items = r && r.ok === true && Array.isArray(r.items) ? r.items.filter((it) => it && it.id === id) : null;
           const rec = items && items.length > 0 ? { items } : { fail: true };
           setView((v) => Object.assign({}, v, { sourcesById: Object.assign({}, v.sourcesById, { [id]: rec }) }));
@@ -395,6 +409,7 @@ window.__ModuleLoader__.load({
       }
       let content;
       if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.denied) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DENY_TEXT);
       else if (view.fail) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, MS_FAIL);
       else {
         const st = view.status || { cold: [], almost: [], pairs: [] };
@@ -444,6 +459,7 @@ window.__ModuleLoader__.load({
           let r;
           try { r = await api.fetchOverview(); } catch { r = { ok: false }; }
           if (seq.current !== mine) return;
+          if (deniedOf(r)) { setView({ busy: false, denied: true }); return; }
           if (!r || r.ok !== true) { setView({ busy: false, fail: true }); return; }
           setView({ busy: false, data: r.overview && typeof r.overview === 'object' ? r.overview : {} });
         })();
@@ -452,6 +468,7 @@ window.__ModuleLoader__.load({
       const o = view.data;
       let content;
       if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.denied) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DENY_TEXT);
       else if (view.fail || !o) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, OV_FAIL);
       else if (num(o.events) <= 0) content = h('p', { className: 'perch-note perch-empty' }, OV_EMPTY);
       else {
@@ -470,7 +487,7 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回图谱入口'),
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
         h('h1', { className: 'perch-title' }, '总览'),
-        view.busy || view.fail || !o ? h('button', { type: 'button', className: 'perch-btn', onClick: load }, '再试一次') : null,
+        !view.denied && (view.busy || view.fail || !o) ? h('button', { type: 'button', className: 'perch-btn', onClick: load }, '再试一次') : null,
         content);
     }
 
@@ -520,6 +537,7 @@ window.__ModuleLoader__.load({
         (async () => {
           let r; try { r = await api.fetchCatalog(); } catch { r = null; }
           if (seq.current !== mine) return;
+          if (deniedOf(r)) { setView({ busy: false, denied: true }); return; }
           setView(r && r.ok === true ? { busy: false, catalog: r } : { busy: false, fail: true });
         })();
       }
@@ -529,11 +547,13 @@ window.__ModuleLoader__.load({
         (async () => {
           let r; try { r = await api.fetchCatalogRef(id); } catch { r = null; }
           if (dseq.current !== mine) return;
+          if (deniedOf(r)) { seq.current += 1; setDetail(null); setView({ busy: false, denied: true }); return; }
           setDetail(r && r.ok === true ? { busy: false, data: r } : { busy: false, fail: true });
         })();
       }
       let content;
       if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.denied) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DENY_TEXT);
       else if (view.fail) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, ENT_FAIL);
       else {
         const cat = view.catalog || {}, aliases = cat.aliases && typeof cat.aliases === 'object' ? cat.aliases : {}, people = Array.isArray(cat.people) ? cat.people : [], impressions = Array.isArray(cat.impressions) ? cat.impressions : [], self = cat.self && typeof cat.self === 'object' ? cat.self : {};
@@ -684,6 +704,7 @@ window.__ModuleLoader__.load({
           let r;
           try { r = await api.fetchGraph(date, tz); } catch { r = null; }
           if (!alive || seq.current !== mine) return;
+          if (deniedOf(r)) { setDetail(null); setView({ busy: false, denied: true }); return; }
           if (!r || r.ok !== true) { setView({ busy: false, fail: true }); return; }
           setView({ busy: false, data: r });
         })();
@@ -828,6 +849,7 @@ window.__ModuleLoader__.load({
           let r;
           try { r = await api.fetchBodies([n.id]); } catch { r = null; }
           if (dseq.current !== mine) return;
+          if (deniedOf(r)) { seq.current += 1; setDetail(null); setView({ busy: false, denied: true }); return; }
           const item = r && r.ok === true && r.byId && typeof r.byId === 'object' ? r.byId[n.id] : null;
           setDetail({ node: n, body: item, fail: !item });
         })();
@@ -837,6 +859,7 @@ window.__ModuleLoader__.load({
       const shownDate = (g && g.range && g.range.date) || date;
       let content;
       if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.denied) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DENY_TEXT);
       else if (view.fail || !g) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, GR_FAIL);
       else {
         const nodes = Array.isArray(g.nodes) ? g.nodes : [];
@@ -940,17 +963,20 @@ window.__ModuleLoader__.load({
       return h('label', { className: 'perch-set-field', key: k }, h('span', { className: 'perch-set-label' }, label + '（可改）'), input);
     }
     function SettingsView(props) {
-      const alive = useRef(true);
+      const alive = useRef(true), seq = useRef(0);
       const [st, setSt] = useState({ busy: true }), [form, setForm] = useState({}), [sec, setSec] = useState({}), [imp, setImp] = useState({ scope: 'owner' }), [saving, setSaving] = useState('');
       const put = (k, v) => setSec((s) => Object.assign({}, s, { [k]: v }));
       const patch = (k, p) => setSec((s) => Object.assign({}, s, { [k]: Object.assign({}, s[k] && typeof s[k] === 'object' ? s[k] : {}, p) }));
       const note = (t) => h('p', { className: 'perch-note' }, t), fail = () => h('p', { className: 'perch-note perch-error', role: 'alert' }, SET_FAIL);
-      const ld = (p, k, pick) => getJson(p).then((d) => { if (alive.current) put(k, d && d.ok === true ? pick(d) : { fail: true }); });
+      function denySt() { seq.current += 1; setSt({ busy: false, denied: true }); setForm({}); setSec({}); setImp({ scope: 'owner' }); setSaving(''); }
+      const ld = (p, k, pick) => { const mine = seq.current; getJson(p).then((d) => { if (!alive.current || seq.current !== mine) return; if (deniedOf(d)) { denySt(); return; } put(k, d && d.ok === true ? pick(d) : { fail: true }); }); };
       const impMsg = (m) => setImp((s) => Object.assign({}, s, { msg: m }));
       const change = (k, v) => setForm((f) => Object.assign({}, f, { [k]: v }));
       function loadLogin() {
+        const mine = seq.current;
         getJson('/perch/api/login/status').then((d) => {
-          if (!alive.current) return;
+          if (!alive.current || seq.current !== mine) return;
+          if (deniedOf(d)) { denySt(); return; }
           if (!d || d.ok !== true) { put('login', { fail: true }); return; }
           const b = d.bilibili && typeof d.bilibili === 'object' ? d.bilibili : {}, y = d.douyin && typeof d.douyin === 'object' ? d.douyin : {};
           setSec((s) => { const o = s.login && typeof s.login === 'object' ? s.login : {}; return Object.assign({}, s, { login: { fail: false, bili: { state: typeof b.state === 'string' ? b.state : 'idle', loggedIn: b.loggedIn === true }, douyin: { loggedIn: y.loggedIn === true }, url: typeof o.url === 'string' ? o.url : '', key: typeof o.key === 'string' ? o.key : '', msg: typeof o.msg === 'string' ? o.msg : '' } }); });
@@ -959,10 +985,10 @@ window.__ModuleLoader__.load({
       function loadStickers() { ld('/perch/api/stickers', 'stickers', (d) => Array.isArray(d.items) ? { items: d.items, rules: d.rules && typeof d.rules === 'object' ? d.rules : {} } : { fail: true }); }
       function loadHealth() { ld('/perch/api/health', 'health', (d) => ({ items: Array.isArray(d.items) ? d.items : [], checkedAt: d.checkedAt })); }
       function loadHelp() { put('help', { busy: true }); ld('/perch/api/help', 'help', (d) => Array.isArray(d.steps) ? { steps: d.steps } : { fail: true }); }
-      function biliBegin() { postJson('/perch/api/login/bilibili/begin', {}).then((r) => { if (!alive.current) return; if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'pending', loggedIn: false }, url: typeof r.url === 'string' ? r.url : '', key: typeof r.key === 'string' ? r.key : '', msg: '' }); else patch('login', { msg: '扫码没开始，稍后再试' }); }); }
-      function biliCancel() { postJson('/perch/api/login/bilibili/cancel', {}).then((r) => { if (!alive.current) return; if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: false }, url: '', key: '', msg: '' }); else patch('login', { msg: '没取消成，稍后再试' }); }); }
-      function douyinOpen() { postJson('/perch/api/login/douyin/open', {}).then((r) => { if (!alive.current) return; if (r && r.ok === true) { patch('login', { msg: '已在默认浏览器打开，完成后刷新' }); loadLogin(); } else patch('login', { msg: '没打开浏览器，稍后再试' }); }); }
-      function stickerDel(id) { postJson('/perch/api/stickers/delete', { id }).then((r) => { if (!alive.current) return; if (r && r.ok === true) loadStickers(); else put('stkErr', '没删成，稍后再试'); }); }
+      function biliBegin() { postJson('/perch/api/login/bilibili/begin', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'pending', loggedIn: false }, url: typeof r.url === 'string' ? r.url : '', key: typeof r.key === 'string' ? r.key : '', msg: '' }); else patch('login', { msg: '扫码没开始，稍后再试' }); }); }
+      function biliCancel() { postJson('/perch/api/login/bilibili/cancel', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: false }, url: '', key: '', msg: '' }); else patch('login', { msg: '没取消成，稍后再试' }); }); }
+      function douyinOpen() { postJson('/perch/api/login/douyin/open', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) { patch('login', { msg: '已在默认浏览器打开，完成后刷新' }); loadLogin(); } else patch('login', { msg: '没打开浏览器，稍后再试' }); }); }
+      function stickerDel(id) { postJson('/perch/api/stickers/delete', { id }).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) loadStickers(); else put('stkErr', '没删成，稍后再试'); }); }
       function stickerFile(e) {
         const file = e && e.target && e.target.files && e.target.files[0]; if (!file) return;
         try { const fr = new FileReader(); fr.onload = () => { const s = String(fr.result || ''), i = s.indexOf(','); setImp((x) => Object.assign({}, x, { b64: i >= 0 ? s.slice(i + 1) : '', mime: typeof file.type === 'string' ? file.type : '', msg: '' })); }; fr.onerror = () => impMsg('没导入成，稍后再试'); fr.readAsDataURL(file); } catch { impMsg('没导入成，稍后再试'); }
@@ -972,16 +998,20 @@ window.__ModuleLoader__.load({
         const scope = typeof imp.scope === 'string' && imp.scope !== '' ? imp.scope : 'owner', body = { bytesBase64: imp.b64, mime: typeof imp.mime === 'string' && imp.mime !== '' ? imp.mime : 'application/octet-stream', scope };
         if (typeof imp.label === 'string' && imp.label !== '') body.label = imp.label; if (typeof imp.caption === 'string' && imp.caption !== '') body.caption = imp.caption;
         setImp((x) => Object.assign({}, x, { busy: true, msg: '' }));
-        postJson('/perch/api/stickers/import', body).then((r) => { if (!alive.current) return; if (r && r.ok === true) { setImp({ scope, msg: '已导入' }); loadStickers(); } else setImp((x) => Object.assign({}, x, { busy: false, msg: '没导入成，稍后再试' })); });
+        postJson('/perch/api/stickers/import', body).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) { setImp({ scope, msg: '已导入' }); loadStickers(); } else setImp((x) => Object.assign({}, x, { busy: false, msg: '没导入成，稍后再试' })); });
       }
       function doRestart(key) {
+        const mine = seq.current;
         patch('rst-' + key, { phase: 'running', msg: '处理中…', jobId: '' });
         postJson('/perch/api/restart', { channelId: key }).then((r) => {
-          if (!alive.current) return;
+          if (!alive.current || seq.current !== mine) return;
+          if (deniedOf(r)) { denySt(); return; }
           if (!r || r.ok !== true || typeof r.jobId !== 'string' || r.jobId === '') { patch('rst-' + key, { phase: 'fail', msg: '重启失败，稍后再试' }); return; }
           patch('rst-' + key, { phase: 'running', msg: '处理中…', jobId: r.jobId });
           getJson('/perch/api/restart-status?jobId=' + encodeURIComponent(r.jobId)).then((j) => {
-            if (!alive.current) return; const job = j && j.ok === true && j.job && typeof j.job === 'object' ? j.job : null;
+            if (!alive.current || seq.current !== mine) return;
+            if (deniedOf(j)) { denySt(); return; }
+            const job = j && j.ok === true && j.job && typeof j.job === 'object' ? j.job : null;
             if (!job) patch('rst-' + key, { phase: 'fail', msg: SET_FAIL });
             else if (job.status === 'done') patch('rst-' + key, { phase: 'ok', msg: typeof job.message === 'string' && job.message !== '' ? job.message : '重启完成' });
             else if (job.status === 'running') patch('rst-' + key, { phase: 'running', msg: '处理中…' });
@@ -1000,6 +1030,7 @@ window.__ModuleLoader__.load({
         setSaving(g.id); setSec((s) => { const n = Object.assign({}, s); delete n['err-' + g.id]; n.saved = ''; return n; });
         postJson('/perch/api/settings', body).then((r) => {
           if (!alive.current) return;
+          if (deniedOf(r)) { denySt(); return; }
           setSaving('');
           if (r && r.ok === true && r.settings && typeof r.settings === 'object') {
             setSt((s) => Object.assign({}, s, { settings: r.settings, hasToken: r.hasAccessToken === true })); setForm((old) => Object.assign({}, old, setFormOf(st.schema, r.settings, g.id)));
@@ -1016,8 +1047,10 @@ window.__ModuleLoader__.load({
         });
       }
       useEffect(() => {
-        alive.current = true; getJson('/perch/api/settings').then((d) => {
-          if (!alive.current) return;
+        alive.current = true; seq.current += 1; const mine = seq.current;
+        getJson('/perch/api/settings').then((d) => {
+          if (!alive.current || seq.current !== mine) return;
+          if (deniedOf(d)) { denySt(); return; }
           if (!d || d.ok !== true || !d.schema || !Array.isArray(d.schema.groups)) { setSt({ busy: false, fail: true }); return; }
           setSt({ busy: false, schema: d.schema, settings: d.settings && typeof d.settings === 'object' ? d.settings : {}, hasToken: d.hasAccessToken === true });
           setForm(setFormOf(d.schema, d.settings || {}));
@@ -1123,6 +1156,7 @@ window.__ModuleLoader__.load({
       }
       let mainBody;
       if (st.busy) mainBody = note('正在读…');
+      else if (st.denied) mainBody = h('p', { className: 'perch-note perch-error', role: 'alert' }, DENY_TEXT);
       else if (st.fail) mainBody = fail();
       else {
         const groups = Array.isArray(st.schema.groups) ? st.schema.groups : [];
@@ -1138,7 +1172,7 @@ window.__ModuleLoader__.load({
       }
       return h('div', { className: 'perch-app' },
         h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
-        h('h1', { className: 'perch-title' }, '设置'), mainBody, healthBlock());
+        h('h1', { className: 'perch-title' }, '设置'), mainBody, st.denied ? null : healthBlock());
     }
 
     const NOTES_FAIL = '没读出来，稍后再试', NOTES_EMPTY = '还没有留话', NOTES_SRC_FAIL = '出处没取到', NOTES_MARK_FAIL = '没标上，稍后再试';
@@ -1172,6 +1206,7 @@ window.__ModuleLoader__.load({
       const api = props.api || {};
       const alive = useRef(true), seq = useRef(0);
       const [view, setView] = useState({ busy: true, expanded: {}, srcById: {} });
+      function deny() { seq.current += 1; setView({ busy: false, denied: true, expanded: {}, srcById: {} }); }
       function load() {
         const mine = seq.current + 1; seq.current = mine;
         setView({ busy: true, expanded: {}, srcById: {} });
@@ -1179,6 +1214,7 @@ window.__ModuleLoader__.load({
           let r;
           try { r = await api.fetchOwnerNotes(); } catch { r = null; }
           if (!alive.current || seq.current !== mine) return;
+          if (deniedOf(r)) { deny(); return; }
           if (!r || r.ok !== true) { setView({ busy: false, fail: true, expanded: {}, srcById: {} }); return; }
           const notes = Array.isArray(r.notes) ? r.notes.filter((n) => n && typeof n.id === 'string' && n.id !== '') : [], read = Array.isArray(r.read) ? r.read.filter((x) => typeof x === 'string') : [];
           let b = { ok: true, byId: {} };
@@ -1186,6 +1222,7 @@ window.__ModuleLoader__.load({
             try { b = await api.fetchBodies(notes.map((n) => n.id)); } catch { b = { ok: false }; }
             if (!alive.current || seq.current !== mine) return;
           }
+          if (deniedOf(b)) { deny(); return; }
           if (!b || b.ok !== true || !b.byId || typeof b.byId !== 'object') { setView({ busy: false, fail: true, expanded: {}, srcById: {} }); return; }
           setView({ busy: false, notes, bodies: b.byId, read, expanded: {}, srcById: {}, markErr: '' });
         })();
@@ -1196,6 +1233,7 @@ window.__ModuleLoader__.load({
           let r;
           try { r = await api.markNoteRead(id); } catch { r = null; }
           if (!alive.current) return;
+          if (deniedOf(r)) { deny(); return; }
           if (!r || r.ok !== true) { setView((v) => Object.assign({}, v, { markErr: NOTES_MARK_FAIL })); return; }
           setView((v) => { const read = Array.isArray(r.read) ? r.read : (v.read.indexOf(id) >= 0 ? v.read : v.read.concat(id)); return Object.assign({}, v, { read, markErr: '' }); });
         })();
@@ -1210,6 +1248,7 @@ window.__ModuleLoader__.load({
           let r;
           try { r = await api.fetchSources(n.refs); } catch { r = { ok: false }; }
           if (!alive.current || seq.current !== mine) return;
+          if (deniedOf(r)) { deny(); return; }
           const items = r && r.ok === true && Array.isArray(r.items) ? r.items : null;
           const rec = items && items.length > 0 ? { items } : { fail: true };
           setView((v) => Object.assign({}, v, { srcById: Object.assign({}, v.srcById, { [id]: rec }) }));
@@ -1217,6 +1256,7 @@ window.__ModuleLoader__.load({
       }
       let content;
       if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
+      else if (view.denied) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DENY_TEXT);
       else if (view.fail) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, NOTES_FAIL);
       else {
         const notes = Array.isArray(view.notes) ? view.notes : [], readSet = new Set(view.read || []);
@@ -1241,7 +1281,7 @@ window.__ModuleLoader__.load({
         content);
     }
 
-    const DM_FAIL = '没读出来，稍后再试', DM_DENY = '现在不能看这些', DM_EMPTY = '没找到符合条件的记录', DM_NO_AUDIT = '还没有查看记录', DM_NONE = '未筛选';
+    const DM_FAIL = '没读出来，稍后再试', DM_DENY = DENY_TEXT, DM_EMPTY = '没找到符合条件的记录', DM_NO_AUDIT = '还没有查看记录', DM_NONE = '未筛选';
     const DM_KEYS = ['from', 'to', 'person', 'keyword'], DM_LAB = { from: '从', to: '到', person: '人物', keyword: '关键词' };
     function dmFiltersText(flt) {
       const f = flt && typeof flt === 'object' ? flt : {}, out = [];
@@ -1269,7 +1309,7 @@ window.__ModuleLoader__.load({
         (async () => {
           let r; try { r = await api.fetchOwnerDmAudit(); } catch { r = null; }
           if (!alive.current || aseq.current !== mine) return;
-          if (dmDenied(r)) { deny(); return; }
+          if (deniedOf(r)) { deny(); return; }
           if (!r || r.ok !== true || !Array.isArray(r.records)) { setAudit({ phase: 'fail', records: [], total: 0 }); return; }
           setAudit({ phase: 'ok', records: r.records, total: num(r.total) });
         })();
@@ -1283,7 +1323,7 @@ window.__ModuleLoader__.load({
         (async () => {
           let r; try { r = await api.fetchOwnerDm(flt); } catch { r = null; }
           if (!alive.current || seq.current !== mine) return;
-          if (dmDenied(r)) { deny(); return; }
+          if (deniedOf(r)) { deny(); return; }
           if (!r || r.ok !== true || !Array.isArray(r.items)) { setView({ phase: 'fail', items: [], count: 0, cursor: null, filters: flt, paging: false, moreErr: false }); return; }
           const cur = typeof r.cursor === 'string' && r.cursor !== '' ? r.cursor : null;
           setView({ phase: 'ok', items: r.items.slice(), count: num(r.count), cursor: cur, filters: flt, paging: false, moreErr: false });
@@ -1297,7 +1337,7 @@ window.__ModuleLoader__.load({
         (async () => {
           let r; try { r = await api.fetchOwnerDm(Object.assign({}, flt, { cursor })); } catch { r = null; }
           if (!alive.current || seq.current !== mine) return;
-          if (dmDenied(r)) { deny(); return; }
+          if (deniedOf(r)) { deny(); return; }
           if (!r || r.ok !== true || !Array.isArray(r.items)) { setView((v) => Object.assign({}, v, { paging: false, moreErr: true })); return; }
           const cur = typeof r.cursor === 'string' && r.cursor !== '' ? r.cursor : null;
           setView((v) => Object.assign({}, v, { phase: 'ok', items: v.items.concat(r.items), count: num(r.count), cursor: cur, paging: false, moreErr: false }));
@@ -1310,7 +1350,7 @@ window.__ModuleLoader__.load({
         (async () => {
           let r; try { r = await api.deleteOwnerDmAudit(payload); } catch { r = null; }
           if (!alive.current || dseq.current !== mine) return;
-          if (dmDenied(r)) { deny(); return; }
+          if (deniedOf(r)) { deny(); return; }
           if (!r || r.ok !== true) { setAuditBusy(false); setAuditMsg(DM_FAIL); return; }
           setConfirmAll(false); setAuditBusy(false);
           loadAudit();
@@ -1454,10 +1494,15 @@ window.__ModuleLoader__.load({
       const [ab, setAb] = useState({ phase: 'busy' });
       const [dg, setDg] = useState({ phase: 'idle' });
       const [fb, setFb] = useState({ title: '', body: '', phase: 'idle', url: '' });
+      function denyAll() {
+        pseq.current += 1; eseq.current += 1; iseq.current += 1;
+        setAb({ phase: 'deny' }); setDg({ phase: 'idle' }); setFb({ title: '', body: '', phase: 'idle', url: '' });
+      }
       useEffect(() => {
         alive.current = true;
         getJson('/perch/api/about').then((d) => {
           if (!alive.current) return;
+          if (deniedOf(d)) { denyAll(); return; }
           const info = d && d.ok === true && d.info && typeof d.info === 'object' ? d.info : null;
           setAb(info ? { phase: 'ok', info } : { phase: 'fail' });
         });
@@ -1468,6 +1513,7 @@ window.__ModuleLoader__.load({
         setDg({ phase: 'busy' });
         getJson('/perch/api/diagnostic-preview').then((d) => {
           if (!alive.current || pseq.current !== mine) return;
+          if (deniedOf(d)) { denyAll(); return; }
           const p = d && d.ok === true && d.preview && typeof d.preview === 'object' ? d.preview : null;
           setDg(p ? { phase: 'ok', preview: p, confirm: false, busy: false, msg: '' } : { phase: 'fail' });
         });
@@ -1478,6 +1524,7 @@ window.__ModuleLoader__.load({
         setDg((v) => Object.assign({}, v, { busy: true, msg: '' }));
         postJson('/perch/api/diagnostic-export', { confirm: true }).then((r) => {
           if (!alive.current || eseq.current !== mine) return;
+          if (deniedOf(r)) { denyAll(); return; }
           if (r && r.ok === true && r.saved === true) setDg((v) => Object.assign({}, v, { busy: false, confirm: false, msg: ABOUT_SAVED }));
           else setDg((v) => Object.assign({}, v, { busy: false, confirm: false, msg: ABOUT_EXPORT_FAIL }));
         });
@@ -1489,6 +1536,7 @@ window.__ModuleLoader__.load({
         setFb((v) => Object.assign({}, v, { phase: 'busy', url: '' }));
         postJson('/perch/api/issue-url', { title, body }).then((r) => {
           if (!alive.current || iseq.current !== mine) return;
+          if (deniedOf(r)) { denyAll(); return; }
           const url = r && r.ok === true && typeof r.url === 'string' && r.url !== '' ? r.url : '';
           if (url) setFb((v) => Object.assign({}, v, { phase: 'ok', url }));
           else setFb((v) => Object.assign({}, v, { phase: 'fail', url: '' }));
@@ -1497,6 +1545,7 @@ window.__ModuleLoader__.load({
       const setField = (k, e) => { iseq.current += 1; const v = e && e.target ? e.target.value : ''; setFb((x) => Object.assign({}, x, { [k]: typeof v === 'string' ? v : '', url: '', phase: 'idle' })); };
       let infoNode;
       if (ab.phase === 'busy') infoNode = h('p', { className: 'perch-note' }, '正在读…');
+      else if (ab.phase === 'deny') infoNode = h('p', { className: 'perch-note perch-error', role: 'alert' }, DENY_TEXT);
       else if (ab.phase === 'fail') infoNode = h('p', { className: 'perch-note perch-error', role: 'alert' }, ABOUT_FAIL);
       else {
         const info = ab.info || {}, sys = info.system && typeof info.system === 'object' ? info.system : {}, links = info.links && typeof info.links === 'object' ? info.links : {};
@@ -1568,7 +1617,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
         h('h1', { className: 'perch-title' }, '关于与反馈'),
         h('section', { className: 'perch-about-card perch-about-info-card' }, h('h2', { className: 'perch-about-h' }, '版本与链接'), infoNode),
-        dgCard, fbCard);
+        ab.phase === 'deny' ? null : dgCard, ab.phase === 'deny' ? null : fbCard);
     }
 
     function PerchIcon({ size = 16 }) {
