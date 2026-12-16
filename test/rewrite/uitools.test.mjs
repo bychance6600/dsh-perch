@@ -1,0 +1,176 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { apply, inject } from '../../plugin/index.js';
+import { PERCH_TOOLS, ALLOWED_HOST_TOOLS } from '../../src/toolsurface.js';
+import { TOOL_DEFINITIONS } from '../../src/tooldefs.js';
+import { readEvents } from '../../src/snapshot.js';
+
+function makeCtx(opts = {}) {
+  const seen = { routes: [], registered: [], guards: [], restricts: [], order: [], disposers: [], disposed: 0 };
+  const off = () => { seen.disposed += 1; };
+  const tools = opts.noTools ? undefined : {
+    register(tool) { seen.registered.push(tool); seen.order.push('register'); return off; },
+    guard(fn) { seen.guards.push(fn); seen.order.push('guard'); return off; },
+    restrict(f) { seen.restricts.push(f); seen.order.push('restrict'); if (opts.restrictThrows) throw new Error('no inherited'); return off; },
+  };
+  const ctx = {
+    webServer: { register(route) { seen.routes.push(route); return off; } },
+    tools,
+    effect(fn) { const d = fn(); seen.disposers.push(d); return d; },
+  };
+  return { ctx, seen };
+}
+
+function cfgOf(t, extra = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'perch-uitools-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return {
+    ledgerFile: join(dir, 'ledger.jsonl'), indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, instanceId: 'i1',
+    capabilities: { web: true, files: true, sticker: true }, budgetOk: true, stickerCatalog: ['a'],
+    send: async () => ({ ok: true }), pull: async () => ({ ok: true, text: '外部' }),
+    readFile: () => '文件', readBytes: () => Buffer.from('x'), hear: async () => ({ ok: true, text: '语音' }),
+    ...extra,
+  };
+}
+
+const toolNamed = (seen, name) => seen.registered.find((tool) => tool.name === name);
+
+test('注册 10 个 perch_* 工具：名字、描述、schema、render', (t) => {
+  assert.deepEqual(inject, ['webServer', 'tools']);
+  const { ctx, seen } = makeCtx();
+  apply(ctx, cfgOf(t));
+  assert.equal(seen.registered.length, 10);
+  assert.deepEqual(seen.registered.map((x) => x.name), [...PERCH_TOOLS]);
+  assert.deepEqual(TOOL_DEFINITIONS.map((x) => x.name), [...PERCH_TOOLS]);
+  assert.ok(Object.isFrozen(TOOL_DEFINITIONS));
+  for (const tool of seen.registered) {
+    assert.ok(typeof tool.description === 'string' && tool.description.length > 0);
+    assert.equal(tool.parameters.type, 'object');
+    assert.equal(tool.parameters.additionalProperties, true);
+    assert.equal(typeof tool.parameters.properties, 'object');
+    assert.equal(tool.output.schema.type, 'object');
+    assert.equal(tool.output.schema.additionalProperties, true);
+    assert.equal(typeof tool.output.render, 'function');
+    assert.equal(typeof tool.execute, 'function');
+    assert.deepEqual(tool.output.render({}, { ok: true, x: 1 }), [{ type: 'text', text: JSON.stringify({ ok: true, x: 1 }) }]);
+  }
+  const def = Object.fromEntries(TOOL_DEFINITIONS.map((d) => [d.name, d.parameters.properties]));
+  for (const [tool, keys] of [
+    ['perch_remember', ['text', 'kind', 'refs', 'verdict', 'stance']], ['perch_recall', ['query', 'limit', 'kind', 'since', 'until']],
+    ['perch_diary', ['text', 'date']], ['perch_say', ['text', 'to', 'target']], ['perch_sticker', ['name']],
+    ['perch_reflect', ['text', 'refs']], ['perch_replay', ['text', 'refs']], ['perch_read', ['source_type', 'url', 'path', 'text', 'limit']],
+    ['perch_watch', ['url', 'frames', 'max_minutes', 'transcript_only']], ['perch_hear', ['path', 'url', 'max_minutes']],
+  ]) for (const k of keys) assert.ok(def[tool][k] !== undefined, `${tool}.${k}`);
+});
+
+test('guard 先于 restrict：白名单放行、其余拒、restrict 抛错不致命、disposer 清理', (t) => {
+  const { ctx, seen } = makeCtx();
+  apply(ctx, cfgOf(t));
+  assert.ok(seen.order.indexOf('guard') < seen.order.indexOf('restrict'));
+  assert.equal(seen.order.filter((x) => x === 'guard').length, 1);
+  assert.equal(seen.order.filter((x) => x === 'restrict').length, 1);
+  const guard = seen.guards[0];
+  for (const name of ['pwsh', 'subagent', 'subagent_fork', 'run_code', 'workflow', 'send_message', 'list_agents', 'skill', 'plugin_manager', 'create_goal', 'job_list', 'ask_user_question', 'unknown_tool']) {
+    const r = guard({ name });
+    assert.ok(r === '这个工具现在不能用' || (r && r.reason), name);
+  }
+  assert.equal(guard({ name: 'read_image' }), undefined);
+  assert.equal(guard({ name: 'read' }), undefined);
+  assert.equal(guard({ name: 'web_search' }), undefined);
+  assert.equal(guard({ name: 'perch_remember' }), undefined);
+  assert.equal(guard({ name: 'perch_sticker' }), undefined);
+  assert.equal(guard({ name: 42 }), undefined);
+  assert.equal(guard(null), undefined);
+  assert.deepEqual(seen.restricts[0].allow, [...ALLOWED_HOST_TOOLS]);
+  assert.ok(!seen.restricts[0].allow.includes('perch_remember'));
+
+  const bad = makeCtx({ restrictThrows: true });
+  apply(bad.ctx, cfgOf(t));
+  assert.equal(bad.seen.registered.length, 10);
+  assert.equal(bad.seen.guards.length, 1);
+  assert.deepEqual(bad.seen.restricts[0].allow, [...ALLOWED_HOST_TOOLS]);
+  for (const d of bad.seen.disposers) if (typeof d === 'function') d();
+  assert.equal(bad.seen.disposed, 21);
+
+  for (const d of seen.disposers) if (typeof d === 'function') d();
+  assert.equal(seen.disposed, 22);
+});
+
+test('execute 分派：记住/翻旧事/日记/反思/重演/留话/表情/读/看/听', async (t) => {
+  const { ctx, seen } = makeCtx();
+  let sends = 0;
+  const cfg = cfgOf(t, { send: async () => { sends += 1; return { ok: true }; } });
+  apply(ctx, cfg);
+  const call = (name, args, callId) => toolNamed(seen, name).execute(args, { callId });
+  const r = await call('perch_remember', { text: '想', kind: 'judgment' }, 'c1');
+  assert.deepEqual(r, { ok: true, written: true, eventId: 'c1:result' });
+  const judgmentId = r.eventId;
+  const rec = await call('perch_recall', { query: '想' }, 'c2');
+  assert.equal(rec.ok, true); assert.ok(rec.items.length > 0);
+  const diary = await call('perch_diary', { text: '日记' }, 'c3');
+  assert.equal(diary.ok, true); assert.equal(diary.written, true);
+  const ref = await call('perch_reflect', { text: '想', refs: [judgmentId] }, 'c4');
+  assert.equal(ref.ok, true);
+  const rep = await call('perch_replay', { text: '又想起', refs: [judgmentId] }, 'c5');
+  assert.equal(rep.ok, true); assert.equal(rep.written, true);
+  const say = await call('perch_say', { text: '留话', to: 'owner' }, 'c6');
+  assert.deepEqual(say, { ok: true, queued: true, intentId: 'c6:intent' });
+  assert.equal(sends, 0);
+  const st = await call('perch_sticker', { name: 'a' }, 'c7');
+  assert.deepEqual({ ok: st.ok, why: st.why }, { ok: false, why: 'no-conversation' });
+  const rd = await call('perch_read', { text: '看一眼' }, 'c8');
+  assert.equal(rd.ok, true); assert.equal(rd.text, '看一眼'); assert.equal(rd.source_type, 'text');
+  const url = await call('perch_read', { url: 'https://example.com/x' }, 'c9');
+  assert.equal(url.ok, true); assert.equal(url.source_type, 'url');
+  const evs = readEvents(cfg.ledgerFile);
+  assert.equal(evs.filter((e) => e.type === 'see' && e.taint === 'untrusted').length, 1);
+  const watch = await call('perch_watch', {}, 'c10');
+  assert.equal(watch.ok, false); assert.equal(watch.why, 'bad-args');
+  const hear = await call('perch_hear', { url: 'https://example.com/a.mp3' }, 'c11');
+  assert.equal(hear.ok, true); assert.equal(hear.text, '语音');
+});
+
+test('能力关运行时拒、缺 callId 不落账本', async (t) => {
+  const { ctx, seen } = makeCtx();
+  const cfg = cfgOf(t, { capabilities: { web: false, files: false, sticker: false } });
+  apply(ctx, cfg);
+  const off = await toolNamed(seen, 'perch_read').execute({ url: 'https://example.com/x' }, { callId: 'w1' });
+  assert.equal(off.ok, false); assert.equal(off.why, 'capability-off');
+  const w = await toolNamed(seen, 'perch_watch').execute({ url: 'https://example.com/x' }, { callId: 'w2' });
+  assert.equal(w.ok, false); assert.equal(w.why, 'capability-off');
+  const before = readEvents(cfg.ledgerFile).length;
+  for (const exec of [undefined, {}, { callId: '' }, { callId: 7 }]) {
+    const r = await toolNamed(seen, 'perch_remember').execute({ text: '想', kind: 'judgment' }, exec);
+    assert.equal(r.ok, false); assert.equal(r.why, 'internal');
+  }
+  assert.equal(readEvents(cfg.ledgerFile).length, before);
+});
+
+test('缺 send 时留话仍 queued，indexFile 缺省派生', async (t) => {
+  const { ctx, seen } = makeCtx();
+  apply(ctx, cfgOf(t, { send: undefined, indexFile: undefined }));
+  const say = await toolNamed(seen, 'perch_say').execute({ text: '留话', to: 'owner' }, { callId: 's1' });
+  assert.deepEqual(say, { ok: true, queued: true, intentId: 's1:intent' });
+});
+
+test('无 tools：apply 不抛、路由照常 10 条、清理不崩', (t) => {
+  const { ctx, seen } = makeCtx({ noTools: true });
+  assert.doesNotThrow(() => apply(ctx, cfgOf(t)));
+  assert.equal(seen.routes.length, 10);
+  assert.equal(seen.registered.length, 0);
+  assert.equal(seen.guards.length, 0);
+  assert.equal(seen.restricts.length, 0);
+  for (const d of seen.disposers) if (typeof d === 'function') d();
+  assert.equal(seen.disposed, 10);
+});
+
+test('静态：plugin 无 lib 引用、不另写名字数组', () => {
+  const src = readFileSync(new URL('../../plugin/index.js', import.meta.url), 'utf8');
+  assert.ok(!/from\s+['"][^'"]*lib\//.test(src));
+  assert.ok(!/\[\s*['"]perch_/.test(src));
+  assert.ok(src.includes('PERCH_TOOLS'));
+  assert.ok(TOOL_DEFINITIONS.every((d) => PERCH_TOOLS.includes(d.name)));
+});

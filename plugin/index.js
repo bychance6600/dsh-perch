@@ -5,8 +5,77 @@ import { readBodies } from '../src/readbodies.js';
 import { readOverview, readRevisions, readSources, readMemoryStatus } from '../src/readquery.js';
 import { readCatalog, resolveCatalogRef } from '../src/catalogmap.js';
 import { readGraphDisplay } from '../src/graphdisplay.js';
+import path from 'node:path';
+import { ALLOWED_HOST_TOOLS, PERCH_TOOLS } from '../src/toolsurface.js';
+import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
+import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
+import { perchSay, perchSticker } from '../src/toolsay.js';
+import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 
-export const inject = ['webServer'];
+export const inject = ['webServer', 'tools'];
+
+const TOOL_DEF_BY_NAME = new Map(TOOL_DEFINITIONS.map((def) => [def.name, def]));
+const OWN_TOOL_SET = new Set(PERCH_TOOLS), HOST_TOOL_SET = new Set(ALLOWED_HOST_TOOLS);
+const TOOL_INTERNAL = '刚才没处理好，等下再试';
+
+function toolGuard(execution) {
+  const name = execution?.name;
+  if (typeof name !== 'string') return undefined;
+  if (OWN_TOOL_SET.has(name) || HOST_TOOL_SET.has(name)) return undefined;
+  return { reason: '这个工具现在不能用' };
+}
+
+function toolDeps(config, exec) {
+  const c = config || {};
+  const ws = c.workspaceRoot ?? '.';
+  const fn = (key, fallback) => (typeof c[key] === 'function' ? c[key] : fallback);
+  return {
+    file: c.ledgerFile,
+    indexFile: c.indexFile ?? (c.ledgerFile ? c.ledgerFile + '.idem.jsonl' : ''),
+    toolUseId: String(exec?.callId ?? ''),
+    now: () => new Date(),
+    reader: readerOf(c),
+    workspaceRoot: ws,
+    capabilities: { web: c.capabilities?.web === true, files: c.capabilities?.files === true },
+    authorized: c.authorized !== false,
+    budgetOk: c.budgetOk === true,
+    send: fn('send', async () => ({ ok: false })),
+    pull: fn('pull', async () => ({ ok: false })),
+    hear: fn('hear', async () => ({ ok: false })),
+    readFile: fn('readFile', () => { throw new Error('no fs'); }),
+    readBytes: fn('readBytes', () => { throw new Error('no fs'); }),
+    resolvePath: fn('resolvePath', (p) => path.resolve(ws, p)),
+    ownerId: c.ownerId ?? null,
+    channel: c.channel ?? 'default',
+    activeConversation: null,
+    speech: {},
+    contact: null,
+    stickerCatalog: Array.isArray(c.stickerCatalog) ? c.stickerCatalog : [],
+    channelCaps: { sticker: c.capabilities?.sticker === true },
+    recallTaintRefs: [],
+  };
+}
+
+async function runPerchTool(name, args, exec, config) {
+  try {
+    const callId = exec?.callId;
+    if (typeof callId !== 'string' || callId.trim() === '') return { ok: false, why: 'internal', message: '现在不能这样做' };
+    const deps = toolDeps(config, exec);
+    switch (name) {
+      case 'perch_remember': return await perchRemember(args, deps);
+      case 'perch_reflect': return await perchReflect(args, deps);
+      case 'perch_replay': return await perchReplay(args, deps);
+      case 'perch_recall': return await perchRecall(args, deps);
+      case 'perch_diary': return await perchDiary(args, deps);
+      case 'perch_say': return await perchSay(args, deps);
+      case 'perch_sticker': return await perchSticker(args, deps);
+      case 'perch_read': return await perchRead(args, deps);
+      case 'perch_watch': return await perchWatch(args, deps);
+      case 'perch_hear': return await perchHear(args, deps);
+      default: return { ok: false, why: 'internal', message: '这个工具还没接好' };
+    }
+  } catch { return { ok: false, why: 'internal', message: TOOL_INTERNAL }; }
+}
 
 const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_PATH = '/perch/api/bodies', OVERVIEW_PATH = '/perch/api/overview';
 const REVISIONS_PATH = '/perch/api/revisions', SOURCES_PATH = '/perch/api/sources', MEMORY_PATH = '/perch/api/memory-status';
@@ -198,5 +267,30 @@ export function apply(ctx, config = {}) {
     ctx.effect(() => server.register({ kind: 'exact', path: CATALOG_PATH, handler: catalogHandler(config) }), 'perch: catalog route');
     ctx.effect(() => server.register({ kind: 'exact', path: CATALOG_REF_PATH, handler: catalogRefHandler(config) }), 'perch: catalog-ref route');
     ctx.effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
+  } catch { /* registration failure never propagates */ }
+  let tools = null;
+  try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }
+  if (!tools || typeof tools.register !== 'function') return;
+  try {
+    ctx.effect(() => {
+      const offs = [];
+      const add = (off) => { if (typeof off === 'function') offs.push(off); };
+      try { add(tools.guard(toolGuard)); } catch { /* guard unavailable */ }
+      try { add(tools.restrict({ allow: [...ALLOWED_HOST_TOOLS] })); } catch { /* 宿主没有某些继承工具时忽略，guard 兜底 */ }
+      for (const name of PERCH_TOOLS) {
+        const def = TOOL_DEF_BY_NAME.get(name);
+        if (!def) continue;
+        try {
+          add(tools.register({
+            name,
+            description: def.description,
+            parameters: def.parameters,
+            output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+            execute: async (args, exec) => runPerchTool(name, args, exec, config),
+          }));
+        } catch { /* 单个注册失败不挡其它 */ }
+      }
+      return () => { for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
+    }, 'perch: tools');
   } catch { /* registration failure never propagates */ }
 }
