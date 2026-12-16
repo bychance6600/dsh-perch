@@ -1,8 +1,6 @@
 /**
- * 第 3 层 · 工具面读取（core-180）：perch_read / perch_watch / perch_hear。
- * 参数闸、能力闸（默认关）、pullguard 前置、workspace 边界与 see 入账；
- * 拉取/解码/ASR/读盘全走 deps 注入（不联网、不读盘、不注册 DSH 工具）。
- * 永不抛/永不 reject：失败 { ok:false, why, message }，why ∈ READ_TOOL_WHY；see 的事件 id 由 capture 随机生成。
+ * 第 3 层 · 工具面读取（core-180）：perch_read / perch_watch / perch_hear：参数闸、能力闸（默认关）、
+ * pullguard 前置、workspace 边界与 see 入账；拉取/解码/ASR/读盘走 deps 注入；永不抛，失败 { ok:false, why, message }。
  */
 import path from 'node:path';
 import { isPerchError } from './errors.js';
@@ -12,7 +10,6 @@ import { isInsideWorkspace } from './home.js';
 import { observe } from './capture.js';
 import { VOICEPRINT_STATES } from './audioperceive.js';
 import { FRAME_BUDGET } from './videoperceive.js';
-
 const F = Object.freeze;
 export const READ_TOOL_WHY = F(['bad-args', 'denied', 'capability-off', 'bad-url', 'pull-failed', 'unreadable', 'too-large', 'internal']);
 export const READ_LIMIT_DEFAULT = 500;
@@ -24,7 +21,6 @@ export const WATCH_ASR_CUT_MIN = 10;
 export const HEAR_MINUTES_MAX = 10;
 export const HEAR_BYTES_MAX = 25 * 1024 * 1024;
 export const HEAR_VOICEPRINT_STATES = VOICEPRINT_STATES;
-
 const SOURCE_TYPES = ['url', 'path', 'text'];
 const WORLD = F({ kind: 'world', person_id: null });
 const OWNER = F({ kind: 'owner', person_id: null });
@@ -39,7 +35,6 @@ const isStr = (v) => typeof v === 'string' && v !== '';
 const intIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 const errOf = (e) => { try { return isPerchError(e) && e.code === 'E_BAD_ARGUMENT' ? bad(e.message) : internal(); } catch { return internal(); } };
 const capOn = (d, name) => d.capabilities !== null && typeof d.capabilities === 'object' && d.capabilities[name] === true;
-
 function readArgs(args, keys) {
   if (args === null || typeof args !== 'object') return null;
   try { const out = {}; for (const k of keys) out[k] = args[k]; return out; } catch { return null; }
@@ -54,7 +49,11 @@ function absOf(d, p) { return typeof d.resolvePath === 'function' ? d.resolvePat
 function inferType(a, d) {
   if (isStr(a.url)) return 'url';
   if (isStr(a.path)) {
-    try { if (typeof d.workspaceRoot === 'string' && isInsideWorkspace(d.workspaceRoot, absOf(d, a.path))) return 'path'; } catch { /* 判不清，继续看 text */ }
+    let inside;
+    try { inside = typeof d.workspaceRoot === 'string' && isInsideWorkspace(d.workspaceRoot, absOf(d, a.path)); } catch { return null; }
+    if (inside) return 'path';
+    if (isStr(a.text)) return null; // 越界又有 text：含糊不猜
+    return 'path'; // 只有 path：按 path 走 → denied
   }
   if (typeof a.text === 'string' && a.text !== '') return 'text';
   return null;
@@ -67,7 +66,6 @@ function cutText(raw, limit) {
   const text = r.text.length > limit ? r.text.slice(0, limit) : r.text;
   return { text, truncated: r.truncated === true || (typeof raw === 'string' && raw.length > text.length) };
 }
-/** watch/hear 的感知文本：转写不截 500；非串/空 → unreadable；truncated 只透传 res.truncated。 */
 function plainText(res) {
   const raw = res.text;
   if (typeof raw !== 'string' || raw.trim() === '') return { err: err('unreadable', '没拿到可用的文字') };
@@ -84,7 +82,6 @@ function writeSee(d, body, from, tainted) {
     return isStr(ev?.id) ? { id: ev.id } : { err: internal() };
   } catch { return { err: internal() }; }
 }
-
 /** perch_read：url / path / text 三选一（source_type 缺省按优先级推断），limit 1..500，写 see。 */
 export async function perchRead(args, deps) {
   try {
@@ -187,7 +184,7 @@ export async function perchHear(args, deps) {
       if (typeof abs !== 'string' || !isInsideWorkspace(d.workspaceRoot, abs)) return denied('这个文件不在 workspace 里，听不了');
       let bytes;
       try { bytes = await d.readBytes(abs); } catch { return err('unreadable', '这个文件读不出来'); }
-      const n = bytes === null || bytes === undefined ? undefined : bytes.length;
+      const n = bytes === null || bytes === undefined ? undefined : (typeof bytes.byteLength === 'number' ? bytes.byteLength : bytes.length);
       if (typeof n !== 'number' || !Number.isFinite(n)) return err('unreadable', '这个文件读不出来');
       if (n > HEAR_BYTES_MAX) return err('too-large', '文件太大了，听不了');
       input = { kind: 'path', path: abs, maxMinutes: capMinutes };
@@ -195,6 +192,7 @@ export async function perchHear(args, deps) {
     let res;
     try { res = await d.hear(input); } catch { return err('pull-failed', '没听成'); }
     if (!res || typeof res !== 'object' || res.ok === false) return err('pull-failed', '没听成');
+    if (typeof res.sizeBytes === 'number' && res.sizeBytes > HEAR_BYTES_MAX) return err('too-large', '文件太大了，听不了');
     if (typeof res.durationSec === 'number' && res.durationSec > minutes * 60) return err('too-large', '太长了，听不了');
     const vp = res.voiceprint_state ?? null;
     if (vp !== null && !HEAR_VOICEPRINT_STATES.includes(vp)) return internal();

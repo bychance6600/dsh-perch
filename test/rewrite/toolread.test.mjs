@@ -64,7 +64,7 @@ test('perchRead：source_type 推断 + 能力闸 + url/path 闸 + see', async (t
   s = h.sees().at(-1);
   assert.equal(s.taint, null); assert.deepEqual(s.taint_refs, []); assert.equal(s.source.kind, 'world'); assert.equal(s.body, '文件内容');
   r = await R({ path: 'workspace/z.txt' }, h.deps); // resolvePath 缺省：path.resolve(workspaceRoot, p)
-  assert.equal(r.ok, true); assert.equal(r.source_type, 'path'); assert.equal(r.source_type, 'path');
+  assert.equal(r.ok, true); assert.equal(r.source_type, 'path'); assert.equal(r.text, '文件内容');
   assert.equal((await R({ url: 'https://example.com/a' }, { ...h.deps, capabilities: { web: false, files: true } })).why, 'capability-off');
   assert.equal((await R({ path: 'notes/a.txt' }, { ...rp, capabilities: { web: true, files: false } })).why, 'capability-off');
   assert.equal((await R({ url: 'https://example.com/a' }, { ...h.deps, capabilities: undefined })).why, 'capability-off');
@@ -79,7 +79,9 @@ test('perchRead：source_type 推断 + 能力闸 + url/path 闸 + see', async (t
   assert.equal((await R({ url: 'https://example.com/a' }, { ...h.deps, pull: async () => ({ text: '\uFFFD\uFFFD' }) })).why, 'unreadable');
   assert.equal((await R({ source_type: 'path', path: '../x.txt' }, rp)).why, 'denied');
   assert.equal((await R({ source_type: 'path', path: join(h.dir, 'abs.txt') }, { ...h.deps, resolvePath: (p) => p })).why, 'denied');
-  assert.equal((await R({ path: '../x.txt' }, rp)).why, 'bad-args'); // 推断不回退
+  assert.equal((await R({ path: '../x.txt' }, rp)).why, 'denied'); // 只有 path：按 path 走
+  assert.equal((await R({ path: '../x.txt', text: '非空' }, rp)).why, 'bad-args'); // 越界又有 text：不猜
+  assert.equal((await R({ path: 'notes/a.txt', text: '\uFFFD\uFFFD' }, { ...h.deps, resolvePath() { throw new Error('r'); } })).why, 'bad-args');
   assert.equal((await R({ source_type: 'path', path: 'a.txt' }, { ...rp, readFile: async () => { throw new Error('x'); } })).why, 'unreadable');
   assert.equal((await R({ source_type: 'path', path: 'a.txt' }, { ...rp, readFile: async () => 7 })).why, 'unreadable');
   assert.equal((await R({ source_type: 'path', path: 'a.txt' }, { ...rp, capabilities: undefined })).why, 'capability-off');
@@ -135,6 +137,8 @@ test('perchHear：互斥/能力/大小/时长/声纹 + url/path see + 失败', a
   assert.equal((await H({ url: 'https://example.com/a' }, dw({ authorized: false }))).why, 'denied');
   const big = async () => Buffer.alloc(25 * 1024 * 1024 + 1);
   assert.equal((await H({ path: good }, dw({ readBytes: big }))).why, 'too-large');
+  assert.equal((await H({ path: good }, dw({ readBytes: async () => ({ byteLength: 25 * 1024 * 1024 + 1 }) }))).why, 'too-large'); // ArrayBuffer 口径
+  assert.equal((await H({ url: 'https://example.com/a' }, dw({ hear: async () => ({ ok: true, text: 'x', sizeBytes: 25 * 1024 * 1024 + 1 }) }))).why, 'too-large');
   assert.equal((await H({ path: good }, dw({ hear: async () => ({ ok: true, text: 'x', durationSec: 601 }) }))).why, 'too-large');
   assert.equal((await H({ path: good }, dw({ hear: async () => ({ ok: true, text: 'x', voiceprint_state: 'x' }) }))).why, 'internal');
   assert.equal((await H({ path: good }, dw({ hear: async () => ({ ok: false }) }))).why, 'pull-failed');
