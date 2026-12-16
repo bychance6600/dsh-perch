@@ -156,6 +156,7 @@ test('client: memory 详情 fetchBodies([id]) 并渲染正文/转述/部分原�
   d = text(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'));
   assert.equal(bodies().length, 1);
   for (const s of ['personId：p1', 'lastTs：2026-12-15T03:00:00.000Z']) assert.ok(d.includes(s), s);
+  assert.equal(d.split('personId：p1').length - 1, 1);
   assert.ok(!d.includes('正文一'));
   el = clickNode('entity');
   d = text(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'));
