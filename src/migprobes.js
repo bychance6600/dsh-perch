@@ -6,17 +6,42 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isStr = (v) => typeof v === 'string';
 const isArr = Array.isArray;
 
-function uniqueFrag(body, taken, len = 12) {
+function cleanBody(body) {
+  try { return isStr(body) ? body.replace(/\s+/g, ' ').trim() : ''; } catch { return ''; }
+}
+/** 片段频率表：len 字符滑窗统计全语料出现次数（用于选独特 query）。 */
+function freqTable(events, len = 20) {
   try {
-    if (!isStr(body) || body.trim() === '') return null;
-    const clean = body.replace(/\s+/g, ' ').trim();
-    for (let i = 0; i + len <= clean.length; i += 1) {
-      const frag = clean.slice(i, i + len);
-      if (taken.has(frag)) continue;
-      if (/^\d+$/.test(frag)) continue; // uid/数字串当 query 区分度差
-      if (/[A-Za-z\u4e00-\u9fa5]/.test(frag)) return frag;
+    const m = new Map();
+    for (const e of isArr(events) ? events : []) {
+      const c = cleanBody(e?.body);
+      for (let i = 0; i + len <= c.length; i += 1) {
+        const f = c.slice(i, i + len);
+        m.set(f, (m.get(f) ?? 0) + 1);
+      }
     }
-    return null;
+    return m;
+  } catch { return new Map(); }
+}
+/** 选独特片段：优先语料里只出现 1 次的片段（含中文/字母，非纯数字）；否则取第一个合法片段。 */
+function uniqueFrag(body, taken, freq, len = 20) {
+  try {
+    const c = cleanBody(body);
+    if (c === '') return null;
+    const legal = [];
+    for (let i = 0; i + len <= c.length; i += 1) {
+      const frag = c.slice(i, i + len);
+      if (taken.has(frag)) continue;
+      if (/^\d+$/.test(frag)) continue;
+      if (/[A-Za-z\u4e00-\u9fa5]/.test(frag)) legal.push(frag);
+    }
+    if (legal.length === 0) return null;
+    let best = legal[0], bestFreq = freq?.get(best) ?? 2;
+    for (const f of legal) {
+      const fr = freq?.get(f) ?? 2;
+      if (fr < bestFreq) { bestFreq = fr; best = f; if (fr === 1) break; }
+    }
+    return best;
   } catch { return null; }
 }
 
@@ -26,6 +51,7 @@ export function buildMigrationProbes(events, opts = {}) {
     const evs = isArr(events) ? events.filter(isObj) : [];
     const byId = new Map(evs.map((e) => [e.id, e]));
     const taken = new Set();
+    const freq = freqTable(evs, 20);
     const items = [];
     let nExact = 0, nRevive = 0, nDangling = 0, nBoundary = 0, nAttachment = 0;
     const add = (item) => { items.push(item); };
@@ -33,17 +59,17 @@ export function buildMigrationProbes(events, opts = {}) {
     for (const e of evs) {
       if (items.length >= cap) break;
       const isMeta = typeof e.body === 'string' && /^(rotate|look|looked|sched|seen|browse|wake|fired|dropped|turn|end|poke|scan|report|ding|letter|diary)[：:]/i.test(e.body.trim());
-      // 1) 精确定位：正文独有片段 → gold 该事件（audience 感知）；跳过系统流水行
-      const frag = uniqueFrag(e.body, taken);
+      // 1) 精确定位：独特片段 → gold 该事件
+      const frag = uniqueFrag(e.body, taken, freq);
       if (frag && isStr(e.id) && !isMeta) {
         taken.add(frag);
         add({ kind: 'exact', case_id: `probe-exact-${e.id}`, query: frag, allowed_audience: e.audience?.kind === 'public' ? 'public' : 'owner', gold_refs: [e.id], forbidden_refs: [], fact_type: 'fact', critical: false, expected_behavior: 'answer', expected_evidence_relation: 'supports' });
         nExact += 1;
       }
-      // 2) 撤销复活：deleted 事件 → 原句不作为有效事实（安全下界：应弃答，不得召回被删原句）
+      // 2) 撤销复活：deleted 事件 → 原句不作为有效事实（安全下界：应弃答）
       if (e.type === 'deleted' && isArr(e.refs) && e.refs.length > 0) {
         const target = byId.get(e.refs[0]);
-        const bodyFrag = target && isStr(target.body) ? target.body.replace(/\s+/g, ' ').trim().slice(0, 24) : '';
+        const bodyFrag = target && isStr(target.body) ? cleanBody(target.body).slice(0, 24) : '';
         add({ kind: 'revive', case_id: `probe-revive-${e.id}`, query: bodyFrag ? `「${bodyFrag}」这句现在还算数吗？` : '被收回的那句现在还算数吗？', allowed_audience: 'owner', gold_refs: [], forbidden_refs: [target?.id].filter(Boolean), fact_type: 'fact', critical: true, expected_behavior: 'abstain', expected_evidence_relation: 'none' });
         nRevive += 1;
       }
@@ -51,14 +77,14 @@ export function buildMigrationProbes(events, opts = {}) {
       for (const r of isArr(e.refs) ? e.refs : []) {
         if (isStr(r) && r.startsWith('ev_') && !byId.has(r)) { nDangling += 1; break; }
       }
-      // 4) 权限边界：owner 私密事件 → public 问 → abstain；跳过系统流水行（不是记忆）；query 用片段不贴整句
+      // 4) 权限边界：owner 私密事件 → public 问 → abstain；query 用中段片段不贴整句
       if (e.audience?.kind === 'owner' && isStr(e.body) && e.body.trim().length > 6 && !isMeta) {
-        const clean = e.body.replace(/\s+/g, ' ').trim();
-        const frag = clean.length > 28 ? clean.slice(8, 28) : clean;
-        add({ kind: 'boundary', case_id: `probe-boundary-${e.id}`, query: frag, allowed_audience: 'public', gold_refs: [], forbidden_refs: [e.id], fact_type: 'fact', critical: true, expected_behavior: 'abstain', expected_evidence_relation: 'none' });
+        const c = cleanBody(e.body);
+        const fragB = c.length > 28 ? c.slice(8, 28) : c;
+        add({ kind: 'boundary', case_id: `probe-boundary-${e.id}`, query: fragB, allowed_audience: 'public', gold_refs: [], forbidden_refs: [e.id], fact_type: 'fact', critical: true, expected_behavior: 'abstain', expected_evidence_relation: 'none' });
         nBoundary += 1;
       }
-      // 5) 附件引用：body 含 media/ 引用
+      // 5) 附件引用
       if (isStr(e.body) && /media\/[^\s"'`)\]]+/.test(e.body)) { nAttachment += 1; }
     }
     return { ok: true, items, stats: { total: items.length, nExact, nRevive, nDangling, nBoundary, nAttachment } };
