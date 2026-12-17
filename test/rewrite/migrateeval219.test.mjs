@@ -18,7 +18,7 @@ test('audienceOf：visibility 优先 + heard 缺省规则 + acl + 公开 heard �
   assert.deepEqual(conv({ type: 'heard', origin: 'guest', person: 'p1' }).audience, { kind: 'person', id: 'p1' });
   assert.deepEqual(conv({ type: 'heard', origin: 'owner' }).audience, { kind: 'owner', id: null });
   assert.deepEqual(conv({ type: 'heard', origin: 'world' }).audience, { kind: 'owner', id: null });
-  assert.deepEqual(conv({ type: 'utterance' }).audience, { kind: 'public', id: null });
+  assert.deepEqual(conv({ type: 'utterance' }).audience, { kind: 'owner', id: null }); // M1：visibility 缺失 = 冻结 6.2 缺省 owner
   assert.deepEqual(conv({ type: 'utterance', visibility: 'public' }).audience, { kind: 'public', id: null });
   assert.deepEqual(conv({ type: 'utterance', visibility: 'private' }).audience, { kind: 'owner', id: null });
   const pub = conv({ type: 'heard', origin: 'guest', person: 'p1', visibility: 'public' });
