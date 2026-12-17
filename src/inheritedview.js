@@ -209,7 +209,6 @@ export function deriveSelfStatements(events) {
         if (type === 'seed' || type === 'meta' || type === 'revise') continue;
         if (GREET_RE.test(t.trim())) continue;
         if (type !== 'named' && !SELF_CUE.test(t)) continue;
-        // 系统提示/初始设定原文不进自我陈述（调用方可用初始设定对照）；旧账 system 来源且非 her 已被 isHerEv 排除
         out.push({ text: t, fromId: idOf(e), kind: type === 'named' ? 'named' : type === 'refusal' ? 'refusal' : type === 'voice' ? 'voice' : type === 'answer' ? 'answer' : 'utterance' });
       } catch { /* 坏事件跳过 */ }
     }
@@ -220,7 +219,6 @@ const ALIAS_RES = [
   /([\u4e00-\u9fa5A-Za-z0-9_]{1,8})是我对[^，。\n]{0,20}(?:爱称|小名)/,
   /([\u4e00-\u9fa5A-Za-z0-9_]{1,8})是(?:我的)?(?:爱称|小名|昵称)/,
 ];
-/** 2) 称呼与名字：named 事件取正式名；heard（主人说）/revise 取别名证据；只认账本，不看 worldbook；证据原文不改。 */
 export function deriveNames(events) {
   const names = [];
   try {
@@ -231,10 +229,16 @@ export function deriveNames(events) {
     };
     for (const e of EVS(events)) {
       try {
-        const t = evText(e); if (t === null) continue;
-        if (e.type === 'named' && isObj(e.named) && typeof e.named.name === 'string' && e.named.name.trim() !== '') { add(e.named.name, 'name', e, t); continue; }
+        const t = evText(e);
+        if (e.type === 'named' && isObj(e.named)) {
+          const via = typeof e.named.via === 'string' && e.named.via.trim() !== '' ? e.named.via : null;
+          const nn = (typeof e.named.name === 'string' && e.named.name.trim() !== '' ? e.named.name : null) || (via && (/[：:]\s*(\S+)/.exec(via) || [])[1]) || null;
+          if (nn !== null) { add(nn, 'name', e, t || via || nn); continue; }
+        }
+        if (t === null) continue;
         const revise = e.type === 'revise';
-        if (!((isHeardEv(e) && isOwnerEv(e)) || revise)) continue;
+        const heard = isHeardEv(e) && (isOwnerEv(e) || /^by_chance6600[：:]/.test(t));
+        if (!(heard || revise)) continue;
         let hit = null;
         for (const re of ALIAS_RES) { const m = re.exec(t); if (m) { hit = m[1]; break; } }
         if (hit === null && revise && /爱称|小名/.test(t)) { // 云雀早期 revise：引号里的短称呼承认是爱称
@@ -244,11 +248,16 @@ export function deriveNames(events) {
         if (hit !== null && resolveRelationLabel(hit) === null) add(hit, 'alias', e, t); // 云湄/湄湄是他人的关系名，不算她的别名
       } catch { /* 坏事件跳过 */ }
     }
+    for (const e of EVS(events)) { // by_chance6600 的 guest heard 里用到别名（如「在吗雀雀」）也记作别名证据
+      try {
+        const t = evText(e); if (t === null || !isHeardEv(e) || !/^by_chance6600[：:]/.test(t)) continue;
+        for (const n of names) if (n.kind === 'alias' && t.includes(n.name)) add(n.name, 'alias', e, t);
+      } catch { /* 坏事件跳过 */ }
+    }
     names.sort((a, b) => (a.kind === 'name' ? 0 : 1) - (b.kind === 'name' ? 0 : 1)); // 正式名在前，别名在后（稳定）
   } catch { /* 永不抛 */ }
   return { names };
 }
-/** 3) 关系人称：人物 → 关系标签（云湄/湄湄=云雀的孪生妹妹，云雀=姐姐）；未知返回 null。 */
 export function resolveRelationLabel(name) {
   try { if (name === '云湄' || name === '湄湄') return '云雀的孪生妹妹'; if (name === '云雀') return '姐姐'; } catch { /* 忽略 */ }
   return null;
@@ -260,9 +269,9 @@ export function deriveRelations(events) {
     for (const e of EVS(events)) {
       try {
         const t = evText(e); if (t === null || (!isHeardEv(e) && !(isHerEv(e) && e.type !== 'revise'))) continue;
-        if (!/孪生妹妹/.test(t)) continue;
-        const m = t.match(/叫\s*([\u4e00-\u9fa5A-Za-z0-9_]{1,8})/);
-        if (m) { add(m[1], '孪生妹妹', '云雀的孪生妹妹', e); if (/姐姐/.test(t)) add('云雀', '姐姐', '姐姐', e); }
+        if (!/妹妹|姐妹|姐姐/.test(t)) continue;
+        if (/妹妹|姐妹/.test(t) && /云湄|湄湄/.test(t)) add('云湄', '孪生妹妹', '云雀的孪生妹妹', e);
+        if (/姐姐/.test(t) && (/云雀|雀雀/.test(t) || /你.{0,20}姐姐/.test(t))) add('云雀', '姐姐', '姐姐', e);
       } catch { /* 坏事件跳过 */ }
     }
   } catch { /* 永不抛 */ }
@@ -271,7 +280,6 @@ export function deriveRelations(events) {
 const IMG_RE = /comfy_draw|comfy|画图|出图|头像|图片|\.png\b|media\//i;
 const PROMISE_RE = /答应|说好|约好|约定|下次|等你|我会/;
 const NOTE_PROMISE_RE = /约定|说好|约好|答应|定下|定了/;
-/** 4) 旧事与约定拆分：image-gen notes → otherCount；非 image-gen 非 dirty notes → 约定（明确约定）或 旧事；events 里 her 的承诺 → 约定。 */
 export function splitNotes({ notes, events } = {}) {
   const res = { 旧事: [], 约定: [], otherCount: 0 };
   try {
@@ -295,11 +303,11 @@ export function splitNotes({ notes, events } = {}) {
   } catch { /* 永不抛 */ }
   return res;
 }
-/** 5) 里程碑人名：heard person=pid 且文本前缀 by_chance6600（B站账号）→ 主人；别的账号不认成主人，返回 null。 */
+/** 5) 里程碑人名：仅 pid==='u_323978714' 且 heard 文本前缀 by_chance6600（B站账号）→ 主人；别的 pid 一律 null。 */
 export function resolvePersonName(pid, events) {
   try {
     if (isObj(pid)) { events = pid.events; pid = pid.pid; }
-    if (typeof pid !== 'string' || pid === '') return null;
+    if (pid !== 'u_323978714') return null;
     for (const e of EVS(events)) {
       try {
         if (!isHeardEv(e) || pidOf(e) !== pid) continue;

@@ -55,6 +55,9 @@ test('deriveNames：named 正式名在前，爱称只认主人 heard/revise 证�
   assert.equal(r.names[1].evidence.some((e) => e.fromId === 'h1' && e.text === HEARD_ALIAS.text), true);
   assert.equal(r.names[1].evidence.some((e) => e.fromId === 'r1'), true);
   assert.equal(r.names.some((n) => n.name === '湄湄' || n.name === '云湄'), false);
+  const g = deriveNames([{ id: 'g', type: 'heard', source: 'system', origin: 'guest', text: 'by_chance6600：雀雀是爱称' }, { id: 'g2', type: 'heard', origin: 'guest', text: 'by_chance6600：在吗雀雀' }, { id: 'n2', type: 'named', named: { via: '我有名字了：云雀' } }]);
+  assert.deepEqual(g.names.map((n) => [n.name, n.kind]), [['云雀', 'name'], ['雀雀', 'alias']]);
+  assert.equal(g.names[1].evidence.some((e) => e.fromId === 'g' || e.fromId === 'g2'), true);
   const noOwner = deriveNames([{ id: 'x', type: 'heard', source: 'system', origin: 'guest', text: '雀雀是我对你这可爱女孩子的爱称' }]);
   assert.deepEqual(noOwner.names, []);
   assert.deepEqual(deriveNames(undefined).names, []);
@@ -64,6 +67,7 @@ test('deriveRelations/resolveRelationLabel：孪生妹妹→云湄，姐姐→�
   const rel = deriveRelations(EV);
   assert.deepEqual(rel.map((x) => [x.name, x.relation, x.label]), [['云湄', '孪生妹妹', '云雀的孪生妹妹'], ['云雀', '姐姐', '姐姐']]);
   assert.equal(rel[0].fromId, 'h2');
+  assert.deepEqual(deriveRelations([{ id: 'q', type: 'heard', person: 'u_1', text: '云雀是姐姐，云湄是我妹妹；湄湄也是妹妹' }]).map((x) => [x.name, x.relation]), [['云湄', '孪生妹妹'], ['云雀', '姐姐']]);
   assert.equal(resolveRelationLabel('云湄'), '云雀的孪生妹妹');
   assert.equal(resolveRelationLabel('湄湄'), '云雀的孪生妹妹');
   assert.equal(resolveRelationLabel('甲'), null);
@@ -84,6 +88,7 @@ test('splitNotes：image-gen→otherCount；非 image 非 dirty→旧事或约�
 test('resolvePersonName：仅 u_323978714 + by_chance6600 前缀→主人；别的账号不认成主人', () => {
   assert.equal(resolvePersonName('u_323978714', EV), '主人（by_chance6600，B站账号）');
   assert.equal(resolvePersonName('u_1065815145', EV), null);
+  assert.equal(resolvePersonName('u_999999', [{ type: 'heard', person: 'u_999999', text: 'by_chance6600：冒充' }]), null);
   assert.equal(resolvePersonName('u_323978714', [{ id: 'x', type: 'heard', person: 'u_323978714', text: '煎饼：在吗' }]), null);
   assert.equal(resolvePersonName('', EV), null); assert.equal(resolvePersonName('u_323978714', null), null);
 });
