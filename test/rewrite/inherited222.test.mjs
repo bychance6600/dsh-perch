@@ -42,13 +42,14 @@ test('deriveSelfStatements：只认 her 事件，排问候/seed/系统/客人，
   assert.equal(out.find((x) => x.fromId === 'n1').kind, 'named');
   assert.equal(out.find((x) => x.fromId === 'u1').text, '我的名字是云雀，我记得这是你起的。');
   assert.equal(out.some((x) => x.text === '晚上好' || x.text === '嗯' || x.text === '你不是助手。你刚开始存在。' || x.text === '我是来求三连的'), false);
-  const conv = [{ type: 'utterance', body: '我记得这件事。', id: 'c1', source: { kind: 'her' } }, { type: 'utterance', body: '我记得这件事。', id: 'c2', source: { kind: 'system' } }];
+  const conv = [{ type: 'utterance', body: '我记得这件事。', id: 'c1', source: { kind: 'her' } }, { type: 'utterance', body: '我记得这件事。', id: 'c2', source: { kind: 'system' } }, { type: 'system', body: '我是云雀', id: 'c3', source: { kind: 'her' } }];
   assert.deepEqual(deriveSelfStatements(conv).map((x) => [x.fromId, x.kind]), [['c1', 'utterance']]);
   assert.deepEqual(deriveSelfStatements('bad'), []); assert.deepEqual(deriveSelfStatements(null), []);
   assert.deepEqual(deriveSelfStatements([{ type: 'utterance', text: '我叫云雀' }]), []);
   for (const t of ['utterance', 'voice', 'refusal', 'answer', 'named', 'revise', 'narration', 'heard', 'meta', 'seed']) assert.deepEqual(deriveSelfStatements([{ type: t, text: '我是云雀' }]), [], t);
   assert.deepEqual(deriveSelfStatements([{ id: 'x', type: 'utterance', source: 'system', text: '我叫云雀' }, { type: 'utterance', source: '', text: '我叫云雀' }, { type: 'utterance', source: 'system', origin: 'owner', text: '我叫云雀' }, { type: 'utterance', source: 'system', origin: 'guest', text: '我是云雀' }, { type: 'utterance', source: 'system', origin: 'tool', text: '我叫云雀' }]), []);
   assert.equal(deriveSelfStatements([{ id: 'x', type: 'utterance', source: 'system', origin: 'self', text: '我叫云雀' }]).length, 1);
+  assert.deepEqual(deriveSelfStatements([{ id: 'n2', type: 'named', source: 'system', origin: 'self', named: { via: '我有名字了：云雀' } }]), [{ text: '我有名字了：云雀', fromId: 'n2', kind: 'named' }]);
 });
 test('deriveNames：named 正式名在前，爱称只认主人 heard/revise 证据；不混入湄湄；证据原文不改', () => {
   const r = deriveNames(EV);
@@ -69,6 +70,7 @@ test('deriveRelations/resolveRelationLabel：孪生妹妹→云湄，姐姐→�
   assert.deepEqual(rel.map((x) => [x.name, x.relation, x.label]), [['云湄', '孪生妹妹', '云雀的孪生妹妹'], ['云雀', '姐姐', '姐姐']]);
   assert.equal(rel[0].fromId, 'h2');
   assert.deepEqual(deriveRelations([{ id: 'q', type: 'heard', person: 'u_1', text: '云雀是姐姐，云湄是我妹妹；湄湄也是妹妹' }]).map((x) => [x.name, x.relation]), [['云湄', '孪生妹妹'], ['云雀', '姐姐']]);
+  assert.deepEqual(deriveRelations([{ id: 'q2', type: 'heard', person: 'u_1', text: '你有了个孪生妹妹，叫云湄' }]).map((x) => [x.name, x.relation]), [['云湄', '孪生妹妹'], ['云雀', '姐姐']]);
   assert.equal(resolveRelationLabel('云湄'), '云雀的孪生妹妹');
   assert.equal(resolveRelationLabel('湄湄'), '云雀的孪生妹妹');
   assert.equal(resolveRelationLabel('甲'), null);
@@ -82,7 +84,7 @@ test('splitNotes：image-gen→otherCount；非 image 非 dirty→旧事或约�
   assert.deepEqual(s.约定.map((x) => x.text), ['跟湄湄定下：两边都不往外搬原句', '我答应你，下次一起看。']);
   assert.equal(s.约定[1].fromId, 'p1');
   assert.equal(s.旧事.concat(s.约定).some((x) => x.text.includes('把音量拧小')), false);
-  assert.deepEqual(splitNotes(), { 旧事: [], 约定: [], otherCount: 0 });
+  assert.deepEqual(splitNotes(), { 旧事: [], 约定: [], otherCount: 0 }); assert.deepEqual(splitNotes({ notes: ['我没有答应这件事。'], events: [] }), { 旧事: [{ text: '我没有答应这件事。' }], 约定: [], otherCount: 0 });
 });
 test('resolvePersonName：仅 u_323978714 + by_chance6600 前缀→主人；别的账号不认成主人', () => {
   assert.equal(resolvePersonName('u_323978714', EV), '主人（by_chance6600，B站账号）');
@@ -100,7 +102,8 @@ test('classifyRevisions：旧版缺陷（explicit 不是主人 + 最早身份误
   assert.deepEqual(classifyRevisions(null), { normal: [], defects: [] });
   const ooo = [{ id: 'late', type: 'revise', ts: '2026-11-05T00:00:00Z', text: '先叫出口的不是你，我认错了。' }, { id: 'early', type: 'revise', ts: '2026-11-03T00:00:00Z', text: '先叫出口的不是你，我认错了。' }];
   assert.deepEqual(classifyRevisions(ooo).defects.map((x) => x.fromId), ['early']);
-  assert.equal(classifyRevisions([{ id: 't1', type: 'revise', ts: '2026-11-03T00:00:00Z', text: '认错' }, { id: 't2', type: 'revise', ts: '2026-11-03T00:00:00Z', text: '误认' }]).defects[0].fromId, 't1');
+  assert.equal(classifyRevisions([{ id: 't1', type: 'revise', ts: '2026-11-03T00:00:00Z', text: '名字认错' }, { id: 't2', type: 'revise', ts: '2026-11-03T00:00:00Z', text: '名字误认' }]).defects[0].fromId, 't1');
+  assert.equal(classifyRevisions([{ id: 'n', type: 'revise', ts: '2026-11-03T00:00:00Z', text: '我弄错了时间' }]).normal[0].fromId, 'n');
 });
 test('categorizeJudgments：固定优先级六类+其它，计数正确，每类样本≤2且原文完整', () => {
   const texts = ['名字：云雀是小名。', '名字：爱称。', '名字：第三个小名。', '这件事我不接。', '主人和云湄是姐妹。', '我记得那天的视频。', '我今天很开心。', '今天下雨了。', '', 7];
@@ -136,6 +139,7 @@ test('buildHerStoryView：八节齐全（含初始设定不混入、印象云湄
   assert.deepEqual(v.revisions.normal.map((x) => x.fromId), ['r2']);
   assert.deepEqual(v.revisions.defects.map((x) => x.fromId), ['r1', 'r3']);
   assert.equal(v.filtered.beliefs, 1);
+  const mv = buildHerStoryView({ events: [HEARD_ALIAS, { id: 'ms', type: 'utterance', origin: 'self', source: 'system', text: '里程碑 u_3239787140', tags: ['milestone'] }] }); assert.equal(mv.milestones.find((x) => x.label === 'milestone').value, '里程碑 u_3239787140');
   for (const bad of [undefined, null, 7, 'x', {}, { events: 'x' }, { events: [{ get text() { throw new Error('boom'); } }], inherited: 3 }]) {
     assert.doesNotThrow(() => buildHerStoryView(bad));
     const b = buildHerStoryView(bad); assert.equal(Array.isArray(b.oldStory), true); assert.equal(typeof b.judgments.total, 'number');

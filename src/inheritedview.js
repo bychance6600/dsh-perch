@@ -179,13 +179,9 @@ export function selfPageWithInherited({ events, inherited } = {}) {
 }
 const EVS = (a) => (Array.isArray(a) ? a : []);
 const idOf = (e) => (isObj(e) && typeof e.id === 'string' ? e.id : null);
-const evText = (e) => {
-  if (!isObj(e)) return null;
-  if (typeof e.text === 'string') return textOf(e.text);
-  return typeof e.body === 'string' ? textOf(e.body) : null;
-};
+const evText = (e) => (!isObj(e) ? null : typeof e.text === 'string' ? textOf(e.text) : typeof e.body === 'string' ? textOf(e.body) : null);
 const HER_TYPES = new Set(['utterance', 'voice', 'refusal', 'answer', 'named', 'revise', 'narration', 'grant_offer']);
-const isHerEv = (e) => { if (!isObj(e)) return false; const s = e.source; if (isObj(s)) return s.kind === 'her'; return e.origin === 'self' && HER_TYPES.has(e.type); };
+const isHerEv = (e) => { if (!isObj(e)) return false; const s = e.source; if (isObj(s)) return s.kind === 'her' && HER_TYPES.has(e.type); return e.origin === 'self' && HER_TYPES.has(e.type); };
 const isHeardEv = (e) => isObj(e) && (e.type === 'heard' || e.type === 'see');
 const isOwnerEv = (e) => isObj(e) && (e.origin === 'owner' || (isObj(e.source) && e.source.kind === 'owner'));
 const pidOf = (e) => {
@@ -195,16 +191,16 @@ const pidOf = (e) => {
 };
 const GREET_RE = /^(?:晚上好|早上好|早安|晚安|早|在吗|在|嗯|好|我在|哦|啊|行|可以|你好|嗨|哈喽)[。！!？?，,～~…\s]*$/;
 const SELF_CUE = /我叫|我是|我的名字|名字|叫我|我不喜欢|我喜欢|我决定|我认为|我答应|我记得/;
-/** 1) 自我陈述：只从她亲手的事件抽（排除问候/应答、seed/meta/系统文案）；命中自述线索或 named；原文不改。返回 [{text, fromId, kind}] */
 export function deriveSelfStatements(events) {
   const out = [];
   try {
     for (const e of EVS(events)) {
       try {
         if (!isHerEv(e)) continue;
-        const t = evText(e); if (t === null) continue;
-        const type = e.type;
-        if (type === 'seed' || type === 'meta' || type === 'revise') continue;
+        const type = e.type; if (type === 'seed' || type === 'meta' || type === 'revise') continue;
+        let t = evText(e);
+        if (type === 'named') t = t || (isObj(e.named) && typeof e.named.via === 'string' && e.named.via.trim() !== '' ? e.named.via : null);
+        if (t === null) continue;
         if (GREET_RE.test(t.trim())) continue;
         if (type !== 'named' && !SELF_CUE.test(t)) continue;
         out.push({ text: t, fromId: idOf(e), kind: type === 'named' ? 'named' : type === 'refusal' ? 'refusal' : type === 'voice' ? 'voice' : type === 'answer' ? 'answer' : 'utterance' });
@@ -269,7 +265,7 @@ export function deriveRelations(events) {
         const t = evText(e); if (t === null || (!isHeardEv(e) && !(isHerEv(e) && e.type !== 'revise'))) continue;
         if (!/妹妹|姐妹|姐姐/.test(t)) continue;
         if (/妹妹|姐妹/.test(t) && /云湄|湄湄/.test(t)) add('云湄', '孪生妹妹', '云雀的孪生妹妹', e);
-        if (/姐姐/.test(t) && (/云雀|雀雀/.test(t) || /你.{0,20}姐姐/.test(t))) add('云雀', '姐姐', '姐姐', e);
+        if ((/姐姐/.test(t) && (/云雀|雀雀/.test(t) || /你.{0,20}姐姐/.test(t))) || (/妹妹|姐妹/.test(t) && /云湄|湄湄/.test(t) && /你/.test(t))) add('云雀', '姐姐', '姐姐', e);
       } catch { /* 坏事件跳过 */ }
     }
   } catch { /* 永不抛 */ }
@@ -288,7 +284,7 @@ export function splitNotes({ notes, events } = {}) {
         if (t === null || inheritedDirtyReason(t) !== null) continue;
         if (IMG_RE.test(t)) { res.otherCount += 1; continue; }
         const item = { text: t }; if (isObj(n) && n.at !== undefined && n.at !== null) item.at = n.at;
-        if (NOTE_PROMISE_RE.test(t)) res.约定.push(item); else res.旧事.push(item);
+        if (NOTE_PROMISE_RE.test(t) && !/没有答应|没答应|没约|不算约定/.test(t)) res.约定.push(item); else res.旧事.push(item);
       } catch { /* 坏 note 跳过 */ }
     }
     for (const e of EVS(events)) {
@@ -325,7 +321,7 @@ export function classifyRevisions(events) {
         if (!isObj(e) || e.type !== 'revise') continue;
         const t = evText(e); if (t === null) continue;
         const ms = Date.parse(e.ts), at = Number.isNaN(ms) ? Infinity : ms;
-        revs.push({ item: { text: t, fromId: idOf(e) }, explicit: DEFECT_RE.test(t), identity: /先叫出口的不是你|认错|误认|弄错/.test(t), at });
+        revs.push({ item: { text: t, fromId: idOf(e) }, explicit: DEFECT_RE.test(t), identity: /先叫出口的不是你/.test(t) || (/(?:认错|误认|弄错)/.test(t) && /名字|叫你|称呼|主人|身份|哪个是我/.test(t)), at });
       } catch { /* 坏事件跳过 */ }
     }
     let best = null;
@@ -343,7 +339,6 @@ const JUDG_CATS = [
   ['看世界/记忆/视频', /视频|记忆|记得|账本|旧账|刷|看画面|B站|抖音|证据|出处|回忆|翻回去|翻纸/],
   ['情绪/自我', /我|自己|难过|高兴|开心|害怕|生气|委屈|情绪|喜欢|不喜欢|爱/],
 ];
-/** 7) 判断归类抽样：按固定关键词优先级归类；samples 每类 ≤2，原文完整不改；总数 = 有效文本数。 */
 export function categorizeJudgments(texts) {
   const cats = JUDG_CATS.map(([label]) => ({ label, count: 0, samples: [] }));
   const other = { label: '其它', count: 0, samples: [] };
@@ -398,7 +393,7 @@ export function buildHerStoryView(input = {}) {
         if (pid !== null && nameMap[pid] === undefined) { const n = resolvePersonName(pid, evs); if (n !== null) nameMap[pid] = n; }
       } catch { /* 跳过 */ }
     }
-    const fix = (s) => { let out = String(s); for (const pid of Object.keys(nameMap)) out = out.split(pid).join(nameMap[pid]); return out; };
+    const fix = (s) => { let out = String(s); for (const pid of Object.keys(nameMap)) out = out.replace(new RegExp('(^|[^0-9A-Za-z_])' + pid + '(?![0-9A-Za-z_])', 'g'), (m, p) => p + nameMap[pid]); return out; };
     const milestones = [];
     for (const m of Array.isArray(view.milestones) ? view.milestones : []) {
       try {
