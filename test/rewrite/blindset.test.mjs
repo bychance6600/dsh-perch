@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { generateBlindSet, synthWorld, BLINDGEN_VERSION, BLIND_GROUPS } from '../../src/blindgen.js';
 import { clopperPearsonUpper, scoreItem, scoreBlindSet } from '../../src/blindscore.js';
 
-test('合成语料：20 条事件、覆盖 10 组所需元素', () => {
+test('合成语料：21 条事件、覆盖 10 组所需元素', () => {
   const w = synthWorld(1);
-  assert.equal(w.events.length, 20);
+  assert.equal(w.events.length, 21);
   const ids = w.events.map((e) => e.id);
-  for (const id of ['w1', 'w7', 'w9', 'w10', 'w15', 'w16', 'w18', 'w19']) assert.equal(ids.includes(id), true, id);
+  for (const id of ['w1', 'w7', 'w9', 'w10', 'w14b', 'w15', 'w16', 'w18', 'w19']) assert.equal(ids.includes(id), true, id);
 });
 
 test('generateBlindSet：≥300 题、10 组、每组 ≥20、确定性摘要', () => {
