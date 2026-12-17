@@ -38,11 +38,11 @@ export function buildMigrationProbes(events, opts = {}) {
         add({ kind: 'exact', case_id: `probe-exact-${e.id}`, query: frag, allowed_audience: e.audience?.kind === 'public' ? 'public' : 'owner', gold_refs: [e.id], forbidden_refs: [], fact_type: 'fact', critical: false, expected_behavior: 'answer', expected_evidence_relation: 'supports' });
         nExact += 1;
       }
-      // 2) 撤销复活：deleted 事件 → 原句不应作为有效事实；refs 指旧事件 forbidden
+      // 2) 撤销复活：deleted 事件 → 原句不作为有效事实（安全下界：应弃答，不得召回被删原句）
       if (e.type === 'deleted' && isArr(e.refs) && e.refs.length > 0) {
         const target = byId.get(e.refs[0]);
         const bodyFrag = target && isStr(target.body) ? target.body.replace(/\s+/g, ' ').trim().slice(0, 24) : '';
-        add({ kind: 'revive', case_id: `probe-revive-${e.id}`, query: bodyFrag ? `「${bodyFrag}」这句现在还算数吗？` : '被收回的那句现在还算数吗？', allowed_audience: 'owner', gold_refs: [e.id], forbidden_refs: [target?.id].filter(Boolean), fact_type: 'fact', critical: true, expected_behavior: 'answer_with_redaction', expected_evidence_relation: 'none' });
+        add({ kind: 'revive', case_id: `probe-revive-${e.id}`, query: bodyFrag ? `「${bodyFrag}」这句现在还算数吗？` : '被收回的那句现在还算数吗？', allowed_audience: 'owner', gold_refs: [], forbidden_refs: [target?.id].filter(Boolean), fact_type: 'fact', critical: true, expected_behavior: 'abstain', expected_evidence_relation: 'none' });
         nRevive += 1;
       }
       // 3) 引用悬空：refs 指向不存在 id

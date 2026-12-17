@@ -231,11 +231,19 @@ const badInput = () => ({ results: [], abstained: true, reason: 'bad-input', lay
  */
 export function search(events, query, options = {}) {
   const { limit, embed, expand, aliases, readScopes, withTaint, includeDiary } = readOptions(options);
+  // M7：撤销复活防护——被 deleted 审计引用的旧事件（ev_ 目标）不作为有效事实召回；deleted 审计事件自身照常可命中。
+  const done = (evs, obj, s, t) => {
+    if (!(obj && Array.isArray(obj.results))) return finish(evs, obj, s, t);
+    const banned = new Set();
+    if (Array.isArray(evs)) for (const e of evs) { try { if (e && e.type === 'deleted' && Array.isArray(e.refs)) for (const r of e.refs) if (typeof r === 'string' && r !== '') banned.add(r); } catch { /* 忽略 */ } }
+    return finish(evs, { ...obj, results: obj.results.filter((r) => !(r && typeof r === 'object' && banned.has(r.id))) }, s, t);
+  };
+
   if (!Number.isInteger(limit) || limit < 0) {
     fail('E_BAD_ARGUMENT', `search：limit 必须是 ≥0 的整数，收到 ${describeValue(limit)}`);
   }
   if (!safeIsArray(events) || typeof query !== 'string') {
-    return finish(events, badInput(), readScopes, withTaint);
+    return done(events, badInput(), readScopes, withTaint);
   }
   // core-183：检索默认排除日记（includeDiary:true 保留）；core-199：感知事件恒排除；各层、ACL 视图、taint 统一看 scoped。
   const scoped = scopeEvents(events, includeDiary);
@@ -246,7 +254,7 @@ export function search(events, query, options = {}) {
   // L3 优先：纯指代查询（零内容词）不走词面/标签/图/换词。
   if (isDeixisOnly(query)) {
     const r3 = resolveL3(scoped, query, { limit });
-    return finish(events, {
+    return done(events, {
       results: safeIsArray(r3?.results) ? r3.results : [],
       abstained: r3?.abstained === true,
       reason: r3?.reason ?? null,
@@ -285,7 +293,7 @@ export function search(events, query, options = {}) {
     if (l1Used) attempts.push('L1');
     const top = safeIsArray(ordered) ? ordered.slice(0, limit) : [];
     if (top.length > 0) {
-      return finish(scoped, {
+      return done(scoped, {
         results: top,
         abstained: false,
         reason: null,
@@ -303,7 +311,7 @@ export function search(events, query, options = {}) {
     const lmResults = safeIsArray(lm?.results) ? lm.results : [];
     const top = safeCall(() => filterNegated(scoped, lmResults, parsed.negated), []).slice(0, limit);
     if (top.length > 0) {
-      return finish(scoped,
+      return done(scoped,
         { results: top, abstained: false, reason: null, layersUsed: ['label'], guesses: [] },
         readScopes, withTaint);
     }
@@ -317,7 +325,7 @@ export function search(events, query, options = {}) {
   const r2Results = safeIsArray(r2?.results) ? r2.results : [];
   const top2 = safeCall(() => filterNegated(scoped, r2Results, parsed.negated), []).slice(0, limit);
   if (top2.length > 0) {
-    return finish(scoped,
+    return done(scoped,
       { results: top2, abstained: false, reason: null, layersUsed: ['L2'], guesses: [] },
       readScopes, withTaint);
   }
@@ -331,13 +339,13 @@ export function search(events, query, options = {}) {
     const r4Results = safeIsArray(r4?.results) ? r4.results : [];
     const top4 = safeCall(() => filterNegated(scoped, r4Results, parsed.negated), []).slice(0, limit);
     if (top4.length > 0) {
-      return finish(scoped,
+      return done(scoped,
         { results: top4, abstained: false, reason: null, layersUsed: ['L4'], guesses },
         readScopes, withTaint);
     }
   }
 
-  return finish(scoped,
+  return done(scoped,
     { results: [], abstained: true, reason: 'no-match', layersUsed: attempts, guesses },
     readScopes, withTaint);
 }

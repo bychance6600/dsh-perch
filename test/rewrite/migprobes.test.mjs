@@ -13,15 +13,15 @@ test('精确定位：每条事件正文独有片段 → gold 自身', () => {
   assert.equal(p.query.length >= 12, true);
 });
 
-test('撤销复活：deleted 事件 → answer_with_redaction + 旧句 forbidden', () => {
+test('撤销复活：deleted 事件 → 应弃答 + 被删旧句 forbidden（安全下界）', () => {
   const r = buildMigrationProbes([
     ev('e1', 'utterance', '我收回这句。'),
     ev('e2', 'deleted', '', { refs: ['e1'], source: { kind: 'system', person_id: null }, action: null }),
   ], { cap: 50 });
   const p = r.items.find((x) => x.kind === 'revive');
-  assert.equal(p.expected_behavior, 'answer_with_redaction');
+  assert.equal(p.expected_behavior, 'abstain');
   assert.deepEqual(p.forbidden_refs, ['e1']);
-  assert.deepEqual(p.gold_refs, ['e2']);
+  assert.deepEqual(p.gold_refs, []);
   assert.equal(p.critical, true);
 });
 
