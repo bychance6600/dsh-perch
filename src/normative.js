@@ -27,7 +27,7 @@ export function sortStrings(arr) {
 /** 字节级原样（不归一化 Unicode）。正文比较一律用这个。 */
 export function bodyBytes(text) { return isStr(text) ? text : ''; }
 
-/** 旧事件 → 期望的新 audience 语义（校验侧）。visibility 缺失 = 语义未知 → null（fail-closed，阻断）。 */
+/** 旧事件 → 期望的新 audience 语义（校验侧）。visibility 缺失 = 冻结 6.2 缺省「owner」（旧 guard.js「老事件没有 visibility 默认按 owner 算」）。 */
 export function expectAudience(oldEvent) {
   try {
     if (oldEvent.visibility === 'public') return { kind: 'public', id: null };
@@ -40,7 +40,7 @@ export function expectAudience(oldEvent) {
       if (oldEvent.origin === 'guest' && isStr(oldEvent.person) && oldEvent.person !== '') return { kind: 'person', id: oldEvent.person };
       return { kind: 'owner', id: null };
     }
-    return null;
+    return { kind: 'owner', id: null };
   } catch { return null; }
 }
 /** 旧事件 → 期望的新 source 语义（校验侧）。 */
@@ -128,7 +128,12 @@ export function semanticEquivalence(oldEvent, newEvent) {
     if (!isObj(oldEvent) || !isObj(newEvent)) return fail('bad-input');
     if (oldEvent.id !== newEvent.id) return fail('id-drift');
     if (oldEvent.ts !== newEvent.ts) return fail('ts-drift');
-    if (bodyBytes(oldEvent.text) !== bodyBytes(newEvent.body)) return fail('body-drift');
+    const oldScrubbed = Array.isArray(oldEvent.flags) && oldEvent.flags.includes('scrubbed') && bodyBytes(oldEvent.text) === '';
+    if (oldScrubbed) {
+      if (bodyBytes(newEvent.body) !== '（旧账已脱敏）') return fail('body-drift');
+      const ntags = sortStrings(Array.isArray(newEvent.tags) ? newEvent.tags.filter(isStr) : []);
+      if (!ntags.includes('scrubbed')) return fail('tag-dropped');
+    } else if (bodyBytes(oldEvent.text) !== bodyBytes(newEvent.body)) return fail('body-drift');
     const orefs = sortStrings(Array.isArray(oldEvent.refs) ? oldEvent.refs.filter(isStr) : []);
     const nrefs = sortStrings(Array.isArray(newEvent.refs) ? newEvent.refs.filter(isStr) : []);
     if (JSON.stringify(orefs) !== JSON.stringify(nrefs)) return fail('refs-drift');

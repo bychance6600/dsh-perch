@@ -24,10 +24,13 @@ test('audienceCheck：private+self → owner；扩大/收缩都阻断', () => {
   assert.equal(shrunk.why, 'audience-shrunk');
 });
 
-test('audienceCheck：visibility 缺失 → fail-closed 阻断', () => {
+test('audienceCheck：visibility 缺失 = 冻结 6.2 缺省 owner（不扩成 public）', () => {
+  assert.deepEqual(expectAudience({ ...OLD_UTT, visibility: undefined }), { kind: 'owner', id: null });
   const r = audienceCheck({ ...OLD_UTT, visibility: undefined }, { audience: { kind: 'owner', id: null } });
-  assert.equal(r.ok, false);
-  assert.equal(r.why, 'audience-missing');
+  assert.equal(r.ok, true);
+  const expanded = audienceCheck({ ...OLD_UTT, visibility: undefined }, { audience: { kind: 'public', id: null } });
+  assert.equal(expanded.ok, false);
+  assert.equal(expanded.why, 'audience-expanded');
 });
 
 test('sourceCheck：heard owner→owner、guest→other+person、自述→her、seed/meta→system', () => {
@@ -74,6 +77,18 @@ test('semanticHash 形状与稳定性', () => {
   const p = semanticProjection(conv.event);
   assert.equal(p.body, OLD_UTT.text);
   assert.deepEqual(p.tags, p.tags.slice().sort());
+});
+
+test('semanticEquivalence：scrubbed 空正文 → 已脱敏占位（主人 2026-12-17 定）', () => {
+  const scrubbedOld = { id: 'ev_scrub', type: 'utterance', ts: '2026-12-01T15:08:21.705Z', source: 'system', origin: 'self', text: '', refs: [], flags: ['scrubbed'], person: 'u_1', visibility: 'private' };
+  const conv = convertLegacyEvent(scrubbedOld);
+  assert.equal(conv.ok, true);
+  assert.equal(conv.event.body, '（旧账已脱敏）');
+  assert.equal(conv.event.fidelity, 'summary');
+  assert.equal(conv.event.tags.includes('scrubbed'), true);
+  const r = semanticEquivalence(scrubbedOld, conv.event);
+  assert.equal(r.ok, true, r.why);
+  assert.deepEqual(r.lossy.includes('text-scrubbed') || r.lossy.includes('field:flags'), true);
 });
 
 test('latestStateKey：同一主体同类归到同一状态键', () => {

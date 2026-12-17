@@ -23,6 +23,7 @@ function convLossyOf(o) {
   if (TYPE_LOSSY_CONV.includes(o.type)) lossy.push(`type:${o.type}`);
   for (const f of DROPPED_FIELDS_CONV) if (o[f] !== undefined) lossy.push(`field:${f}`);
   if (o.influence !== undefined && o.influence !== 'untrusted') lossy.push('field:influence');
+  if (Array.isArray(o.flags) && o.flags.includes('scrubbed')) lossy.push('text-scrubbed');
   return lossy;
 }
 const SOURCE_KINDS = Object.freeze(['her', 'owner', 'other', 'world', 'system']), AUDIENCE_KINDS = Object.freeze(['owner', 'person', 'group', 'public']);
@@ -41,7 +42,8 @@ export function isHerJudgment(event) {
 const audienceOf = (o) => { const guest = o.origin === 'guest' && isNonEmpty(o.person);
   if (o.visibility === 'public') return { kind: 'public', id: null }; // 旧 visibility 优先：公开 heard 不收窄
   if (o.visibility === 'private' || o.type === 'heard') return guest ? { kind: 'person', id: o.person } : { kind: 'owner', id: null };
-  return { kind: 'public', id: null }; };
+  // M1 修正（冻结 6.2 语义，见旧 guard.js「老事件没有 visibility 默认按 owner 算」）：缺失 → owner，绝不扩成 public。
+  return { kind: 'owner', id: null }; };
 const aclOf = (audience) => !isObj(audience) ? [] : audience.kind === 'public' ? ['public'] : audience.kind === 'owner' ? ['owner'] : audience.kind === 'person' && isNonEmpty(audience.id) ? [`person:${audience.id}`] : [];
 const sourceAudienceOk = (event) => { const s = event.source, a = event.audience;
   return isObj(s) && SOURCE_KINDS.includes(s.kind) && (typeof s.person_id === 'string' || s.person_id === null) && isObj(a) && AUDIENCE_KINDS.includes(a.kind) && (typeof a.id === 'string' || a.id === null); };
@@ -85,12 +87,18 @@ export function convertLegacyEvent(oldEvent) {
     if (!isNonEmpty(oldEvent.id)) return { ok: false, why: 'bad-id' };
     const ts = oldEvent.ts;
     if (typeof ts !== 'string' || !TZ_SUFFIX.test(ts) || Number.isNaN(Date.parse(ts))) return { ok: false, why: 'bad-ts' };
-    if (!Object.hasOwn(LEGACY_TYPE_MAP, oldEvent.type)) return { ok: false, why: 'unknown-type' }; if (typeof oldEvent.text !== 'string' || oldEvent.text === '') return { ok: false, why: 'bad-body' };
+    if (!Object.hasOwn(LEGACY_TYPE_MAP, oldEvent.type)) return { ok: false, why: 'unknown-type' };
+    const scrubbed = Array.isArray(oldEvent.flags) && oldEvent.flags.includes('scrubbed');
+    const emptyOk = scrubbed && (oldEvent.text === '' || oldEvent.text === undefined);
+    if (!emptyOk && (typeof oldEvent.text !== 'string' || oldEvent.text === '')) return { ok: false, why: 'bad-body' };
     const refs = Array.isArray(oldEvent.refs) ? oldEvent.refs.filter((r) => typeof r === 'string') : [];
     const oldTags = Array.isArray(oldEvent.tags) && oldEvent.tags.every((t) => typeof t === 'string') ? [...oldEvent.tags] : [];
     const marked = markLegacy({ tags: oldTags });
-    const event = { id: oldEvent.id, turn_id: `legacy:${oldEvent.id}`, type: LEGACY_TYPE_MAP[oldEvent.type], ts, body: oldEvent.text, refs,
-      tags: marked ? marked.tags : ['old-account'], fidelity: 'original', source: sourceOf(oldEvent), audience: audienceOf(oldEvent), action: ACTION_MAP[oldEvent.type] };
+    const tags = marked ? marked.tags : ['old-account'];
+    if (scrubbed && !tags.includes('scrubbed')) tags.push('scrubbed');
+    const body = emptyOk ? '（旧账已脱敏）' : oldEvent.text;
+    const event = { id: oldEvent.id, turn_id: `legacy:${oldEvent.id}`, type: LEGACY_TYPE_MAP[oldEvent.type], ts, body, refs,
+      tags, fidelity: emptyOk ? 'summary' : 'original', source: sourceOf(oldEvent), audience: audienceOf(oldEvent), action: ACTION_MAP[oldEvent.type] };
     if (oldEvent.influence === 'untrusted') event.taint = 'untrusted';
     return { ok: true, event };
   } catch { return { ok: false, why: 'bad-old' }; }

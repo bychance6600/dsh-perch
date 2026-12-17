@@ -28,7 +28,7 @@ test('映射：16 旧类型全映射且冻结；正文原样；source/audience/a
   assert.deepEqual(convertLegacyEvent(ev({ type: 'meta' })).event.source, { kind: 'system', person_id: null });
   assert.deepEqual(convertLegacyEvent(ev({ type: 'reflect', source: 'tool' })).event.source, { kind: 'system', person_id: null }); // core-221：工具复盘不是她的判断
   assert.deepEqual(convertLegacyEvent(ev({ type: 'utterance' })).event.source, { kind: 'her', person_id: null });
-  assert.deepEqual(convertLegacyEvent(ev()).event.audience, { kind: 'public', id: null });
+  assert.deepEqual(convertLegacyEvent(ev()).event.audience, { kind: 'owner', id: null }); // M1：visibility 缺失 = 冻结 6.2 缺省 owner
   assert.deepEqual(convertLegacyEvent(ev({ visibility: 'private' })).event.audience, { kind: 'owner', id: null });
   assert.deepEqual(convertLegacyEvent(ev({ type: 'heard', origin: 'owner' })).event.source, { kind: 'owner', person_id: null });
   assert.deepEqual(convertLegacyEvent(ev({ type: 'heard', origin: 'guest', person: 'p1' })).event.source, { kind: 'other', person_id: 'p1' });
