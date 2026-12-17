@@ -177,7 +177,6 @@ export function selfPageWithInherited({ events, inherited } = {}) {
     impressions: Array.isArray(view.impressions) ? view.impressions : [], notes: Array.isArray(view.notes) ? view.notes : [], inherited: view,
   };
 }
-// ===== core-222：云雀盲测反馈派生修正（只读、原文不改、永不抛；每节均可独立调用） =====
 const EVS = (a) => (Array.isArray(a) ? a : []);
 const idOf = (e) => (isObj(e) && typeof e.id === 'string' ? e.id : null);
 const evText = (e) => {
@@ -186,8 +185,7 @@ const evText = (e) => {
   return typeof e.body === 'string' ? textOf(e.body) : null;
 };
 const HER_TYPES = new Set(['utterance', 'voice', 'refusal', 'answer', 'named', 'revise', 'narration', 'grant_offer']);
-/** 她亲手的事件：新账 source.kind==='her'；旧账（text 形态）按旧类型判定（seed/meta/heard 等不算）。 */
-const isHerEv = (e) => { if (!isObj(e)) return false; const s = e.source; if (isObj(s)) return s.kind === 'her'; if (typeof s !== 'string' || s.trim() === '' || e.origin === 'guest' || e.origin === 'owner') return false; return HER_TYPES.has(e.type); };
+const isHerEv = (e) => { if (!isObj(e)) return false; const s = e.source; if (isObj(s)) return s.kind === 'her'; if (typeof s !== 'string' || s.trim() === '' || s === 'owner' || s === 'guest' || e.origin === 'guest' || e.origin === 'owner') return false; return HER_TYPES.has(e.type); };
 const isHeardEv = (e) => isObj(e) && (e.type === 'heard' || e.type === 'see');
 const isOwnerEv = (e) => isObj(e) && (e.origin === 'owner' || (isObj(e.source) && e.source.kind === 'owner'));
 const pidOf = (e) => {
@@ -303,7 +301,6 @@ export function splitNotes({ notes, events } = {}) {
   } catch { /* 永不抛 */ }
   return res;
 }
-/** 5) 里程碑人名：仅 pid==='u_323978714' 且 heard 文本前缀 by_chance6600（B站账号）→ 主人；别的 pid 一律 null。 */
 export function resolvePersonName(pid, events) {
   try {
     if (isObj(pid)) { events = pid.events; pid = pid.pid; }
@@ -321,20 +318,20 @@ export function resolvePersonName(pid, events) {
 const DEFECT_RE = /两个都不是主人|都不是主人|不是主人/;
 /** 6) 改口旧版缺陷：文本含「不是主人」等 → 旧版缺陷；否则最早一条涉及身份误认的 revise（云雀旧账实读：ev_01M6G1WG…「先叫出口的不是你…认成爱称」）单列缺陷；其它 normal。 */
 export function classifyRevisions(events) {
-  const normal = [], defects = [];
-  let seenIdentity = false;
+  const normal = [], defects = [], revs = [];
   try {
     for (const e of EVS(events)) {
       try {
         if (!isObj(e) || e.type !== 'revise') continue;
         const t = evText(e); if (t === null) continue;
-        const explicit = DEFECT_RE.test(t);
-        const identity = /先叫出口的不是你|认错|误认|弄错/.test(t);
-        const earliest = !seenIdentity && identity;
-        if (identity) seenIdentity = true;
-        const item = { text: t, fromId: idOf(e) };
-        if (explicit || earliest) defects.push({ ...item, defect: true, note: '旧版缺陷：早期身份误认' }); else normal.push(item);
+        const ms = Date.parse(e.ts), at = Number.isNaN(ms) ? Infinity : ms;
+        revs.push({ item: { text: t, fromId: idOf(e) }, explicit: DEFECT_RE.test(t), identity: /先叫出口的不是你|认错|误认|弄错/.test(t), at });
       } catch { /* 坏事件跳过 */ }
+    }
+    let best = null;
+    for (const r of revs) if (!r.explicit && r.identity && (best === null || r.at < best.at)) best = r; // ts 最小；同 ts 保留先出现者
+    for (const r of revs) {
+      if (r.explicit || r === best) defects.push({ ...r.item, defect: true, note: '旧版缺陷：早期身份误认' }); else normal.push(r.item);
     }
   } catch { /* 永不抛 */ }
   return { normal, defects };

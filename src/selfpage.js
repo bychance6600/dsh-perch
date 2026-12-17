@@ -163,3 +163,7 @@ export function selfPage(events) {
   const mark = milestones(scoped);
   return { statements: self.statements, boundaries: edge.items, milestones: mark.items };
 }
+export async function selfPageFull(input = {}) {
+  const { buildHerStoryView } = await import('./inheritedview.js');
+  return buildHerStoryView(input);
+}
