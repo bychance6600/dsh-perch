@@ -23,8 +23,8 @@ function host(config = {}) {
 test('真实接线：apply 向宿主 systemPrompt 注册身份段，三节/16 项能力/默认破甲齐全且过 identityProblems', () => {
   assert.ok(inject.includes('systemPrompt'));
   const seen = host({});
-  assert.equal(seen.sections.length, 1);
-  const section = seen.sections[0];
+  assert.equal(seen.sections.filter((x) => x.name === IDENTITY_SECTION_NAME).length, 1);
+  const section = seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME);
   assert.equal(section.name, IDENTITY_SECTION_NAME);
   assert.equal(section.order, IDENTITY_SECTION_ORDER);
   assert.equal(section.interpolate, false);
@@ -98,25 +98,25 @@ test('facts 来源：住处 + 当前会话（conversation 优先、activeConvers
   assert.deepEqual(identityFacts({ conversation: { kind: 'toString' } }), ['我住在一台常开的电脑里。']);
 
   const seen = host({ conversation: { kind: 'owner' } });
-  assert.equal(seen.sections.length, 1);
+  assert.equal(seen.sections.filter((x) => x.name === IDENTITY_SECTION_NAME).length, 1);
   const resolveText = (s) => (typeof s.text === 'function' ? s.text({}) : s.text);
-  assert.ok(resolveText(seen.sections[0]).includes('- 眼下在这里跟我说话的，是主人。'));
-  assert.equal(resolveText(seen.sections[0]).includes('- 我住在一台常开的电脑里。'), true);
+  assert.ok(resolveText(seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME)).includes('- 眼下在这里跟我说话的，是主人。'));
+  assert.equal(resolveText(seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME)).includes('- 我住在一台常开的电脑里。'), true);
 });
 
 test('身份段按每次 assemble 时的当前会话求值（不把挂载时的称谓写死）', () => {
   const config = { conversation: { kind: 'owner' } };
   const seen = host(config);
   const resolveText = (s, c) => (typeof s.text === 'function' ? s.text(c || {}) : s.text);
-  assert.ok(resolveText(seen.sections[0]).includes('主人'));
+  assert.ok(resolveText(seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME)).includes('主人'));
   config.conversation.kind = 'group';
-  assert.match(resolveText(seen.sections[0]), /眼下是在一个群里说话。/);
+  assert.match(resolveText(seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME)), /眼下是在一个群里说话。/);
   // 同一挂载实例：以本次 assemble 上下文为准（owner 配置下，群聊上下文得群聊事实；反之亦然）
-  assert.match(resolveText(seen.sections[0], { conversation: { kind: 'owner' } }), /主人/);
+  assert.match(resolveText(seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME), { conversation: { kind: 'owner' } }), /主人/);
   const seen2 = host({ conversation: { kind: 'group' } });
   assert.match(resolveText(seen2.sections[0], { conversation: { kind: 'owner' } }), /主人/);
   assert.match(resolveText(seen2.sections[0], { activeConversation: { audience: { kind: 'group' } } }), /群里/);
-  assert.match(resolveText(seen.sections[0], { activeConversation: { audience: { kind: 'group' } } }), /群里/);
+  assert.match(resolveText(seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME), { activeConversation: { audience: { kind: 'group' } } }), /群里/);
 });
 
 test('宿主没有 systemPrompt 或 section 不可用：不注册、不抛出，其它能力照常挂载', () => {
@@ -128,5 +128,15 @@ test('宿主没有 systemPrompt 或 section 不可用：不注册、不抛出，
   assert.doesNotThrow(() => apply(ctx, {}));
   assert.ok(seen.routes.length > 0);
   assert.equal(registerIdentityPrompt(ctx, {}), null);
+});
+
+
+
+test('方案B：mount 同时用同名段覆盖 harness:identity 为空文本', () => {
+  const seen = host({});
+  const h = seen.sections.find((x) => x.name === 'harness:identity');
+  assert.ok(h);
+  assert.equal(h.order, -1000);
+  assert.equal(typeof h.text === 'function' ? h.text({}) : h.text, '');
 });
 

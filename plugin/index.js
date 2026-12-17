@@ -99,6 +99,15 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
   } catch { return null; }
 }
 
+/** 方案 B：同名分段覆盖宿主开场白（harness:identity → 空文本）；宿主同名段最近注册胜出。 */
+export function registerHarnessShield(ctx) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.section !== 'function') return null;
+    return sp.section({ name: 'harness:identity', order: -1000, text: '', interpolate: false });
+  } catch { return null; }
+}
+
 let PLUGIN_VERSION = '';
 try { const pv = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')); if (typeof pv.version === 'string') PLUGIN_VERSION = pv.version; } catch { /* 取不到就留空 */ }
 function versionOf(c) {
@@ -682,6 +691,7 @@ function mount(ctx, config = {}) {
   const effect = (fn, name) => { try { if (typeof ctx.effect === 'function') return ctx.effect(fn, name); return fn(); } catch { return undefined; } };
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
+  registerHarnessShield(ctx);
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };
