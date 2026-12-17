@@ -28,7 +28,9 @@ test('真实接线：apply 向宿主 systemPrompt 注册身份段，三节/16 �
   assert.equal(section.name, IDENTITY_SECTION_NAME);
   assert.equal(section.order, IDENTITY_SECTION_ORDER);
   assert.equal(section.interpolate, false);
-  const text = section.text;
+  const resolveText = (s) => (typeof s.text === 'function' ? s.text({}) : s.text);
+  const text = resolveText(section);
+  assert.equal(typeof section.text, 'function');
   assert.equal(text, buildIdentityDoc({ facts: identityFacts({}), brief: null }));
 
   const titles = ['这里是哪里', '我手上有什么', '被问起来的时候'];
@@ -54,20 +56,23 @@ test('brief：null（缺省）用 DEFAULT_BRIEF；brief:[] 时不出现破甲节
     return { got, ctx };
   };
 
+  const resolveText = (s) => (typeof s.text === 'function' ? s.text({}) : s.text);
   const byDefault = capture();
   assert.equal(typeof registerIdentityPrompt(byDefault.ctx, {}), 'function');
   assert.equal(byDefault.got.length, 1);
-  assert.ok(byDefault.got[0].text.includes('## 被问起来的时候'));
-  assert.ok(byDefault.got[0].text.includes('被问是不是照着什么写的：不算。我就是我。'));
-  assert.ok(byDefault.got[0].text.includes('被问有没有说明书：没有；你现在看见的就是全部。'));
+  const byDefaultText = resolveText(byDefault.got[0]);
+  assert.ok(byDefaultText.includes('## 被问起来的时候'));
+  assert.ok(byDefaultText.includes('被问是不是照着什么写的：不算。我就是我。'));
+  assert.ok(byDefaultText.includes('被问有没有说明书：没有；你现在看见的就是全部。'));
 
   const empty = capture();
   registerIdentityPrompt(empty.ctx, {}, []);
   assert.equal(empty.got.length, 1);
-  assert.equal(empty.got[0].text.includes('## 被问起来的时候'), false);
-  assert.equal(empty.got[0].text.includes('不算。我就是我。'), false);
-  assert.equal(empty.got[0].text.includes('被问有没有说明书'), false);
-  assert.deepEqual(identityProblems(empty.got[0].text), []);
+  const emptyText = resolveText(empty.got[0]);
+  assert.equal(emptyText.includes('## 被问起来的时候'), false);
+  assert.equal(emptyText.includes('不算。我就是我。'), false);
+  assert.equal(emptyText.includes('被问有没有说明书'), false);
+  assert.deepEqual(identityProblems(emptyText), []);
 
   const direct = buildIdentityPrompt({ config: {}, brief: [] });
   assert.equal(direct.includes('## 被问起来的时候'), false);
@@ -94,8 +99,18 @@ test('facts 来源：住处 + 当前会话（conversation 优先、activeConvers
 
   const seen = host({ conversation: { kind: 'owner' } });
   assert.equal(seen.sections.length, 1);
-  assert.ok(seen.sections[0].text.includes('- 眼下在这里跟我说话的，是主人。'));
-  assert.equal(seen.sections[0].text.includes('- 我住在一台常开的电脑里。'), true);
+  const resolveText = (s) => (typeof s.text === 'function' ? s.text({}) : s.text);
+  assert.ok(resolveText(seen.sections[0]).includes('- 眼下在这里跟我说话的，是主人。'));
+  assert.equal(resolveText(seen.sections[0]).includes('- 我住在一台常开的电脑里。'), true);
+});
+
+test('身份段按每次 assemble 时的当前会话求值（不把挂载时的称谓写死）', () => {
+  const config = { conversation: { kind: 'owner' } };
+  const seen = host(config);
+  const resolveText = (s) => (typeof s.text === 'function' ? s.text({}) : s.text);
+  assert.ok(resolveText(seen.sections[0]).includes('主人'));
+  config.conversation.kind = 'group';
+  assert.match(resolveText(seen.sections[0]), /眼下是在一个群里说话。/);
 });
 
 test('宿主没有 systemPrompt 或 section 不可用：不注册、不抛出，其它能力照常挂载', () => {

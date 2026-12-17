@@ -80,7 +80,11 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
     if (!sp || typeof sp.section !== 'function') return null;
     const text = buildIdentityPrompt({ config, brief });
     if (typeof text !== 'string' || text === '') return null;
-    return sp.section({ name: IDENTITY_SECTION_NAME, order: IDENTITY_SECTION_ORDER, text, interpolate: false });
+    // DSH PromptSection.text 支持 (context) => string：在每次 assemble 时按当前 config 求值，避免挂载时把会话称谓写死。
+    return sp.section({
+      name: IDENTITY_SECTION_NAME, order: IDENTITY_SECTION_ORDER,
+      text: () => buildIdentityPrompt({ config, brief }), interpolate: false,
+    });
   } catch { return null; }
 }
 
