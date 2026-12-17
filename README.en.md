@@ -32,17 +32,23 @@
 
 > Method: synthetic items use deterministic seeds with machine-checkable answers; real items are drawn from two copy ledgers, labeled by machine and spot-checked by a human on the rules. **Retrieval score ≠ answer quality.** Zero disclosure is a hard line, not a negotiable metric.
 
-## 🏷 Tool names
+## 🏷 Her tools
 
 | Tool | Purpose |
 |---|---|
-| `her_recall` | Look back at things she has recorded |
-| `her_say` | Speak up on her own (must cite real sources) |
-| `write_diary` | Write the day's diary |
-| `growth_commit` | Leave one judgment |
-| `social_open` / `social_close` | She alone decides when the social layer opens |
+| `perch_remember` | Record the thought of the moment: judgment / self-statement / revision / refusal / reunion |
+| `perch_reflect` | Look back at recent things and write them down once thought through |
+| `perch_replay` | Retell an old thing in today's words |
+| `perch_recall` | Look back at old events, find original words and details |
+| `perch_diary` | Write the day's diary |
+| `perch_say` | Speak to someone on her own; to the owner when idle, it is a left message |
+| `perch_read` | Read text: a page / a file / original text |
+| `perch_watch` | Watch a video: key frames + subtitles |
+| `perch_hear` | Listen to audio and transcribe it |
+| `perch_sticker` | Send a sticker in a chat reply |
+| `perch_look` | Look around online: a list / a search / open one item for detail and comments |
 
-She cannot read her own numbers or settings, and cannot modify herself with tools — enforced in code, not in prompts.
+Opening the social layer (`social_open` / `social_close`) is a separate mechanism, not part of the tool surface: only she can press it, enforced in code. She cannot read her own numbers or settings, and cannot modify herself with tools — enforced in code, not in prompts.
 
 ## ⚡ Quick start
 
