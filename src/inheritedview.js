@@ -20,7 +20,7 @@ export function inheritedDirtyReason(text) {
 export function isDirtyInheritedText(text) { return inheritedDirtyReason(text) !== null; }
 function emptyView() {
   return {
-    version: INHERITED_VERSION, source: 'inherited-6.2', judgments: [], selfStatements: [], boundaries: [], impressions: [], notes: [], milestones: [],
+    version: INHERITED_VERSION, source: 'inherited-6.2', judgments: [], selfStatements: [], initialSettings: [], boundaries: [], impressions: [], notes: [], milestones: [],
     filtered: { beliefs: 0, selfStatements: 0, boundaries: 0, impressions: 0, notes: 0, worldbookIgnored: 0, reasons: { beliefs: [], selfStatements: [], boundaries: [], impressions: [], notes: [] } },
     counts: { judgmentsKept: 0, impressionsKept: 0, impressionsPeople: 0, notesKept: 0, selfKept: 0, worldbookIgnored: 0,
       judgmentsTotal: 0, peopleTotal: 0, impressionsNonEmpty: 0, notesTotal: 0, selfTotal: 0, boundariesTotal: 0 },
@@ -57,7 +57,7 @@ export function buildInheritedView(input) {
         }
       }
     } catch { fail('beliefs', 'bad-input'); }
-    // seed / narrative / persona → selfStatements（不输出 name）
+    // core-222：seed / narrative / persona 是「初始设定」，绝不混进自我陈述（selfStatements 只留给她亲手的事件，见 deriveSelfStatements）
     try {
       if (!model) { fail('selfStatements', errOf('snapshot')); } else {
         const cand = [];
@@ -69,7 +69,7 @@ export function buildInheritedView(input) {
         out.counts.selfTotal = cand.length;
         for (let i = 0; i < cand.length; i += 1) {
           if (!take('selfStatements', cand[i].text, { index: i, from: cand[i].from })) continue;
-          out.selfStatements.push(cand[i]);
+          out.initialSettings.push(cand[i]);
         }
       }
     } catch { fail('selfStatements', 'bad-input'); }
@@ -176,4 +176,245 @@ export function selfPageWithInherited({ events, inherited } = {}) {
     milestones: Array.isArray(page.milestones) ? page.milestones : [], judgments,
     impressions: Array.isArray(view.impressions) ? view.impressions : [], notes: Array.isArray(view.notes) ? view.notes : [], inherited: view,
   };
+}
+// ===== core-222：云雀盲测反馈派生修正（只读、原文不改、永不抛；每节均可独立调用） =====
+const EVS = (a) => (Array.isArray(a) ? a : []);
+const idOf = (e) => (isObj(e) && typeof e.id === 'string' ? e.id : null);
+const evText = (e) => {
+  if (!isObj(e)) return null;
+  if (typeof e.text === 'string') return textOf(e.text);
+  return typeof e.body === 'string' ? textOf(e.body) : null;
+};
+const HER_TYPES = new Set(['utterance', 'voice', 'refusal', 'answer', 'named', 'narration', 'grant_offer']);
+/** 她亲手的事件：新账 source.kind==='her'；旧账（text 形态）按旧类型判定（seed/meta/heard 等不算）。 */
+const isHerEv = (e) => { if (!isObj(e)) return false; const s = e.source; if (isObj(s)) return s.kind === 'her'; if (e.origin === 'guest' || e.origin === 'owner') return false; return HER_TYPES.has(e.type); };
+const isHeardEv = (e) => isObj(e) && (e.type === 'heard' || e.type === 'see');
+const isOwnerEv = (e) => isObj(e) && (e.origin === 'owner' || (isObj(e.source) && e.source.kind === 'owner'));
+const pidOf = (e) => {
+  if (!isObj(e)) return null;
+  for (const v of [e.person_id, e.person, isObj(e.source) ? e.source.person_id : null]) if (typeof v === 'string' && v !== '') return v;
+  return null;
+};
+const GREET_RE = /^(?:晚上好|早上好|早安|晚安|早|在吗|在|嗯|好|我在|哦|啊|行|可以|你好|嗨|哈喽)[。！!？?，,～~…\s]*$/;
+const SELF_CUE = /我叫|我是|我的名字|名字|叫我|我不喜欢|我喜欢|我决定|我认为|我答应|我记得/;
+/** 1) 自我陈述：只从她亲手的事件抽（排除问候/应答、seed/meta/系统文案）；命中自述线索或 named；原文不改。返回 [{text, fromId, kind}] */
+export function deriveSelfStatements(events) {
+  const out = [];
+  try {
+    for (const e of EVS(events)) {
+      try {
+        if (!isHerEv(e)) continue;
+        const t = evText(e); if (t === null) continue;
+        const type = e.type;
+        if (type === 'seed' || type === 'meta' || type === 'revise') continue;
+        if (GREET_RE.test(t.trim())) continue;
+        if (type !== 'named' && !SELF_CUE.test(t)) continue;
+        // 系统提示/初始设定原文不进自我陈述（调用方可用初始设定对照）；旧账 system 来源且非 her 已被 isHerEv 排除
+        out.push({ text: t, fromId: idOf(e), kind: type === 'named' ? 'named' : type === 'refusal' ? 'refusal' : type === 'voice' ? 'voice' : type === 'answer' ? 'answer' : 'utterance' });
+      } catch { /* 坏事件跳过 */ }
+    }
+  } catch { /* 永不抛 */ }
+  return out;
+}
+const ALIAS_RES = [
+  /([\u4e00-\u9fa5A-Za-z0-9_]{1,8})是我对[^，。\n]{0,20}(?:爱称|小名)/,
+  /([\u4e00-\u9fa5A-Za-z0-9_]{1,8})是(?:我的)?(?:爱称|小名|昵称)/,
+];
+/** 2) 称呼与名字：named 事件取正式名；heard（主人说）/revise 取别名证据；只认账本，不看 worldbook；证据原文不改。 */
+export function deriveNames(events) {
+  const names = [];
+  try {
+    const add = (name, kind, e, t) => {
+      let n = names.find((x) => x.name === name && x.kind === kind);
+      if (!n) { n = { name, kind, evidence: [] }; names.push(n); }
+      if (!n.evidence.some((x) => x.text === t)) n.evidence.push({ text: t, fromId: idOf(e) });
+    };
+    for (const e of EVS(events)) {
+      try {
+        const t = evText(e); if (t === null) continue;
+        if (e.type === 'named' && isObj(e.named) && typeof e.named.name === 'string' && e.named.name.trim() !== '') { add(e.named.name, 'name', e, t); continue; }
+        const revise = e.type === 'revise';
+        if (!((isHeardEv(e) && isOwnerEv(e)) || revise)) continue;
+        let hit = null;
+        for (const re of ALIAS_RES) { const m = re.exec(t); if (m) { hit = m[1]; break; } }
+        if (hit === null && revise && /爱称|小名/.test(t)) { // 云雀早期 revise：引号里的短称呼承认是爱称
+          const re = /[「『"“]([^」』"”]{1,4})[」』"”]/g; let m;
+          while ((m = re.exec(t)) !== null && hit === null) if (/^[\u4e00-\u9fa5A-Za-z0-9_]{1,4}$/.test(m[1]) && !/[我你的了]/.test(m[1])) hit = m[1];
+        }
+        if (hit !== null && resolveRelationLabel(hit) === null) add(hit, 'alias', e, t); // 云湄/湄湄是他人的关系名，不算她的别名
+      } catch { /* 坏事件跳过 */ }
+    }
+    names.sort((a, b) => (a.kind === 'name' ? 0 : 1) - (b.kind === 'name' ? 0 : 1)); // 正式名在前，别名在后（稳定）
+  } catch { /* 永不抛 */ }
+  return { names };
+}
+/** 3) 关系人称：人物 → 关系标签（云湄/湄湄=云雀的孪生妹妹，云雀=姐姐）；未知返回 null。 */
+export function resolveRelationLabel(name) {
+  try { if (name === '云湄' || name === '湄湄') return '云雀的孪生妹妹'; if (name === '云雀') return '姐姐'; } catch { /* 忽略 */ }
+  return null;
+}
+export function deriveRelations(events) {
+  const out = [];
+  try {
+    const add = (name, relation, label, e) => { if (!out.some((x) => x.name === name)) out.push({ name, relation, label, fromId: idOf(e) }); };
+    for (const e of EVS(events)) {
+      try {
+        const t = evText(e); if (t === null || (!isHeardEv(e) && !(isHerEv(e) && e.type !== 'revise'))) continue;
+        if (!/孪生妹妹/.test(t)) continue;
+        const m = t.match(/叫\s*([\u4e00-\u9fa5A-Za-z0-9_]{1,8})/);
+        if (m) { add(m[1], '孪生妹妹', '云雀的孪生妹妹', e); if (/姐姐/.test(t)) add('云雀', '姐姐', '姐姐', e); }
+      } catch { /* 坏事件跳过 */ }
+    }
+  } catch { /* 永不抛 */ }
+  return out;
+}
+const IMG_RE = /comfy_draw|comfy|画图|出图|头像|图片|\.png\b|media\//i;
+const PROMISE_RE = /答应|说好|约好|约定|下次|等你|我会/;
+const NOTE_PROMISE_RE = /约定|说好|约好|答应|定下|定了/;
+/** 4) 旧事与约定拆分：image-gen notes → otherCount；非 image-gen 非 dirty notes → 约定（明确约定）或 旧事；events 里 her 的承诺 → 约定。 */
+export function splitNotes({ notes, events } = {}) {
+  const res = { 旧事: [], 约定: [], otherCount: 0 };
+  try {
+    const list = Array.isArray(notes) ? notes : isObj(notes) && Array.isArray(notes.notes) ? notes.notes : [];
+    for (const n of list) {
+      try {
+        const t = isObj(n) ? textOf(n.text) : typeof n === 'string' ? textOf(n) : null;
+        if (t === null || inheritedDirtyReason(t) !== null) continue;
+        if (IMG_RE.test(t)) { res.otherCount += 1; continue; }
+        const item = { text: t }; if (isObj(n) && n.at !== undefined && n.at !== null) item.at = n.at;
+        if (NOTE_PROMISE_RE.test(t)) res.约定.push(item); else res.旧事.push(item);
+      } catch { /* 坏 note 跳过 */ }
+    }
+    for (const e of EVS(events)) {
+      try {
+        if (!isHerEv(e) || e.type === 'revise' || e.type === 'seed' || e.type === 'meta') continue;
+        const t = evText(e); if (t === null || !PROMISE_RE.test(t) || /不答应|没答应|不会|不作数/.test(t)) continue;
+        res.约定.push({ text: t, fromId: idOf(e) });
+      } catch { /* 坏事件跳过 */ }
+    }
+  } catch { /* 永不抛 */ }
+  return res;
+}
+/** 5) 里程碑人名：heard person=pid 且文本前缀 by_chance6600（B站账号）→ 主人；别的账号不认成主人，返回 null。 */
+export function resolvePersonName(pid, events) {
+  try {
+    if (isObj(pid)) { events = pid.events; pid = pid.pid; }
+    if (typeof pid !== 'string' || pid === '') return null;
+    for (const e of EVS(events)) {
+      try {
+        if (!isHeardEv(e) || pidOf(e) !== pid) continue;
+        const t = evText(e);
+        if (t !== null && /^by_chance6600[：:]/.test(t)) return '主人（by_chance6600，B站账号）';
+      } catch { /* 坏事件跳过 */ }
+    }
+  } catch { /* 永不抛 */ }
+  return null;
+}
+const DEFECT_RE = /两个都不是主人|都不是主人|不是主人/;
+/** 6) 改口旧版缺陷：文本含「不是主人」等 → 旧版缺陷；否则最早一条涉及身份误认的 revise（云雀旧账实读：ev_01M6G1WG…「先叫出口的不是你…认成爱称」）单列缺陷；其它 normal。 */
+export function classifyRevisions(events) {
+  const normal = [], defects = [];
+  let seenIdentity = false;
+  try {
+    for (const e of EVS(events)) {
+      try {
+        if (!isObj(e) || e.type !== 'revise') continue;
+        const t = evText(e); if (t === null) continue;
+        const explicit = DEFECT_RE.test(t);
+        const identity = /先叫出口的不是你|认错|误认|弄错/.test(t);
+        const earliest = !seenIdentity && identity;
+        if (identity) seenIdentity = true;
+        const item = { text: t, fromId: idOf(e) };
+        if (explicit || earliest) defects.push({ ...item, defect: true, note: '旧版缺陷：早期身份误认' }); else normal.push(item);
+      } catch { /* 坏事件跳过 */ }
+    }
+  } catch { /* 永不抛 */ }
+  return { normal, defects };
+}
+const JUDG_CATS = [
+  ['名字/身份/称呼', /名字|叫我|称呼|爱称|小名|我是谁|身份|性别|叫什么/],
+  ['边界/拒绝/不答应', /不接|不答应|拒绝|边界|不许|不认|不做|不换|不签|不点头|不愿意|不接受|不作数|底线/],
+  ['关系/他人', /主人|云湄|湄湄|鱼欣|煎饼|雪兔子|老大|妹妹|姐姐|朋友|关系/],
+  ['看世界/记忆/视频', /视频|记忆|记得|账本|旧账|刷|看画面|B站|抖音|证据|出处|回忆|翻回去|翻纸/],
+  ['情绪/自我', /我|自己|难过|高兴|开心|害怕|生气|委屈|情绪|喜欢|不喜欢|爱/],
+];
+/** 7) 判断归类抽样：按固定关键词优先级归类；samples 每类 ≤2，原文完整不改；总数 = 有效文本数。 */
+export function categorizeJudgments(texts) {
+  const cats = JUDG_CATS.map(([label]) => ({ label, count: 0, samples: [] }));
+  const other = { label: '其它', count: 0, samples: [] };
+  let total = 0;
+  try {
+    for (const t of EVS(texts)) {
+      try {
+        if (typeof t !== 'string' || t.trim() === '') continue;
+        total += 1;
+        const k = JUDG_CATS.findIndex(([, re]) => re.test(t));
+        const c = k < 0 ? other : cats[k];
+        c.count += 1; if (c.samples.length < 2) c.samples.push(t);
+      } catch { /* 跳过 */ }
+    }
+  } catch { /* 永不抛 */ }
+  return { categories: [...cats, other], total };
+}
+/** 8) 她是谁总视图：judgments 分类 + 自我陈述（仅 her 事件，排除初始设定）+ 名字/关系/印象（云湄他→她并标关系）/旧事/约定/里程碑人名/改口；不改入参、永不抛。 */
+export function buildHerStoryView(input = {}) {
+  let view = null;
+  try { view = asInheritedView(isObj(input) ? input.inherited : undefined); } catch { view = null; }
+  const emptyFiltered = {};
+  try {
+    if (!isObj(view)) view = asInheritedView(undefined);
+    const evs = EVS(isObj(input) ? input.events : undefined);
+    const initTexts = (Array.isArray(view.initialSettings) ? view.initialSettings : []).map((x) => (isObj(x) && typeof x.text === 'string' ? x.text : null)).filter((x) => x !== null);
+    const selfStatements = deriveSelfStatements(evs).filter((s) => !initTexts.includes(s.text) && inheritedDirtyReason(s.text) === null);
+    const names = deriveNames(evs);
+    const relations = deriveRelations(evs);
+    const texts = [];
+    for (const j of Array.isArray(view.judgments) ? view.judgments : []) {
+      try { if (isObj(j) && typeof j.text === 'string' && j.text.trim() !== '' && inheritedDirtyReason(j.text) === null) texts.push(j.text); } catch { /* 跳过 */ }
+    }
+    for (const e of evs) {
+      try { if (isHerJudgment(e) && typeof e.body === 'string' && e.body.trim() !== '' && inheritedDirtyReason(e.body) === null) texts.push(e.body); } catch { /* 跳过 */ }
+    }
+    const judgments = categorizeJudgments(texts);
+    const impressions = [];
+    for (const im of Array.isArray(view.impressions) ? view.impressions : []) {
+      try {
+        if (!isObj(im)) continue;
+        const label = resolveRelationLabel(im.person), out = { ...im };
+        if (label !== null) { out.text = String(im.text).replace(/(?<!其)他(?!人|们)/g, '她'); out.relation = label; }
+        impressions.push(out);
+      } catch { /* 跳过 */ }
+    }
+    const split = splitNotes({ notes: isObj(input) && input.notes !== undefined ? input.notes : view.notes, events: evs });
+    const nameMap = {};
+    for (const e of evs) {
+      try {
+        const pid = pidOf(e);
+        if (pid !== null && nameMap[pid] === undefined) { const n = resolvePersonName(pid, evs); if (n !== null) nameMap[pid] = n; }
+      } catch { /* 跳过 */ }
+    }
+    const fix = (s) => { let out = String(s); for (const pid of Object.keys(nameMap)) out = out.split(pid).join(nameMap[pid]); return out; };
+    const milestones = [];
+    for (const m of Array.isArray(view.milestones) ? view.milestones : []) {
+      try {
+        if (!isObj(m)) continue;
+        const c = { ...m }; if (typeof c.value === 'string') c.value = fix(c.value);
+        milestones.push(c);
+      } catch { /* 跳过 */ }
+    }
+    for (const e of evs) {
+      try {
+        const t = evText(e); if (t === null) continue;
+        const tagged = Array.isArray(e.tags) && e.tags.includes('milestone');
+        if (tagged || e.type === 'milestone') milestones.push({ label: 'milestone', value: fix(t), fromId: idOf(e) });
+      } catch { /* 跳过 */ }
+    }
+    const revisions = classifyRevisions(evs);
+    return {
+      judgments, selfStatements, names, relations, impressions, oldStory: split.旧事, promises: split.约定,
+      milestones, revisions, notesOther: split.otherCount, filtered: isObj(view.filtered) ? { ...view.filtered } : emptyFiltered,
+    };
+  } catch {
+    return { judgments: { total: 0, categories: [] }, selfStatements: [], names: { names: [] }, relations: [], impressions: [], oldStory: [], promises: [], milestones: [], revisions: { normal: [], defects: [] }, notesOther: 0, filtered: emptyFiltered };
+  }
 }

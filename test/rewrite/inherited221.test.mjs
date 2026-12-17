@@ -49,12 +49,13 @@ test('buildInheritedView：kept 如实、脏数据/世界书过滤并记 reason�
   assert.equal(v.version, INHERITED_VERSION); assert.equal(v.source, 'inherited-6.2');
   assert.deepEqual(v.judgments.map((j) => j.text), ['好判断一', '好判断二']);
   assert.deepEqual(v.judgments[0], { text: '好判断一', from: 'beliefs', status: 'active', confidence: 0.5 });
-  assert.deepEqual(v.selfStatements.map((x) => [x.from, x.text]), [['seed', '你刚开始存在。'], ['narrative', '我记得的次序不是这样。']]);
+  assert.deepEqual(v.selfStatements, []); // core-222：seed/narrative 不再算自我陈述
+  assert.deepEqual(v.initialSettings.map((x) => [x.from, x.text]), [['seed', '你刚开始存在。'], ['narrative', '我记得的次序不是这样。']]);
   assert.deepEqual(v.boundaries, [{ text: '这件事我不答应。', from: 'refusals' }]);
   assert.deepEqual(v.impressions, [{ person: '煎饼', text: '主人。', count: 3550 }]);
   assert.deepEqual(v.notes, [{ text: '旧事约定一', at: 111 }, { text: '旧事约定二' }]);
   assert.deepEqual(v.milestones, [{ label: 'stage', value: 4 }, { label: 'stageName', value: '整合' }, { label: 'day', value: 43 }]);
-  assert.deepEqual(v.counts, { judgmentsKept: 2, impressionsKept: 1, impressionsPeople: 1, notesKept: 2, selfKept: 2, worldbookIgnored: 6, judgmentsTotal: 6, peopleTotal: 3, impressionsNonEmpty: 2, notesTotal: 3, selfTotal: 2, boundariesTotal: 2 });
+  assert.deepEqual(v.counts, { judgmentsKept: 2, impressionsKept: 1, impressionsPeople: 1, notesKept: 2, selfKept: 0, worldbookIgnored: 6, judgmentsTotal: 6, peopleTotal: 3, impressionsNonEmpty: 2, notesTotal: 3, selfTotal: 2, boundariesTotal: 2 });
   assert.deepEqual([v.filtered.beliefs, v.filtered.selfStatements, v.filtered.boundaries, v.filtered.impressions, v.filtered.notes, v.filtered.worldbookIgnored], [4, 0, 1, 1, 1, 6]);
   assert.deepEqual(v.filtered.reasons.beliefs.map((r) => r.reason), ['name-mixed', 'wrong-name', 'mixed-identities', 'same-person']);
   assert.deepEqual(v.filtered.reasons.boundaries.map((r) => r.reason), ['mixed-identities']);
