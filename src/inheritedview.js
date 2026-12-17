@@ -185,7 +185,7 @@ const evText = (e) => {
   return typeof e.body === 'string' ? textOf(e.body) : null;
 };
 const HER_TYPES = new Set(['utterance', 'voice', 'refusal', 'answer', 'named', 'revise', 'narration', 'grant_offer']);
-const isHerEv = (e) => { if (!isObj(e)) return false; const s = e.source; if (isObj(s)) return s.kind === 'her'; if (typeof s !== 'string' || s.trim() === '' || s === 'owner' || s === 'guest' || e.origin === 'guest' || e.origin === 'owner') return false; return HER_TYPES.has(e.type); };
+const isHerEv = (e) => { if (!isObj(e)) return false; const s = e.source; if (isObj(s)) return s.kind === 'her'; return e.origin === 'self' && HER_TYPES.has(e.type); };
 const isHeardEv = (e) => isObj(e) && (e.type === 'heard' || e.type === 'see');
 const isOwnerEv = (e) => isObj(e) && (e.origin === 'owner' || (isObj(e.source) && e.source.kind === 'owner'));
 const pidOf = (e) => {

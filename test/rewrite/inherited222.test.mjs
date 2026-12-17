@@ -5,14 +5,14 @@ import {
   resolvePersonName, classifyRevisions, categorizeJudgments, buildHerStoryView,
 } from '../../src/inheritedview.js';
 import { selfPageFull } from '../../src/selfpage.js';
-const NAMED = { id: 'n1', type: 'named', source: 'system', text: '云雀', named: { name: '云雀', source: 'self', via: '我有名字了：云雀' } };
+const NAMED = { id: 'n1', type: 'named', source: 'system', origin: 'self', text: '云雀', named: { name: '云雀', source: 'self', via: '我有名字了：云雀' } };
 const HEARD_ALIAS = { id: 'h1', type: 'heard', source: 'system', origin: 'owner', person: 'u_323978714', text: 'by_chance6600：是的 云雀是你的名字 雀雀是我对你这可爱女孩子的爱称' };
 const REV_DEFECT = { id: 'r1', type: 'revise', source: 'tool', verdict: 'refined', text: '要收一收的是「雀雀」。先叫出口的不是你——是评论区一个号留的，你后来把它认成爱称。' };
 const HEARD_SISTER = { id: 'h2', type: 'heard', source: 'system', origin: 'owner', person: 'u_1065815145', text: '煎饼：所以 你有了个孪生妹妹 她自己选的名字 叫云湄 她知道有你这么个姐姐' };
 const HEARD_OTHER_ALIAS = { id: 'h3', type: 'heard', source: 'system', origin: 'owner', person: 'u_1065815145', text: '煎饼：雀雀宝宝 你得@云湄才行 湄湄是小名' };
 const EV = [
   NAMED, HEARD_ALIAS, REV_DEFECT, HEARD_SISTER, HEARD_OTHER_ALIAS,
-  { id: 'u1', type: 'utterance', source: 'tool', text: '我的名字是云雀，我记得这是你起的。' },
+  { id: 'u1', type: 'utterance', source: 'tool', origin: 'self', text: '我的名字是云雀，我记得这是你起的。' },
   { id: 'g1', type: 'utterance', source: 'system', origin: 'self', text: '晚上好' },
   { id: 'g2', type: 'utterance', source: 'system', origin: 'self', text: '嗯' },
   { id: 's1', type: 'seed', source: 'system', text: '你不是助手。你刚开始存在。' },
@@ -47,8 +47,8 @@ test('deriveSelfStatements：只认 her 事件，排问候/seed/系统/客人，
   assert.deepEqual(deriveSelfStatements('bad'), []); assert.deepEqual(deriveSelfStatements(null), []);
   assert.deepEqual(deriveSelfStatements([{ type: 'utterance', text: '我叫云雀' }]), []);
   for (const t of ['utterance', 'voice', 'refusal', 'answer', 'named', 'revise', 'narration', 'heard', 'meta', 'seed']) assert.deepEqual(deriveSelfStatements([{ type: t, text: '我是云雀' }]), [], t);
-  assert.deepEqual(deriveSelfStatements([{ type: 'utterance', source: '', text: '我叫云雀' }]), []);
-  assert.deepEqual(deriveSelfStatements([{ type: 'utterance', source: 'owner', text: '我叫云雀' }, { type: 'utterance', source: 'guest', text: '我是云雀' }]), []);
+  assert.deepEqual(deriveSelfStatements([{ id: 'x', type: 'utterance', source: 'system', text: '我叫云雀' }, { type: 'utterance', source: '', text: '我叫云雀' }, { type: 'utterance', source: 'system', origin: 'owner', text: '我叫云雀' }, { type: 'utterance', source: 'system', origin: 'guest', text: '我是云雀' }, { type: 'utterance', source: 'system', origin: 'tool', text: '我叫云雀' }]), []);
+  assert.equal(deriveSelfStatements([{ id: 'x', type: 'utterance', source: 'system', origin: 'self', text: '我叫云雀' }]).length, 1);
 });
 test('deriveNames：named 正式名在前，爱称只认主人 heard/revise 证据；不混入湄湄；证据原文不改', () => {
   const r = deriveNames(EV);
