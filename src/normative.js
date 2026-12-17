@@ -146,6 +146,31 @@ export function semanticEquivalence(oldEvent, newEvent) {
 }
 
 /**
+ * 集合级语义对账：旧事件集 vs 新事件集（按 id 配对逐条 semanticEquivalence）。
+ * 发现：missing（旧有新的无）、extra（新多出）、drifted（id 相同但语义漂移）。
+ * 永不抛。
+ */
+export function reconcileSemantics(oldEvents, newEvents) {
+  try {
+    const olds = Array.isArray(oldEvents) ? oldEvents : [];
+    const news = Array.isArray(newEvents) ? newEvents : [];
+    const byId = new Map();
+    for (const e of news) if (isObj(e) && isStr(e.id)) byId.set(e.id, e);
+    const missing = [], drifted = [], matched = [];
+    for (const o of olds) {
+      if (!isObj(o) || !isStr(o.id)) continue;
+      const n = byId.get(o.id);
+      if (!n) { missing.push(o.id); continue; }
+      const r = semanticEquivalence(o, n);
+      if (r.ok) matched.push(o.id); else drifted.push({ sourceId: o.id, why: r.why });
+      byId.delete(o.id);
+    }
+    const extra = [...byId.keys()];
+    return { ok: missing.length === 0 && extra.length === 0 && drifted.length === 0, missing, extra, drifted, matched: matched.length };
+  } catch { return { ok: false, missing: [], extra: [], drifted: [], matched: 0 }; }
+}
+
+/**
  * 状态重放等价（方案 §1.2）：旧账→旧版重放 vs 旧账→迁移→新版重放，规范化后逐项比较。
  * 此处给事件级判据；集合级由调用方组织。判定「已撤销承诺复活」的最小检查：
  * 对同一 sourceId 的「最新有效状态」在新侧必须与旧侧一致。
