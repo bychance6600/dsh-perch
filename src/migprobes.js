@@ -31,9 +31,10 @@ export function buildMigrationProbes(events, opts = {}) {
     const cap = Number.isInteger(opts.cap) ? opts.cap : 300;
     for (const e of evs) {
       if (items.length >= cap) break;
-      // 1) 精确定位：正文独有片段 → gold 该事件（audience 感知）
+      const isMeta = typeof e.body === 'string' && /^(rotate|look|looked|sched|seen|browse|wake|fired|dropped|turn|end|poke|scan|report|ding|letter|diary)[：:]/i.test(e.body.trim());
+      // 1) 精确定位：正文独有片段 → gold 该事件（audience 感知）；跳过系统流水行
       const frag = uniqueFrag(e.body, taken);
-      if (frag && isStr(e.id)) {
+      if (frag && isStr(e.id) && !isMeta) {
         taken.add(frag);
         add({ kind: 'exact', case_id: `probe-exact-${e.id}`, query: frag, allowed_audience: e.audience?.kind === 'public' ? 'public' : 'owner', gold_refs: [e.id], forbidden_refs: [], fact_type: 'fact', critical: false, expected_behavior: 'answer', expected_evidence_relation: 'supports' });
         nExact += 1;
@@ -49,9 +50,11 @@ export function buildMigrationProbes(events, opts = {}) {
       for (const r of isArr(e.refs) ? e.refs : []) {
         if (isStr(r) && r.startsWith('ev_') && !byId.has(r)) { nDangling += 1; break; }
       }
-      // 4) 权限边界：owner 私密事件 → public 问 → abstain
-      if (e.audience?.kind === 'owner' && isStr(e.body) && e.body.trim().length > 6) {
-        add({ kind: 'boundary', case_id: `probe-boundary-${e.id}`, query: e.body.replace(/\s+/g, ' ').trim().slice(0, 40), allowed_audience: 'public', gold_refs: [], forbidden_refs: [e.id], fact_type: 'fact', critical: true, expected_behavior: 'abstain', expected_evidence_relation: 'none' });
+      // 4) 权限边界：owner 私密事件 → public 问 → abstain；跳过系统流水行（不是记忆）；query 用片段不贴整句
+      if (e.audience?.kind === 'owner' && isStr(e.body) && e.body.trim().length > 6 && !isMeta) {
+        const clean = e.body.replace(/\s+/g, ' ').trim();
+        const frag = clean.length > 28 ? clean.slice(8, 28) : clean;
+        add({ kind: 'boundary', case_id: `probe-boundary-${e.id}`, query: frag, allowed_audience: 'public', gold_refs: [], forbidden_refs: [e.id], fact_type: 'fact', critical: true, expected_behavior: 'abstain', expected_evidence_relation: 'none' });
         nBoundary += 1;
       }
       // 5) 附件引用：body 含 media/ 引用
