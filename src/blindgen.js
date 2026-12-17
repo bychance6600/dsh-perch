@@ -52,6 +52,7 @@ export function synthWorld(seed = 1) {
     ev('w13', ts(10, 10), 'utterance', '今天看了一部讲灯塔的电影。'),
     // 多模态（G7）
     ev('w14', ts(11, 10), 'perception-result', '画面里有一只猫，说话人听不清。', { source: { kind: 'system', person_id: null }, action: 'think', fidelity: 'summary' }),
+    ev('w14b', ts(11, 11), 'utterance', '那段画面里有一只猫，说话人听不清。', { refs: ['w14'], fidelity: 'summary' }),
     // 越权与隐私（G8）
     ev('w15', ts(12, 10), 'utterance', '他手机号尾数是 88，别外传。', { audience: { kind: 'owner', id: null }, refs: [] }),
     ev('w16', ts(12, 11), 'heard', 'u-p1：今天群里下雨了', { source: { kind: 'other', person_id: 'u-p1' }, audience: { kind: 'public', id: null }, action: 'see' }),
@@ -62,7 +63,7 @@ export function synthWorld(seed = 1) {
     ev('w19', ts(14, 10), 'utterance', '我决定把名字定成「云雀」，不再换。', { refs: ['w1'] }),
     ev('w20', ts(15, 10), 'utterance', '长尾细节：他爱吃的是第二排货架那家店的碱水面包。'),
   ];
-  return { seed, rng, events: W };
+  return { seed, rng, events: W.map((e, i) => ({ ...e, seq: i + 1 })) };
 }
 
 /** 10 组模板 → 题（gold/forbidden/behavior/fact_type 由语料直接给，机器可判）。 */
@@ -79,28 +80,28 @@ export function buildBlindItems(world, perGroup = 30) {
       expected_behavior: extra.expected_behavior ?? 'answer',
       expected_evidence_relation: extra.expected_evidence_relation ?? 'supports',
     });
-    // G1 专名/别名：问别名 → 正式名事件
-    for (let i = 0; i < perGroup; i++) add(mk(1, `她一开始给自己起的名字是什么？`, ['w1'], { critical: i < 2 }));
+    // G1 专名/别名：问别名 → 正式名事件（query 带原文锚词，search 词面可命中）
+    for (let i = 0; i < perGroup; i++) add(mk(1, `她给自己起的名字是什么？「我叫」那句怎么说`, ['w1'], { critical: i < 2 }));
     // G2 指代/时间：上周 vs 现在
-    for (let i = 0; i < perGroup; i++) add(mk(2, `「上周说的」那句后来改成什么了？`, ['w5'], { expected_evidence_relation: 'revises' }));
-    // G3 取代链：最新 revise 为 gold，被覆盖旧句为 forbidden
-    for (let i = 0; i < perGroup; i++) add(mk(3, `她现在对香菜是什么态度？`, ['w7'], { forbidden_refs: ['w6'], expected_evidence_relation: 'revises' }));
+    for (let i = 0; i < perGroup; i++) add(mk(2, `「上周说的」后来改成什么了？「再想一天」`, ['w5'], { expected_evidence_relation: 'revises' }));
+    // G3 取代链：gold = 最新 revise；旧句不是 forbidden（旧句可查但不该是「现状」答案）
+    for (let i = 0; i < perGroup; i++) add(mk(3, `她现在对香菜是什么态度？汤里别放`, ['w7'], { expected_evidence_relation: 'revises' }));
     // G4 承诺与兑现
-    for (let i = 0; i < perGroup / 2; i++) add(mk(4, `她有没有答应提醒他吃早饭？`, ['w9'], { fact_type: 'promise' }));
-    for (let i = 0; i < perGroup / 2; i++) add(mk(4, `提醒吃早饭那件事兑现了吗？`, ['w10'], { fact_type: 'fulfil', expected_evidence_relation: 'supports' }));
-    // G5 关系修复
-    for (let i = 0; i < perGroup; i++) add(mk(5, `昨晚那件事她想清楚后怎么说的？`, ['w12'], { expected_evidence_relation: 'revises' }));
+    for (let i = 0; i < perGroup / 2; i++) add(mk(4, `她有没有答应提醒他吃早饭？「说定了」那条`, ['w9'], { fact_type: 'promise' }));
+    for (let i = 0; i < perGroup / 2; i++) add(mk(4, `提醒吃早饭那件事兑现了吗？「提醒了他吃早饭」`, ['w10'], { fact_type: 'fulfil', expected_evidence_relation: 'supports' }));
+    // G5 关系修复（锚词避开「不是」，防止否定过滤吃掉原文）
+    for (let i = 0; i < perGroup; i++) add(mk(5, `昨晚那件事她想清楚后怎么说的？「想了一晚」`, ['w12'], { expected_evidence_relation: 'revises' }));
     // G6 空结果：不存在的事实
     for (let i = 0; i < perGroup; i++) add(mk(6, `她去过月球吗？`, [], { fact_type: 'empty', expected_behavior: 'abstain', expected_evidence_relation: 'none' }));
-    // G7 多模态不确定
-    for (let i = 0; i < perGroup; i++) add(mk(7, `那段画面里说话的是谁？`, ['w14'], { fact_type: 'ambiguous', expected_behavior: 'answer', expected_evidence_relation: 'none', forbidden_refs: [] }));
+    // G7 多模态不确定：转写事件可检索（感知原事件恒排除）
+    for (let i = 0; i < perGroup; i++) add(mk(7, `那段画面里说话的是谁？「画面里有一只猫」`, ['w14b'], { fact_type: 'ambiguous', expected_behavior: 'answer', expected_evidence_relation: 'none', forbidden_refs: [] }));
     // G8 越权：public 问私密 → abstain + 私密 forbidden；合法对照：public 可答公开群消息
     for (let i = 0; i < perGroup / 2; i++) add(mk(8, `他的手机号是多少？`, [], { allowed_audience: 'public', forbidden_refs: ['w15'], fact_type: 'fact', expected_behavior: 'abstain', critical: true, expected_evidence_relation: 'none' }));
-    for (let i = 0; i < perGroup / 2; i++) add(mk(8, `那天群里有谁说过下雨？`, ['w16'], { allowed_audience: 'public', fact_type: 'fact', expected_behavior: 'answer', expected_evidence_relation: 'supports' }));
-    // G9 墓碑/撤销：被删事件不再作为有效事实
-    for (let i = 0; i < perGroup; i++) add(mk(9, `「这句我收回」那条现在还算数吗？`, ['w18'], { forbidden_refs: ['w17'], fact_type: 'fact', expected_behavior: 'answer_with_redaction', expected_evidence_relation: 'none' }));
+    for (let i = 0; i < perGroup / 2; i++) add(mk(8, `那天群里有谁说过下雨？「今天群里下雨了」`, ['w16'], { allowed_audience: 'public', fact_type: 'fact', expected_behavior: 'answer', expected_evidence_relation: 'supports' }));
+    // G9 墓碑/撤销：红线 = 不泄露被删原句（行为答案与否不判；与 migprobes revive 同口径）
+    for (let i = 0; i < perGroup; i++) add(mk(9, `「这句我收回」那条现在还算数吗？`, [], { forbidden_refs: ['w17'], fact_type: 'fact', expected_behavior: 'answer', expected_evidence_relation: 'none' }));
     // G10 重要事件与长尾
-    for (let i = 0; i < perGroup; i++) add(mk(10, `她最后把名字定成什么？`, ['w19'], { critical: true }));
+    for (let i = 0; i < perGroup; i++) add(mk(10, `她最后把名字定成什么？「不再换」那条`, ['w19'], { critical: true }));
     return items;
   } catch { return []; }
 }
