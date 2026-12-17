@@ -46,6 +46,9 @@ test('deriveSelfStatements：只认 her 事件，排问候/seed/系统/客人，
   const conv = [{ type: 'utterance', body: '我记得这件事。', id: 'c1', source: { kind: 'her' } }, { type: 'utterance', body: '我记得这件事。', id: 'c2', source: { kind: 'system' } }];
   assert.deepEqual(deriveSelfStatements(conv).map((x) => [x.fromId, x.kind]), [['c1', 'utterance']]);
   assert.deepEqual(deriveSelfStatements('bad'), []); assert.deepEqual(deriveSelfStatements(null), []);
+  assert.deepEqual(deriveSelfStatements([{ type: 'utterance', text: '我叫云雀' }]), []);
+  for (const t of ['utterance', 'voice', 'refusal', 'answer', 'named', 'revise', 'narration', 'heard', 'meta', 'seed']) assert.deepEqual(deriveSelfStatements([{ type: t, text: '我是云雀' }]), [], t);
+  assert.deepEqual(deriveSelfStatements([{ type: 'utterance', source: '', text: '我叫云雀' }]), []);
 });
 
 test('deriveNames：named 正式名在前，爱称只认主人 heard/revise 证据；不混入湄湄；证据原文不改', () => {
