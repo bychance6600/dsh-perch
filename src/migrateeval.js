@@ -13,6 +13,8 @@ export const SAMPLE_NOTE = '自建非盲样本集（从迁移账抽句），非�
 /** core-219：旧默认负查询（zz-0..19）只作字符收集失败/不足时的回退；正常默认由 absentQueriesFor 按语料生成。 */
 export const DEFAULT_ABSTAIN_QUERIES = Object.freeze(Array.from({ length: 20 }, (_, i) => `zz-${i}`));
 const PUNCT = /[。！？!?，,；;：:\n]/;
+/** 系统流水行（机器记录，非记忆内容）。 */
+const SYS_META_LINE = /^(rotate|look|looked|sched|seen|browse|wake|fired|dropped|turn|end|poke|scan|report|ding|letter)[：:]/;
 const CRIT_TYPES = Object.freeze(['judgment', 'refusal', 'revise', 'utterance']);
 const OWNER_SCOPES = Object.freeze(['owner']);
 const PUBLIC_SCOPES = Object.freeze(['public']);
@@ -24,7 +26,13 @@ const chars = (s) => Array.from(typeof s === 'string' ? s : '');
 /** 确定性 query 规则：首段 ≥4 码点截 24；不足取 body 前 12 码点；仍不足 null。 */
 function firstQuery(body) {
   if (typeof body !== 'string') return null;
-  const seg = body.split(PUNCT)[0].trim(), q = chars(seg).length >= 4 ? chars(seg).slice(0, 24).join('') : chars(body).slice(0, 12).join('');
+  const segs = body.split(PUNCT).map((s) => s.trim()).filter((s) => chars(s).length >= 4);
+  // M10：跳过句首否定段（不是/没有/别/我不…）与系统流水段，取第一个可检索的内容段。
+  const NEG_START = /^(不是|没有|别|我不|我没|不会|不想|也不|不算|没有的)/;
+  const SYS_SEG = /^(rotate|look|looked|sched|seen|browse|wake|fired|dropped|turn|end|poke|scan|report|ding)[：:]/;
+  for (const seg of segs) { if (!NEG_START.test(seg) && !SYS_SEG.test(seg)) return chars(seg).slice(0, 24).join(''); }
+  const f = segs[0] ?? body;
+  const q = chars(f).slice(0, 12).join('');
   return chars(q).length >= 4 ? q : null;
 }
 /** 从迁移后事件确定性等距抽样的自建检索集（seq 升序；query 去重保序取首个；critical 规则见卡）。永不抛。 */
@@ -33,6 +41,7 @@ export function buildRetrievalSet(events, { samples = 150 } = {}) {
     const n = Number.isInteger(samples) && samples > 0 ? samples : 150;
     const sorted = (Array.isArray(events) ? events : []).map((e, i) => ({ e, i }))
       .filter(({ e }) => isObj(e) && typeof e.id === 'string' && e.id !== '' && typeof e.body === 'string' && chars(e.body).length >= 8)
+      .filter(({ e }) => !SYS_META_LINE.test(e.body)) // M10：系统流水行（rotate:/look:/sched:…）不是记忆检索目标，不进样本
       .sort((a, b) => (Number.isFinite(a.e.seq) ? a.e.seq : a.i) - (Number.isFinite(b.e.seq) ? b.e.seq : b.i) || a.i - b.i);
     const list = [], seenBody = new Set(); // core-219：按 body 全文去重，只留首次出现的 canonical 事件；被跳过者不进 samples
     for (const item of sorted) { if (seenBody.has(item.e.body)) continue; seenBody.add(item.e.body); list.push(item); }
