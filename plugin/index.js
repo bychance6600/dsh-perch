@@ -80,10 +80,18 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
     if (!sp || typeof sp.section !== 'function') return null;
     const text = buildIdentityPrompt({ config, brief });
     if (typeof text !== 'string' || text === '') return null;
-    // DSH PromptSection.text 支持 (context) => string：在每次 assemble 时按当前 config 求值，避免挂载时把会话称谓写死。
+    // DSH PromptSection.text 支持 (context) => string：优先取本次 assemble 上下文里的会话事实；取不到才回落配置。
     return sp.section({
       name: IDENTITY_SECTION_NAME, order: IDENTITY_SECTION_ORDER,
-      text: () => buildIdentityPrompt({ config, brief }), interpolate: false,
+      text: (context) => {
+        let c = config;
+        try {
+          const a = context && typeof context === 'object' ? context : {};
+          if (a.conversation && typeof a.conversation === 'object') c = { ...config, conversation: a.conversation };
+          else if (a.activeConversation && typeof a.activeConversation === 'object') c = { ...config, activeConversation: a.activeConversation };
+        } catch { c = config; }
+        return buildIdentityPrompt({ config: c, brief });
+      }, interpolate: false,
     });
   } catch { return null; }
 }

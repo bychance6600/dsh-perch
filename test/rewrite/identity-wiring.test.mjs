@@ -107,10 +107,15 @@ test('facts 来源：住处 + 当前会话（conversation 优先、activeConvers
 test('身份段按每次 assemble 时的当前会话求值（不把挂载时的称谓写死）', () => {
   const config = { conversation: { kind: 'owner' } };
   const seen = host(config);
-  const resolveText = (s) => (typeof s.text === 'function' ? s.text({}) : s.text);
+  const resolveText = (s, c) => (typeof s.text === 'function' ? s.text(c || {}) : s.text);
   assert.ok(resolveText(seen.sections[0]).includes('主人'));
   config.conversation.kind = 'group';
   assert.match(resolveText(seen.sections[0]), /眼下是在一个群里说话。/);
+  // 同一挂载实例：以本次 assemble 上下文为准（owner 配置下，群聊上下文得群聊事实；反之亦然）
+  assert.match(resolveText(seen.sections[0], { conversation: { kind: 'owner' } }), /主人/);
+  const seen2 = host({ conversation: { kind: 'group' } });
+  assert.match(resolveText(seen2.sections[0], { conversation: { kind: 'owner' } }), /主人/);
+  assert.match(resolveText(seen2.sections[0], { activeConversation: { audience: { kind: 'group' } } }), /群里/);
 });
 
 test('宿主没有 systemPrompt 或 section 不可用：不注册、不抛出，其它能力照常挂载', () => {
