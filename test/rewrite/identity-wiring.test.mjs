@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
@@ -132,11 +132,17 @@ test('宿主没有 systemPrompt 或 section 不可用：不注册、不抛出，
 
 
 
-test('方案B：mount 同时用同名段覆盖 harness:identity 为空文本', () => {
+test('方案B：只在她的会话里用同名空段覆盖 harness:identity，其他会话保留宿主原句', () => {
   const seen = host({});
   const h = seen.sections.find((x) => x.name === 'harness:identity');
   assert.ok(h);
   assert.equal(h.order, -1000);
-  assert.equal(typeof h.text === 'function' ? h.text({}) : h.text, '');
+  const textOf = (context) => (typeof h.text === 'function' ? h.text(context) : h.text);
+  assert.equal(textOf({}), 'You are an AI agent powered by DeepSeek Harness.');
+  assert.equal(textOf({ session: { header: { cwd: 'C:\\Users\\by_ch\\.dsh-perch\\home' } } }), '');
+  assert.equal(textOf({ agent: { session: { header: { cwd: 'C:\\Users\\by_ch\\.dsh-perch-yunmei\\home' } } } }), '');
+  assert.equal(textOf({ session: { header: { cwd: 'C:\\Users\\by_ch\\.dsh-perch-lab\\home' } } }), '');
+  assert.equal(textOf({ session: { header: { cwd: 'D:\\perch' } } }), 'You are an AI agent powered by DeepSeek Harness.');
+  assert.equal(textOf({ agent: { session: { projectionValues: { cwd: 'D:\\perch\\dsh-perch' } } } }), 'You are an AI agent powered by DeepSeek Harness.');
 });
 

@@ -99,12 +99,35 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
   } catch { return null; }
 }
 
-/** 方案 B：同名分段覆盖宿主开场白（harness:identity → 空文本）；宿主同名段最近注册胜出。 */
+const HOST_IDENTITY_TEXT = 'You are an AI agent powered by DeepSeek Harness.';
+
+function contextCwd(context) {
+  try {
+    const a = context && typeof context === 'object' ? context : {};
+    const session = a.agent && a.agent.session ? a.agent.session : a.session;
+    const header = session && session.header ? session.header : null;
+    const projection = session && session.projectionValues ? session.projectionValues : null;
+    return String(header && header.cwd || projection && projection.cwd || '');
+  } catch { return ''; }
+}
+
+/** 只有她住的那几个 home 目录下的会话才算她的会话；lead 和 D:\perch 项目等不算。 */
+export function isPerchSessionContext(context) {
+  const cwd = contextCwd(context).replace(/\\/g, '/');
+  return Boolean(cwd) && /(^|\/)\.dsh-perch(-[^/]+)?(\/|$)/i.test(cwd);
+}
+
+/** 方案 B：只在她的会话里用同名空段盖掉宿主开场白；其他会话返回宿主原句，不受影响。 */
 export function registerHarnessShield(ctx) {
   try {
     const sp = ctx && ctx.systemPrompt;
     if (!sp || typeof sp.section !== 'function') return null;
-    return sp.section({ name: 'harness:identity', order: -1000, text: '', interpolate: false });
+    return sp.section({
+      name: 'harness:identity',
+      order: -1000,
+      interpolate: false,
+      text: (context) => (isPerchSessionContext(context) ? '' : HOST_IDENTITY_TEXT),
+    });
   } catch { return null; }
 }
 
