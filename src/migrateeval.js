@@ -152,7 +152,8 @@ export function evaluateRetrieval(events, set, { limit = 5, abstainQueries } = {
 }
 function oldClass(o) {
   if (SELF_UTTER_OLD.has(o.type)) return 'self-utterance';
-  if (o.type === 'reflect') return 'judgment';
+  // M1（core-221 后）：旧 reflect 是工具复盘 → 迁成 think，不是她的判断；judgment 旧源应为 0，由 inherited-6.2 beliefs 承接。
+  if (o.type === 'reflect') return null;
   if (o.type === 'seed') return 'identity-seed';
   if (o.type === 'revise') return 'interaction-revise';
   if (o.type !== 'heard') return null;

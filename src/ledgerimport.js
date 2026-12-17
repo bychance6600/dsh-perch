@@ -161,7 +161,9 @@ export function planLegacyImport(input) {
     }
     const reconciliation = valueReconciliation(records);
     const totals = reconciliation.report?.totals ?? { migrated: 0, rejected: 0, tombstoned: 0, pendingHuman: 0 };
-    const hashMatches = records.filter((r) => r.result === 'migrated' && r.sourceHash === r.targetHash).length;
+    // M1：scrubbed 占位（主人定「已脱敏」）正文有意改写 → 哈希匹配按豁免计（lossy 含 text-scrubbed）。
+    const scrubbedOk = (r) => Array.isArray(r.sourceMapping?.lossy) && r.sourceMapping.lossy.includes('text-scrubbed');
+    const hashMatches = records.filter((r) => r.result === 'migrated' && (r.sourceHash === r.targetHash || scrubbedOk(r))).length;
     const badPrivacy = ({ old: o, ev }) => o.visibility === 'private' && ev.audience.kind !== 'owner' && ev.audience.kind !== 'person';
     const privacyViolations = pairs.filter(badPrivacy).length, provenanceErrors = pairs.filter((p) => p.badProvenance).length;
     const violationIds = pairs.filter((p) => p.badProvenance || badPrivacy(p)).map((p) => p.old.id);

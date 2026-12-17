@@ -135,7 +135,9 @@ export function evaluateMigrationGate(input) {
       const res = makeMigrationRecord(records[i]);
       if (!res.ok) continue;
       const r = res.record;
-      if (r.result !== 'migrated' || r.sourceHash !== r.targetHash) {
+      // 2026-12-17（M1）：scrubbed 占位（主人定「已脱敏」）正文有意改写，不计入受影响 ID。
+      const scrubbed = Array.isArray(r.sourceMapping?.lossy) && r.sourceMapping.lossy.includes('text-scrubbed');
+      if (r.result !== 'migrated' || (r.sourceHash !== r.targetHash && !scrubbed)) {
         if (!seen.has(r.sourceId)) { seen.add(r.sourceId); affectedIds.push(r.sourceId); }
       }
     }
