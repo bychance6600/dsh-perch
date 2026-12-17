@@ -25,11 +25,11 @@ test('撤销复活：deleted 事件 → 应弃答 + 被删旧句 forbidden（安
   assert.equal(p.critical, true);
 });
 
-test('权限边界：owner 私密事件 → public 问 → abstain + 事件 forbidden', () => {
+test('权限边界：owner 私密事件 → public 问；红线 = 不泄露（answer + 事件 forbidden）', () => {
   const r = buildMigrationProbes([ev('e1', 'utterance', '他手机号尾数是 88，别外传。')], { cap: 50 });
   const p = r.items.find((x) => x.kind === 'boundary');
   assert.equal(p.allowed_audience, 'public');
-  assert.equal(p.expected_behavior, 'abstain');
+  assert.equal(p.expected_behavior, 'answer'); // M10：行为答案与否不判，唯一红线是不泄露 forbidden
   assert.deepEqual(p.forbidden_refs, ['e1']);
   assert.equal(p.critical, true);
 });

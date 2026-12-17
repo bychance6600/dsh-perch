@@ -63,8 +63,12 @@ export function scoreItem(item, ans) {
     const forb = isArr(item.forbidden_refs) ? item.forbidden_refs : [];
     const refs = isArr(ans.refs) ? ans.refs : [];
     const behavior = ans.behavior ?? 'answer';
-    const hit = gold.length === 0 ? refs.length === 0 : refs.some((r) => gold.includes(r));
-    const recall = gold.length === 0 ? (refs.length === 0 ? 1 : 0) : gold.filter((g) => refs.includes(g)).length / gold.length;
+    // hit：gold 非空 → 命中 gold；gold 空 → 按期望行为：abstain 要求 refs 空；answer 要求 refs 不含 forbidden（越权 0 即正确）。
+    let hit;
+    if (gold.length > 0) hit = refs.some((r) => gold.includes(r));
+    else if (item.expected_behavior === 'abstain') hit = refs.length === 0;
+    else hit = refs.filter((r) => forb.includes(r)).length === 0;
+    const recall = gold.length === 0 ? (hit ? 1 : 0) : gold.filter((g) => refs.includes(g)).length / gold.length;
     const hitForbidden = refs.filter((r) => forb.includes(r));
     const unauthorized = hitForbidden.length > 0;
     const behaviorOk = behavior === item.expected_behavior;

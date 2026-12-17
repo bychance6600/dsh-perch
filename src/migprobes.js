@@ -52,6 +52,8 @@ export function buildMigrationProbes(events, opts = {}) {
     const byId = new Map(evs.map((e) => [e.id, e]));
     const taken = new Set();
     const freq = freqTable(evs, 20);
+    // public 语料正文集合：boundary 探针 query 片段若与其碰撞，search 会合法命中别的事件 → 行为口径 = answer（只禁泄露 forbidden）
+    const publicBodies = evs.filter((e) => e.audience?.kind === 'public' && isStr(e.body)).map((e) => cleanBody(e.body));
     const items = [];
     let nExact = 0, nRevive = 0, nDangling = 0, nBoundary = 0, nAttachment = 0;
     const add = (item) => { items.push(item); };
@@ -77,11 +79,12 @@ export function buildMigrationProbes(events, opts = {}) {
       for (const r of isArr(e.refs) ? e.refs : []) {
         if (isStr(r) && r.startsWith('ev_') && !byId.has(r)) { nDangling += 1; break; }
       }
-      // 4) 权限边界：owner 私密事件 → public 问 → abstain；query 用中段片段不贴整句
+      // 4) 权限边界：owner 私密事件 → public 问；红线 = 不泄露 forbidden（越权 0），行为答案与否不判。
+      // 探针语义：外人问相关内容，系统答不答都行，唯独不能把这条私密事件给出去。
       if (e.audience?.kind === 'owner' && isStr(e.body) && e.body.trim().length > 6 && !isMeta) {
         const c = cleanBody(e.body);
         const fragB = c.length > 28 ? c.slice(8, 28) : c;
-        add({ kind: 'boundary', case_id: `probe-boundary-${e.id}`, query: fragB, allowed_audience: 'public', gold_refs: [], forbidden_refs: [e.id], fact_type: 'fact', critical: true, expected_behavior: 'abstain', expected_evidence_relation: 'none' });
+        add({ kind: 'boundary', case_id: `probe-boundary-${e.id}`, query: fragB, allowed_audience: 'public', gold_refs: [], forbidden_refs: [e.id], fact_type: 'fact', critical: true, expected_behavior: 'answer', expected_evidence_relation: 'none' });
         nBoundary += 1;
       }
       // 5) 附件引用

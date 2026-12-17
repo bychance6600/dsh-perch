@@ -19,7 +19,7 @@
  * - 两项都不生效 → 输出与旧行为一致（不新增字段）。
  */
 import { parseQuery, filterNegated, labelMatches } from './query.js';
-import { rankL0 } from './recall.js';
+import { rankL0, EXACT_BONUS } from './recall.js';
 import { rerankL1 } from './vector.js';
 import { dedupeHits, aggregateByEpisode, episodeMap } from './episode.js';
 import { resolveL2 } from './l2.js';
@@ -266,9 +266,11 @@ export function search(events, query, options = {}) {
   // L0 级联：词面命中 → 否定过滤 → 去重 → 按 episode 聚合 → 可选 L1 重排。
   if (parsed.positive !== '') {
     attempts.push('L0');
-    let hits = safeCall(() => rankL0(scoped, parsed.positive, { limit: MAX }).results, []);
+    let hits = safeCall(() => rankL0(scoped, parsed.positive, { limit: MAX, exactQuery: query }).results, []);
     if (!safeIsArray(hits)) hits = [];
-    hits = safeCall(() => filterNegated(scoped, hits, parsed.negated), []);
+    // M10：整段 query 精确命中（score ≥ EXACT_BONUS）→ 跳过否定过滤：原文引用时否定词是原文的一部分，不是检索意图。
+    const exactTop = hits.length > 0 && typeof hits[0]?.score === 'number' && hits[0].score >= EXACT_BONUS;
+    hits = exactTop ? hits : safeCall(() => filterNegated(scoped, hits, parsed.negated), []);
     hits = safeCall(() => dedupeHits(scoped, hits), hits);
     const map = safeCall(() => episodeMap(scoped).bySeq, {});
     const agg = safeCall(

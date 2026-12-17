@@ -50,7 +50,9 @@ function compareMatches(a, b) {
  * score = Σ idf(t)，idf(t) = ln(1 + (N - df(t) + 0.5) / (df(t) + 0.5))。
  * → { layer:'L0', abstained, reason, results:[{ seq, id, score, layer:'L0', ts }] }。
  */
-export function rankL0(events, query, { limit = 10 } = {}) {
+/** M10：整段 query 精确命中的加分；search 用它判断「精确命中时跳过否定过滤」（原文引用时否定词是原文一部分）。 */
+export const EXACT_BONUS = 1000;
+export function rankL0(events, query, { limit = 10, exactQuery } = {}) {
   // limit 必须是 ≥0 的整数；负数 / 小数 / NaN / 非数字一律拒。limit === 0 合法：
   // 结果截光也算弃答（results 空 ⇔ abstained:true 恒成立，reason 为 'limit-zero'）。
   if (!Number.isInteger(limit) || limit < 0) {
@@ -77,10 +79,18 @@ export function rankL0(events, query, { limit = 10 } = {}) {
       const df = docFreq.get(t) ?? 0;
       idf.set(t, Math.log(1 + (n - df + 0.5) / (df + 0.5)));
     }
+    // M10：整段 query 出现在正文里的事件（精确匹配直觉）加权置顶——中文连续片段在高频前缀事件里被挤出 top5 的修复。
+    // exactQuery = 原始 query（未过 parseQuery 的否定挖词），避免「不是助手」被拆坏。
+    const rawQuery = typeof exactQuery === 'string' && exactQuery !== '' ? exactQuery : query;
+    const qNorm = typeof rawQuery === 'string' ? normalizeText(rawQuery) : '';
+    const exactBonus = qNorm.length >= 4 ? EXACT_BONUS : 0;
     for (const { event, bigrams } of candidates) {
       let score = 0;
       for (const t of queryBigrams) if (bigrams.has(t)) score += idf.get(t);
-      if (score > 0) matched.push({ event, score, tsValue: parseTs(event.ts) });
+      if (score > 0) {
+        const full = exactBonus > 0 && normalizeText(event.body).includes(qNorm) ? exactBonus : 0;
+        matched.push({ event, score: score + full, tsValue: parseTs(event.ts) });
+      }
     }
     matched.sort(compareMatches);
   }
