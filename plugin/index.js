@@ -87,8 +87,11 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
         let c = config;
         try {
           const a = context && typeof context === 'object' ? context : {};
-          if (a.conversation && typeof a.conversation === 'object') c = { ...config, conversation: a.conversation };
-          else if (a.activeConversation && typeof a.activeConversation === 'object') c = { ...config, activeConversation: a.activeConversation };
+          const hc = a.conversation && typeof a.conversation === 'object' ? a.conversation : null;
+          const ha = a.activeConversation && typeof a.activeConversation === 'object' ? a.activeConversation : null;
+          if (hc || ha) c = { ...config };
+          if (hc) c.conversation = hc; else if (hc || ha) delete c.conversation;
+          if (ha) c.activeConversation = ha;
         } catch { c = config; }
         return buildIdentityPrompt({ config: c, brief });
       }, interpolate: false,

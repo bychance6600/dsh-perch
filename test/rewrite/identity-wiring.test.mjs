@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
@@ -116,6 +116,7 @@ test('身份段按每次 assemble 时的当前会话求值（不把挂载时的�
   const seen2 = host({ conversation: { kind: 'group' } });
   assert.match(resolveText(seen2.sections[0], { conversation: { kind: 'owner' } }), /主人/);
   assert.match(resolveText(seen2.sections[0], { activeConversation: { audience: { kind: 'group' } } }), /群里/);
+  assert.match(resolveText(seen.sections[0], { activeConversation: { audience: { kind: 'group' } } }), /群里/);
 });
 
 test('宿主没有 systemPrompt 或 section 不可用：不注册、不抛出，其它能力照常挂载', () => {
@@ -128,3 +129,4 @@ test('宿主没有 systemPrompt 或 section 不可用：不注册、不抛出，
   assert.ok(seen.routes.length > 0);
   assert.equal(registerIdentityPrompt(ctx, {}), null);
 });
+
