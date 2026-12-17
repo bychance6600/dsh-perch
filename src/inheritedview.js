@@ -181,14 +181,10 @@ const EVS = (a) => (Array.isArray(a) ? a : []);
 const idOf = (e) => (isObj(e) && typeof e.id === 'string' ? e.id : null);
 const evText = (e) => (!isObj(e) ? null : typeof e.text === 'string' ? textOf(e.text) : typeof e.body === 'string' ? textOf(e.body) : null);
 const HER_TYPES = new Set(['utterance', 'voice', 'refusal', 'answer', 'named', 'revise', 'narration', 'grant_offer']);
-const isHerEv = (e) => { if (!isObj(e)) return false; const s = e.source; if (isObj(s)) return s.kind === 'her' && HER_TYPES.has(e.type); return e.origin === 'self' && HER_TYPES.has(e.type); };
+const isHerEv = (e) => { if (!isObj(e)) return false; const s = e.source; if (isObj(s)) return s.kind === 'her' && HER_TYPES.has(e.type); if (typeof e.body === 'string') return false; return e.origin === 'self' && HER_TYPES.has(e.type); };
 const isHeardEv = (e) => isObj(e) && (e.type === 'heard' || e.type === 'see');
 const isOwnerEv = (e) => isObj(e) && (e.origin === 'owner' || (isObj(e.source) && e.source.kind === 'owner'));
-const pidOf = (e) => {
-  if (!isObj(e)) return null;
-  for (const v of [e.person_id, e.person, isObj(e.source) ? e.source.person_id : null]) if (typeof v === 'string' && v !== '') return v;
-  return null;
-};
+const pidOf = (e) => { if (!isObj(e)) return null; for (const v of [e.person_id, e.person, isObj(e.source) ? e.source.person_id : null]) if (typeof v === 'string' && v !== '') return v; return null; };
 const GREET_RE = /^(?:晚上好|早上好|早安|晚安|早|在吗|在|嗯|好|我在|哦|啊|行|可以|你好|嗨|哈喽)[。！!？?，,～~…\s]*$/;
 const SELF_CUE = /我叫|我是|我的名字|名字|叫我|我不喜欢|我喜欢|我决定|我认为|我答应|我记得/;
 export function deriveSelfStatements(events) {
@@ -227,11 +223,13 @@ export function deriveNames(events) {
         if (e.type === 'named' && isObj(e.named)) {
           const via = typeof e.named.via === 'string' && e.named.via.trim() !== '' ? e.named.via : null;
           const nn = (typeof e.named.name === 'string' && e.named.name.trim() !== '' ? e.named.name : null) || (via && (/[：:]\s*(\S+)/.exec(via) || [])[1]) || null;
-          if (nn !== null) { add(nn, 'name', e, t || via || nn); continue; }
+          const sk = isObj(e.source) ? e.source.kind : null, evOk = sk !== 'system' && e.named.source !== 'system' && (e.origin === 'self' || e.named.source === 'self' || e.origin === 'owner' || e.named.source === 'owner' || sk === 'her' || sk === 'owner');
+          if (nn !== null && evOk) { add(nn, 'name', e, t || via || nn); continue; }
         }
         if (t === null) continue;
-        const revise = e.type === 'revise';
-        const heard = isHeardEv(e) && (isOwnerEv(e) || /^by_chance6600[：:]/.test(t));
+        const sys = (isObj(e.source) && e.source.kind === 'system') || e.source === 'system';
+        const revise = e.type === 'revise' && !sys && e.origin !== 'system';
+        const heard = isHeardEv(e) && !(isObj(e.source) && e.source.kind === 'system') && (isOwnerEv(e) || /^by_chance6600[：:]/.test(t));
         if (!(heard || revise)) continue;
         let hit = null;
         for (const re of ALIAS_RES) { const m = re.exec(t); if (m) { hit = m[1]; break; } }
@@ -263,7 +261,7 @@ export function deriveRelations(events) {
     for (const e of EVS(events)) {
       try {
         const t = evText(e); if (t === null || (!isHeardEv(e) && !(isHerEv(e) && e.type !== 'revise'))) continue;
-        if (!/妹妹|姐妹|姐姐/.test(t)) continue;
+        if (!/妹妹|姐妹|姐姐/.test(t) || /(?:不是|没有|并非|否认)[^。！？\n]{0,12}(?:妹妹|姐妹|姐姐|云湄|湄湄)|(?:云湄|湄湄|妹妹|姐妹|姐姐)[^。！？\n]{0,6}(?:不是|没有|并非)/.test(t)) continue;
         if (/妹妹|姐妹/.test(t) && /云湄|湄湄/.test(t)) add('云湄', '孪生妹妹', '云雀的孪生妹妹', e);
         if ((/姐姐/.test(t) && (/云雀|雀雀/.test(t) || /你.{0,20}姐姐/.test(t))) || (/妹妹|姐妹/.test(t) && /云湄|湄湄/.test(t) && /你/.test(t))) add('云雀', '姐姐', '姐姐', e);
       } catch { /* 坏事件跳过 */ }
@@ -274,6 +272,7 @@ export function deriveRelations(events) {
 const IMG_RE = /comfy_draw|comfy|画图|出图|头像|图片|\.png\b|media\//i;
 const PROMISE_RE = /答应|说好|约好|约定|下次|等你|我会/;
 const NOTE_PROMISE_RE = /约定|说好|约好|答应|定下|定了/;
+const PROMISE_NEG = /(?:不要|不是|没有|没|从未|并未|不用|不会|不)[^，。！？\n]{0,3}(?:答应|说好|约好|约定|约)/;
 export function splitNotes({ notes, events } = {}) {
   const res = { 旧事: [], 约定: [], otherCount: 0 };
   try {
@@ -284,13 +283,13 @@ export function splitNotes({ notes, events } = {}) {
         if (t === null || inheritedDirtyReason(t) !== null) continue;
         if (IMG_RE.test(t)) { res.otherCount += 1; continue; }
         const item = { text: t }; if (isObj(n) && n.at !== undefined && n.at !== null) item.at = n.at;
-        if (NOTE_PROMISE_RE.test(t) && !/没有答应|没答应|没约|不算约定/.test(t)) res.约定.push(item); else res.旧事.push(item);
+        if (NOTE_PROMISE_RE.test(t) && !PROMISE_NEG.test(t)) res.约定.push(item); else res.旧事.push(item);
       } catch { /* 坏 note 跳过 */ }
     }
     for (const e of EVS(events)) {
       try {
         if (!isHerEv(e) || e.type === 'revise' || e.type === 'seed' || e.type === 'meta') continue;
-        const t = evText(e); if (t === null || !PROMISE_RE.test(t) || /不答应|没答应|不会|不作数/.test(t)) continue;
+        const t = evText(e); if (t === null || !PROMISE_RE.test(t) || PROMISE_NEG.test(t)) continue;
         res.约定.push({ text: t, fromId: idOf(e) });
       } catch { /* 坏事件跳过 */ }
     }
@@ -303,7 +302,7 @@ export function resolvePersonName(pid, events) {
     if (pid !== 'u_323978714') return null;
     for (const e of EVS(events)) {
       try {
-        if (!isHeardEv(e) || pidOf(e) !== pid) continue;
+        if (e.type !== 'heard' || pidOf(e) !== pid) continue;
         const t = evText(e);
         if (t !== null && /^by_chance6600[：:]/.test(t)) return '主人（by_chance6600，B站账号）';
       } catch { /* 坏事件跳过 */ }
@@ -381,7 +380,7 @@ export function buildHerStoryView(input = {}) {
       try {
         if (!isObj(im)) continue;
         const label = resolveRelationLabel(im.person), out = { ...im };
-        if (label !== null) { out.text = String(im.text).replace(/(?<!其)他(?!人|们)/g, '她'); out.relation = label; }
+        if (label !== null) { out.text = String(im.text).replace(/(?<![其吉利排])他(?![人们乡日处])/g, '她'); out.relation = label; }
         impressions.push(out);
       } catch { /* 跳过 */ }
     }
