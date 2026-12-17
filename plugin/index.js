@@ -29,8 +29,60 @@ import { createLoginManager } from '../src/loginmanager.js';
 import { redactUrl } from '../src/sourcecollect.js';
 import { assetsStatus, listStickers, importSticker, deleteSticker, STICKER_RULES } from '../src/settingsapi.js';
 import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
+import { buildIdentityDoc } from '../src/capabilities.js';
 
-export const inject = ['webServer', 'tools'];
+export const inject = ['webServer', 'tools', 'systemPrompt'];
+
+/** 身份文档（常驻）走宿主系统提示词段（core-223）：宿主组装 prompt 时纳入，不进对话历史。 */
+export const IDENTITY_SECTION_NAME = 'perch:identity';
+export const IDENTITY_SECTION_ORDER = 100;
+
+/** 住处事实：只有能过 identityProblems 的自然语句才进文档（不写路径/数字/字段名/禁令）。 */
+const IDENTITY_PLACE_FACT = '我住在一台常开的电脑里。';
+/** 当前会话事实：只由已有环境来源 config.conversation / config.activeConversation 映射，不另设人格入口。 */
+const CONVERSATION_FACTS = Object.freeze({
+  owner: '眼下在这里跟我说话的，是主人。',
+  person: '眼下在这里跟我说话的，是一个人。',
+  group: '眼下是在一个群里说话。',
+});
+
+function conversationKindOf(config) {
+  try {
+    const c = config && typeof config === 'object' ? config : {};
+    const conv = c.conversation;
+    if (conv && typeof conv === 'object' && Object.prototype.hasOwnProperty.call(CONVERSATION_FACTS, conv.kind)) return conv.kind;
+    const aud = c.activeConversation && typeof c.activeConversation === 'object' ? c.activeConversation.audience : null;
+    if (aud && typeof aud === 'object' && Object.prototype.hasOwnProperty.call(CONVERSATION_FACTS, aud.kind)) return aud.kind;
+  } catch { /* 读不到按无会话事实处理 */ }
+  return null;
+}
+
+/** 现有环境事实：住处 + 当前会话（owner/person/group），同句不重复堆叠。 */
+export function identityFacts(config = {}) {
+  const facts = [IDENTITY_PLACE_FACT];
+  const kind = conversationKindOf(config);
+  if (kind !== null) facts.push(CONVERSATION_FACTS[kind]);
+  return facts;
+}
+
+/**
+ * 运行时身份段组装（core-223）：buildIdentityDoc 的运行时调用点。
+ * brief 缺省 null → DEFAULT_BRIEF（6.2 破甲两条短例）；brief:[] → 不出现破甲节。
+ */
+export function buildIdentityPrompt({ config = {}, brief = null } = {}) {
+  return buildIdentityDoc({ facts: identityFacts(config), brief });
+}
+
+/** 把身份段注册进宿主 systemPrompt（实际组装入口）；组装失败/宿主没有该服务时不注册、不崩。 */
+export function registerIdentityPrompt(ctx, config = {}, brief = null) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.section !== 'function') return null;
+    const text = buildIdentityPrompt({ config, brief });
+    if (typeof text !== 'string' || text === '') return null;
+    return sp.section({ name: IDENTITY_SECTION_NAME, order: IDENTITY_SECTION_ORDER, text, interpolate: false });
+  } catch { return null; }
+}
 
 let PLUGIN_VERSION = '';
 try { const pv = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')); if (typeof pv.version === 'string') PLUGIN_VERSION = pv.version; } catch { /* 取不到就留空 */ }
@@ -613,6 +665,8 @@ function mount(ctx, config = {}) {
   try { server = ctx && ctx.webServer; } catch { return; }
   if (!server || typeof server.register !== 'function') return;
   const effect = (fn, name) => { try { if (typeof ctx.effect === 'function') return ctx.effect(fn, name); return fn(); } catch { return undefined; } };
+  // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
+  registerIdentityPrompt(ctx, config);
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };

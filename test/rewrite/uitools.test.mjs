@@ -39,7 +39,7 @@ function cfgOf(t, extra = {}) {
 const toolNamed = (seen, name) => seen.registered.find((tool) => tool.name === name);
 
 test('注册 11 个 perch_* 工具：名字、描述、schema、render', (t) => {
-  assert.deepEqual(inject, ['webServer', 'tools']);
+  assert.deepEqual(inject, ['webServer', 'tools', 'systemPrompt']); // core-223：身份文档走宿主系统提示词段
   const { ctx, seen } = makeCtx();
   apply(ctx, cfgOf(t));
   assert.equal(seen.registered.length, 11);
