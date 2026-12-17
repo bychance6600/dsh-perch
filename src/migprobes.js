@@ -13,7 +13,8 @@ function uniqueFrag(body, taken, len = 12) {
     for (let i = 0; i + len <= clean.length; i += 1) {
       const frag = clean.slice(i, i + len);
       if (taken.has(frag)) continue;
-      if (/[\u4e00-\u9fa5A-Za-z0-9]/.test(frag)) return frag;
+      if (/^\d+$/.test(frag)) continue; // uid/数字串当 query 区分度差
+      if (/[A-Za-z\u4e00-\u9fa5]/.test(frag)) return frag;
     }
     return null;
   } catch { return null; }
