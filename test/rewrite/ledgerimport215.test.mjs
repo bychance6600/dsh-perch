@@ -182,3 +182,16 @@ test('静态：无联网/子进程/console.log，只用相对或 node: 内置 im
   for (const name of ['convertLegacyEvent', 'parseLegacyLedger', 'planLegacyImport', 'assertCopyTarget', 'applyLegacyImport', 'rollbackImport']) assert.equal(typeof mod[name], 'function', name);
   assert.equal(typeof mod.LEGACY_TYPE_MAP, 'object');
 });
+test('M1：sourceMapping.lossy 标记有损维度，summary.lossy 计数', () => {
+  const plan = mod.planLegacyImport({ rawText: rawOf([
+    ev({ id: 'a', type: 'voice', text: '在吗', verdict: null, confidence: 0.5, flags: ['x'] }),
+    ev({ id: 'b', type: 'utterance', text: '在。', influence: 'constitution' }),
+    ev({ id: 'c', type: 'revise', text: '改口' }),
+  ]), evaluations: undefined, waiveLines: [] });
+  assert.equal(plan.ok, true);
+  const lossyOfId = (id) => plan.records.find((r) => r.sourceId === id).sourceMapping.lossy;
+  assert.deepEqual(lossyOfId('a'), ['type:voice', 'field:v', 'field:verdict', 'field:confidence', 'field:flags']);
+  assert.deepEqual(lossyOfId('b'), ['field:v', 'field:influence']);
+  assert.deepEqual(lossyOfId('c'), ['field:v']);
+  assert.equal(plan.summary.lossy.migratedWithLoss, 3);
+});

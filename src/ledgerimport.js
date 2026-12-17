@@ -13,6 +13,18 @@ export const LEGACY_TYPE_MAP = Object.freeze({
 });
 const ACTION_MAP = Object.freeze({ utterance: 'say', voice: 'say', narration: 'say', ask: 'say', answer: 'say', grant_offer: 'say', grant: 'say', named: 'say', seed: 'say',
   heard: 'see', meta: 'think', openq: 'think', absence: 'think', revise: null, refusal: null, reflect: null });
+/** 正文字节级原样（不归一化 Unicode/换行）：body = 旧 text 原串；哈希按该原串算。 */
+/** M1：有损映射（转换器侧独立表）：多对一类型合并丢失旧类型；旧字段在新 schema 不承载而丢弃。 */
+const TYPE_LOSSY_CONV = Object.freeze(['voice', 'ask', 'answer', 'narration', 'seed', 'meta', 'openq', 'absence', 'grant_offer', 'grant', 'named', 'reflect']);
+const DROPPED_FIELDS_CONV = Object.freeze(['v', 'day', 'stage', 'verdict', 'confidence', 'flags']);
+/** 转换器侧 lossy 计算（与校验侧 src/normative.js 独立实现、语义一致）。 */
+function convLossyOf(o) {
+  const lossy = [];
+  if (TYPE_LOSSY_CONV.includes(o.type)) lossy.push(`type:${o.type}`);
+  for (const f of DROPPED_FIELDS_CONV) if (o[f] !== undefined) lossy.push(`field:${f}`);
+  if (o.influence !== undefined && o.influence !== 'untrusted') lossy.push('field:influence');
+  return lossy;
+}
 const SOURCE_KINDS = Object.freeze(['her', 'owner', 'other', 'world', 'system']), AUDIENCE_KINDS = Object.freeze(['owner', 'person', 'group', 'public']);
 const TZ_SUFFIX = /(?:Z|[+-]\d{2}:\d{2})$/;
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v), isNonEmpty = (v) => typeof v === 'string' && v.trim() !== '';
@@ -127,7 +139,7 @@ export function planLegacyImport(input) {
       if (conv.ok) {
         const ev = conv.event;
         const m = makeMigrationRecord({ sourceId: o.id, targetId: o.id, converterVersion: LEDGER_CONVERTER_VERSION, sourceHash, targetHash: sha(ev.body),
-          sourceMapping: { oldType: o.type ?? null, newType: ev.type, source: ev.source, audience: ev.audience, action: ev.action }, acl: aclOf(ev.audience), taint: ev.taint === 'untrusted' ? ['untrusted'] : false, result: 'migrated' });
+          sourceMapping: { oldType: o.type ?? null, newType: ev.type, source: ev.source, audience: ev.audience, action: ev.action, lossy: convLossyOf(o) }, acl: aclOf(ev.audience), taint: ev.taint === 'untrusted' ? ['untrusted'] : false, result: 'migrated' });
         if (!m.ok) { pending.push({ sourceId: o.id, line, why: m.reason }); continue; }
         records.push(m.record); migratedEvents.push(ev);
         pairs.push({ old: o, ev, badProvenance: !sourceAudienceOk(ev) || ev.refs.some((r) => classifyRef(r) === 'event' && !ids.has(r)) });
@@ -159,6 +171,7 @@ export function planLegacyImport(input) {
     const affectedIds = [...new Set([...(Array.isArray(gate.affectedIds) ? gate.affectedIds : []), ...keptBad.map((b) => `line:${b.line}`), ...violationIds])];
     const summary = { migrated: totals.migrated, rejected: totals.rejected, tombstoned: totals.tombstoned, pendingHuman: totals.pendingHuman, byCategory: gate.categories, failedCategories: gate.failedCategories, affectedIds,
       sourceEventsTotal, sourceEvents, waived: waived.map(({ line, why }) => ({ line, why })), waivedCount: waived.length, waivedIgnored, waivedPreview: waived.map(({ line, preview }) => ({ line, preview })),
+      lossy: { migratedWithLoss: pairs.filter(({ old: o }) => convLossyOf(o).length > 0).length, byDimension: pairs.flatMap(({ old: o }) => convLossyOf(o)).reduce((acc, d) => { acc[d] = (acc[d] ?? 0) + 1; return acc; }, {}) },
       references: { total: references.total, eventRefs, missingEventRefs: missingEventRefs.length, external: { ...external }, externalTotal } };
     return { ok: true, converterVersion: LEDGER_CONVERTER_VERSION, sourceEvents, sourceEventsTotal, events, badLines, records, pending, rejected, parseErrors, migratedEvents, reconciliation, gate, waived, waivedIgnored, references, summary };
   } catch { return { ok: false, why: 'bad-args' }; }
