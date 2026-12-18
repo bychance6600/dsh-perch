@@ -216,7 +216,9 @@ test('plugin 接线：tools/result 监听器存在，read 成功入账，perch_r
   assert.equal(typeof seen.listeners['tools/result'], 'function');
   assert.equal(seen.registered.length, 11);
   assert.equal(seen.routes.length, 34);
-  assert.ok(seen.order.indexOf('guard') < seen.order.indexOf('restrict'));
+  // 2026-12-18 真机 bug：restrict 是 scope 级掩码会污染宿主 → 不再调用
+  assert.equal(seen.order.includes('restrict'), false);
+  assert.ok(seen.order.includes('guard'));
   const fire = seen.listeners['tools/result'];
   fire({ name: 'read', callId: 'c1', arguments: { path: 'a.txt' } }, result({ value: '内容' }));
   let all = sees(file);
@@ -235,7 +237,7 @@ test('plugin 接线：tools/result 监听器存在，read 成功入账，perch_r
   assert.deepEqual(all[1].taint_refs, ['c4:host-source']);
   for (const d of seen.disposers) if (typeof d === 'function') d();
   assert.equal(seen.onOff, 1);
-  assert.equal(seen.disposed, 34 + 1 + 1 + 11);
+  assert.equal(seen.disposed, 34 + 1 + 11);
 });
 
 test('plugin：ctx.on 缺失不抛、工具仍注册 11；ctx.tools 缺失 → 无监听器不抛', (t) => {
@@ -246,7 +248,7 @@ test('plugin：ctx.on 缺失不抛、工具仍注册 11；ctx.tools 缺失 → �
   assert.equal(a.seen.routes.length, 34);
   assert.equal(a.seen.disposed, 0);
   for (const d of a.seen.disposers) if (typeof d === 'function') d();
-  assert.equal(a.seen.disposed, 34 + 11 + 2);
+  assert.equal(a.seen.disposed, 34 + 11 + 1);
   const b = makeCtx({ noTools: true });
   assert.doesNotThrow(() => apply(b.ctx, { ledgerFile: file }));
   assert.equal(b.seen.listeners['tools/result'], undefined);

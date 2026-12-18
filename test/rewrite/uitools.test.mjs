@@ -68,12 +68,12 @@ test('注册 11 个 perch_* 工具：名字、描述、schema、render', (t) => 
   ]) for (const k of keys) assert.ok(def[tool][k] !== undefined, `${tool}.${k}`);
 });
 
-test('guard 先于 restrict：白名单放行、其余拒、restrict 抛错不致命、disposer 清理', (t) => {
+test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单放行、其余拒、disposer 清理', (t) => {
   const { ctx, seen } = makeCtx();
   apply(ctx, cfgOf(t));
-  assert.ok(seen.order.indexOf('guard') < seen.order.indexOf('restrict'));
   assert.equal(seen.order.filter((x) => x === 'guard').length, 1);
-  assert.equal(seen.order.filter((x) => x === 'restrict').length, 1);
+  // 真机 bug（DSH 0.3.0-rc.4）：tools.restrict 是 scope 级掩码，profile scope 调用会收窄宿主全部 agent → 不再调用
+  assert.equal(seen.order.filter((x) => x === 'restrict').length, 0);
   const guard = seen.guards[0];
   for (const name of ['pwsh', 'subagent', 'subagent_fork', 'run_code', 'workflow', 'send_message', 'list_agents', 'skill', 'plugin_manager', 'create_goal', 'job_list', 'ask_user_question', 'unknown_tool']) {
     const r = guard({ name });
@@ -86,19 +86,16 @@ test('guard 先于 restrict：白名单放行、其余拒、restrict 抛错不�
   assert.equal(guard({ name: 'perch_sticker' }), undefined);
   assert.equal(guard({ name: 42 }), undefined);
   assert.equal(guard(null), undefined);
-  assert.deepEqual(seen.restricts[0].allow, [...ALLOWED_HOST_TOOLS]);
-  assert.ok(!seen.restricts[0].allow.includes('perch_remember'));
 
   const bad = makeCtx({ restrictThrows: true });
   apply(bad.ctx, cfgOf(t));
   assert.equal(bad.seen.registered.length, 11);
   assert.equal(bad.seen.guards.length, 1);
-  assert.deepEqual(bad.seen.restricts[0].allow, [...ALLOWED_HOST_TOOLS]);
   for (const d of bad.seen.disposers) if (typeof d === 'function') d();
   assert.equal(bad.seen.disposed, 46);
 
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 47);
+  assert.equal(seen.disposed, 46);
 });
 
 test('execute 分派：记住/翻旧事/日记/反思/重演/留话/表情/读/看/听', async (t) => {

@@ -56,11 +56,11 @@ test('装配：假 ctx 上 34 条路由 + 工具/监听器，空账本 entry fir
   assert.equal(seen.registered.length, 11);
   assert.deepEqual(seen.registered.map((x) => x.name), [...PERCH_TOOLS]);
   assert.equal(seen.guards.length, 1);
-  assert.equal(seen.restricts.length, 1);
+  assert.equal(seen.restricts.length, 0); // 2026-12-18 真机 bug：restrict scope 级掩码污染宿主 → 不再调用
   assert.equal(typeof seen.listeners['tools/result'], 'function');
   assert.equal(seen.disposers.length, 35);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 48, '34 路由 + guard + restrict + 11 工具 + 1 监听器');
+  assert.equal(seen.disposed, 47, '34 路由 + guard + 11 工具 + 1 监听器');
   assert.equal(existsSync(file), false, '只读路由不写账本');
 });
 
