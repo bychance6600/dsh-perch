@@ -134,9 +134,9 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   if (ws.ok !== true) return ws;
   const store = createRoomStore({ root }), wsId = ws.workspaceId;
   const active = store.table().find((x) => isObj(x) && x.scope === HER_SCOPE && x.state === 'active');
-  if (active && str(active.sessionId) && await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, workspace: ws.workspace, sessionId: active.sessionId })) { clearPending(root); return { ok: true, workspaceId: wsId, sessionId: active.sessionId, reused: true }; }
+  if (active && !ws.created && str(active.sessionId) && await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, workspace: ws.workspace, sessionId: active.sessionId })) { clearPending(root); return { ok: true, workspaceId: wsId, sessionId: active.sessionId, reused: true }; }
   let pend = readPending(root);
-  if (pend && (pend.scope !== HER_SCOPE || pend.workspaceId !== wsId)) { clearPending(root); pend = null; } // 归属不符：清掉、不用旧 session
+  if (pend && (ws.created || pend.scope !== HER_SCOPE || pend.workspaceId !== wsId)) { clearPending(root); pend = null; } // 归属不符/新工作区：清掉、不用旧 session
   if (pend && !(await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, workspace: ws.workspace, sessionId: pend.sessionId }))) { clearPending(root); pend = null; }
   let sessionId = pend && pend.sessionId;
   if (!sessionId) {
