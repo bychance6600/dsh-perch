@@ -74,11 +74,9 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
     const reg = workspaceRegistry;
     if (!reg || typeof reg.create !== 'function') return { ok: false, why: 'no-workspace-registry', dir };
     if (typeof reg.list !== 'function') return { ok: false, why: 'workspace-list-failed', dir };
-    // 枚举失败/非数组 → 不得 create（不知道已有工作区，建了会重复）。
-    let list; try { list = await reg.list(); } catch { return { ok: false, why: 'workspace-list-failed', dir }; }
+    let list; try { list = await reg.list(); } catch { return { ok: false, why: 'workspace-list-failed', dir }; } // 枚举失败/非数组 → 不得 create
     if (!Array.isArray(list)) return { ok: false, why: 'workspace-list-failed', dir };
-    // 真实路径隔离：解析 junction/symlink 后 workbench 与数据根相等或互相包含 → 不 create / 不沿用。
-    const rk = pathKey(root), wk = pathKey(dir);
+    const rk = pathKey(root), wk = pathKey(dir); // 隔离：真实路径相等或互相包含 → 不 create / 不沿用
     if (!rk || !wk || within(rk, wk) || within(wk, rk)) return { ok: false, why: 'workspace-dir-unsafe', dir };
     try { fs.mkdirSync(dir, { recursive: true }); if (!fs.statSync(dir).isDirectory()) return { ok: false, why: 'workspace-dir-unusable', dir }; } catch { return { ok: false, why: 'workspace-dir-unusable', dir }; }
     const wk2 = pathKey(dir); // mkdir 后复查真实路径仍在隔离内（防被换成链接）
@@ -88,10 +86,8 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
     const created = !ws;
     if (!ws) { try { ws = await reg.create(dir, title); } catch { return { ok: false, why: 'workspace-create-failed', dir }; } }
     if (!ws) return { ok: false, why: 'workspace-create-failed', dir };
-    if (!created && String(ws.title ?? '') !== title) {
-      const wid = ws.id ?? ws.workspaceId, fail = { ok: false, why: 'workspace-title-failed', workspaceId: str(wid) ? String(wid) : undefined };
-      try { const t = typeof ws.setTitle === 'function' ? await ws.setTitle(title) : false; if (t === false || (t && t.ok === false)) return fail; } catch { return fail; }
-    }
+    if (!created && String(ws.title ?? '') !== title) { const wid = ws.id ?? ws.workspaceId, fail = { ok: false, why: 'workspace-title-failed', workspaceId: str(wid) ? String(wid) : undefined };
+      try { const t = typeof ws.setTitle === 'function' ? await ws.setTitle(title) : false; if (t === false || (t && t.ok === false)) return fail; } catch { return fail; } }
     const workspaceId = ws.id ?? ws.workspaceId;
     if (!str(workspaceId)) return { ok: false, why: 'no-workspace-id', dir };
     return { ok: true, workspaceId: String(workspaceId), created, dir };
@@ -100,26 +96,21 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
 
 /** 绑定会话三态：sc 抛错→未知→true；存在→true；明确不存在→只看 ws.sessionIds（数组按 includes，否则 false）；仅 sc 无查询方法时才按 ws，查不了→保守 true。 */
 async function sessionAlive({ sessionController, workspaceRegistry, workspaceId, sessionId }) {
-  const sc = sessionController; let asked = false;
+  let ws = null; // 工作区归属权威：ws.sessionIds 是数组（含空）→ 只看 includes，不再因 sc 说存在提前 true
+  try { ws = workspaceRegistry && typeof workspaceRegistry.get === 'function' ? await workspaceRegistry.get(workspaceId) : null; } catch { ws = null; }
+  if (ws && Array.isArray(ws.sessionIds)) return ws.sessionIds.includes(sessionId);
+  const sc = sessionController;
   for (const k of ['get', 'has', 'exists']) {
     if (!sc || typeof sc[k] !== 'function') continue;
-    asked = true;
-    let r; try { r = await sc[k](sessionId); } catch { return true; } // 查询异常 → 未知：保守保留绑定，不重建不 swap
+    let r; try { r = await sc[k](sessionId); } catch { return true; } // 未知 → 保守保留绑定
     if (k === 'get' ? (r !== null && r !== undefined && r !== false) : Boolean(r)) return true;
-    break; // 明确不存在 → 看 ws.sessionIds（ws 不可查/无字段也是 false）
+    return false; // 明确不存在
   }
-  let ids = null;
-  try {
-    const ws = workspaceRegistry && typeof workspaceRegistry.get === 'function' ? await workspaceRegistry.get(workspaceId) : null;
-    if (ws && Array.isArray(ws.sessionIds)) ids = ws.sessionIds;
-  } catch { /* 视为查不到 */ }
-  return ids !== null ? ids.includes(sessionId) : !asked;
+  return true; // 无 sc 查询且 ws 无 sessionIds → 保守
 }
 
 const nextEpoch = (cur) => (typeof cur === 'number' && Number.isFinite(cur) ? cur + 1 : 1);
 const inflight = new Map();
-
-/** 找或建「跟她说话」会话并写 rooms 绑定：有效 → 复用不重建；失效 → 新建 + CAS swap；无 active → bind。同 root 并发去重。 */
 export function ensureTalkSession(opts = {}) {
   try {
     const key = str(opts.root) ? pathKey(opts.root) : '';
@@ -131,7 +122,6 @@ export function ensureTalkSession(opts = {}) {
   } catch { return Promise.resolve({ ok: false, why: 'failed' }); }
 }
 
-// 待完成会话（rename 失败留下）：<root>/rooms/pending-session.json；下次优先重试 rename，不再 create。
 const pendFile = (root) => path.join(root, 'rooms', 'pending-session.json');
 const readPending = (root) => { try { const j = JSON.parse(fs.readFileSync(pendFile(root), 'utf8')); return j && str(j.sessionId) ? j : null; } catch { return null; } };
 const writePending = (root, p) => { try { const f = pendFile(root), t = f + '.tmp-' + process.pid; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(t, JSON.stringify(p)); fs.renameSync(t, f); } catch { /* 忽略 */ } };
@@ -146,7 +136,8 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   const store = createRoomStore({ root }), wsId = ws.workspaceId;
   const active = store.table().find((x) => isObj(x) && x.scope === HER_SCOPE && x.state === 'active');
   if (active && str(active.sessionId) && await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, sessionId: active.sessionId })) { clearPending(root); return { ok: true, workspaceId: wsId, sessionId: active.sessionId, reused: true }; }
-  let pend = readPending(root); if (pend && pend.scope !== HER_SCOPE) pend = null;
+  let pend = readPending(root);
+  if (pend && (pend.scope !== HER_SCOPE || pend.workspaceId !== wsId)) { clearPending(root); pend = null; } // 归属不符：清掉、不用旧 session
   if (pend && !(await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, sessionId: pend.sessionId }))) { clearPending(root); pend = null; }
   let sessionId = pend && pend.sessionId;
   if (!sessionId) {
@@ -167,7 +158,6 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   clearPending(root); return { ok: true, workspaceId: wsId, sessionId: sid, created: !pend };
 }
 
-/** 挂载期 bootstrap：从 ctx 取宿主服务（含 ctx.get 兜底）；缺服务/失败降级，不抛；结果记 herHomeState。 */
 export async function ensureHerHome(ctx = {}, config = {}) {
   const svc = (k) => {
     try { const g = ctx && typeof ctx.get === 'function' ? ctx.get(k) : undefined; if (g !== undefined && g !== null) return g; } catch { /* 回落属性 */ }
