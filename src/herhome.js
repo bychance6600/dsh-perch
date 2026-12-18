@@ -1,9 +1,4 @@
-/**
- * 集成层 · 她的家 / 她的会话 bootstrap + session 绑定（core-228）
- * 锚 = session id：绑定只读 <root>/rooms/rooms.json 的 active 行（scope 'perch-main'）。
- * 工作区目录独立于数据根（<root>-workbench）；写盘沿 roomtx 的 bind / swap（CAS + epoch）。
- * 全部函数永不抛；失败返回 { ok:false, why }。
- */
+/** 集成层 · 她的家/会话 bootstrap + session 绑定（core-228）：锚= session id，只读 <root>/rooms/rooms.json 的 active 行（'perch-main'）；工作区独立于数据根（<root>-workbench）；写盘沿 roomtx bind/swap（CAS+epoch）；永不抛，失败返回 {ok:false,why}。 */
 import fs from 'node:fs'; import path from 'node:path';
 import { createRoomStore } from './roomtx.js';
 
@@ -136,30 +131,40 @@ export function ensureTalkSession(opts = {}) {
   } catch { return Promise.resolve({ ok: false, why: 'failed' }); }
 }
 
+// 待完成会话（rename 失败留下）：<root>/rooms/pending-session.json；下次优先重试 rename，不再 create。
+const pendFile = (root) => path.join(root, 'rooms', 'pending-session.json');
+const readPending = (root) => { try { const j = JSON.parse(fs.readFileSync(pendFile(root), 'utf8')); return j && str(j.sessionId) ? j : null; } catch { return null; } };
+const writePending = (root, p) => { try { const f = pendFile(root), t = f + '.tmp-' + process.pid; fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(t, JSON.stringify(p)); fs.renameSync(t, f); } catch { /* 忽略 */ } };
+const clearPending = (root) => { try { fs.unlinkSync(pendFile(root)); } catch { /* 无 */ } };
+
 async function ensureTalkOnce({ workspaceRegistry, sessionController, root, title = HER_SESSION_TITLE } = {}) {
+  if (!workspaceRegistry || typeof workspaceRegistry.create !== 'function') return { ok: false, why: 'no-workspace-registry', dir: herWorkspaceDir(root) };
+  if (!sessionController || typeof sessionController.create !== 'function') return { ok: false, why: 'no-session-controller' };
+  if (typeof sessionController.rename !== 'function') return { ok: false, why: 'no-session-rename' }; // 缺失 rename → 不 create（会话/工作区都不建）
   const ws = await ensureHerWorkspace({ workspaceRegistry, root });
   if (ws.ok !== true) return ws;
-  if (!sessionController || typeof sessionController.create !== 'function') return { ok: false, why: 'no-session-controller' };
-  const store = createRoomStore({ root });
+  const store = createRoomStore({ root }), wsId = ws.workspaceId;
   const active = store.table().find((x) => isObj(x) && x.scope === HER_SCOPE && x.state === 'active');
-  if (active && str(active.sessionId)) {
-    if (await sessionAlive({ sessionController, workspaceRegistry, workspaceId: ws.workspaceId, sessionId: active.sessionId })) return { ok: true, workspaceId: ws.workspaceId, sessionId: active.sessionId, reused: true };
+  if (active && str(active.sessionId) && await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, sessionId: active.sessionId })) { clearPending(root); return { ok: true, workspaceId: wsId, sessionId: active.sessionId, reused: true }; }
+  let pend = readPending(root); if (pend && pend.scope !== HER_SCOPE) pend = null;
+  if (pend && !(await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, sessionId: pend.sessionId }))) { clearPending(root); pend = null; }
+  let sessionId = pend && pend.sessionId;
+  if (!sessionId) {
+    let created; try { created = await sessionController.create({ workspaceId: wsId }); } catch { return { ok: false, why: 'session-create-failed' }; }
+    sessionId = created && (created.sessionId ?? created.id);
+    if (!str(sessionId)) return { ok: false, why: 'no-session-id' };
   }
-  let created; try { created = await sessionController.create({ workspaceId: ws.workspaceId }); } catch { return { ok: false, why: 'session-create-failed' }; }
-  const sessionId = created && (created.sessionId ?? created.id);
-  if (!str(sessionId)) return { ok: false, why: 'no-session-id' };
-  const rnFail = { ok: false, why: 'rename-failed', sessionId: String(sessionId), workspaceId: ws.workspaceId };
-  try { const rn = typeof sessionController.rename === 'function' ? await sessionController.rename({ sessionId, title }) : false; if (rn === false || (rn && rn.ok === false)) return rnFail; } catch { return rnFail; } // rename 失败不写绑定，下次重试
+  const sid = String(sessionId), rnFail = { ok: false, why: 'rename-failed', sessionId: sid, workspaceId: wsId };
+  const savePend = () => writePending(root, { sessionId: sid, workspaceId: wsId, scope: HER_SCOPE });
+  try { const rn = await sessionController.rename({ sessionId: sid, title }); if (rn === false || (rn && rn.ok === false)) { savePend(); return rnFail; } } catch { savePend(); return rnFail; } // rename 失败：存 pending、不写绑定
   if (active && str(active.sessionId)) {
-    const sw = await store.swap(HER_SCOPE, active.sessionId, String(sessionId), nextEpoch(active.epoch));
-    return sw && sw.ok === true
-      ? { ok: true, workspaceId: ws.workspaceId, sessionId: String(sessionId), created: true, swapped: true }
-      : { ok: false, why: (sw && sw.why) || 'swap-failed', workspaceId: ws.workspaceId, sessionId: String(sessionId) };
+    const sw = await store.swap(HER_SCOPE, active.sessionId, sid, nextEpoch(active.epoch));
+    if (!(sw && sw.ok === true)) return { ok: false, why: (sw && sw.why) || 'swap-failed', workspaceId: wsId, sessionId: sid };
+    clearPending(root); return { ok: true, workspaceId: wsId, sessionId: sid, created: !pend, swapped: true };
   }
-  const b = await store.bind(HER_SCOPE, String(sessionId), 1);
-  return b && b.ok === true
-    ? { ok: true, workspaceId: ws.workspaceId, sessionId: String(sessionId), created: true }
-    : { ok: false, why: (b && b.why) || 'bind-failed', workspaceId: ws.workspaceId, sessionId: String(sessionId) };
+  const b = await store.bind(HER_SCOPE, sid, 1);
+  if (!(b && b.ok === true)) return { ok: false, why: (b && b.why) || 'bind-failed', workspaceId: wsId, sessionId: sid };
+  clearPending(root); return { ok: true, workspaceId: wsId, sessionId: sid, created: !pend };
 }
 
 /** 挂载期 bootstrap：从 ctx 取宿主服务（含 ctx.get 兜底）；缺服务/失败降级，不抛；结果记 herHomeState。 */

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import {
   apply, inject, IDENTITY_SECTION_NAME, IDENTITY_SECTION_ORDER,
-  TIME_SECTION_NAME, TIME_SECTION_ORDER, isPerchSessionContext,
+  TIME_SECTION_NAME, TIME_SECTION_ORDER, isPerchSessionContext, registerHarnessShield,
   identityFacts, buildIdentityPrompt, registerIdentityPrompt, registerTimePrompt,
 } from '../../plugin/index.js';
 import { CAPABILITIES, buildIdentityDoc } from '../../src/capabilities.js';
@@ -145,13 +145,12 @@ test('宿主没有 systemPrompt 或 section 不可用：不注册、不抛出，
 });
 
 
-
-test('方案B：harness:identity 同名段无条件空文本（非她会话也不硬编码宿主文案）', () => {
+test('core-228 r5：全局 apply 不再注册 harness:identity（普通会话保留宿主段）；registerHarnessShield 为 no-op', () => {
   const seen = host({});
-  const h = seen.sections.find((x) => x.name === 'harness:identity');
-  assert.ok(h); assert.equal(h.order, -1000);
-  const textOf = (context) => (typeof h.text === 'function' ? h.text(context) : h.text);
-  for (const c of [{}, HER_CTX, OTHER_CTX, { session: { id: 'unrelated-host-session' } }, { session: { header: { cwd: join(ROOT, 'home') } } }, { session: { header: { cwd: 'D:\\perch' } } }]) assert.equal(textOf(c), '');
+  assert.equal(seen.sections.some((x) => x.name === 'harness:identity'), false); // 不抹宿主
+  const got = [];
+  assert.equal(registerHarnessShield({ systemPrompt: { section(s) { got.push(s); return () => {}; } } }), null);
+  assert.equal(got.length, 0);
   // rooms active 是唯一锚：旧 config.binding 不生效；rooms 无 active/读不到 → false（不回落）
   const oldCfg = { root: ROOT, binding: { sessionId: 'cfg-s', state: 'active', epoch: 1 } };
   assert.equal(isPerchSessionContext({ session: { id: 'her-s1' } }, oldCfg), true);

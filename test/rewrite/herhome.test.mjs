@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join, dirname, basename } from 'node:path';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join, dirname, basename } from 'node:path';
 import { ensureHerWorkspace, ensureTalkSession, ensureHerHome, isHerSession, herWorkspaceDir, herActiveBinding, HER_SCOPE } from '../../src/herhome.js';
 import { createRoomStore } from '../../src/roomtx.js'; import { apply } from '../../plugin/index.js';
 import { ALLOWED_HOST_TOOLS, PERCH_TOOLS } from '../../src/toolsurface.js';
@@ -94,10 +94,16 @@ test('标题操作失败可见可重试：rename 抛错 → rename-failed 且不
   const sc = { ...h.sc, async rename(x) { if (bad) throw new Error('no'); return h.sc.rename(x); } };
   const r1 = await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: sc, root });
   assert.equal(r1.ok, false); assert.equal(r1.why, 'rename-failed'); assert.equal(r1.sessionId, 's-new-1'); assert.equal(herActiveBinding(root), null);
+  assert.equal(existsSync(join(root, 'rooms', 'pending-session.json')), true);
   bad = false;
   const r2 = await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: sc, root });
-  assert.equal(r2.ok, true); assert.equal(r2.sessionId, 's-new-2'); assert.equal(herActiveBinding(root).sessionId, 's-new-2');
-  assert.equal((await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: sc, root })).reused, true); assert.equal(h.calls.createSession, 2);
+  assert.equal(r2.ok, true); assert.equal(r2.sessionId, 's-new-1'); assert.equal(herActiveBinding(root).sessionId, 's-new-1'); assert.equal(h.calls.createSession, 1);
+  assert.equal((await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: sc, root })).reused, true);
+  const h3 = hostMock(), root3 = rootOf(t);
+  await ensureHerWorkspace({ workspaceRegistry: h3.reg, root: root3 }); mkdirSync(join(root3, 'rooms'), { recursive: true });
+  writeFileSync(join(root3, 'rooms', 'pending-session.json'), JSON.stringify({ sessionId: 'dead-p', workspaceId: 'w1', scope: HER_SCOPE }));
+  const r3 = await ensureTalkSession({ workspaceRegistry: h3.reg, sessionController: h3.sc, root: root3 });
+  assert.equal(r3.ok, true); assert.equal(r3.sessionId, 's-new-1'); assert.equal(herActiveBinding(root3).sessionId, 's-new-1');
   const h2 = hostMock(), root2 = rootOf(t);
   await ensureHerWorkspace({ workspaceRegistry: h2.reg, root: root2 });
   h2.wsList[0].title = '旧名'; h2.wsList[0].setTitle = async () => { throw new Error('no'); };
@@ -106,8 +112,13 @@ test('标题操作失败可见可重试：rename 抛错 → rename-failed 且不
   h2.wsList[0].setTitle = async (x) => { h2.wsList[0].title = x; };
   assert.equal((await ensureHerWorkspace({ workspaceRegistry: h2.reg, root: root2 })).ok, true); assert.equal(h2.wsList[0].title, '她的家');
 });
+test('rename 缺失 → no-session-rename 且不 create', async (t) => {
+  const root = rootOf(t), h = hostMock();
+  const r = await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: { async create() { throw new Error('不该 create'); } }, root });
+  assert.equal(r.ok, false); assert.equal(r.why, 'no-session-rename'); assert.equal(h.calls.createSession, 0);
+});
 test('挂载接线：bootstrap 落盘 → entry 现查 rooms 绑定 → agent/created 只对她的 agent restrict', async (t) => {
-  const root = rootOf(t), h = hostMock(), routes = [], listeners = {}, restricted = [];
+  const root = rootOf(t), h = hostMock(), routes = [], listeners = {}, restricted = [], sect = [];
   const ctx = { webServer: { register(route) { routes.push(route); return () => {}; } }, tools: { register() { return () => {}; }, guard() { return () => {}; }, restrict() { throw new Error('不该全局 restrict'); } },
     on(name, fn) { listeners[name] = fn; return () => {}; }, effect(fn) { return fn(); }, workspaceRegistry: h.reg, sessionController: h.sc };
   apply(ctx, { root });
@@ -115,12 +126,13 @@ test('挂载接线：bootstrap 落盘 → entry 现查 rooms 绑定 → agent/cr
   for (let i = 0; i < 200 && !herActiveBinding(root); i += 1) await new Promise((r) => setTimeout(r, 10));
   const j = ask(entry);
   assert.equal(j.mode, 'continue'); assert.equal(j.target.sessionId, 's-new-1'); assert.equal(h.calls.createSession, 1); assert.equal(typeof listeners['agent/created'], 'function');
-  listeners['agent/created']({ agent: { id: 's-new-1', ctx: { tools: { restrict(x) { restricted.push(x); } } } } });
+  listeners['agent/created']({ agent: { id: 's-new-1', ctx: { tools: { restrict(x) { restricted.push(x); } }, systemPrompt: { section(s) { sect.push(s); return () => {}; } } } } });
   assert.deepEqual(restricted, [{ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] }]);
-  listeners['agent/created']({ agent: { id: 'lead-s1', ctx: { tools: { restrict() { throw new Error('不该收窄别的 agent'); } } } } });
+  assert.deepEqual(sect.map((s) => [s.name, s.order, s.text]), [['harness:identity', -1000, '']]);
+  listeners['agent/created']({ agent: { id: 'lead-s1', ctx: { tools: { restrict() { throw new Error('不该收窄别的 agent'); } }, systemPrompt: { section(s) { sect.push(s); return () => {}; } } } } });
   listeners['agent/created']({ agent: { id: 's-new-1', ctx: { tools: { restrict() { throw new Error('boom'); } } } } });
   listeners['agent/created']({ agent: { id: 's-new-1' } });
-  assert.equal(restricted.length, 1);
+  assert.equal(restricted.length, 1); assert.equal(sect.length, 1);
   const ctx2 = { webServer: { register(route) { routes.push(route); return () => {}; } }, effect(fn) { return fn(); } };
   apply(ctx2, { root, requestEpoch: 99 });
   const j2 = ask(routes.filter((x) => x.path === '/perch/api/entry').at(-1));
@@ -131,7 +143,7 @@ test('挂载接线：bootstrap 落盘 → entry 现查 rooms 绑定 → agent/cr
   assert.equal(j3.mode, 'first'); assert.equal(j3.reason, 'no-binding');
 });
 test('创建期间 agent/created 先挂起，bootstrap 绑定落盘后按 rooms 补 restrict', async (t) => {
-  const root = rootOf(t), wsList = [], listeners = {}, restricted = [];
+  const root = rootOf(t), wsList = [], listeners = {}, restricted = [], sect = [];
   let release; const gate = new Promise((r) => { release = r; });
   const reg = { async list() { await gate; return wsList.slice(); }, async get(id) { return wsList.find((w) => w.id === id) || null; },
     async create(dir, title) { const w = { id: 'w1', path: dir, title, sessionIds: [], async setTitle() {} }; wsList.push(w); return w; } };
@@ -139,12 +151,13 @@ test('创建期间 agent/created 先挂起，bootstrap 绑定落盘后按 rooms 
   const ctx = { webServer: { register() { return () => {}; } }, tools: { register() { return () => {}; }, guard() { return () => {}; } },
     on(n, f) { listeners[n] = f; return () => {}; }, effect(fn) { return fn(); }, workspaceRegistry: reg, sessionController: sc };
   apply(ctx, { root });
-  listeners['agent/created']({ agent: { id: 's-1', ctx: { tools: { restrict(x) { restricted.push(x); } } } } });
+  listeners['agent/created']({ agent: { id: 's-1', ctx: { tools: { restrict(x) { restricted.push(x); } }, systemPrompt: { section(s) { sect.push(s); return () => {}; } } } } });
   assert.equal(restricted.length, 0);
   release();
   for (let i = 0; i < 200 && !herActiveBinding(root); i += 1) await new Promise((r) => setTimeout(r, 10));
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(restricted.length, 1); assert.deepEqual(restricted[0], { allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] });
+  assert.deepEqual(sect.map((s) => s.name), ['harness:identity']); assert.equal(sect[0].text, '');
 });
 test('换设备：sc.get 明确不存在且 ws 无 sessionIds → 失效新建 + CAS（不能回到 true）', async (t) => {
   const root = rootOf(t), ws = { id: 'w1', path: herWorkspaceDir(root), title: '她的家', async setTitle() {} };

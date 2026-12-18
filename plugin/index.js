@@ -132,14 +132,15 @@ function isHerId(id, config) {
   } catch { return false; }
 }
 
-/** 只对她的 agent 调 agent.ctx.tools.restrict；her 工具面 = ALLOWED_HOST_TOOLS ∪ PERCH_TOOLS（含自身 perch 工具，免得被滤掉）。 */
+/** 只对她的 agent：收窄工具面（ALLOWED_HOST_TOOLS ∪ PERCH_TOOLS）+ 在 agent scoped context 注册 harness:identity 空段；不碰全局、不碰别的 agent。 */
 function restrictAgent(agent, config) {
+  if (!agent || !isHerId(agent.id, config)) return false;
+  try { const t = agent.ctx && agent.ctx.tools; if (t && typeof t.restrict === 'function') t.restrict({ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] }); } catch { /* 单个 agent 收窄失败不影响 */ }
   try {
-    if (!agent || !isHerId(agent.id, config)) return false;
-    const toolsCtx = agent.ctx && agent.ctx.tools;
-    if (toolsCtx && typeof toolsCtx.restrict === 'function') { toolsCtx.restrict({ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] }); return true; }
-  } catch { /* 单个 agent 收窄失败不影响 */ }
-  return false;
+    const sp = agent.ctx && agent.ctx.systemPrompt; // 仅 agent scoped context；无则跳过，不改全局
+    if (sp && typeof sp.section === 'function') sp.section({ name: 'harness:identity', order: -1000, interpolate: false, text: '' });
+  } catch { /* 无 scoped systemPrompt 跳过 */ }
+  return true;
 }
 function sessionIdOf(context) {
   try { const s = context && context.session; return s && typeof s.id === 'string' ? s.id : ''; } catch { return ''; }
@@ -151,14 +152,8 @@ export function isPerchSessionContext(context, config = {}) {
   return id !== '' && isHerId(id, config);
 }
 
-/** core-228：同名段无条件空文本（不硬编码宿主文案）；同名段只能全局覆盖，靠 section 作用域限制（NOTE 记卡）。 */
-export function registerHarnessShield(ctx) {
-  try {
-    const sp = ctx && ctx.systemPrompt;
-    if (!sp || typeof sp.section !== 'function') return null;
-    return sp.section({ name: 'harness:identity', order: -1000, interpolate: false, text: () => '' });
-  } catch { return null; }
-}
+/** core-228 r5：全局不再注册 harness:identity（会抹掉非她会话）；改为 agent/created 对她的 scoped context 注册（见 restrictAgent）。保留导出兼容，no-op。 */
+export function registerHarnessShield() { return null; }
 
 let PLUGIN_VERSION = '';
 try { const pv = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')); if (typeof pv.version === 'string') PLUGIN_VERSION = pv.version; } catch { /* 取不到就留空 */ }
@@ -756,7 +751,6 @@ function mount(ctx, config = {}) {
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
   registerTimePrompt(ctx, config);
-  registerHarnessShield(ctx);
   // core-228 挂载期 bootstrap：自动确保「她的家」工作区 +「跟她说话」会话 + rooms 绑定；失败降级不阻断。agent/created 若在绑定落盘前触发，先存着，收尾后补 restrict。
   const pendingAgents = []; let bootstrapped = false;
   try {
@@ -896,7 +890,7 @@ function mount(ctx, config = {}) {
             const agent = payload && payload.agent;
             if (restrictAgent(agent, config)) return;
             // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定补收窄
-            if (!bootstrapped && agent && agent.id && agent.ctx && agent.ctx.tools && typeof agent.ctx.tools.restrict === 'function' && pendingAgents.length < 32) pendingAgents.push(agent);
+            if (!bootstrapped && agent && agent.id && pendingAgents.length < 32) pendingAgents.push(agent);
           } catch { /* 单个 agent 收窄失败不影响 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }
