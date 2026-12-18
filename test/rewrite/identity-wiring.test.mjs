@@ -46,8 +46,6 @@ test('真实接线：apply 向宿主 systemPrompt 注册身份段，三节/16 �
   assert.equal(text, buildIdentityDoc({ facts: identityFacts({}), brief: null }));
   assert.equal(section.text(OTHER_CTX), '');
   assert.equal(section.text({}), '');
-  assert.equal(section.text(OTHER_CTX), '');
-  assert.equal(section.text({}), '');
 
   const titles = ['这里是哪里', '我手上有什么', '被问起来的时候'];
   const positions = titles.map((title) => text.indexOf(`## ${title}`));
@@ -148,19 +146,12 @@ test('宿主没有 systemPrompt 或 section 不可用：不注册、不抛出，
 
 
 
-test('方案B：只在她的会话里用同名空段覆盖 harness:identity，其他会话保留宿主原句', () => {
+test('方案B：harness:identity 同名段无条件空文本（非她会话也不硬编码宿主文案）', () => {
   const seen = host({});
   const h = seen.sections.find((x) => x.name === 'harness:identity');
-  assert.ok(h);
-  assert.equal(h.order, -1000);
+  assert.ok(h); assert.equal(h.order, -1000);
   const textOf = (context) => (typeof h.text === 'function' ? h.text(context) : h.text);
-  assert.equal(textOf({}), 'You are an AI agent powered by DeepSeek Harness.');
-  assert.equal(textOf(HER_CTX), '');
-  assert.equal(textOf(OTHER_CTX), 'You are an AI agent powered by DeepSeek Harness.');
-  // 无 session id → 非她（fail-open）：cwd 再像她家也不认
-  assert.equal(textOf({ session: { header: { cwd: join(ROOT, 'home') } } }), 'You are an AI agent powered by DeepSeek Harness.');
-  assert.equal(textOf({ session: { header: { cwd: 'C:\\Users\\by_ch\\.dsh-perch\\home' } } }), 'You are an AI agent powered by DeepSeek Harness.');
-  assert.equal(textOf({ session: { header: { cwd: 'D:\\perch' } } }), 'You are an AI agent powered by DeepSeek Harness.');
+  for (const c of [{}, HER_CTX, OTHER_CTX, { session: { id: 'unrelated-host-session' } }, { session: { header: { cwd: join(ROOT, 'home') } } }, { session: { header: { cwd: 'D:\\perch' } } }]) assert.equal(textOf(c), '');
   // rooms active 是唯一锚：旧 config.binding 不生效；rooms 无 active/读不到 → false（不回落）
   const oldCfg = { root: ROOT, binding: { sessionId: 'cfg-s', state: 'active', epoch: 1 } };
   assert.equal(isPerchSessionContext({ session: { id: 'her-s1' } }, oldCfg), true);
@@ -169,10 +160,6 @@ test('方案B：只在她的会话里用同名空段覆盖 harness:identity，�
   assert.equal(isPerchSessionContext({}, oldCfg), false);
   assert.equal(isPerchSessionContext({ session: { id: 'cfg-s' } }, { binding: oldCfg.binding }), false);
   assert.equal(isPerchSessionContext({ session: { id: 'cfg-s' } }, { root: join(ROOT, 'empty-rooms'), binding: oldCfg.binding }), false);
-  const hb = host({ binding: oldCfg.binding });
-  const hbText = hb.sections.find((x) => x.name === 'harness:identity').text;
-  assert.equal(hbText({ session: { id: 'her-s1' } }), '');
-  assert.equal(hbText({ session: { id: 'cfg-s' } }), 'You are an AI agent powered by DeepSeek Harness.');
 });
 
 

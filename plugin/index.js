@@ -123,8 +123,6 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
   } catch { return null; }
 }
 
-const HOST_IDENTITY_TEXT = 'You are an AI agent powered by DeepSeek Harness.';
-
 /** core-228：锚 = session id（唯一判定源）= rooms 当前 active 绑定（scope 'perch-main'）；rooms 无 active/读不到 → false，不回落 config.binding。 */
 function isHerId(id, config) {
   try {
@@ -153,17 +151,12 @@ export function isPerchSessionContext(context, config = {}) {
   return id !== '' && isHerId(id, config);
 }
 
-/** 方案 B：只在她的会话里用同名空段盖掉宿主开场白；其他会话返回宿主原句，不受影响。 */
-export function registerHarnessShield(ctx, config = {}) {
+/** core-228：同名段无条件空文本（不硬编码宿主文案）；同名段只能全局覆盖，靠 section 作用域限制（NOTE 记卡）。 */
+export function registerHarnessShield(ctx) {
   try {
     const sp = ctx && ctx.systemPrompt;
     if (!sp || typeof sp.section !== 'function') return null;
-    return sp.section({
-      name: 'harness:identity',
-      order: -1000,
-      interpolate: false,
-      text: (context) => (isPerchSessionContext(context, config) ? '' : HOST_IDENTITY_TEXT),
-    });
+    return sp.section({ name: 'harness:identity', order: -1000, interpolate: false, text: () => '' });
   } catch { return null; }
 }
 
@@ -763,9 +756,8 @@ function mount(ctx, config = {}) {
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
   registerTimePrompt(ctx, config);
-  registerHarnessShield(ctx, config);
-  // core-228 挂载期 bootstrap：自动确保「她的家」工作区 + 「跟她说话」会话 + rooms 绑定；失败降级，不阻断挂载。
-  // agent/created 若在 create 期间（绑定落盘前）就触发，先存下来，bootstrap 收尾后再按 rooms 绑定补 restrict。
+  registerHarnessShield(ctx);
+  // core-228 挂载期 bootstrap：自动确保「她的家」工作区 +「跟她说话」会话 + rooms 绑定；失败降级不阻断。agent/created 若在绑定落盘前触发，先存着，收尾后补 restrict。
   const pendingAgents = []; let bootstrapped = false;
   try {
     const p = ensureHerHome(ctx, config);

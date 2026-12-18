@@ -85,8 +85,10 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
     // 真实路径隔离：解析 junction/symlink 后 workbench 与数据根相等或互相包含 → 不 create / 不沿用。
     const rk = pathKey(root), wk = pathKey(dir);
     if (!rk || !wk || within(rk, wk) || within(wk, rk)) return { ok: false, why: 'workspace-dir-unsafe', dir };
-    try { fs.mkdirSync(dir, { recursive: true }); } catch { /* create 自己会报 */ }
-    const key = wk;
+    try { fs.mkdirSync(dir, { recursive: true }); if (!fs.statSync(dir).isDirectory()) return { ok: false, why: 'workspace-dir-unusable', dir }; } catch { return { ok: false, why: 'workspace-dir-unusable', dir }; }
+    const wk2 = pathKey(dir); // mkdir 后复查真实路径仍在隔离内（防被换成链接）
+    if (wk2 !== wk || within(rk, wk2) || within(wk2, rk)) return { ok: false, why: 'workspace-dir-unsafe', dir };
+    const key = wk2;
     let ws = list.find((w) => w && pathKey(w.path) === key) || null;
     const created = !ws;
     if (!ws) { try { ws = await reg.create(dir, title); } catch { return { ok: false, why: 'workspace-create-failed', dir }; } }
@@ -101,20 +103,22 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
   } catch { return { ok: false, why: 'workspace-failed' }; }
 }
 
-/** 绑定会话是否还在宿主：sessionController.get/has/exists 优先；否则 ws.sessionIds 是数组（含空）就必须包含它；ws 不可查才保守视为存在。 */
+/** 绑定会话三态：sc 抛错→未知→true；存在→true；明确不存在→只看 ws.sessionIds（数组按 includes，否则 false）；仅 sc 无查询方法时才按 ws，查不了→保守 true。 */
 async function sessionAlive({ sessionController, workspaceRegistry, workspaceId, sessionId }) {
-  const sc = sessionController;
+  const sc = sessionController; let asked = false;
   for (const k of ['get', 'has', 'exists']) {
     if (!sc || typeof sc[k] !== 'function') continue;
+    asked = true;
     let r; try { r = await sc[k](sessionId); } catch { return true; } // 查询异常 → 未知：保守保留绑定，不重建不 swap
     if (k === 'get' ? (r !== null && r !== undefined && r !== false) : Boolean(r)) return true;
-    break; // 明确不存在 → 继续看 ws.sessionIds
+    break; // 明确不存在 → 看 ws.sessionIds（ws 不可查/无字段也是 false）
   }
+  let ids = null;
   try {
     const ws = workspaceRegistry && typeof workspaceRegistry.get === 'function' ? await workspaceRegistry.get(workspaceId) : null;
-    if (ws && Array.isArray(ws.sessionIds)) return ws.sessionIds.includes(sessionId);
-  } catch { /* 查不了 → 保守视为存在 */ }
-  return true;
+    if (ws && Array.isArray(ws.sessionIds)) ids = ws.sessionIds;
+  } catch { /* 视为查不到 */ }
+  return ids !== null ? ids.includes(sessionId) : !asked;
 }
 
 const nextEpoch = (cur) => (typeof cur === 'number' && Number.isFinite(cur) ? cur + 1 : 1);
@@ -166,7 +170,7 @@ export async function ensureHerHome(ctx = {}, config = {}) {
   };
   try {
     const root = herRootOf(config);
-    if (!root) return { ok: false, why: 'no-root' };
+    if (!root) { const out = { ok: false, why: 'no-root' }; herHomeState.result = out; return out; }
     const out = await ensureTalkSession({ workspaceRegistry: svc('workspaceRegistry'), sessionController: svc('sessionController'), root });
     herHomeState.result = out;
     return out;
