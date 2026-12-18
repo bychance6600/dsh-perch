@@ -75,15 +75,21 @@ test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单�
   // 真机 bug（DSH 0.3.0-rc.4）：tools.restrict 是 scope 级掩码，profile scope 调用会收窄宿主全部 agent → 不再调用
   assert.equal(seen.order.filter((x) => x === 'restrict').length, 0);
   const guard = seen.guards[0];
+  const her = { cwd: 'C:\\Users\\x\\.dsh-perch\\home' };
+  const other = { cwd: 'D:\\perch' };
+  const noCwd = {};
   for (const name of ['pwsh', 'subagent', 'subagent_fork', 'run_code', 'workflow', 'send_message', 'list_agents', 'skill', 'plugin_manager', 'create_goal', 'job_list', 'ask_user_question', 'unknown_tool']) {
-    const r = guard({ name });
+    const r = guard({ name, ...her });
     assert.ok(r === '这个工具现在不能用' || (r && r.reason), name);
+    // 别的会话（lead/主人）与拿不到 cwd：不拦（2026-12-18 真机 bug 修复）
+    assert.equal(guard({ name, ...other }), undefined, name + ' other');
+    assert.equal(guard({ name, ...noCwd }), undefined, name + ' nocwd');
   }
-  assert.equal(guard({ name: 'read_image' }), undefined);
-  assert.equal(guard({ name: 'read' }), undefined);
-  assert.equal(guard({ name: 'web_search' }), undefined);
-  assert.equal(guard({ name: 'perch_remember' }), undefined);
-  assert.equal(guard({ name: 'perch_sticker' }), undefined);
+  assert.equal(guard({ name: 'read_image', ...her }), undefined);
+  assert.equal(guard({ name: 'read', ...her }), undefined);
+  assert.equal(guard({ name: 'web_search', ...her }), undefined);
+  assert.equal(guard({ name: 'perch_remember', ...her }), undefined);
+  assert.equal(guard({ name: 'perch_sticker', ...her }), undefined);
   assert.equal(guard({ name: 42 }), undefined);
   assert.equal(guard(null), undefined);
 

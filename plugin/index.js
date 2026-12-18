@@ -161,10 +161,34 @@ const TOOL_DEF_BY_NAME = new Map(TOOL_DEFINITIONS.map((def) => [def.name, def]))
 const OWN_TOOL_SET = new Set(PERCH_TOOLS), HOST_TOOL_SET = new Set(ALLOWED_HOST_TOOLS);
 const TOOL_INTERNAL = '刚才没处理好，等下再试';
 
+/** guard 调用上下文里取 cwd：多形态兜底（execution 本身 / host / agent.session / session / context）。 */
+function guardCwd(execution) {
+  try {
+    const e = execution ?? {};
+    const c = typeof e.cwd === 'string' ? e.cwd
+      : (e.host && typeof e.host.cwd === 'string') ? e.host.cwd
+      : (e.agent && e.agent.session && e.agent.session.header && typeof e.agent.session.header.cwd === 'string') ? e.agent.session.header.cwd
+      : (e.agent && e.agent.session && e.agent.session.projectionValues && typeof e.agent.session.projectionValues.cwd === 'string') ? e.agent.session.projectionValues.cwd
+      : (e.session && e.session.header && typeof e.session.header.cwd === 'string') ? e.session.header.cwd
+      : (e.context && typeof e.context.cwd === 'string') ? e.context.cwd
+      : '';
+    return c;
+  } catch { return ''; }
+}
+
+/** 只有她的会话（cwd 在 .dsh-perch* 下）才收窄；拿不到 cwd → 不拦（fail-open，绝不锁宿主别的会话）。 */
+function isHerToolGuardScope(execution) {
+  const cwd = guardCwd(execution).replace(/\\/g, '/');
+  return Boolean(cwd) && /(^|\/)\.dsh-perch(-[^/]+)?(\/|$)/i.test(cwd);
+}
+
 function toolGuard(execution) {
   const name = execution?.name;
   if (typeof name !== 'string') return undefined;
   if (OWN_TOOL_SET.has(name) || HOST_TOOL_SET.has(name)) return undefined;
+  // 2026-12-18 真机 bug：guard 原先是全局的，把 lead/主人会话的 run_code/plugin_manager 也拦了。
+  // 改为只对她的会话生效；其余会话（lead/D:\perch/主人）用宿主自己的工具面。
+  if (!isHerToolGuardScope(execution)) return undefined;
   return { reason: '这个工具现在不能用' };
 }
 
