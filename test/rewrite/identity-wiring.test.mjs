@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
   apply, inject, IDENTITY_SECTION_NAME, IDENTITY_SECTION_ORDER,
-  identityFacts, buildIdentityPrompt, registerIdentityPrompt,
+  TIME_SECTION_NAME, TIME_SECTION_ORDER,
+  identityFacts, buildIdentityPrompt, registerIdentityPrompt, registerTimePrompt,
 } from '../../plugin/index.js';
 import { CAPABILITIES, buildIdentityDoc } from '../../src/capabilities.js';
 import { DEFAULT_BRIEF, identityProblems } from '../../src/identity.js';
@@ -146,3 +147,21 @@ test('方案B：只在她的会话里用同名空段覆盖 harness:identity，�
   assert.equal(textOf({ agent: { session: { projectionValues: { cwd: 'D:\\perch\\dsh-perch' } } } }), 'You are an AI agent powered by DeepSeek Harness.');
 });
 
+
+test('core-226 时间节：apply 注册 perch:time（order 101），config.timeZone 生效，失败不崩', () => {
+  assert.ok(inject.includes('systemPrompt'));
+  const seen = host({ timeZone: 'UTC' });
+  const sec = seen.sections.find((x) => x.name === TIME_SECTION_NAME);
+  assert.equal(sec.name, TIME_SECTION_NAME);
+  assert.equal(sec.order, TIME_SECTION_ORDER);
+  assert.equal(sec.interpolate, false);
+  assert.equal(typeof sec.text, 'function');
+  const line = sec.text({});
+  assert.equal(typeof line, 'string');
+  assert.match(line, /^现在是 \d{4}-\d{2}-\d{2} \d{2}:\d{2}（周[一二三四五六日]，UTC）$/);
+  assert.ok(line.length <= 60);
+  // 无 systemPrompt 服务 / 异常 config → 不注册、不崩
+  assert.equal(registerTimePrompt({}), null);
+  assert.equal(registerTimePrompt(null), null);
+  assert.equal(registerTimePrompt({ systemPrompt: {} }), null);
+});

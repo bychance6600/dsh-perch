@@ -24,3 +24,11 @@ test('localTimeZone：永远是合法字符串', () => {
   assert.equal(typeof localTimeZone(), 'string');
   assert.ok(localTimeZone().length > 0);
 });
+
+test('时间行恒定短（独立节，不参与 injectbudget 预算）', () => {
+  for (const tz of ['UTC', 'Asia/Shanghai', 'America/Los_Angeles']) {
+    const line = formatTimeLine({ now: new Date('2026-12-18T04:20:00Z'), timeZone: tz });
+    assert.ok(line.length <= 60, `${tz}: ${line}`);
+    assert.match(line, /^现在是 /);
+  }
+});
