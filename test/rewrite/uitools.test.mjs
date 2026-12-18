@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { apply, inject } from '../../plugin/index.js';
 import { PERCH_TOOLS, ALLOWED_HOST_TOOLS } from '../../src/toolsurface.js';
 import { TOOL_DEFINITIONS } from '../../src/tooldefs.js';
@@ -70,21 +70,31 @@ test('注册 11 个 perch_* 工具：名字、描述、schema、render', (t) => 
 
 test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单放行、其余拒、disposer 清理', (t) => {
   const { ctx, seen } = makeCtx();
-  apply(ctx, cfgOf(t));
+  const cfg = cfgOf(t);
+  const root = dirname(cfg.ledgerFile);
+  mkdirSync(join(root, 'rooms'), { recursive: true });
+  writeFileSync(join(root, 'rooms', 'rooms.json'), JSON.stringify({ version: 1, rows: [{ scope: 'perch-main', sessionId: 'her-s1', state: 'active', epoch: 1, updatedAt: new Date().toISOString() }], inbox: {} }));
+  apply(ctx, cfg);
   assert.equal(seen.order.filter((x) => x === 'guard').length, 1);
   // 真机 bug（DSH 0.3.0-rc.4）：tools.restrict 是 scope 级掩码，profile scope 调用会收窄宿主全部 agent → 不再调用
   assert.equal(seen.order.filter((x) => x === 'restrict').length, 0);
   const guard = seen.guards[0];
-  const her = { cwd: 'C:\\Users\\x\\.dsh-perch\\home' };
-  const other = { cwd: 'D:\\perch' };
-  const noCwd = {};
+  // core-228：锚 = execution.agent?.id（rooms active 绑定）；别的会话与拿不到 id 一律放行
+  const her = { agent: { id: 'her-s1' } };
+  const other = { agent: { id: 'lead-s1' } };
+  const noId = {};
   for (const name of ['pwsh', 'subagent', 'subagent_fork', 'run_code', 'workflow', 'send_message', 'list_agents', 'skill', 'plugin_manager', 'create_goal', 'job_list', 'ask_user_question', 'unknown_tool']) {
     const r = guard({ name, ...her });
     assert.ok(r === '这个工具现在不能用' || (r && r.reason), name);
-    // 别的会话（lead/主人）与拿不到 cwd：不拦（2026-12-18 真机 bug 修复）
     assert.equal(guard({ name, ...other }), undefined, name + ' other');
-    assert.equal(guard({ name, ...noCwd }), undefined, name + ' nocwd');
+    assert.equal(guard({ name, ...noId }), undefined, name + ' noid');
   }
+  assert.ok(guard({ name: 'unknown_tool', agent: { id: 'her-s1' }, cwd: 'D:\\perch' }), 'session id 是主锚，cwd 不推翻');
+  assert.equal(guard({ name: 'unknown_tool', agent: { id: 'lead-s1' }, cwd: join(root, 'home') }), undefined, '非她会话不给 cwd 兜底翻案');
+  // 无 id 时 cwd 兜底：落在她的 home / 工作台内才拦；别处不拦
+  assert.ok(guard({ name: 'unknown_tool', cwd: join(root, 'home') }));
+  assert.equal(guard({ name: 'unknown_tool', cwd: 'D:\\perch' }), undefined);
+  assert.equal(guard({ name: 'unknown_tool', cwd: join(root, 'rooms') }), undefined);
   assert.equal(guard({ name: 'read_image', ...her }), undefined);
   assert.equal(guard({ name: 'read', ...her }), undefined);
   assert.equal(guard({ name: 'web_search', ...her }), undefined);

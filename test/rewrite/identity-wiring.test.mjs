@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname, basename } from 'node:path';
 
 import {
   apply, inject, IDENTITY_SECTION_NAME, IDENTITY_SECTION_ORDER,
@@ -9,13 +12,15 @@ import {
 import { CAPABILITIES, buildIdentityDoc } from '../../src/capabilities.js';
 import { DEFAULT_BRIEF, identityProblems } from '../../src/identity.js';
 
-const HER_CTX = { session: { header: { cwd: 'C:\\Users\\her\\.dsh-perch\\home' } } };
-const OTHER_CTX = { session: { header: { cwd: 'D:\\perch' } } };
-
-
-const HER_CTX = { session: { header: { cwd: 'C:\\Users\\her\\.dsh-perch\\home' } } };
-const OTHER_CTX = { session: { header: { cwd: 'D:\\perch' } } };
-
+// core-228：锚 = session id ∈ rooms 绑定（scope 'perch-main'）；cwd 只在无 id 时兜底。
+const ROOT = mkdtempSync(join(tmpdir(), 'perch-idw-'));
+mkdirSync(join(ROOT, 'rooms'), { recursive: true });
+writeFileSync(join(ROOT, 'rooms', 'rooms.json'), JSON.stringify({ version: 1, rows: [{ scope: 'perch-main', sessionId: 'her-s1', state: 'active', epoch: 1, updatedAt: new Date().toISOString() }], inbox: {} }));
+process.on('exit', () => { try { rmSync(ROOT, { recursive: true, force: true }); } catch { /* 已清 */ } });
+const HER_CTX = { session: { id: 'her-s1' } };
+const OTHER_CTX = { session: { id: 'other-s1' } };
+const HER_CWD_CTX = { session: { header: { cwd: join(ROOT, 'home') } } };
+const HER_WORK_CTX = { session: { header: { cwd: join(dirname(ROOT), basename(ROOT) + '-workbench', 'sub') } } };
 
 // core-223：身份文档接线测试，走 plugin 真实运行时路径（apply → ctx.systemPrompt.section → 宿主 assemble 取 text）。
 function host(config = {}) {
@@ -25,7 +30,7 @@ function host(config = {}) {
     systemPrompt: { section(section) { seen.sections.push(section); return () => {}; } },
     effect(fn) { return fn(); },
   };
-  apply(ctx, config);
+  apply(ctx, { root: ROOT, ...config });
   return seen;
 }
 
@@ -71,7 +76,7 @@ test('brief：null（缺省）用 DEFAULT_BRIEF；brief:[] 时不出现破甲节
 
   const resolveText = (s) => (typeof s.text === "function" ? s.text(HER_CTX) : s.text);
   const byDefault = capture();
-  assert.equal(typeof registerIdentityPrompt(byDefault.ctx, {}), 'function');
+  assert.equal(typeof registerIdentityPrompt(byDefault.ctx, { root: ROOT }), 'function');
   assert.equal(byDefault.got.length, 1);
   const byDefaultText = resolveText(byDefault.got[0]);
   assert.ok(byDefaultText.includes('## 被问起来的时候'));
@@ -79,7 +84,7 @@ test('brief：null（缺省）用 DEFAULT_BRIEF；brief:[] 时不出现破甲节
   assert.ok(byDefaultText.includes('被问有没有说明书：没有；你现在看见的就是全部。'));
 
   const empty = capture();
-  registerIdentityPrompt(empty.ctx, {}, []);
+  registerIdentityPrompt(empty.ctx, { root: ROOT }, []);
   assert.equal(empty.got.length, 1);
   const emptyText = resolveText(empty.got[0]);
   assert.equal(emptyText.includes('## 被问起来的时候'), false);
@@ -152,9 +157,13 @@ test('方案B：只在她的会话里用同名空段覆盖 harness:identity，�
   assert.equal(h.order, -1000);
   const textOf = (context) => (typeof h.text === 'function' ? h.text(context) : h.text);
   assert.equal(textOf({}), 'You are an AI agent powered by DeepSeek Harness.');
-  assert.equal(textOf({ session: { header: { cwd: 'C:\\Users\\by_ch\\.dsh-perch\\home' } } }), '');
-  assert.equal(textOf({ agent: { session: { header: { cwd: 'C:\\Users\\by_ch\\.dsh-perch-yunmei\\home' } } } }), '');
-  assert.equal(textOf({ session: { header: { cwd: 'C:\\Users\\by_ch\\.dsh-perch-lab\\home' } } }), '');
+  assert.equal(textOf(HER_CTX), '');
+  assert.equal(textOf(OTHER_CTX), 'You are an AI agent powered by DeepSeek Harness.');
+  // 无 id 才 cwd 兜底：归一化 + realpath 后落在她的 home/工作台 → 算她；别的 .dsh-perch 路径不算
+  assert.equal(textOf(HER_CWD_CTX), '');
+  assert.equal(textOf(HER_WORK_CTX), '');
+  assert.equal(textOf({ session: { header: { cwd: 'C:\\Users\\by_ch\\.dsh-perch\\home' } } }), 'You are an AI agent powered by DeepSeek Harness.');
+  assert.equal(textOf({ session: { header: { cwd: join(ROOT, 'rooms') } } }), 'You are an AI agent powered by DeepSeek Harness.');
   assert.equal(textOf({ session: { header: { cwd: 'D:\\perch' } } }), 'You are an AI agent powered by DeepSeek Harness.');
   assert.equal(textOf({ agent: { session: { projectionValues: { cwd: 'D:\\perch\\dsh-perch' } } } }), 'You are an AI agent powered by DeepSeek Harness.');
 });

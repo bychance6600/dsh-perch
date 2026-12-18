@@ -31,6 +31,7 @@ import { assetsStatus, listStickers, importSticker, deleteSticker, STICKER_RULES
 import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
 import { buildIdentityDoc } from '../src/capabilities.js';
 import { formatTimeLine } from '../src/timenow.js';
+import { isHerSession, herCwdFallback, herRootOf, herActiveBinding, ensureHerHome } from '../src/herhome.js';
 
 export const inject = ['webServer', 'tools', 'systemPrompt'];
 
@@ -88,7 +89,7 @@ export function registerTimePrompt(ctx, config = {}) {
     if (timeZone !== undefined && formatTimeLine({ now: new Date(0), timeZone }) === null) return null;
     return sp.section({
       name: TIME_SECTION_NAME, order: TIME_SECTION_ORDER,
-      text: (context) => (isPerchSessionContext(context) ? (formatTimeLine({ timeZone }) ?? '') : ''),
+      text: (context) => (isPerchSessionContext(context, config) ? (formatTimeLine({ timeZone }) ?? '') : ''),
       interpolate: false,
     });
   } catch { return null; }
@@ -105,8 +106,8 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
     return sp.section({
       name: IDENTITY_SECTION_NAME, order: IDENTITY_SECTION_ORDER,
       text: (context) => {
-        // 2026-12-18 真机 bug：身份节原先注入宿主所有会话；只对她的会话（cwd 在 .dsh-perch* 下）给身份三节，其余会话空串。
-        if (!isPerchSessionContext(context)) return '';
+        // core-228：锚 = session id（context.session?.id 在 rooms 绑定 active 集合内）；无 id 才 cwd 兜底；其余会话空串。
+        if (!isPerchSessionContext(context, config)) return '';
         let c = config;
         try {
           const a = context && typeof context === 'object' ? context : {};
@@ -134,14 +135,28 @@ function contextCwd(context) {
   } catch { return ''; }
 }
 
-/** 只有她住的那几个 home 目录下的会话才算她的会话；lead 和 D:\perch 项目等不算。 */
-export function isPerchSessionContext(context) {
-  const cwd = contextCwd(context).replace(/\\/g, '/');
-  return Boolean(cwd) && /(^|\/)\.dsh-perch(-[^/]+)?(\/|$)/i.test(cwd);
+/** core-228：锚 = session id（唯一判定源）：id ∈ rooms 的 active 绑定，或旧口径 config.binding（active）。 */
+function isHerId(id, config) {
+  if (typeof id !== 'string' || id.trim() === '') return false;
+  try {
+    if (isHerSession(id, herRootOf(config))) return true;
+    const b = config && typeof config === 'object' ? config.binding : null;
+    return !!(b && b.state === 'active' && b.sessionId === id);
+  } catch { return false; }
+}
+function sessionIdOf(context) {
+  try { const s = context && context.session; return s && typeof s.id === 'string' ? s.id : ''; } catch { return ''; }
+}
+
+/** 是她的会话：session id 优先；无 id 才用归一化+realpath 后的 cwd 兜底（落在她的 home/工作台）。 */
+export function isPerchSessionContext(context, config = {}) {
+  const id = sessionIdOf(context);
+  if (id !== '') return isHerId(id, config);
+  try { return herCwdFallback(contextCwd(context), herRootOf(config)); } catch { return false; }
 }
 
 /** 方案 B：只在她的会话里用同名空段盖掉宿主开场白；其他会话返回宿主原句，不受影响。 */
-export function registerHarnessShield(ctx) {
+export function registerHarnessShield(ctx, config = {}) {
   try {
     const sp = ctx && ctx.systemPrompt;
     if (!sp || typeof sp.section !== 'function') return null;
@@ -149,7 +164,7 @@ export function registerHarnessShield(ctx) {
       name: 'harness:identity',
       order: -1000,
       interpolate: false,
-      text: (context) => (isPerchSessionContext(context) ? '' : HOST_IDENTITY_TEXT),
+      text: (context) => (isPerchSessionContext(context, config) ? '' : HOST_IDENTITY_TEXT),
     });
   } catch { return null; }
 }
@@ -179,19 +194,23 @@ function guardCwd(execution) {
   } catch { return ''; }
 }
 
-/** 只有她的会话（cwd 在 .dsh-perch* 下）才收窄；拿不到 cwd → 不拦（fail-open，绝不锁宿主别的会话）。 */
-function isHerToolGuardScope(execution) {
-  const cwd = guardCwd(execution).replace(/\\/g, '/');
-  return Boolean(cwd) && /(^|\/)\.dsh-perch(-[^/]+)?(\/|$)/i.test(cwd);
+/** core-228：guard 锚 = execution.agent?.id（与 systemPrompt 的 context.session?.id 同一个 SessionId）；无 id 才 cwd 兜底；拿不到按非她放行并留诊断。 */
+function isHerToolGuardScope(execution, config = {}) {
+  let id = '';
+  try { id = execution && execution.agent && typeof execution.agent.id === 'string' ? execution.agent.id : ''; } catch { id = ''; }
+  if (id !== '') return isHerId(id, config);
+  try { return herCwdFallback(guardCwd(execution), herRootOf(config)); } catch { return false; }
 }
 
-function toolGuard(execution) {
+function toolGuard(execution, config = {}) {
   const name = execution?.name;
   if (typeof name !== 'string') return undefined;
   if (OWN_TOOL_SET.has(name) || HOST_TOOL_SET.has(name)) return undefined;
-  // 2026-12-18 真机 bug：guard 原先是全局的，把 lead/主人会话的 run_code/plugin_manager 也拦了。
-  // 改为只对她的会话生效；其余会话（lead/D:\perch/主人）用宿主自己的工具面。
-  if (!isHerToolGuardScope(execution)) return undefined;
+  // 只对她的会话生效（fail-closed 拒清单外工具）；其余会话（lead/D:\perch/主人）用宿主自己的工具面（fail-open）。
+  let id = '';
+  try { id = execution && execution.agent && typeof execution.agent.id === 'string' ? execution.agent.id : ''; } catch { id = ''; }
+  if (id === '') { try { console.warn('perch: 工具守卫缺少 session id，按非她的会话放行'); } catch { /* 无 console 也不抛 */ } }
+  if (!isHerToolGuardScope(execution, config)) return undefined;
   return { reason: '这个工具现在不能用' };
 }
 
@@ -762,7 +781,14 @@ function mount(ctx, config = {}) {
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
   registerTimePrompt(ctx, config);
-  registerHarnessShield(ctx);
+  registerHarnessShield(ctx, config);
+  // core-228 挂载期 bootstrap：自动确保「她的家」工作区 + 「跟她说话」会话 + rooms 绑定；失败降级，不阻断挂载。
+  try {
+    const p = ensureHerHome(ctx, config);
+    if (p && typeof p.then === 'function') p.then((out) => {
+      try { if (out && out.ok !== true && !['no-root', 'no-workspace-registry', 'no-session-controller'].includes(out.why)) console.warn('perch: 她的家/会话 bootstrap 未完成：' + String(out.why)); } catch { /* 无 console 也不抛 */ }
+    }).catch(() => {});
+  } catch { /* 降级不阻断 */ }
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };
@@ -788,7 +814,9 @@ function mount(ctx, config = {}) {
             return;
           }
           const cfg = config || {};
-          const binding = cfg != null && 'binding' in cfg ? cfg.binding : null;
+          // core-228：现查 rooms 绑定（active scope 'perch-main'）；没有再旧口径 config.binding；交互期不自动建房。
+          let binding = herActiveBinding(herRootOf(cfg));
+          if (binding === null && cfg != null && 'binding' in cfg) binding = cfg.binding;
           const rule = continueEntry({
             scope: 'perch-main',
             binding,
@@ -857,7 +885,7 @@ function mount(ctx, config = {}) {
     const offs = [];
     const add = (off) => { if (typeof off === 'function') offs.push(off); };
     if (typeof tools.guard !== 'function') return undefined; // fail-closed：守卫装不上就不挂工具
-    let guardOff; try { guardOff = tools.guard(toolGuard); } catch { try { console.warn('perch: 工具守卫装配失败，工具未注册'); } catch { /* 无 console 也不抛 */ } return undefined; }
+    let guardOff; try { guardOff = tools.guard((execution) => toolGuard(execution, config)); } catch { try { console.warn('perch: 工具守卫装配失败，工具未注册'); } catch { /* 无 console 也不抛 */ } return undefined; }
     add(guardOff);
     // 2026-12-18 真机 bug（DSH 0.3.0-rc.4）：tools.restrict 是 scope 级掩码——插件在 profile scope 调用会把宿
     // 主所有 agent 的工具面收窄成 ALLOWED_HOST_TOOLS（主人的 pwsh/subagent 等也没了、可写路径被限）。
@@ -882,6 +910,17 @@ function mount(ctx, config = {}) {
             const c = config || {};
             hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), now: () => new Date() });
           } catch { /* 观察者失败不抛 */ }
+        }));
+      } catch { /* 宿主没有该事件时忽略 */ }
+      // core-228 per-agent 收窄：只对她的 agent 调 agent.ctx.tools.restrict；禁止任何 profile/全局 scope 调 restrict。
+      try {
+        add(ctx.on('agent/created', (payload) => {
+          try {
+            const agent = payload && payload.agent;
+            if (!agent || !isHerId(agent.id, config)) return;
+            const toolsCtx = agent.ctx && agent.ctx.tools;
+            if (toolsCtx && typeof toolsCtx.restrict === 'function') toolsCtx.restrict({ allow: [...ALLOWED_HOST_TOOLS] });
+          } catch { /* 单个 agent 收窄失败不影响 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }
     }

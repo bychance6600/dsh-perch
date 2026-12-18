@@ -1,0 +1,167 @@
+/**
+ * 集成层 · 她的家 / 她的会话 bootstrap + session 绑定（core-228）
+ * 锚 = session id：绑定只读 <root>/rooms/rooms.json 的 active 行（scope 'perch-main'）。
+ * 工作区目录独立于数据根（<root>-workbench）；写盘沿 roomtx 的 bind / swap（CAS + epoch）。
+ * 全部函数永不抛；失败返回 { ok:false, why }。
+ */
+import fs from 'node:fs'; import path from 'node:path';
+import { createRoomStore } from './roomtx.js';
+
+export const HER_SCOPE = 'perch-main';
+export const HER_WORKSPACE_TITLE = '她的家';
+export const HER_SESSION_TITLE = '跟她说话';
+/** 最近一次 ensureHerHome 的结果，供入口/诊断读。 */
+export const herHomeState = { result: null };
+
+const str = (v) => typeof v === 'string' && v.trim() !== '';
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** root：settingsRoot > dirname(ledgerFile) > root；都没有 → null（跳过 bootstrap）。 */
+export function herRootOf(config) {
+  try {
+    const c = isObj(config) ? config : {};
+    if (str(c.settingsRoot)) return path.resolve(c.settingsRoot);
+    if (str(c.ledgerFile)) return path.resolve(path.dirname(c.ledgerFile));
+    if (str(c.root)) return path.resolve(c.root);
+  } catch { /* 坏 config */ }
+  return null;
+}
+
+/** 她的工作台目录：数据根的兄弟目录，永不等于数据根（数据根里有账本/身份）。 */
+export function herWorkspaceDir(root) {
+  try {
+    if (!str(root)) return null;
+    const abs = path.resolve(root), dir = path.join(path.dirname(abs), path.basename(abs) + '-workbench');
+    return dir === abs ? null : dir;
+  } catch { return null; }
+}
+
+/** realpath，不要求整条存在：从最深的已存在祖先解析再拼回尾巴；失败回原样。 */
+function realish(p) {
+  try {
+    let cur = path.resolve(p); const tail = [];
+    for (;;) {
+      try { const real = fs.realpathSync(cur); return tail.length ? path.join(real, ...tail.reverse()) : real; } catch { const up = path.dirname(cur); if (up === cur) return path.resolve(p); tail.push(path.basename(cur)); cur = up; }
+    }
+  } catch { return p; }
+}
+function pathKey(p) {
+  try { const s = realish(p).replace(/\\/g, '/').replace(/\/+$/, ''); return process.platform === 'win32' ? s.toLowerCase() : s; } catch { return ''; }
+}
+function within(base, target) {
+  const b = pathKey(base), t = pathKey(target); if (!b || !t) return false;
+  const rel = path.relative(b, t); return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep) && !rel.startsWith('../'));
+}
+
+/** cwd 兜底（无 session id 时）：归一化 + realpath 后必须落在她的 home 或工作台目录内；无 root → 不算。 */
+export function herCwdFallback(cwd, root) {
+  try {
+    if (!str(cwd) || !str(root)) return false;
+    return within(path.join(path.resolve(root), 'home'), cwd) || within(herWorkspaceDir(root), cwd);
+  } catch { return false; }
+}
+
+/** 当前 active 绑定（scope 'perch-main'）：{ scope, sessionId, state, epoch } 或 null。 */
+export function herActiveBinding(root) {
+  try {
+    if (!str(root)) return null;
+    const row = createRoomStore({ root }).table().find((r) => isObj(r) && r.scope === HER_SCOPE && r.state === 'active');
+    return row && str(row.sessionId) ? { scope: row.scope, sessionId: row.sessionId, state: row.state, epoch: row.epoch } : null;
+  } catch { return null; }
+}
+
+/** 唯一判定源：id 非空且 ∈ active 绑定集合。 */
+export function isHerSession(id, root) {
+  try { const b = herActiveBinding(root); return str(id) && !!b && b.sessionId === id; } catch { return false; }
+}
+
+/** 找或建「她的家」工作区；标题对齐；宿主无 workspaceRegistry → 降级 {ok:false}。 */
+export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_WORKSPACE_TITLE } = {}) {
+  try {
+    const dir = herWorkspaceDir(root);
+    if (!dir) return { ok: false, why: 'no-root' };
+    const reg = workspaceRegistry;
+    if (!reg || typeof reg.create !== 'function') return { ok: false, why: 'no-workspace-registry', dir };
+    try { fs.mkdirSync(dir, { recursive: true }); } catch { /* create 自己会报 */ }
+    let list = []; try { list = await reg.list(); } catch { /* 按无列表处理 */ }
+    const key = pathKey(dir);
+    let ws = (Array.isArray(list) ? list : []).find((w) => w && pathKey(w.path) === key) || null;
+    const created = !ws;
+    if (!ws) { try { ws = await reg.create(dir, title); } catch { return { ok: false, why: 'workspace-create-failed', dir }; } }
+    if (!ws) return { ok: false, why: 'workspace-create-failed', dir };
+    if (!created && String(ws.title ?? '') !== title && typeof ws.setTitle === 'function') { try { await ws.setTitle(title); } catch { /* 标题失败不挡 */ } }
+    const workspaceId = ws.id ?? ws.workspaceId;
+    if (!str(workspaceId)) return { ok: false, why: 'no-workspace-id', dir };
+    return { ok: true, workspaceId: String(workspaceId), created, dir };
+  } catch { return { ok: false, why: 'workspace-failed' }; }
+}
+
+/** 绑定会话是否还在宿主：sessionController.get/has/exists 优先；否则看 workspace.sessionIds（非空才判）；查不了保守视为存在。 */
+async function sessionAlive({ sessionController, workspaceRegistry, workspaceId, sessionId }) {
+  const sc = sessionController;
+  for (const k of ['get', 'has', 'exists']) {
+    if (sc && typeof sc[k] === 'function') {
+      try { const r = await sc[k](sessionId); return k === 'get' ? (r !== null && r !== undefined && r !== false) : Boolean(r); } catch { return false; }
+    }
+  }
+  try {
+    const ws = workspaceRegistry && typeof workspaceRegistry.get === 'function' ? await workspaceRegistry.get(workspaceId) : null;
+    if (ws && Array.isArray(ws.sessionIds) && ws.sessionIds.length > 0) return ws.sessionIds.includes(sessionId);
+  } catch { /* 查不了 → 保守视为存在 */ }
+  return true;
+}
+
+const nextEpoch = (cur) => (typeof cur === 'number' && Number.isFinite(cur) ? cur + 1 : 1);
+const inflight = new Map();
+
+/** 找或建「跟她说话」会话并写 rooms 绑定：有效 → 复用不重建；失效 → 新建 + CAS swap；无 active → bind。同 root 并发去重。 */
+export function ensureTalkSession(opts = {}) {
+  try {
+    const key = str(opts.root) ? pathKey(opts.root) : '';
+    if (!key) return Promise.resolve({ ok: false, why: 'no-root' });
+    if (inflight.has(key)) return inflight.get(key);
+    const p = ensureTalkOnce(opts).catch(() => ({ ok: false, why: 'failed' })).finally(() => { inflight.delete(key); });
+    inflight.set(key, p);
+    return p;
+  } catch { return Promise.resolve({ ok: false, why: 'failed' }); }
+}
+
+async function ensureTalkOnce({ workspaceRegistry, sessionController, root, title = HER_SESSION_TITLE } = {}) {
+  const ws = await ensureHerWorkspace({ workspaceRegistry, root });
+  if (ws.ok !== true) return ws;
+  if (!sessionController || typeof sessionController.create !== 'function') return { ok: false, why: 'no-session-controller' };
+  const store = createRoomStore({ root });
+  const active = store.table().find((x) => isObj(x) && x.scope === HER_SCOPE && x.state === 'active');
+  if (active && str(active.sessionId)) {
+    if (await sessionAlive({ sessionController, workspaceRegistry, workspaceId: ws.workspaceId, sessionId: active.sessionId })) return { ok: true, workspaceId: ws.workspaceId, sessionId: active.sessionId, reused: true };
+  }
+  let created; try { created = await sessionController.create({ workspaceId: ws.workspaceId }); } catch { return { ok: false, why: 'session-create-failed' }; }
+  const sessionId = created && (created.sessionId ?? created.id);
+  if (!str(sessionId)) return { ok: false, why: 'no-session-id' };
+  if (typeof sessionController.rename === 'function') { try { await sessionController.rename({ sessionId, title }); } catch { /* 标题失败不挡 */ } }
+  if (active && str(active.sessionId)) {
+    const sw = await store.swap(HER_SCOPE, active.sessionId, String(sessionId), nextEpoch(active.epoch));
+    return sw && sw.ok === true
+      ? { ok: true, workspaceId: ws.workspaceId, sessionId: String(sessionId), created: true, swapped: true }
+      : { ok: false, why: (sw && sw.why) || 'swap-failed', workspaceId: ws.workspaceId, sessionId: String(sessionId) };
+  }
+  const b = await store.bind(HER_SCOPE, String(sessionId), 1);
+  return b && b.ok === true
+    ? { ok: true, workspaceId: ws.workspaceId, sessionId: String(sessionId), created: true }
+    : { ok: false, why: (b && b.why) || 'bind-failed', workspaceId: ws.workspaceId, sessionId: String(sessionId) };
+}
+
+/** 挂载期 bootstrap：从 ctx 取宿主服务（含 ctx.get 兜底）；缺服务/失败降级，不抛；结果记 herHomeState。 */
+export async function ensureHerHome(ctx = {}, config = {}) {
+  const svc = (k) => {
+    try { const g = ctx && typeof ctx.get === 'function' ? ctx.get(k) : undefined; if (g !== undefined && g !== null) return g; } catch { /* 回落属性 */ }
+    try { return ctx ? ctx[k] : undefined; } catch { return undefined; }
+  };
+  try {
+    const root = herRootOf(config);
+    if (!root) return { ok: false, why: 'no-root' };
+    const out = await ensureTalkSession({ workspaceRegistry: svc('workspaceRegistry'), sessionController: svc('sessionController'), root });
+    herHomeState.result = out;
+    return out;
+  } catch { const out = { ok: false, why: 'bootstrap-failed' }; herHomeState.result = out; return out; }
+}
