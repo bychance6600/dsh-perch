@@ -91,7 +91,10 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
     const created = !ws;
     if (!ws) { try { ws = await reg.create(dir, title); } catch { return { ok: false, why: 'workspace-create-failed', dir }; } }
     if (!ws) return { ok: false, why: 'workspace-create-failed', dir };
-    if (!created && String(ws.title ?? '') !== title && typeof ws.setTitle === 'function') { try { await ws.setTitle(title); } catch { /* 标题失败不挡 */ } }
+    if (!created && String(ws.title ?? '') !== title) {
+      const wid = ws.id ?? ws.workspaceId, fail = { ok: false, why: 'workspace-title-failed', workspaceId: str(wid) ? String(wid) : undefined };
+      try { const t = typeof ws.setTitle === 'function' ? await ws.setTitle(title) : false; if (t === false || (t && t.ok === false)) return fail; } catch { return fail; }
+    }
     const workspaceId = ws.id ?? ws.workspaceId;
     if (!str(workspaceId)) return { ok: false, why: 'no-workspace-id', dir };
     return { ok: true, workspaceId: String(workspaceId), created, dir };
@@ -102,9 +105,10 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
 async function sessionAlive({ sessionController, workspaceRegistry, workspaceId, sessionId }) {
   const sc = sessionController;
   for (const k of ['get', 'has', 'exists']) {
-    if (sc && typeof sc[k] === 'function') {
-      try { const r = await sc[k](sessionId); return k === 'get' ? (r !== null && r !== undefined && r !== false) : Boolean(r); } catch { return false; }
-    }
+    if (!sc || typeof sc[k] !== 'function') continue;
+    let r; try { r = await sc[k](sessionId); } catch { return true; } // 查询异常 → 未知：保守保留绑定，不重建不 swap
+    if (k === 'get' ? (r !== null && r !== undefined && r !== false) : Boolean(r)) return true;
+    break; // 明确不存在 → 继续看 ws.sessionIds
   }
   try {
     const ws = workspaceRegistry && typeof workspaceRegistry.get === 'function' ? await workspaceRegistry.get(workspaceId) : null;
@@ -140,7 +144,8 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   let created; try { created = await sessionController.create({ workspaceId: ws.workspaceId }); } catch { return { ok: false, why: 'session-create-failed' }; }
   const sessionId = created && (created.sessionId ?? created.id);
   if (!str(sessionId)) return { ok: false, why: 'no-session-id' };
-  if (typeof sessionController.rename === 'function') { try { await sessionController.rename({ sessionId, title }); } catch { /* 标题失败不挡 */ } }
+  const rnFail = { ok: false, why: 'rename-failed', sessionId: String(sessionId), workspaceId: ws.workspaceId };
+  try { const rn = typeof sessionController.rename === 'function' ? await sessionController.rename({ sessionId, title }) : false; if (rn === false || (rn && rn.ok === false)) return rnFail; } catch { return rnFail; } // rename 失败不写绑定，下次重试
   if (active && str(active.sessionId)) {
     const sw = await store.swap(HER_SCOPE, active.sessionId, String(sessionId), nextEpoch(active.epoch));
     return sw && sw.ok === true
