@@ -68,7 +68,7 @@ test('换设备：新工作区 sessionIds:[] 旧绑定失效 → 新建 + CAS sw
   const rows = createRoomStore({ root }).table();
   assert.deepEqual(rows.map((x) => [x.sessionId, x.state, x.epoch]), [['s-old', 'retiring', 4], ['s-new-1', 'active', 5]]);
   const h2 = hostMock({ ids: ['s-old'] }), root2 = rootOf(t);
-  await createRoomStore({ root: root2 }).bind(HER_SCOPE, 's-old', 2);
+  await ensureHerWorkspace({ workspaceRegistry: h2.reg, root: root2 }); await createRoomStore({ root: root2 }).bind(HER_SCOPE, 's-old', 2);
   const r2 = await ensureTalkSession({ workspaceRegistry: h2.reg, sessionController: h2.sc, root: root2 });
   assert.equal(r2.ok, true); assert.equal(r2.reused, true); assert.equal(r2.sessionId, 's-old');
   assert.equal(h2.calls.createSession, 0); assert.equal(h2.calls.rename, 0); assert.equal(herActiveBinding(root2).sessionId, 's-old');
