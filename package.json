@@ -28,30 +28,11 @@
     "test": "node --test"
   },
   "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    },
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-workspace"]
-    },
-    "compatibility": {
-      "dsh": ">=0.2.0-rc.1",
-      "dshReleases": {
-        "0.2.0-rc.1": "unknown",
-        "0.2.0-rc.2": "unknown",
-        "0.2.1-rc.1": "unknown",
-        "0.2.1-rc.2": "compatible",
-        "0.2.1-rc.3": "compatible",
-        "0.2.1-rc.4": "unknown",
-        "0.2.1-rc.5": "unknown",
-        "0.2.2-alpha.2": "unknown"
-      },
-      "profiles": [
-        "desktop",
-        "web",
-        "headless"
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar"
       ]
     }
   },
