@@ -134,8 +134,9 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   if (ws.ok !== true) return ws;
   const store = createRoomStore({ root }), wsId = ws.workspaceId;
   const active = store.table().find((x) => isObj(x) && x.scope === HER_SCOPE && x.state === 'active');
-  if (ws.created && active) writeJson(rebindFile(root), { scope: HER_SCOPE, workspaceId: wsId }); // 新工作区有旧 active → 待重绑（失败也保留）
-  const rb = readJson(rebindFile(root)), forceRebind = !!(rb && (rb.workspaceId === wsId || rb.scope === HER_SCOPE));
+  if (ws.created && active) writeJson(rebindFile(root), { scope: HER_SCOPE, workspaceId: wsId, oldSessionId: active.sessionId, oldEpoch: active.epoch }); // 新工作区有旧 active → 待重绑（失败也保留）
+  const rb = readJson(rebindFile(root)); const rbStale = !!(rb && active && (rb.oldSessionId === undefined || rb.oldSessionId !== active.sessionId || (rb.oldEpoch !== undefined && String(rb.oldEpoch) !== String(active.epoch)))); if (rbStale) delJson(rebindFile(root));
+  const forceRebind = !!(rb && !rbStale && (rb.workspaceId === wsId || rb.scope === HER_SCOPE));
   if (active && !ws.created && !forceRebind && str(active.sessionId) && await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, workspace: ws.workspace, sessionId: active.sessionId })) { delJson(pendFile(root)); return { ok: true, workspaceId: wsId, sessionId: active.sessionId, reused: true }; }
   let pend = readJson(pendFile(root)); if (!(pend && str(pend.sessionId))) pend = null;
   if (pend && (ws.created || pend.scope !== HER_SCOPE || pend.workspaceId !== wsId)) { delJson(pendFile(root)); pend = null; } // 归属不符/新工作区：清掉、不用旧 session
