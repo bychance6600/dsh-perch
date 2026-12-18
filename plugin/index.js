@@ -832,7 +832,9 @@ function mount(ctx, config = {}) {
     if (typeof tools.guard !== 'function') return undefined; // fail-closed：守卫装不上就不挂工具
     let guardOff; try { guardOff = tools.guard(toolGuard); } catch { try { console.warn('perch: 工具守卫装配失败，工具未注册'); } catch { /* 无 console 也不抛 */ } return undefined; }
     add(guardOff);
-    try { if (typeof tools.restrict === 'function') add(tools.restrict({ allow: [...ALLOWED_HOST_TOOLS] })); } catch { /* 宿主没有某些继承工具时忽略，guard 兜底 */ }
+    // 2026-12-18 真机 bug（DSH 0.3.0-rc.4）：tools.restrict 是 scope 级掩码——插件在 profile scope 调用会把宿
+    // 主所有 agent 的工具面收窄成 ALLOWED_HOST_TOOLS（主人的 pwsh/subagent 等也没了、可写路径被限）。
+    // 止血：去掉全局 restrict；她的工具面由 guard 兜底（清单外工具调用一律拒）。per-agent 收窄方案另开卡。
     for (const name of PERCH_TOOLS) {
       const def = TOOL_DEF_BY_NAME.get(name);
       if (!def) continue;
