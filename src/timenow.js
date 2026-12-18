@@ -30,8 +30,11 @@ function partsOf(d, timeZone) {
   } catch { return null; }
 }
 
-export function formatTimeLine({ now, timeZone } = {}) {
+export function formatTimeLine(options) {
   try {
+    if (options === undefined) options = {};
+    if (options === null || typeof options !== 'object') return null;
+    const { now, timeZone } = options;
     let d;
     if (now instanceof Date) d = new Date(now.getTime());
     else if (typeof now === 'number' && Number.isFinite(now)) d = new Date(now);

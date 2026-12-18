@@ -17,7 +17,8 @@ test('formatTimeLine：毫秒时间戳、缺省时钟、非法输入、坏时区
   assert.equal(formatTimeLine({ now: 'x', timeZone: 'UTC' }), null);
   assert.equal(formatTimeLine({ now: new Date(NaN), timeZone: 'UTC' }), null);
   assert.equal(formatTimeLine({ now: new Date('2026-12-18T04:20:00Z'), timeZone: 'Not/AZone' }), null);
-  assert.equal(formatTimeLine({ now: new Date('2026-12-18T04:20:00Z'), timeZone: '' }).includes('2026-12-18'), true); // 空时区回落本地，含日期即可
+  assert.equal(formatTimeLine(null), null);
+  assert.equal(formatTimeLine({ now: new Date('2026-12-18T04:20:00Z'), timeZone: '' }).includes(`，${localTimeZone()}）`), true); // 空时区回落本地：断言格式与时区字段，不写死具体日期（跨时区稳）
 });
 
 test('localTimeZone：永远是合法字符串', () => {

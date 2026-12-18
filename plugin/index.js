@@ -77,13 +77,15 @@ export function buildIdentityPrompt({ config = {}, brief = null } = {}) {
   return buildIdentityDoc({ facts: identityFacts(config), brief });
 }
 
-/** core-226：把「现在是」节注册进宿主 systemPrompt；组装失败/宿主缺服务/时间取不出 → 不注册、不崩。
- *  时区按 config.timeZone 取（缺省回落系统本地时区）；时间每轮组装时按当下算。 */
+/** core-226：把「现在是」节注册进宿主 systemPrompt；组装失败/宿主缺服务/时区非法/时间取不出 → 不注册、不崩。
+ *  时区按 config.timeZone 取（缺省回落系统本地时区，取不到回落 Asia/Shanghai）；时间每轮组装时按当下算。 */
 export function registerTimePrompt(ctx, config = {}) {
   try {
     const sp = ctx && ctx.systemPrompt;
     if (!sp || typeof sp.section !== 'function') return null;
     const timeZone = (() => { try { const t = config && config.timeZone; return typeof t === 'string' && t !== '' ? t : undefined; } catch { return undefined; } })();
+    // 时区非法 / 格式算不出 → 整个节不注册（不是注册后每轮回空串）
+    if (timeZone !== undefined && formatTimeLine({ now: new Date(0), timeZone }) === null) return null;
     return sp.section({
       name: TIME_SECTION_NAME, order: TIME_SECTION_ORDER,
       text: () => formatTimeLine({ timeZone }) ?? '', interpolate: false,

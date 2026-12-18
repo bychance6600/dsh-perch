@@ -164,4 +164,9 @@ test('core-226 时间节：apply 注册 perch:time（order 101），config.timeZ
   assert.equal(registerTimePrompt({}), null);
   assert.equal(registerTimePrompt(null), null);
   assert.equal(registerTimePrompt({ systemPrompt: {} }), null);
+  // 非法时区 → 整个节不注册（不是注册后每轮回空串）
+  const bad = [];
+  const resBad = registerTimePrompt({ systemPrompt: { section: (s) => { bad.push(s); return s; } } }, { timeZone: 'Not/AZone' });
+  assert.equal(resBad, null);
+  assert.equal(bad.length, 0);
 });
