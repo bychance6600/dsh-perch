@@ -9,6 +9,14 @@ import {
 import { CAPABILITIES, buildIdentityDoc } from '../../src/capabilities.js';
 import { DEFAULT_BRIEF, identityProblems } from '../../src/identity.js';
 
+const HER_CTX = { session: { header: { cwd: 'C:\\Users\\her\\.dsh-perch\\home' } } };
+const OTHER_CTX = { session: { header: { cwd: 'D:\\perch' } } };
+
+
+const HER_CTX = { session: { header: { cwd: 'C:\\Users\\her\\.dsh-perch\\home' } } };
+const OTHER_CTX = { session: { header: { cwd: 'D:\\perch' } } };
+
+
 // core-223：身份文档接线测试，走 plugin 真实运行时路径（apply → ctx.systemPrompt.section → 宿主 assemble 取 text）。
 function host(config = {}) {
   const seen = { routes: [], sections: [] };
@@ -29,10 +37,14 @@ test('真实接线：apply 向宿主 systemPrompt 注册身份段，三节/16 �
   assert.equal(section.name, IDENTITY_SECTION_NAME);
   assert.equal(section.order, IDENTITY_SECTION_ORDER);
   assert.equal(section.interpolate, false);
-  const resolveText = (s) => (typeof s.text === 'function' ? s.text({}) : s.text);
+  const resolveText = (s) => (typeof s.text === "function" ? s.text(HER_CTX) : s.text);
   const text = resolveText(section);
   assert.equal(typeof section.text, 'function');
   assert.equal(text, buildIdentityDoc({ facts: identityFacts({}), brief: null }));
+  assert.equal(section.text(OTHER_CTX), '');
+  assert.equal(section.text({}), '');
+  assert.equal(section.text(OTHER_CTX), '');
+  assert.equal(section.text({}), '');
 
   const titles = ['这里是哪里', '我手上有什么', '被问起来的时候'];
   const positions = titles.map((title) => text.indexOf(`## ${title}`));
@@ -57,7 +69,7 @@ test('brief：null（缺省）用 DEFAULT_BRIEF；brief:[] 时不出现破甲节
     return { got, ctx };
   };
 
-  const resolveText = (s) => (typeof s.text === 'function' ? s.text({}) : s.text);
+  const resolveText = (s) => (typeof s.text === "function" ? s.text(HER_CTX) : s.text);
   const byDefault = capture();
   assert.equal(typeof registerIdentityPrompt(byDefault.ctx, {}), 'function');
   assert.equal(byDefault.got.length, 1);
@@ -100,7 +112,7 @@ test('facts 来源：住处 + 当前会话（conversation 优先、activeConvers
 
   const seen = host({ conversation: { kind: 'owner' } });
   assert.equal(seen.sections.filter((x) => x.name === IDENTITY_SECTION_NAME).length, 1);
-  const resolveText = (s) => (typeof s.text === 'function' ? s.text({}) : s.text);
+  const resolveText = (s) => (typeof s.text === "function" ? s.text(HER_CTX) : s.text);
   assert.ok(resolveText(seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME)).includes('- 眼下在这里跟我说话的，是主人。'));
   assert.equal(resolveText(seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME)).includes('- 我住在一台常开的电脑里。'), true);
 });
@@ -108,7 +120,7 @@ test('facts 来源：住处 + 当前会话（conversation 优先、activeConvers
 test('身份段按每次 assemble 时的当前会话求值（不把挂载时的称谓写死）', () => {
   const config = { conversation: { kind: 'owner' } };
   const seen = host(config);
-  const resolveText = (s, c) => (typeof s.text === 'function' ? s.text(c || {}) : s.text);
+  const resolveText = (s, c) => (typeof s.text === 'function' ? s.text({ ...HER_CTX, ...(c || {}) }) : s.text);
   assert.ok(resolveText(seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME)).includes('主人'));
   config.conversation.kind = 'group';
   assert.match(resolveText(seen.sections.find((x) => x.name === IDENTITY_SECTION_NAME)), /眼下是在一个群里说话。/);
@@ -156,7 +168,9 @@ test('core-226 时间节：apply 注册 perch:time（order 101），config.timeZ
   assert.equal(sec.order, TIME_SECTION_ORDER);
   assert.equal(sec.interpolate, false);
   assert.equal(typeof sec.text, 'function');
-  const line = sec.text({});
+  const line = sec.text(HER_CTX);
+  assert.equal(sec.text(OTHER_CTX), '');
+  assert.equal(sec.text({}), '');
   assert.equal(typeof line, 'string');
   assert.match(line, /^现在是 \d{4}-\d{2}-\d{2} \d{2}:\d{2}（周[一二三四五六日]，UTC）$/);
   assert.ok(line.length <= 60);

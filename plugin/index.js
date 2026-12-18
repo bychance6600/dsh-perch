@@ -88,7 +88,8 @@ export function registerTimePrompt(ctx, config = {}) {
     if (timeZone !== undefined && formatTimeLine({ now: new Date(0), timeZone }) === null) return null;
     return sp.section({
       name: TIME_SECTION_NAME, order: TIME_SECTION_ORDER,
-      text: () => formatTimeLine({ timeZone }) ?? '', interpolate: false,
+      text: (context) => (isPerchSessionContext(context) ? (formatTimeLine({ timeZone }) ?? '') : ''),
+      interpolate: false,
     });
   } catch { return null; }
 }
@@ -104,6 +105,8 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
     return sp.section({
       name: IDENTITY_SECTION_NAME, order: IDENTITY_SECTION_ORDER,
       text: (context) => {
+        // 2026-12-18 真机 bug：身份节原先注入宿主所有会话；只对她的会话（cwd 在 .dsh-perch* 下）给身份三节，其余会话空串。
+        if (!isPerchSessionContext(context)) return '';
         let c = config;
         try {
           const a = context && typeof context === 'object' ? context : {};
