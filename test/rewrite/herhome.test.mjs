@@ -18,8 +18,7 @@ function hostMock({ ids = [] } = {}) {
 function ask(route) { const res = { statusCode: 0, headers: {}, body: '', setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(c) { if (c !== undefined) this.body = String(c); } }; route.handler({ method: 'GET' }, res); return JSON.parse(res.body); }
 
 test('锚：工作台独立于数据根；isHerSession 只认 rooms active 绑定，session id 是唯一判定源', async (t) => {
-  const root = rootOf(t), work = herWorkspaceDir(root);
-  assert.equal(work, join(dirname(root), basename(root) + '-workbench')); assert.notEqual(work, root); assert.equal(isHerSession('s1', root), false);
+  const root = rootOf(t), work = herWorkspaceDir(root); assert.equal(work, join(dirname(root), basename(root) + '-workbench')); assert.notEqual(work, root); assert.equal(isHerSession('s1', root), false);
   assert.equal((await createRoomStore({ root }).bind(HER_SCOPE, 's1', 1)).ok, true);
   assert.equal(isHerSession('s1', root), true); assert.equal(isHerSession('s2', root), false); assert.equal(isHerSession('', root), false); assert.equal(isHerSession('s1', null), false);
 });
@@ -75,22 +74,24 @@ test('换设备：新工作区 sessionIds:[] 旧绑定失效 → 新建 + CAS sw
   assert.equal(h2.calls.createSession, 0); assert.equal(h2.calls.rename, 0); assert.equal(herActiveBinding(root2).sessionId, 's-old');
   const h3 = hostMock(), root3 = rootOf(t);
   await ensureHerWorkspace({ workspaceRegistry: h3.reg, root: root3 }); await createRoomStore({ root: root3 }).bind(HER_SCOPE, 'old-s', 2);
-  const r3 = await ensureTalkSession({ workspaceRegistry: h3.reg, sessionController: { ...h3.sc, async has() { return true; } }, root: root3 });
-  assert.equal(r3.ok, true); assert.equal(r3.sessionId, 's-new-1'); assert.equal(r3.swapped, true);
+  const r3 = await ensureTalkSession({ workspaceRegistry: h3.reg, sessionController: { ...h3.sc, async has() { return true; } }, root: root3 }); assert.equal(r3.ok, true); assert.equal(r3.sessionId, 's-new-1'); assert.equal(r3.swapped, true);
 });
 test('换设备三态：sc.get 抛错 → 保守存活不重建/不 swap；明确不存在再看 ws.sessionIds；空数组 → swapped', async (t) => {
   const root = rootOf(t), h = hostMock(), scNull = { ...h.sc, async get() { return null; } };
   assert.equal((await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: h.sc, root })).sessionId, 's-new-1');
   assert.equal((await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: scNull, root })).reused, true); // ws.sessionIds 含它 → 仍存活
-  const h2 = hostMock(), root2 = rootOf(t), scNull2 = { ...h2.sc, async get() { return null; } };
-  await ensureHerWorkspace({ workspaceRegistry: h2.reg, root: root2 }); await createRoomStore({ root: root2 }).bind(HER_SCOPE, 's-old', 4);
+  const h2 = hostMock(), root2 = rootOf(t), scNull2 = { ...h2.sc, async get() { return null; } }; await ensureHerWorkspace({ workspaceRegistry: h2.reg, root: root2 }); await createRoomStore({ root: root2 }).bind(HER_SCOPE, 's-old', 4);
   const r4 = await ensureTalkSession({ workspaceRegistry: h2.reg, sessionController: scNull2, root: root2 });
   assert.equal(r4.ok, true); assert.equal(r4.swapped, true); assert.equal(r4.sessionId, 's-new-1'); assert.equal(h2.calls.createSession, 1);
   const rootT = rootOf(t), wsT = { id: 'w1', path: herWorkspaceDir(rootT), title: '她的家', async setTitle() {} }, regT = { async list() { return [wsT]; }, async get() { return wsT; }, async create() { throw new Error('不该 create'); } };
   await createRoomStore({ root: rootT }).bind(HER_SCOPE, 's-1', 1);
   const scT = { async get() { throw new Error('db'); }, async create() { throw new Error('不该 create'); }, async rename() { throw new Error('不该 rename'); } };
-  const rt = await ensureTalkSession({ workspaceRegistry: regT, sessionController: scT, root: rootT });
-  assert.equal(rt.ok, true); assert.equal(rt.reused, true); assert.equal(rt.sessionId, 's-1');
+  const rt = await ensureTalkSession({ workspaceRegistry: regT, sessionController: scT, root: rootT }); assert.equal(rt.ok, true); assert.equal(rt.reused, true); assert.equal(rt.sessionId, 's-1');
+  // 多查询接口汇总：get 抛错 + has 明确 false → 明确不存在 → 第二次挂载 swapped 新建 s2
+  const root8 = rootOf(t), ws8 = { id: 'w1', path: herWorkspaceDir(root8), title: '她的家', async setTitle() {} }, reg8 = { async list() { return [ws8]; }, async get() { return ws8; }, async create() { throw new Error('不该 create'); } };
+  let n8 = 0; const sc8 = { async get() { throw new Error('db'); }, async has() { return false; }, async create() { n8 += 1; return { sessionId: 's' + n8 }; }, async rename() {} };
+  assert.equal((await ensureTalkSession({ workspaceRegistry: reg8, sessionController: sc8, root: root8 })).sessionId, 's1');
+  const r8b = await ensureTalkSession({ workspaceRegistry: reg8, sessionController: sc8, root: root8 }); assert.equal(r8b.ok, true); assert.equal(r8b.swapped, true); assert.equal(r8b.sessionId, 's2'); assert.equal(n8, 2);
   const h5 = hostMock(), root5 = rootOf(t), renamed5 = []; await ensureHerWorkspace({ workspaceRegistry: h5.reg, root: root5 }); mkdirSync(join(root5, 'rooms'), { recursive: true });
   writeFileSync(join(root5, 'rooms', 'pending-session.json'), JSON.stringify({ sessionId: 'old-session', workspaceId: 'old-ws', scope: HER_SCOPE }));
   const r5 = await ensureTalkSession({ workspaceRegistry: h5.reg, sessionController: { ...h5.sc, async has() { return true; }, async rename(x) { renamed5.push(x.sessionId); return h5.sc.rename(x); } }, root: root5 });
@@ -99,8 +100,7 @@ test('换设备三态：sc.get 抛错 → 保守存活不重建/不 swap；明�
 test('标题操作失败可见可重试：rename 抛错 → rename-failed 且不写绑定；setTitle 抛错 → workspace-title-failed', async (t) => {
   const root = rootOf(t), h = hostMock(); let bad = true;
   const sc = { ...h.sc, async rename(x) { if (bad) throw new Error('no'); return h.sc.rename(x); } };
-  const r1 = await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: sc, root });
-  assert.equal(r1.ok, false); assert.equal(r1.why, 'rename-failed'); assert.equal(r1.sessionId, 's-new-1'); assert.equal(herActiveBinding(root), null);
+  const r1 = await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: sc, root }); assert.equal(r1.ok, false); assert.equal(r1.why, 'rename-failed'); assert.equal(r1.sessionId, 's-new-1'); assert.equal(herActiveBinding(root), null);
   assert.equal(existsSync(join(root, 'rooms', 'pending-session.json')), true);
   bad = false;
   const r2 = await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: sc, root });

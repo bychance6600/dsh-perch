@@ -98,14 +98,14 @@ async function sessionAlive({ sessionController, workspaceRegistry, workspaceId,
   let ws = workspace || null; // 归属权威优先用 ensure 时 list 得到的 ws 实体（get 可能缺失/抛错/空）
   if (!(ws && Array.isArray(ws.sessionIds))) { try { const g = workspaceRegistry && typeof workspaceRegistry.get === 'function' ? await workspaceRegistry.get(workspaceId) : null; if (g && Array.isArray(g.sessionIds)) ws = g; } catch { /* 查不到 */ } }
   if (ws && Array.isArray(ws.sessionIds)) return ws.sessionIds.includes(sessionId); // ws.sessionIds（含空）是权威
-  const sc = sessionController;
+  const sc = sessionController; let absent = false;
   for (const k of ['get', 'has', 'exists']) {
     if (!sc || typeof sc[k] !== 'function') continue;
-    let r; try { r = await sc[k](sessionId); } catch { return true; } // 未知 → 保守保留绑定
+    let r; try { r = await sc[k](sessionId); } catch { continue; } // 单个接口抛错 → 继续探其它接口
     if (k === 'get' ? (r !== null && r !== undefined && r !== false) : Boolean(r)) return true;
-    return false; // 明确不存在
+    absent = true; // 明确不存在
   }
-  return true; // 全未知 → 保守
+  return !absent; // 任一明确不存在 → false；全未知/无查询方法 → true（保守）
 }
 
 const nextEpoch = (cur) => (typeof cur === 'number' && Number.isFinite(cur) ? cur + 1 : 1);
