@@ -90,15 +90,14 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
       try { const t = typeof ws.setTitle === 'function' ? await ws.setTitle(title) : false; if (t === false || (t && t.ok === false)) return fail; } catch { return fail; } }
     const workspaceId = ws.id ?? ws.workspaceId;
     if (!str(workspaceId)) return { ok: false, why: 'no-workspace-id', dir };
-    return { ok: true, workspaceId: String(workspaceId), created, dir };
+    return { ok: true, workspaceId: String(workspaceId), workspace: ws, created, dir };
   } catch { return { ok: false, why: 'workspace-failed' }; }
 }
 
-/** 绑定会话三态：sc 抛错→未知→true；存在→true；明确不存在→只看 ws.sessionIds（数组按 includes，否则 false）；仅 sc 无查询方法时才按 ws，查不了→保守 true。 */
-async function sessionAlive({ sessionController, workspaceRegistry, workspaceId, sessionId }) {
-  let ws = null; // 工作区归属权威：ws.sessionIds 是数组（含空）→ 只看 includes，不再因 sc 说存在提前 true
-  try { ws = workspaceRegistry && typeof workspaceRegistry.get === 'function' ? await workspaceRegistry.get(workspaceId) : null; } catch { ws = null; }
-  if (ws && Array.isArray(ws.sessionIds)) return ws.sessionIds.includes(sessionId);
+async function sessionAlive({ sessionController, workspaceRegistry, workspaceId, workspace, sessionId }) {
+  let ws = workspace || null; // 归属权威优先用 ensure 时 list 得到的 ws 实体（get 可能缺失/抛错/空）
+  if (!(ws && Array.isArray(ws.sessionIds))) { try { const g = workspaceRegistry && typeof workspaceRegistry.get === 'function' ? await workspaceRegistry.get(workspaceId) : null; if (g && Array.isArray(g.sessionIds)) ws = g; } catch { /* 查不到 */ } }
+  if (ws && Array.isArray(ws.sessionIds)) return ws.sessionIds.includes(sessionId); // ws.sessionIds（含空）是权威
   const sc = sessionController;
   for (const k of ['get', 'has', 'exists']) {
     if (!sc || typeof sc[k] !== 'function') continue;
@@ -106,7 +105,7 @@ async function sessionAlive({ sessionController, workspaceRegistry, workspaceId,
     if (k === 'get' ? (r !== null && r !== undefined && r !== false) : Boolean(r)) return true;
     return false; // 明确不存在
   }
-  return true; // 无 sc 查询且 ws 无 sessionIds → 保守
+  return true; // 全未知 → 保守
 }
 
 const nextEpoch = (cur) => (typeof cur === 'number' && Number.isFinite(cur) ? cur + 1 : 1);
@@ -135,10 +134,10 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   if (ws.ok !== true) return ws;
   const store = createRoomStore({ root }), wsId = ws.workspaceId;
   const active = store.table().find((x) => isObj(x) && x.scope === HER_SCOPE && x.state === 'active');
-  if (active && str(active.sessionId) && await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, sessionId: active.sessionId })) { clearPending(root); return { ok: true, workspaceId: wsId, sessionId: active.sessionId, reused: true }; }
+  if (active && str(active.sessionId) && await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, workspace: ws.workspace, sessionId: active.sessionId })) { clearPending(root); return { ok: true, workspaceId: wsId, sessionId: active.sessionId, reused: true }; }
   let pend = readPending(root);
   if (pend && (pend.scope !== HER_SCOPE || pend.workspaceId !== wsId)) { clearPending(root); pend = null; } // 归属不符：清掉、不用旧 session
-  if (pend && !(await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, sessionId: pend.sessionId }))) { clearPending(root); pend = null; }
+  if (pend && !(await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, workspace: ws.workspace, sessionId: pend.sessionId }))) { clearPending(root); pend = null; }
   let sessionId = pend && pend.sessionId;
   if (!sessionId) {
     let created; try { created = await sessionController.create({ workspaceId: wsId }); } catch { return { ok: false, why: 'session-create-failed' }; }
@@ -148,13 +147,11 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   const sid = String(sessionId), rnFail = { ok: false, why: 'rename-failed', sessionId: sid, workspaceId: wsId };
   const savePend = () => writePending(root, { sessionId: sid, workspaceId: wsId, scope: HER_SCOPE });
   try { const rn = await sessionController.rename({ sessionId: sid, title }); if (rn === false || (rn && rn.ok === false)) { savePend(); return rnFail; } } catch { savePend(); return rnFail; } // rename 失败：存 pending、不写绑定
-  if (active && str(active.sessionId)) {
-    const sw = await store.swap(HER_SCOPE, active.sessionId, sid, nextEpoch(active.epoch));
+  if (active && str(active.sessionId)) { const sw = await store.swap(HER_SCOPE, active.sessionId, sid, nextEpoch(active.epoch));
     if (!(sw && sw.ok === true)) return { ok: false, why: (sw && sw.why) || 'swap-failed', workspaceId: wsId, sessionId: sid };
     clearPending(root); return { ok: true, workspaceId: wsId, sessionId: sid, created: !pend, swapped: true };
   }
-  const b = await store.bind(HER_SCOPE, sid, 1);
-  if (!(b && b.ok === true)) return { ok: false, why: (b && b.why) || 'bind-failed', workspaceId: wsId, sessionId: sid };
+  const b = await store.bind(HER_SCOPE, sid, 1); if (!(b && b.ok === true)) return { ok: false, why: (b && b.why) || 'bind-failed', workspaceId: wsId, sessionId: sid };
   clearPending(root); return { ok: true, workspaceId: wsId, sessionId: sid, created: !pend };
 }
 
