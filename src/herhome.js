@@ -135,8 +135,7 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   if (ws.ok !== true) return ws;
   const store = createRoomStore({ root }), wsId = ws.workspaceId;
   const active = store.table().find((x) => isObj(x) && x.scope === HER_SCOPE && x.state === 'active');
-  const fbKey = pathKey(root);
-  if (ws.created && active && writeJson(rebindFile(root), { scope: HER_SCOPE, workspaceId: wsId, oldSessionId: active.sessionId, oldEpoch: active.epoch }) !== true) rebindFallback.set(fbKey, { workspaceId: wsId, oldSessionId: active.sessionId, oldEpoch: active.epoch }); // 写失败内存兜底（带旧绑定版本）
+  const fbKey = pathKey(root); if (ws.created && active && writeJson(rebindFile(root), { scope: HER_SCOPE, workspaceId: wsId, oldSessionId: active.sessionId, oldEpoch: active.epoch }) !== true) rebindFallback.set(fbKey, { workspaceId: wsId, oldSessionId: active.sessionId, oldEpoch: active.epoch }); // 写失败内存兜底（带旧绑定版本）
   const rb = readJson(rebindFile(root)); const rbStale = !!(rb && active && (rb.oldSessionId === undefined || rb.oldSessionId !== active.sessionId || (rb.oldEpoch !== undefined && String(rb.oldEpoch) !== String(active.epoch)))); if (rbStale) delJson(rebindFile(root));
   const fb = rebindFallback.get(fbKey); const fbStale = !!(fb && active && (fb.oldSessionId !== active.sessionId || String(fb.oldEpoch) !== String(active.epoch))); if (fbStale) rebindFallback.delete(fbKey);
   const forceRebind = !!(fb && !fbStale) || !!(rb && !rbStale && (rb.workspaceId === wsId || rb.scope === HER_SCOPE));
