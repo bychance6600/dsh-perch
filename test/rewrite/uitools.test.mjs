@@ -70,7 +70,7 @@ test('注册 11 个 perch_* 工具：名字、描述、schema、render', (t) => 
 
 test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单放行、其余拒、disposer 清理', (t) => {
   const { ctx, seen } = makeCtx();
-  const cfg = cfgOf(t);
+  const cfg = cfgOf(t, { binding: { sessionId: 'old-cfg-s', state: 'active', epoch: 1 } });
   const root = dirname(cfg.ledgerFile);
   mkdirSync(join(root, 'rooms'), { recursive: true });
   writeFileSync(join(root, 'rooms', 'rooms.json'), JSON.stringify({ version: 1, rows: [{ scope: 'perch-main', sessionId: 'her-s1', state: 'active', epoch: 1, updatedAt: new Date().toISOString() }], inbox: {} }));
@@ -89,11 +89,11 @@ test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单�
     assert.equal(guard({ name, ...other }), undefined, name + ' other');
     assert.equal(guard({ name, ...noId }), undefined, name + ' noid');
   }
-  assert.ok(guard({ name: 'unknown_tool', agent: { id: 'her-s1' }, cwd: 'D:\\perch' }), 'session id 是主锚，cwd 不推翻');
-  assert.equal(guard({ name: 'unknown_tool', agent: { id: 'lead-s1' }, cwd: join(root, 'home') }), undefined, '非她会话不给 cwd 兜底翻案');
-  // 无 id 时 cwd 兜底：落在她的 home / 工作台内才拦；别处不拦
-  assert.ok(guard({ name: 'unknown_tool', cwd: join(root, 'home') }));
-  assert.equal(guard({ name: 'unknown_tool', cwd: 'D:\\perch' }), undefined);
+  assert.ok(guard({ name: 'unknown_tool', agent: { id: 'her-s1' }, cwd: 'D:\\perch' }), 'session id 是唯一锚，cwd 不参与判定');
+  assert.equal(guard({ name: 'unknown_tool', agent: { id: 'lead-s1' }, cwd: join(root, 'home') }), undefined, '非她 id 即使 cwd 像家也放行');
+  assert.equal(guard({ name: 'unknown_tool', agent: { id: 'old-cfg-s' } }), undefined, 'rooms 有 active 绑定时旧 config.binding 失效');
+  // 无 id → 非她（fail-open）：cwd 再像家也不收窄
+  assert.equal(guard({ name: 'unknown_tool', cwd: join(root, 'home') }), undefined);
   assert.equal(guard({ name: 'unknown_tool', cwd: join(root, 'rooms') }), undefined);
   assert.equal(guard({ name: 'read_image', ...her }), undefined);
   assert.equal(guard({ name: 'read', ...her }), undefined);

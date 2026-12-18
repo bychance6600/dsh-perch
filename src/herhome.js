@@ -48,18 +48,6 @@ function realish(p) {
 function pathKey(p) {
   try { const s = realish(p).replace(/\\/g, '/').replace(/\/+$/, ''); return process.platform === 'win32' ? s.toLowerCase() : s; } catch { return ''; }
 }
-function within(base, target) {
-  const b = pathKey(base), t = pathKey(target); if (!b || !t) return false;
-  const rel = path.relative(b, t); return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep) && !rel.startsWith('../'));
-}
-
-/** cwd 兜底（无 session id 时）：归一化 + realpath 后必须落在她的 home 或工作台目录内；无 root → 不算。 */
-export function herCwdFallback(cwd, root) {
-  try {
-    if (!str(cwd) || !str(root)) return false;
-    return within(path.join(path.resolve(root), 'home'), cwd) || within(herWorkspaceDir(root), cwd);
-  } catch { return false; }
-}
 
 /** 当前 active 绑定（scope 'perch-main'）：{ scope, sessionId, state, epoch } 或 null。 */
 export function herActiveBinding(root) {
@@ -96,7 +84,7 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
   } catch { return { ok: false, why: 'workspace-failed' }; }
 }
 
-/** 绑定会话是否还在宿主：sessionController.get/has/exists 优先；否则看 workspace.sessionIds（非空才判）；查不了保守视为存在。 */
+/** 绑定会话是否还在宿主：sessionController.get/has/exists 优先；否则 ws.sessionIds 是数组（含空）就必须包含它；ws 不可查才保守视为存在。 */
 async function sessionAlive({ sessionController, workspaceRegistry, workspaceId, sessionId }) {
   const sc = sessionController;
   for (const k of ['get', 'has', 'exists']) {
@@ -106,7 +94,7 @@ async function sessionAlive({ sessionController, workspaceRegistry, workspaceId,
   }
   try {
     const ws = workspaceRegistry && typeof workspaceRegistry.get === 'function' ? await workspaceRegistry.get(workspaceId) : null;
-    if (ws && Array.isArray(ws.sessionIds) && ws.sessionIds.length > 0) return ws.sessionIds.includes(sessionId);
+    if (ws && Array.isArray(ws.sessionIds)) return ws.sessionIds.includes(sessionId);
   } catch { /* 查不了 → 保守视为存在 */ }
   return true;
 }

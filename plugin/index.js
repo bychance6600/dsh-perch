@@ -31,7 +31,7 @@ import { assetsStatus, listStickers, importSticker, deleteSticker, STICKER_RULES
 import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
 import { buildIdentityDoc } from '../src/capabilities.js';
 import { formatTimeLine } from '../src/timenow.js';
-import { isHerSession, herCwdFallback, herRootOf, herActiveBinding, ensureHerHome } from '../src/herhome.js';
+import { herRootOf, herActiveBinding, ensureHerHome } from '../src/herhome.js';
 
 export const inject = ['webServer', 'tools', 'systemPrompt'];
 
@@ -125,21 +125,12 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
 
 const HOST_IDENTITY_TEXT = 'You are an AI agent powered by DeepSeek Harness.';
 
-function contextCwd(context) {
-  try {
-    const a = context && typeof context === 'object' ? context : {};
-    const session = a.agent && a.agent.session ? a.agent.session : a.session;
-    const header = session && session.header ? session.header : null;
-    const projection = session && session.projectionValues ? session.projectionValues : null;
-    return String(header && header.cwd || projection && projection.cwd || '');
-  } catch { return ''; }
-}
-
-/** core-228：锚 = session id（唯一判定源）：id ∈ rooms 的 active 绑定，或旧口径 config.binding（active）。 */
+/** core-228：锚 = session id（唯一判定源）。rooms 有 active 绑定 → 只认它（旧 config.binding 完全失效）；rooms 无 active/读不到 → 才回落 active 的 config.binding。 */
 function isHerId(id, config) {
   if (typeof id !== 'string' || id.trim() === '') return false;
   try {
-    if (isHerSession(id, herRootOf(config))) return true;
+    const cur = herActiveBinding(herRootOf(config));
+    if (cur) return cur.sessionId === id;
     const b = config && typeof config === 'object' ? config.binding : null;
     return !!(b && b.state === 'active' && b.sessionId === id);
   } catch { return false; }
@@ -148,11 +139,10 @@ function sessionIdOf(context) {
   try { const s = context && context.session; return s && typeof s.id === 'string' ? s.id : ''; } catch { return ''; }
 }
 
-/** 是她的会话：session id 优先；无 id 才用归一化+realpath 后的 cwd 兜底（落在她的 home/工作台）。 */
+/** 是她的会话：必须 session id 存在且 ∈ 绑定；缺 id → 非她（fail-open，不锁宿主）；cwd 不参与判定。 */
 export function isPerchSessionContext(context, config = {}) {
   const id = sessionIdOf(context);
-  if (id !== '') return isHerId(id, config);
-  try { return herCwdFallback(contextCwd(context), herRootOf(config)); } catch { return false; }
+  return id !== '' && isHerId(id, config);
 }
 
 /** 方案 B：只在她的会话里用同名空段盖掉宿主开场白；其他会话返回宿主原句，不受影响。 */
@@ -179,27 +169,11 @@ const TOOL_DEF_BY_NAME = new Map(TOOL_DEFINITIONS.map((def) => [def.name, def]))
 const OWN_TOOL_SET = new Set(PERCH_TOOLS), HOST_TOOL_SET = new Set(ALLOWED_HOST_TOOLS);
 const TOOL_INTERNAL = '刚才没处理好，等下再试';
 
-/** guard 调用上下文里取 cwd：多形态兜底（execution 本身 / host / agent.session / session / context）。 */
-function guardCwd(execution) {
-  try {
-    const e = execution ?? {};
-    const c = typeof e.cwd === 'string' ? e.cwd
-      : (e.host && typeof e.host.cwd === 'string') ? e.host.cwd
-      : (e.agent && e.agent.session && e.agent.session.header && typeof e.agent.session.header.cwd === 'string') ? e.agent.session.header.cwd
-      : (e.agent && e.agent.session && e.agent.session.projectionValues && typeof e.agent.session.projectionValues.cwd === 'string') ? e.agent.session.projectionValues.cwd
-      : (e.session && e.session.header && typeof e.session.header.cwd === 'string') ? e.session.header.cwd
-      : (e.context && typeof e.context.cwd === 'string') ? e.context.cwd
-      : '';
-    return c;
-  } catch { return ''; }
-}
-
-/** core-228：guard 锚 = execution.agent?.id（与 systemPrompt 的 context.session?.id 同一个 SessionId）；无 id 才 cwd 兜底；拿不到按非她放行并留诊断。 */
+/** core-228：guard 锚 = execution.agent?.id（与 systemPrompt 的 context.session?.id 同一个 SessionId）；缺 id → 非她（fail-open，不锁宿主）；cwd 不参与判定。 */
 function isHerToolGuardScope(execution, config = {}) {
   let id = '';
   try { id = execution && execution.agent && typeof execution.agent.id === 'string' ? execution.agent.id : ''; } catch { id = ''; }
-  if (id !== '') return isHerId(id, config);
-  try { return herCwdFallback(guardCwd(execution), herRootOf(config)); } catch { return false; }
+  return id !== '' && isHerId(id, config);
 }
 
 function toolGuard(execution, config = {}) {
@@ -207,10 +181,10 @@ function toolGuard(execution, config = {}) {
   if (typeof name !== 'string') return undefined;
   if (OWN_TOOL_SET.has(name) || HOST_TOOL_SET.has(name)) return undefined;
   // 只对她的会话生效（fail-closed 拒清单外工具）；其余会话（lead/D:\perch/主人）用宿主自己的工具面（fail-open）。
-  let id = '';
-  try { id = execution && execution.agent && typeof execution.agent.id === 'string' ? execution.agent.id : ''; } catch { id = ''; }
-  if (id === '') { try { console.warn('perch: 工具守卫缺少 session id，按非她的会话放行'); } catch { /* 无 console 也不抛 */ } }
-  if (!isHerToolGuardScope(execution, config)) return undefined;
+  if (!isHerToolGuardScope(execution, config)) {
+    try { if (!(execution && execution.agent && execution.agent.id)) console.warn('perch: 工具守卫缺少 session id，按非她的会话放行'); } catch { /* 无 console 也不抛 */ }
+    return undefined;
+  }
   return { reason: '这个工具现在不能用' };
 }
 
@@ -919,7 +893,8 @@ function mount(ctx, config = {}) {
             const agent = payload && payload.agent;
             if (!agent || !isHerId(agent.id, config)) return;
             const toolsCtx = agent.ctx && agent.ctx.tools;
-            if (toolsCtx && typeof toolsCtx.restrict === 'function') toolsCtx.restrict({ allow: [...ALLOWED_HOST_TOOLS] });
+            // her 工具面 = ALLOWED_HOST_TOOLS ∪ PERCH_TOOLS（含自身 perch 工具，免得 restrict 把它滤掉）。
+            if (toolsCtx && typeof toolsCtx.restrict === 'function') toolsCtx.restrict({ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] });
           } catch { /* 单个 agent 收窄失败不影响 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }

@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, basename } from 'node:path';
+import { join } from 'node:path';
 
 import {
   apply, inject, IDENTITY_SECTION_NAME, IDENTITY_SECTION_ORDER,
-  TIME_SECTION_NAME, TIME_SECTION_ORDER,
+  TIME_SECTION_NAME, TIME_SECTION_ORDER, isPerchSessionContext,
   identityFacts, buildIdentityPrompt, registerIdentityPrompt, registerTimePrompt,
 } from '../../plugin/index.js';
 import { CAPABILITIES, buildIdentityDoc } from '../../src/capabilities.js';
@@ -19,8 +19,6 @@ writeFileSync(join(ROOT, 'rooms', 'rooms.json'), JSON.stringify({ version: 1, ro
 process.on('exit', () => { try { rmSync(ROOT, { recursive: true, force: true }); } catch { /* 已清 */ } });
 const HER_CTX = { session: { id: 'her-s1' } };
 const OTHER_CTX = { session: { id: 'other-s1' } };
-const HER_CWD_CTX = { session: { header: { cwd: join(ROOT, 'home') } } };
-const HER_WORK_CTX = { session: { header: { cwd: join(dirname(ROOT), basename(ROOT) + '-workbench', 'sub') } } };
 
 // core-223：身份文档接线测试，走 plugin 真实运行时路径（apply → ctx.systemPrompt.section → 宿主 assemble 取 text）。
 function host(config = {}) {
@@ -159,13 +157,21 @@ test('方案B：只在她的会话里用同名空段覆盖 harness:identity，�
   assert.equal(textOf({}), 'You are an AI agent powered by DeepSeek Harness.');
   assert.equal(textOf(HER_CTX), '');
   assert.equal(textOf(OTHER_CTX), 'You are an AI agent powered by DeepSeek Harness.');
-  // 无 id 才 cwd 兜底：归一化 + realpath 后落在她的 home/工作台 → 算她；别的 .dsh-perch 路径不算
-  assert.equal(textOf(HER_CWD_CTX), '');
-  assert.equal(textOf(HER_WORK_CTX), '');
+  // 无 session id → 非她（fail-open）：cwd 再像她家也不认
+  assert.equal(textOf({ session: { header: { cwd: join(ROOT, 'home') } } }), 'You are an AI agent powered by DeepSeek Harness.');
   assert.equal(textOf({ session: { header: { cwd: 'C:\\Users\\by_ch\\.dsh-perch\\home' } } }), 'You are an AI agent powered by DeepSeek Harness.');
-  assert.equal(textOf({ session: { header: { cwd: join(ROOT, 'rooms') } } }), 'You are an AI agent powered by DeepSeek Harness.');
   assert.equal(textOf({ session: { header: { cwd: 'D:\\perch' } } }), 'You are an AI agent powered by DeepSeek Harness.');
-  assert.equal(textOf({ agent: { session: { projectionValues: { cwd: 'D:\\perch\\dsh-perch' } } } }), 'You are an AI agent powered by DeepSeek Harness.');
+  // rooms 有 active 绑定 → 旧 config.binding 完全失效；rooms 无 active → 才回落 config.binding
+  const oldCfg = { root: ROOT, binding: { sessionId: 'cfg-s', state: 'active', epoch: 1 } };
+  assert.equal(isPerchSessionContext({ session: { id: 'her-s1' } }, oldCfg), true);
+  assert.equal(isPerchSessionContext({ session: { id: 'cfg-s' } }, oldCfg), false);
+  assert.equal(isPerchSessionContext({ session: { header: { cwd: join(ROOT, 'home') } } }, oldCfg), false);
+  assert.equal(isPerchSessionContext({}, oldCfg), false);
+  assert.equal(isPerchSessionContext({ session: { id: 'cfg-s' } }, { binding: oldCfg.binding }), true);
+  const hb = host({ binding: oldCfg.binding });
+  const hbText = hb.sections.find((x) => x.name === 'harness:identity').text;
+  assert.equal(hbText({ session: { id: 'her-s1' } }), '');
+  assert.equal(hbText({ session: { id: 'cfg-s' } }), 'You are an AI agent powered by DeepSeek Harness.');
 });
 
 
