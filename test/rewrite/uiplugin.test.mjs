@@ -1,10 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import vm from 'node:vm';
 import { apply, inject } from '../../plugin/index.js';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+/** rooms 唯一锚：在临时数据根写 rooms.json active 绑定（scope 'perch-main'）。 */
+function roomsHost(t, rows = [{ scope: 'perch-main', sessionId: 's1', state: 'active', epoch: 1, updatedAt: new Date().toISOString() }]) {
+  const dir = mkdtempSync(join(tmpdir(), 'perch-uipl-')), root = join(dir, '.dsh-perch');
+  mkdirSync(join(root, 'rooms'), { recursive: true });
+  writeFileSync(join(root, 'rooms', 'rooms.json'), JSON.stringify({ version: 1, rows, inbox: {} }));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return root;
+}
 
 function makeHost() {
   const seen = { routes: [], disposers: [] };
@@ -36,23 +46,27 @@ test('host: one exact route, default auth, first entry', () => {
   assert.equal(j.ok, true); assert.equal(j.mode, 'first'); assert.equal(j.reason, 'no-binding'); assert.equal(j.show, true);
 });
 
-test('host: continue with active binding', () => {
+test('host: continue with rooms active binding（旧 config.binding 不生效）', (t) => {
   const { ctx, seen } = makeHost();
-  apply(ctx, { binding: { sessionId: 's1', state: 'active', epoch: 1 } });
+  apply(ctx, { root: roomsHost(t), binding: { sessionId: 'old', state: 'active', epoch: 1 } });
   const j = JSON.parse(ask(seen.routes[0]).body);
   assert.equal(j.ok, true); assert.equal(j.mode, 'continue'); assert.equal(j.target.sessionId, 's1'); assert.equal(j.target.scope, 'perch-main');
+  // 无 rooms 绑定 + 旧 config.binding → 不回落，first
+  const { ctx: ctxB, seen: seenB } = makeHost();
+  apply(ctxB, { binding: { sessionId: 's1', state: 'active', epoch: 1 } });
+  const jB = JSON.parse(ask(seenB.routes[0]).body);
+  assert.equal(jB.mode, 'first'); assert.equal(jB.reason, 'no-binding');
 });
 
-test('host: stop reasons', () => {
+test('host: stop reasons', (t) => {
   const cases = [
-    [{ binding: { sessionId: 's1', state: 'archived', epoch: 1 } }, 'swap-incomplete'],
-    [{ binding: { sessionId: 's1', state: 'active', epoch: 1 }, requestEpoch: 2 }, 'stale-epoch'],
-    [{ binding: { sessionId: 's1', state: 'active', epoch: 1 }, hostSupportsOpenSession: false }, 'no-host-support'],
-    [{ binding: { sessionId: 's1', state: 'active', epoch: 1 }, authorized: false }, 'forbidden'],
+    [{ requestEpoch: 2 }, 'stale-epoch'],
+    [{ hostSupportsOpenSession: false }, 'no-host-support'],
+    [{ authorized: false }, 'forbidden'],
   ];
-  for (const [cfg, reason] of cases) {
+  for (const [extra, reason] of cases) {
     const { ctx, seen } = makeHost();
-    apply(ctx, cfg);
+    apply(ctx, { root: roomsHost(t), ...extra });
     const j = JSON.parse(ask(seen.routes[0]).body);
     assert.equal(j.mode, 'stop', reason); assert.equal(j.reason, reason); assert.equal(j.target, null);
   }
@@ -87,7 +101,7 @@ test('host: handler errors become 500 without internals', () => {
   assert.equal(resBoom.headers['content-type'], 'application/json; charset=utf-8'); assert.equal(resBoom.headers['cache-control'], 'no-store');
   assert.equal(resBoom.body, '{"ok":false,"reason":"server-error"}');
   const { ctx: ctx2, seen: seen2 } = makeHost();
-  apply(ctx2, { get binding() { throw new Error('cfg-boom'); } });
+  apply(ctx2, { get authorized() { throw new Error('cfg-boom'); } });
   const r2 = ask(seen2.routes[0]);
   assert.equal(r2.statusCode, 500); assert.equal(JSON.parse(r2.body).reason, 'server-error');
 });

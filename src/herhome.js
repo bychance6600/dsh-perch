@@ -36,17 +36,25 @@ export function herWorkspaceDir(root) {
   } catch { return null; }
 }
 
-/** realpath，不要求整条存在：从最深的已存在祖先解析再拼回尾巴；失败回原样。 */
+/** realpath（优先 native，junction/symlink 都解析），不要求整条存在：从最深的已存在祖先解析再拼回尾巴；失败回原样。 */
+function realSync(p) { try { return typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native(p) : fs.realpathSync(p); } catch { return null; } }
 function realish(p) {
   try {
     let cur = path.resolve(p); const tail = [];
     for (;;) {
-      try { const real = fs.realpathSync(cur); return tail.length ? path.join(real, ...tail.reverse()) : real; } catch { const up = path.dirname(cur); if (up === cur) return path.resolve(p); tail.push(path.basename(cur)); cur = up; }
+      const real = realSync(cur);
+      if (real !== null) return tail.length ? path.join(real, ...tail.reverse()) : real;
+      const up = path.dirname(cur); if (up === cur) return path.resolve(p); tail.push(path.basename(cur)); cur = up;
     }
   } catch { return p; }
 }
 function pathKey(p) {
   try { const s = realish(p).replace(/\\/g, '/').replace(/\/+$/, ''); return process.platform === 'win32' ? s.toLowerCase() : s; } catch { return ''; }
+}
+/** target 是否在 base 之内（等于算内）。两者都是 pathKey 形状（'/' 分隔）。 */
+function within(base, target) {
+  const rel = path.relative(base, target);
+  return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep) && !rel.startsWith('../'));
 }
 
 /** 当前 active 绑定（scope 'perch-main'）：{ scope, sessionId, state, epoch } 或 null。 */
@@ -70,10 +78,16 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
     if (!dir) return { ok: false, why: 'no-root' };
     const reg = workspaceRegistry;
     if (!reg || typeof reg.create !== 'function') return { ok: false, why: 'no-workspace-registry', dir };
+    if (typeof reg.list !== 'function') return { ok: false, why: 'workspace-list-failed', dir };
+    // 枚举失败/非数组 → 不得 create（不知道已有工作区，建了会重复）。
+    let list; try { list = await reg.list(); } catch { return { ok: false, why: 'workspace-list-failed', dir }; }
+    if (!Array.isArray(list)) return { ok: false, why: 'workspace-list-failed', dir };
+    // 真实路径隔离：解析 junction/symlink 后 workbench 与数据根相等或互相包含 → 不 create / 不沿用。
+    const rk = pathKey(root), wk = pathKey(dir);
+    if (!rk || !wk || within(rk, wk) || within(wk, rk)) return { ok: false, why: 'workspace-dir-unsafe', dir };
     try { fs.mkdirSync(dir, { recursive: true }); } catch { /* create 自己会报 */ }
-    let list = []; try { list = await reg.list(); } catch { /* 按无列表处理 */ }
-    const key = pathKey(dir);
-    let ws = (Array.isArray(list) ? list : []).find((w) => w && pathKey(w.path) === key) || null;
+    const key = wk;
+    let ws = list.find((w) => w && pathKey(w.path) === key) || null;
     const created = !ws;
     if (!ws) { try { ws = await reg.create(dir, title); } catch { return { ok: false, why: 'workspace-create-failed', dir }; } }
     if (!ws) return { ok: false, why: 'workspace-create-failed', dir };

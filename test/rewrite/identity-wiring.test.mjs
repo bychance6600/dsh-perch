@@ -161,13 +161,14 @@ test('方案B：只在她的会话里用同名空段覆盖 harness:identity，�
   assert.equal(textOf({ session: { header: { cwd: join(ROOT, 'home') } } }), 'You are an AI agent powered by DeepSeek Harness.');
   assert.equal(textOf({ session: { header: { cwd: 'C:\\Users\\by_ch\\.dsh-perch\\home' } } }), 'You are an AI agent powered by DeepSeek Harness.');
   assert.equal(textOf({ session: { header: { cwd: 'D:\\perch' } } }), 'You are an AI agent powered by DeepSeek Harness.');
-  // rooms 有 active 绑定 → 旧 config.binding 完全失效；rooms 无 active → 才回落 config.binding
+  // rooms active 是唯一锚：旧 config.binding 不生效；rooms 无 active/读不到 → false（不回落）
   const oldCfg = { root: ROOT, binding: { sessionId: 'cfg-s', state: 'active', epoch: 1 } };
   assert.equal(isPerchSessionContext({ session: { id: 'her-s1' } }, oldCfg), true);
   assert.equal(isPerchSessionContext({ session: { id: 'cfg-s' } }, oldCfg), false);
   assert.equal(isPerchSessionContext({ session: { header: { cwd: join(ROOT, 'home') } } }, oldCfg), false);
   assert.equal(isPerchSessionContext({}, oldCfg), false);
-  assert.equal(isPerchSessionContext({ session: { id: 'cfg-s' } }, { binding: oldCfg.binding }), true);
+  assert.equal(isPerchSessionContext({ session: { id: 'cfg-s' } }, { binding: oldCfg.binding }), false);
+  assert.equal(isPerchSessionContext({ session: { id: 'cfg-s' } }, { root: join(ROOT, 'empty-rooms'), binding: oldCfg.binding }), false);
   const hb = host({ binding: oldCfg.binding });
   const hbText = hb.sections.find((x) => x.name === 'harness:identity').text;
   assert.equal(hbText({ session: { id: 'her-s1' } }), '');

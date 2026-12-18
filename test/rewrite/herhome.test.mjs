@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join, dirname, basename } from 'node:path';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join, dirname, basename } from 'node:path';
 import { ensureHerWorkspace, ensureTalkSession, ensureHerHome, isHerSession, herWorkspaceDir, herActiveBinding, HER_SCOPE } from '../../src/herhome.js';
 import { createRoomStore } from '../../src/roomtx.js';
 import { apply } from '../../plugin/index.js';
@@ -66,6 +66,25 @@ test('降级与重试：缺服务返回 why 不抛；create 失败后可重试�
   assert.equal(r2.ok, true); assert.equal(r2.sessionId, 's-new-1');
   assert.equal((await ensureHerHome({}, {})).why, 'no-root');
   assert.equal((await ensureHerHome({}, { root })).why, 'no-workspace-registry');
+  // 枚举失败/非数组 → workspace-list-failed，不得 create
+  for (const list of [async () => { throw new Error('x'); }, async () => 'nope']) {
+    let creates = 0;
+    const reg = { list, async create() { creates += 1; return { id: 'w' }; } };
+    assert.deepEqual(await ensureHerWorkspace({ workspaceRegistry: reg, root }), { ok: false, why: 'workspace-list-failed', dir: herWorkspaceDir(root) });
+    assert.equal(creates, 0);
+  }
+});
+
+test('工作台真实隔离：workbench junction 指向数据根 → workspace-dir-unsafe 不 create；正常兄弟目录可建', async (t) => {
+  const root = join(tmp(t), '.dsh-perch'), work = herWorkspaceDir(root);
+  mkdirSync(root, { recursive: true });
+  try { symlinkSync(root, work, 'junction'); } catch { return t.skip('本机不能建 junction/symlink'); }
+  let creates = 0; const reg = { async list() { return []; }, async create() { creates += 1; return { id: 'w' }; } };
+  assert.deepEqual(await ensureHerWorkspace({ workspaceRegistry: reg, root }), { ok: false, why: 'workspace-dir-unsafe', dir: work });
+  assert.equal(creates, 0);
+  const h = hostMock(), root2 = rootOf(t);
+  const ws = await ensureHerWorkspace({ workspaceRegistry: h.reg, root: root2 });
+  assert.equal(ws.ok, true); assert.equal(ws.created, true); assert.equal(ws.dir, herWorkspaceDir(root2));
 });
 
 test('换设备：新工作区 sessionIds:[] 旧绑定失效 → 新建 + CAS swap（旧行 retiring、epoch 4→5）；含旧 id 才 reused', async (t) => {
@@ -111,4 +130,33 @@ test('挂载接线：bootstrap 落盘 → entry 现查 rooms 绑定 → agent/cr
   apply(ctx2, { root, requestEpoch: 99 });
   const j2 = ask(routes.filter((x) => x.path === '/perch/api/entry').at(-1));
   assert.equal(j2.mode, 'stop'); assert.equal(j2.reason, 'stale-epoch'); assert.equal(j2.target, null);
+  // 无 rooms 绑定 + 旧 config.binding → 不回落：first
+  const routes3 = [];
+  const ctx3 = { webServer: { register(route) { routes3.push(route); return () => {}; } }, effect(fn) { return fn(); } };
+  apply(ctx3, { root: rootOf(t), binding: { sessionId: 'cfg-s', state: 'active', epoch: 1 } });
+  const j3 = ask(routes3.find((x) => x.path === '/perch/api/entry'));
+  assert.equal(j3.mode, 'first'); assert.equal(j3.reason, 'no-binding');
+});
+
+test('创建期间 agent/created 先挂起，bootstrap 绑定落盘后按 rooms 补 restrict', async (t) => {
+  const root = rootOf(t), wsList = [], listeners = {}, restricted = [];
+  let release; const gate = new Promise((r) => { release = r; });
+  const reg = {
+    async list() { await gate; return wsList.slice(); },
+    async get(id) { return wsList.find((w) => w.id === id) || null; },
+    async create(dir, title) { const w = { id: 'w1', path: dir, title, sessionIds: [], async setTitle() {} }; wsList.push(w); return w; },
+  };
+  const sc = { async create() { return { sessionId: 's-1' }; }, async rename() {} };
+  const ctx = {
+    webServer: { register() { return () => {}; } },
+    tools: { register() { return () => {}; }, guard() { return () => {}; } },
+    on(n, f) { listeners[n] = f; return () => {}; }, effect(fn) { return fn(); }, workspaceRegistry: reg, sessionController: sc,
+  };
+  apply(ctx, { root });
+  listeners['agent/created']({ agent: { id: 's-1', ctx: { tools: { restrict(x) { restricted.push(x); } } } } });
+  assert.equal(restricted.length, 0);
+  release();
+  for (let i = 0; i < 200 && !herActiveBinding(root); i += 1) await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(restricted.length, 1); assert.deepEqual(restricted[0], { allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] });
 });

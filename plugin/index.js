@@ -125,15 +125,23 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
 
 const HOST_IDENTITY_TEXT = 'You are an AI agent powered by DeepSeek Harness.';
 
-/** core-228：锚 = session id（唯一判定源）。rooms 有 active 绑定 → 只认它（旧 config.binding 完全失效）；rooms 无 active/读不到 → 才回落 active 的 config.binding。 */
+/** core-228：锚 = session id（唯一判定源）= rooms 当前 active 绑定（scope 'perch-main'）；rooms 无 active/读不到 → false，不回落 config.binding。 */
 function isHerId(id, config) {
-  if (typeof id !== 'string' || id.trim() === '') return false;
   try {
+    if (typeof id !== 'string' || id.trim() === '') return false;
     const cur = herActiveBinding(herRootOf(config));
-    if (cur) return cur.sessionId === id;
-    const b = config && typeof config === 'object' ? config.binding : null;
-    return !!(b && b.state === 'active' && b.sessionId === id);
+    return !!cur && cur.sessionId === id;
   } catch { return false; }
+}
+
+/** 只对她的 agent 调 agent.ctx.tools.restrict；her 工具面 = ALLOWED_HOST_TOOLS ∪ PERCH_TOOLS（含自身 perch 工具，免得被滤掉）。 */
+function restrictAgent(agent, config) {
+  try {
+    if (!agent || !isHerId(agent.id, config)) return false;
+    const toolsCtx = agent.ctx && agent.ctx.tools;
+    if (toolsCtx && typeof toolsCtx.restrict === 'function') { toolsCtx.restrict({ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] }); return true; }
+  } catch { /* 单个 agent 收窄失败不影响 */ }
+  return false;
 }
 function sessionIdOf(context) {
   try { const s = context && context.session; return s && typeof s.id === 'string' ? s.id : ''; } catch { return ''; }
@@ -757,12 +765,16 @@ function mount(ctx, config = {}) {
   registerTimePrompt(ctx, config);
   registerHarnessShield(ctx, config);
   // core-228 挂载期 bootstrap：自动确保「她的家」工作区 + 「跟她说话」会话 + rooms 绑定；失败降级，不阻断挂载。
+  // agent/created 若在 create 期间（绑定落盘前）就触发，先存下来，bootstrap 收尾后再按 rooms 绑定补 restrict。
+  const pendingAgents = []; let bootstrapped = false;
   try {
     const p = ensureHerHome(ctx, config);
     if (p && typeof p.then === 'function') p.then((out) => {
+      bootstrapped = true;
+      for (const a of pendingAgents.splice(0)) restrictAgent(a, config);
       try { if (out && out.ok !== true && !['no-root', 'no-workspace-registry', 'no-session-controller'].includes(out.why)) console.warn('perch: 她的家/会话 bootstrap 未完成：' + String(out.why)); } catch { /* 无 console 也不抛 */ }
-    }).catch(() => {});
-  } catch { /* 降级不阻断 */ }
+    }).catch(() => { bootstrapped = true; });
+  } catch { bootstrapped = true; /* 降级不阻断 */ }
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };
@@ -788,9 +800,8 @@ function mount(ctx, config = {}) {
             return;
           }
           const cfg = config || {};
-          // core-228：现查 rooms 绑定（active scope 'perch-main'）；没有再旧口径 config.binding；交互期不自动建房。
-          let binding = herActiveBinding(herRootOf(cfg));
-          if (binding === null && cfg != null && 'binding' in cfg) binding = cfg.binding;
+          // core-228：现查 rooms 绑定（active scope 'perch-main'）是唯一来源；无绑定 → binding=null（first/安全停止）；不回落 config.binding。
+          const binding = herActiveBinding(herRootOf(cfg));
           const rule = continueEntry({
             scope: 'perch-main',
             binding,
@@ -891,10 +902,9 @@ function mount(ctx, config = {}) {
         add(ctx.on('agent/created', (payload) => {
           try {
             const agent = payload && payload.agent;
-            if (!agent || !isHerId(agent.id, config)) return;
-            const toolsCtx = agent.ctx && agent.ctx.tools;
-            // her 工具面 = ALLOWED_HOST_TOOLS ∪ PERCH_TOOLS（含自身 perch 工具，免得 restrict 把它滤掉）。
-            if (toolsCtx && typeof toolsCtx.restrict === 'function') toolsCtx.restrict({ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] });
+            if (restrictAgent(agent, config)) return;
+            // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定补收窄
+            if (!bootstrapped && agent && agent.id && agent.ctx && agent.ctx.tools && typeof agent.ctx.tools.restrict === 'function' && pendingAgents.length < 32) pendingAgents.push(agent);
           } catch { /* 单个 agent 收窄失败不影响 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }
