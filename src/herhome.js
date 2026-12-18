@@ -124,7 +124,7 @@ export function ensureTalkSession(opts = {}) {
 const pendFile = (root) => path.join(root, 'rooms', 'pending-session.json'), rebindFile = (root) => path.join(root, 'rooms', 'rebind.json');
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const writeJson = (file, p) => { try { const t = file + '.tmp-' + process.pid; fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(t, JSON.stringify(p)); fs.renameSync(t, file); return true; } catch { return false; } };
-const rebindFallback = new Set();
+const rebindFallback = new Map();
 const delJson = (file) => { try { fs.unlinkSync(file); } catch { /* 无 */ } };
 
 async function ensureTalkOnce({ workspaceRegistry, sessionController, root, title = HER_SESSION_TITLE } = {}) {
@@ -135,9 +135,11 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   if (ws.ok !== true) return ws;
   const store = createRoomStore({ root }), wsId = ws.workspaceId;
   const active = store.table().find((x) => isObj(x) && x.scope === HER_SCOPE && x.state === 'active');
-  if (ws.created && active && writeJson(rebindFile(root), { scope: HER_SCOPE, workspaceId: wsId, oldSessionId: active.sessionId, oldEpoch: active.epoch }) !== true) rebindFallback.add(root); // 写失败仍内存兜底强制重绑
+  const fbKey = pathKey(root);
+  if (ws.created && active && writeJson(rebindFile(root), { scope: HER_SCOPE, workspaceId: wsId, oldSessionId: active.sessionId, oldEpoch: active.epoch }) !== true) rebindFallback.set(fbKey, { workspaceId: wsId, oldSessionId: active.sessionId, oldEpoch: active.epoch }); // 写失败内存兜底（带旧绑定版本）
   const rb = readJson(rebindFile(root)); const rbStale = !!(rb && active && (rb.oldSessionId === undefined || rb.oldSessionId !== active.sessionId || (rb.oldEpoch !== undefined && String(rb.oldEpoch) !== String(active.epoch)))); if (rbStale) delJson(rebindFile(root));
-  const forceRebind = rebindFallback.has(root) || !!(rb && !rbStale && (rb.workspaceId === wsId || rb.scope === HER_SCOPE));
+  const fb = rebindFallback.get(fbKey); const fbStale = !!(fb && active && (fb.oldSessionId !== active.sessionId || String(fb.oldEpoch) !== String(active.epoch))); if (fbStale) rebindFallback.delete(fbKey);
+  const forceRebind = !!(fb && !fbStale) || !!(rb && !rbStale && (rb.workspaceId === wsId || rb.scope === HER_SCOPE));
   if (active && !ws.created && !forceRebind && str(active.sessionId) && await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, workspace: ws.workspace, sessionId: active.sessionId })) { delJson(pendFile(root)); return { ok: true, workspaceId: wsId, sessionId: active.sessionId, reused: true }; }
   let pend = readJson(pendFile(root)); if (!(pend && str(pend.sessionId))) pend = null;
   if (pend && (ws.created || pend.scope !== HER_SCOPE || pend.workspaceId !== wsId)) { delJson(pendFile(root)); pend = null; } // 归属不符/新工作区：清掉、不用旧 session
@@ -153,10 +155,10 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   try { const rn = await sessionController.rename({ sessionId: sid, title }); if (rn === false || (rn && rn.ok === false)) { savePend(); return rnFail; } } catch { savePend(); return rnFail; } // rename 失败：存 pending、不写绑定
   if (active && str(active.sessionId)) { const sw = await store.swap(HER_SCOPE, active.sessionId, sid, nextEpoch(active.epoch));
     if (!(sw && sw.ok === true)) return { ok: false, why: (sw && sw.why) || 'swap-failed', workspaceId: wsId, sessionId: sid };
-    delJson(pendFile(root)); delJson(rebindFile(root)); rebindFallback.delete(root); return { ok: true, workspaceId: wsId, sessionId: sid, created: !pend, swapped: true };
+    delJson(pendFile(root)); delJson(rebindFile(root)); rebindFallback.delete(fbKey); return { ok: true, workspaceId: wsId, sessionId: sid, created: !pend, swapped: true };
   }
   const b = await store.bind(HER_SCOPE, sid, 1); if (!(b && b.ok === true)) return { ok: false, why: (b && b.why) || 'bind-failed', workspaceId: wsId, sessionId: sid };
-  delJson(pendFile(root)); delJson(rebindFile(root)); rebindFallback.delete(root); return { ok: true, workspaceId: wsId, sessionId: sid, created: !pend };
+  delJson(pendFile(root)); delJson(rebindFile(root)); rebindFallback.delete(fbKey); return { ok: true, workspaceId: wsId, sessionId: sid, created: !pend };
 }
 
 export async function ensureHerHome(ctx = {}, config = {}) {
