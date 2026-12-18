@@ -890,7 +890,7 @@ function mount(ctx, config = {}) {
             const agent = payload && payload.agent;
             if (restrictAgent(agent, config)) return;
             // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定补收窄
-            if (!bootstrapped && agent && agent.id && pendingAgents.length < 32) pendingAgents.push(agent);
+            if (!bootstrapped && agent && agent.id) pendingAgents.push(agent);
           } catch { /* 单个 agent 收窄失败不影响 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }
