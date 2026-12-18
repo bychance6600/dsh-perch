@@ -82,7 +82,8 @@ Star the repo — it is what keeps her growing.
 
 **Who she is follows only from what she has lived through.** Rules:
 
-- No personality sliders, affinity scores, or persona input boxes — any path that lets you directly specify "who she is" does not exist
+- **Personhood has no configuration menu**: there is no "you are a gentle…" box to fill — any path that lets you directly specify "who she is" does not exist
+- No personality sliders, affinity scores, or persona input boxes
 - What you say is only something she heard; for it to become her judgment it must carry a source
 - Forgetting is not deleting rows; it is lowering recall. The original text stays in the ledger
 

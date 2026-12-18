@@ -30,12 +30,16 @@ import { redactUrl } from '../src/sourcecollect.js';
 import { assetsStatus, listStickers, importSticker, deleteSticker, STICKER_RULES } from '../src/settingsapi.js';
 import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
 import { buildIdentityDoc } from '../src/capabilities.js';
+import { formatTimeLine } from '../src/timenow.js';
 
 export const inject = ['webServer', 'tools', 'systemPrompt'];
 
 /** 身份文档（常驻）走宿主系统提示词段（core-223）：宿主组装 prompt 时纳入，不进对话历史。 */
 export const IDENTITY_SECTION_NAME = 'perch:identity';
 export const IDENTITY_SECTION_ORDER = 100;
+/** core-226：时间注入节，排在身份节之后；时间只是环境信息（不写账本、不是经历）。 */
+export const TIME_SECTION_NAME = 'perch:time';
+export const TIME_SECTION_ORDER = 101;
 
 /** 住处事实：只有能过 identityProblems 的自然语句才进文档（不写路径/数字/字段名/禁令）。 */
 const IDENTITY_PLACE_FACT = '我住在一台常开的电脑里。';
@@ -71,6 +75,18 @@ export function identityFacts(config = {}) {
  */
 export function buildIdentityPrompt({ config = {}, brief = null } = {}) {
   return buildIdentityDoc({ facts: identityFacts(config), brief });
+}
+
+/** core-226：把「现在是」节注册进宿主 systemPrompt；组装失败/宿主缺服务/时间取不出 → 不注册、不崩。 */
+export function registerTimePrompt(ctx) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.section !== 'function') return null;
+    return sp.section({
+      name: TIME_SECTION_NAME, order: TIME_SECTION_ORDER,
+      text: () => formatTimeLine({}) ?? '', interpolate: false,
+    });
+  } catch { return null; }
 }
 
 /** 把身份段注册进宿主 systemPrompt（实际组装入口）；组装失败/宿主没有该服务时不注册、不崩。 */
@@ -714,6 +730,7 @@ function mount(ctx, config = {}) {
   const effect = (fn, name) => { try { if (typeof ctx.effect === 'function') return ctx.effect(fn, name); return fn(); } catch { return undefined; } };
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
+  registerTimePrompt(ctx);
   registerHarnessShield(ctx);
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
