@@ -158,7 +158,7 @@ window.__ModuleLoader__.load({
     function rdDay(v) { if (typeof v !== 'string' || v === '') return '—'; const d = new Date(v); return Number.isNaN(d.getTime()) ? v : d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日'; }
     function rdEvidence(ep) { const k = EP[ep] ? ep : ''; return k ? h('span', { className: 'evidence ' + k }, EP[k]) : null; }
     const RD_WHO = { her: '她', owner: '你', other: '别人', world: '外部', person: '某个人' };
-    const RD_CH = { qq: 'QQ', web: '网页', dsh: '当前对话', tool: '工具', ledger: '账本', cli: '终端', api: '接口', 'owner-import': '主人导入' };
+    const RD_CH = { qq: 'QQ', web: '网页', dsh: '当前对话', tool: '工具', ledger: '账本', cli: '终端', api: '接口', 'owner-import': '主人导入', bili: 'B站' };
     function rdChannel(ch) {
       if (typeof ch !== 'string') return '';
       const v = ch.trim();
@@ -172,10 +172,45 @@ window.__ModuleLoader__.load({
       const s = (b && b.source) || (it && it.source) || {};
       const kind = typeof s.kind === 'string' ? s.kind.trim() : '';
       const chRaw = typeof s.channel === 'string' ? s.channel.trim() : '';
+      const raw = b && typeof b.body === 'string' ? b.body : '';
       const isSys = kind === 'system' || /^(sched|schedule|scheduler|timer|heartbeat|cron)$/i.test(chRaw);
-      const who = isSys ? '' : (RD_WHO[kind] || '');
-      const ch = isSys ? '' : rdChannel(chRaw);
-      return [isSys ? '系统记录' : '对话', who, ch].filter((x) => x !== '').join(' · ');
+      if (isSys) return '系统记录';
+      const ch = rdChannel(chRaw) || (kind === 'world' && /^\[(?:web_search|web_fetch|look)\]/i.test(raw) ? '网页' : '');
+      if (kind === 'world') return ['看见', ch].filter((x) => x !== '').join(' · ');
+      return ['对话', RD_WHO[kind] || '', ch].filter((x) => x !== '').join(' · ');
+    }
+    const RD_WAKE_OUT = { ok: '这次自己的时间顺利结束', interrupted: '这次自己的时间被打断了', abandoned: '这次自己的时间没有继续', timeout: '这次自己的时间等太久，先不等了' };
+    const RD_LEGACY = [
+      [/^sched:/, () => '排好了这一天的安排'],
+      [/^wake:/, () => '到了可以自己开口的时间'],
+      [/^fired:/, () => '到了可以自己开口的时间'],
+      [/^looked:/, () => '她去看了个视频'],
+      [/^look:/, () => '她准备去看个视频'],
+      [/^watched:/, () => '她看完了一个视频'],
+      [/^seen:/, () => '她看到了新内容'],
+      [/^browsed?:/, () => '她翻了一些新内容'],
+      [/^searched:/, (s) => '她去搜了「' + (s.length > 49 ? s.slice(9, 49) + '…' : s.slice(9)) + '」'],
+      [/^rotate:/, () => '换了一段新的对话'],
+      [/^diary:/, () => '写下了这一天的日记'],
+      [/^letter:/, () => '留下一封信'],
+      [/^surfaced:/, () => '想起了一件旧事'],
+      [/^sleep:/, () => '去休息了'],
+      [/^ask-ok:/, () => '同意了一件事'],
+      [/^import-told:/, () => '把旧事讲给她听'],
+      [/^import-mark:/, () => '导入了一段旧记录'],
+      [/^quiet:/, () => '安静了一会儿'],
+    ];
+    function rdTodayBody(b) {
+      const raw = b && typeof b.body === 'string' ? b.body : '';
+      if (raw === '') return '';
+      let m = /^wake-opportunity \d{4}-\d{2}-\d{2}#(\d+)$/.exec(raw);
+      if (m) return '给了她一次自己开口的时间（第 ' + (Number(m[1]) + 1) + ' 次）';
+      m = /^wake-outcome ([a-z]+)$/.exec(raw);
+      if (m) return RD_WAKE_OUT[m[1]] || '自己的时间结束了';
+      if (/^wake-context-selected\s/.test(raw)) return '为这次开口翻了翻记得的事';
+      for (const [re, fn] of RD_LEGACY) if (re.test(raw)) return fn(raw);
+      if (/^[a-z][a-z0-9_-]*(?::|#)/.test(raw)) return '系统做了一件事';
+      return raw;
     }
     function rdEmpty(msg) { return h('div', { className: 'empty rd-empty' }, pmIcon('leaf', 'rd-empty-ico'), h('h3', { className: 'rd-empty-text' }, msg)); }
     const RD_NAV = [['today', '今天', 'onToday'], ['overview', '总览', 'onOverview'], ['relations', '关系', 'onRelations'], ['status', '记忆状态', 'onStatus'], ['entities', '实体', 'onEntities']];
@@ -223,12 +258,13 @@ window.__ModuleLoader__.load({
       const t = view.today;
       const shownDate = (t && t.range && t.range.date) || date;
       const todayStr = ymd(new Date());
+      const dayWord = date === todayStr ? '今天' : '这一天';
       let content;
-      if (view.busy) content = h('p', { className: 'perch-note rd-note' }, '正在翻今天的记录…');
+      if (view.busy) content = h('p', { className: 'perch-note rd-note' }, '正在翻' + dayWord + '的记录…');
       else if (view.denied) content = h('p', { className: 'perch-note perch-error rd-note', role: 'alert' }, DENY_TEXT);
       else if (view.fail || !t) content = h('p', { className: 'perch-note perch-error rd-note', role: 'alert' }, FAIL_TEXT);
-      else if (t.state === 'no-visible') content = rdEmpty('今天没有可看的记录');
-      else if (t.state === 'visible-no-speech' && t.coverage === 'complete') content = rdEmpty('今天有活动，但她没开口');
+      else if (t.state === 'no-visible') content = rdEmpty(dayWord + '没有可看的记录');
+      else if (t.state === 'visible-no-speech' && t.coverage === 'complete') content = rdEmpty(dayWord + '有活动，但她没开口');
       else {
         const logs = [];
         for (const it of (Array.isArray(t.items) ? t.items : [])) {
@@ -242,7 +278,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'logtime rd-time' }, rdTime(when), h('i', { 'aria-hidden': 'true' })),
             h('div', { className: 'rd-log-main' },
               ev || meta ? h('small', { className: 'rd-log-meta' }, ev, meta || null) : null,
-              h('h3', { className: 'perch-day-body' }, typeof b.body === 'string' ? b.body : ''),
+              h('h3', { className: 'perch-day-body' }, rdTodayBody(b)),
               b.truncated === true ? h('small', { className: 'clip rd-clip' }, '仅显示部分原文') : null)));
         }
         content = logs.length > 0 ? h('div', { className: 'rd-logs' }, logs) : null;
@@ -346,7 +382,8 @@ window.__ModuleLoader__.load({
       const srcLine = src ? relSrcReadable(src) : '';
       if (srcLine) {
         const open = openMap[id] === true;
-        nodes.push(h('button', { key: 'tog', type: 'button', className: 'textlink rd-src-toggle', 'aria-expanded': open ? 'true' : 'false', onClick: () => toggle(id) }, opt.toggleLabel || '查看出处'));
+        const closedLabel = opt.toggleLabel || '查看出处';
+        nodes.push(h('button', { key: 'tog', type: 'button', className: 'textlink rd-src-toggle', 'aria-expanded': open ? 'true' : 'false', onClick: () => toggle(id) }, open ? '收起出处' : closedLabel));
         if (open) nodes.push(h('p', { key: 'src', className: 'rd-source' }, srcLine));
       }
       return nodes;
@@ -610,21 +647,29 @@ window.__ModuleLoader__.load({
       const names = []; try { if (aliases && typeof aliases === 'object') for (const k of Object.keys(aliases)) if (k.trim() !== '' && aliases[k] === personId) names.push(k); } catch { /* keep */ }
       return names.length > 0 ? names.join('/') : '未命名人物';
     }
-    function entLabel(personId, aliases, when) {
-      const n = displayName(personId, aliases);
-      if (n !== '未命名人物') return n;
-      const w = rdWhen(when);
-      return w !== '' ? n + '（' + w.split(' ')[0] + '）' : n;
+    function entLabel(personId, aliases) {
+      return displayName(personId, aliases);
     }
-    function catRefs(refs) {
+    function catRefs(refs, sources) {
       const ids = Array.isArray(refs) ? refs.filter((id) => typeof id === 'string' && id !== '') : [];
-      return ids.length > 0 ? '引用：' + ids.join(', ') : '';
+      if (ids.length === 0) return '';
+      const parts = [];
+      for (const id of ids) {
+        const src = sources && typeof sources === 'object' ? sources[id] : null;
+        const line = src ? relSrcReadable(src) : '';
+        if (line !== '') parts.push(line.replace(/^出处：/, ''));
+      }
+      return parts.length > 0 ? '出处：' + parts.join('；') : '出处：' + ids.length + ' 条记录';
     }
+    const CAT_FIELD = { personId: '人物', lastTs: '最近出现', alias: '别名', canonical: '指向', subject: '关于', body: '内容', ts: '时间' };
+    const CAT_STATUS = { stated: '原话', revised: '改口' };
     function catField(k, v) {
       if (v === undefined || v === null || (typeof v === 'object' && !Array.isArray(v))) return null;
-      return h('p', { className: 'perch-cat-field', key: 'f-' + k }, k + '：' + (Array.isArray(v) ? v.filter((x) => typeof x === 'string').join(', ') : String(v)));
+      const label = CAT_FIELD[k] || k;
+      const val = Array.isArray(v) ? v.filter((x) => typeof x === 'string').join(', ') : String(v);
+      return h('p', { className: 'perch-cat-field', key: 'f-' + k }, label + '：' + val);
     }
-    function catDetail(detail, cat, aliases) {
+    function catDetail(detail, cat, aliases, sources) {
       if (!detail) return null;
       let body;
       if (detail.busy) body = h('p', { className: 'perch-note' }, '正在读…');
@@ -632,18 +677,23 @@ window.__ModuleLoader__.load({
       else {
         const d = detail.data || {}, entry = d.entry && typeof d.entry === 'object' ? d.entry : {}, kind = typeof d.kind === 'string' ? d.kind : '';
         const fields = [];
-        for (const k of ['personId', 'lastTs', 'alias', 'canonical', 'subject', 'body', 'ts', 'refs', 'status']) {
+        for (const k of ['personId', 'lastTs', 'alias', 'canonical', 'subject', 'body', 'ts']) {
           let v = entry[k];
           if ((k === 'lastTs' || k === 'ts') && typeof v === 'string') { const w = rdWhen(v); if (w === '') continue; v = w; }
+          if ((k === 'personId' || k === 'canonical' || k === 'subject') && typeof v === 'string') v = displayName(v, aliases);
           const f = catField(k, v); if (f) fields.push(f);
         }
+        if (typeof entry.status === 'string' && entry.status !== '') fields.push(h('p', { className: 'perch-cat-field', key: 'f-status' }, '状态：' + (CAT_STATUS[entry.status] || entry.status)));
+        const refLine = catRefs(entry.refs, sources);
+        if (refLine !== '') fields.push(h('p', { className: 'perch-cat-field perch-cat-refs', key: 'f-refs' }, refLine));
         const related = [];
         if (kind === 'person' && Array.isArray(cat.impressions)) for (const imp of cat.impressions) {
           if (!imp || imp.subject !== entry.personId || typeof imp.id !== 'string') continue;
-          const rl = catRefs(imp.refs);
-          related.push(h('li', { className: 'perch-cat-row', key: 'rel-' + imp.id }, h('span', { className: 'perch-cat-name' }, entLabel(imp.subject, aliases, imp.ts)), h('span', { className: 'perch-cat-body' }, typeof imp.body === 'string' ? imp.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null));
+          const rl = catRefs(imp.refs, sources);
+          const when = rdWhen(imp.ts);
+          related.push(h('li', { className: 'perch-cat-row', key: 'rel-' + imp.id }, h('span', { className: 'perch-cat-name' }, entLabel(imp.subject, aliases)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null, h('span', { className: 'perch-cat-body' }, typeof imp.body === 'string' ? imp.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null));
         }
-        const label = KIND_LABEL[kind] ? KIND_LABEL[kind] + '（' + kind + '）' : (kind || '—');
+        const label = KIND_LABEL[kind] || '记录';
         body = h('div', null, h('p', { className: 'perch-cat-kind' }, '类型：' + label), fields,
           kind === 'person' ? h('div', { className: 'perch-cat-related' }, h('h3', { className: 'perch-cat-h' }, '关联印象'), related.length > 0 ? h('ul', { className: 'perch-cat-list' }, related) : h('p', { className: 'perch-note' }, '还没有印象')) : null);
       }
@@ -660,7 +710,17 @@ window.__ModuleLoader__.load({
           let r; try { r = await api.fetchCatalog(); } catch { r = null; }
           if (seq.current !== mine) return;
           if (deniedOf(r)) { setView({ busy: false, denied: true }); return; }
-          setView(r && r.ok === true ? { busy: false, catalog: r } : { busy: false, fail: true });
+          if (!r || r.ok !== true) { setView({ busy: false, fail: true }); return; }
+          const ids = [];
+          const add = (list) => { for (const it of (Array.isArray(list) ? list : [])) for (const id of (Array.isArray(it && it.refs) ? it.refs : [])) if (typeof id === 'string' && id !== '' && ids.indexOf(id) < 0) ids.push(id); };
+          const sf = r.self && typeof r.self === 'object' ? r.self : {};
+          add(r.impressions); add(sf.statements); add(sf.boundaries); add(sf.milestones);
+          let s = { ok: true, items: [] };
+          if (ids.length > 0) { try { s = await api.fetchSources(ids); } catch { s = null; } if (seq.current !== mine) return; }
+          if (deniedOf(s)) { setView({ busy: false, denied: true }); return; }
+          const src = {};
+          if (s && s.ok === true && Array.isArray(s.items)) for (const item of s.items) if (item && typeof item.id === 'string') src[item.id] = item;
+          setView({ busy: false, catalog: r, sources: src });
         })();
       }
       useEffect(() => { load(); return () => { seq.current += 1; dseq.current += 1; }; }, []);
@@ -670,7 +730,20 @@ window.__ModuleLoader__.load({
           let r; try { r = await api.fetchCatalogRef(id); } catch { r = null; }
           if (dseq.current !== mine) return;
           if (deniedOf(r)) { seq.current += 1; setDetail(null); setView({ busy: false, denied: true }); return; }
-          setDetail(r && r.ok === true ? { busy: false, data: r } : { busy: false, fail: true });
+          if (!r || r.ok !== true) { setDetail({ busy: false, fail: true }); return; }
+          const ent = r.entry && typeof r.entry === 'object' ? r.entry : {};
+          const have = view.sources && typeof view.sources === 'object' ? view.sources : {};
+          const need = (Array.isArray(ent.refs) ? ent.refs : []).filter((x) => typeof x === 'string' && x !== '' && !have[x]);
+          if (need.length > 0) {
+            let s = null; try { s = await api.fetchSources(need); } catch { s = null; }
+            if (dseq.current !== mine) return;
+            if (deniedOf(s)) { seq.current += 1; setDetail(null); setView({ busy: false, denied: true }); return; }
+            if (s && s.ok === true && Array.isArray(s.items)) {
+              const add = {}; for (const item of s.items) if (item && typeof item.id === 'string') add[item.id] = item;
+              setView((v) => Object.assign({}, v, { sources: Object.assign({}, v.sources || {}, add) }));
+            }
+          }
+          setDetail({ busy: false, data: r });
         })();
       }
       let content;
@@ -678,24 +751,25 @@ window.__ModuleLoader__.load({
       else if (view.denied) content = h('p', { className: 'perch-note perch-error rd-note', role: 'alert' }, DENY_TEXT);
       else if (view.fail) content = h('p', { className: 'perch-note perch-error rd-note', role: 'alert' }, ENT_FAIL);
       else {
-        const cat = view.catalog || {}, aliases = cat.aliases && typeof cat.aliases === 'object' ? cat.aliases : {}, people = Array.isArray(cat.people) ? cat.people : [], impressions = Array.isArray(cat.impressions) ? cat.impressions : [], self = cat.self && typeof cat.self === 'object' ? cat.self : {};
+        const cat = view.catalog || {}, aliases = cat.aliases && typeof cat.aliases === 'object' ? cat.aliases : {}, people = Array.isArray(cat.people) ? cat.people : [], impressions = Array.isArray(cat.impressions) ? cat.impressions : [], self = cat.self && typeof cat.self === 'object' ? cat.self : {}, sources = view.sources && typeof view.sources === 'object' ? view.sources : {};
         const section = (key, title, emptyText, rows) => h('section', { className: 'entry rd-entry perch-cat-sec perch-cat-' + key, key }, h('h2', { className: 'perch-cat-h rd-group-title' }, title), rows.length > 0 ? h('ul', { className: 'perch-cat-list rd-cat-list' }, rows) : h('p', { className: 'perch-note perch-cat-empty' }, emptyText));
         const personRows = [], impressionRows = [];
         for (const p of people) {
           if (!p || typeof p.personId !== 'string' || p.personId === '') continue;
           const when = rdWhen(p.lastTs);
-          personRows.push(h('li', { key: 'p-' + p.personId, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-person', onClick: () => open(p.personId) }, h('span', { className: 'perch-cat-name' }, entLabel(p.personId, aliases, p.lastTs)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null)));
+          personRows.push(h('li', { key: 'p-' + p.personId, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-person', onClick: () => open(p.personId) }, h('span', { className: 'perch-cat-name' }, entLabel(p.personId, aliases)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null)));
         }
         for (const im of impressions) {
           if (!im || typeof im.id !== 'string' || im.id === '') continue;
-          const rl = catRefs(im.refs);
-          impressionRows.push(h('li', { key: 'i-' + im.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-impression', onClick: () => open(im.id) }, h('span', { className: 'perch-cat-name' }, entLabel(im.subject, aliases, im.ts)), h('span', { className: 'perch-cat-body' }, typeof im.body === 'string' ? im.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
+          const rl = catRefs(im.refs, sources);
+          const when = rdWhen(im.ts);
+          impressionRows.push(h('li', { key: 'i-' + im.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-impression', onClick: () => open(im.id) }, h('span', { className: 'perch-cat-name' }, entLabel(im.subject, aliases)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null, h('span', { className: 'perch-cat-body' }, typeof im.body === 'string' ? im.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
         }
         const group = (key, title, list) => {
           const rows = [];
           for (const it of (Array.isArray(list) ? list : [])) {
             if (!it || typeof it.id !== 'string' || it.id === '') continue;
-            const rl = catRefs(it.refs);
+            const rl = catRefs(it.refs, sources);
             const when = rdWhen(it.ts);
             rows.push(h('li', { key: key + '-' + it.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-' + key, onClick: () => open(it.id) }, when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null, h('span', { className: 'perch-cat-body' }, typeof it.body === 'string' ? it.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
           }
@@ -703,7 +777,7 @@ window.__ModuleLoader__.load({
         };
         content = h('div', { className: 'rd-cat' },
           h('div', { className: 'rd-cat-grid' }, section('people', '人物', '还没有人物', personRows), section('impressions', '实体', '还没有印象', impressionRows)),
-          catDetail(detail, cat, aliases),
+          catDetail(detail, cat, aliases, sources),
           h('section', { className: 'rd-self perch-cat-self' },
             h('h2', { className: 'rd-group-title rd-self-title' }, '她自己'),
             h('div', { className: 'rd-self-groups' }, group('statements', '陈述', self.statements), group('boundaries', '边界', self.boundaries), group('milestones', '里程碑', self.milestones))));

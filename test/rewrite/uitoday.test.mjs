@@ -213,10 +213,37 @@ test('client: date switch discards late response from old date', async () => {
   };
   let el = render({ api }); await tick(); el = render({ api }); btn(el, '看看今天').props.onClick(); el = render({ api }); await tick();
   const next = btn(el, '后一天'); assert.ok(next); next.props.onClick(); el = render({ api }); await tick(); await tick(); el = render({ api });
-  assert.ok(text(el).includes('今天没有可看的记录')); assert.ok(typeof release === 'function');
+  assert.ok(text(el).includes('这一天没有可看的记录')); assert.ok(typeof release === 'function');
   release(); await tick(); await tick();
   const after = text(render({ api }));
-  assert.ok(!after.includes('OLD-BODY')); assert.ok(after.includes('今天没有可看的记录'));
+  assert.ok(!after.includes('OLD-BODY')); assert.ok(after.includes('这一天没有可看的记录'));
+});
+
+test('client: 网页看见不标对话；调度记录改人话', async () => {
+  const { captured, sandbox } = loadClient(); const { api, render } = renderer(captured, sandbox);
+  const items = [
+    { id: 'w1', ts: '2026-12-16T01:00:00.000Z', type: 'see', action: 'see', source: { kind: 'world' } },
+    { id: 's1', ts: '2026-12-16T02:00:00.000Z', type: 'think', action: 'think', source: { kind: 'system', channel: 'sched' } },
+    { id: 's2', ts: '2026-12-16T03:00:00.000Z', type: 'think', action: 'think', source: { kind: 'system' } },
+    { id: 's3', ts: '2026-12-16T04:00:00.000Z', type: 'think', action: 'think', source: { kind: 'system' } },
+  ];
+  const bodies = {
+    w1: { id: 'w1', body: '[web_fetch] https://example.test/x\n一页文章', truncated: false, epistemic: 'fact' },
+    s1: { id: 's1', body: 'wake-opportunity 2026-12-16#0', truncated: false },
+    s2: { id: 's2', body: 'wake-outcome ok', truncated: false },
+    s3: { id: 's3', body: 'sched:2026-12-16 2026-12-16T04:00:00.000Z', truncated: false },
+  };
+  sandbox.fetch = async (url) => {
+    if (url.startsWith('/perch/api/entry')) return resJ({ ok: true, mode: 'first' });
+    if (url.startsWith(T)) return resJ({ ok: true, state: 'ready', coverage: 'complete', range: { date: u(url).searchParams.get('date'), timeZone: 'UTC' }, items });
+    const ids = u(url).searchParams.get('ids').split(',');
+    return resJ({ ok: true, items: ids.filter((id) => bodies[id]).map((id) => bodies[id]), missing: [] });
+  };
+  const out = text(await enterToday(api, render));
+  assert.ok(out.includes('看见') && out.includes('网页'));
+  assert.ok(!out.includes('对话'), '网页看见不标对话');
+  for (const s of ['给了她一次自己开口的时间', '这次自己的时间顺利结束', '排好了这一天的安排']) assert.ok(out.includes(s), s);
+  assert.ok(!out.includes('wake-opportunity') && !out.includes('wake-outcome') && !out.includes('sched:'), '调度不露技术字符串');
 });
 
 test('static: no html sink/links, CSS stays under .perch-app', () => {
