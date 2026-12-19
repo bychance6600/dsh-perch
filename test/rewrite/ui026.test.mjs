@@ -255,3 +255,32 @@ test('文案：B 站/抖音按钮明确为「重启 B 站采集器」「重启�
     assert.ok(text(rc()).includes('重启完成') && !text(rc()).includes('处理中…')); assert.equal(B.pending(), 0);
   }
 });
+
+test('ui-028 重启确认失效清理：QQ 确认中检查结果使 QQ 恢复，确认态清除/B站按钮恢复/旧确认不复现', async () => {
+  const BOTH = mkItems({ qq: { status: 'fail', message: '桥连接超时（合成）', retryable: true }, bilibili: { status: 'warn', message: '登录即将过期（合成）', retryable: true } });
+  const QQ_OK_BILI_WARN = mkItems({ bilibili: { status: 'warn', message: '登录即将过期（合成）', retryable: true } });
+  const calls = [], over = { '/perch/api/health': () => J({ ok: true, checkedAt: T0, items: BOTH }) };
+  const B = boot(mk(over, calls)); let el = await enterMaint(B);
+  const rc = () => byC(el, 'lt-recover')[0];
+  const confirmQ = () => btn(rc(), '确认重启 QQ 渠道'), bBtn = () => btn(rc(), '重启 B 站采集器'), qBtn = () => btn(rc(), '重启 QQ 渠道');
+  assert.ok(bBtn() && bBtn().props.disabled === false, '初始 B 站采集器可重启');
+  qBtn().props.onClick(); el = B.render();
+  assert.ok(confirmQ() && bBtn().props.disabled === true, 'QQ 待确认时显示确认框且其它重启按钮禁用');
+  // QQ 恢复正常，B 站仍为可重启 warn：此时点重新检查
+  over['/perch/api/health'] = () => J({ ok: true, checkedAt: T0, items: QQ_OK_BILI_WARN });
+  const recheck = () => byC(byC(el, 'lt-selfcheck')[0], 'lt-recheck')[0];
+  recheck().props.onClick(); await B.settle(); el = B.render();
+  assert.equal(confirmQ(), null, '原 QQ 确认框消失'); assert.ok(!text(rc()).includes('确认重启'), '旧确认状态不残留');
+  assert.equal(qBtn().props.disabled, true, 'QQ 已恢复不可再点重启');
+  assert.ok(bBtn() && bBtn().props.disabled === false, 'B 站采集器按钮必须恢复可点（不再被旧确认 busy 卡住）');
+  bBtn().props.onClick(); el = B.render();
+  assert.ok(btn(rc(), '确认重启 B 站采集器'), '可立即打开 B 站确认框'); btn(rc(), '取消').props.onClick(); el = B.render();
+  // QQ 再次异常：重新检查后不得自动冒出旧确认框
+  over['/perch/api/health'] = () => J({ ok: true, checkedAt: T0, items: BOTH });
+  recheck().props.onClick(); await B.settle(); el = B.render();
+  assert.equal(confirmQ(), null, 'QQ 再次异常不自动复现旧确认'); assert.ok(!text(rc()).includes('确认重启'), '无旧待确认残留');
+  assert.equal(qBtn().props.disabled, false, 'QQ 重新异常后重启按钮可点'); assert.equal(bBtn() && bBtn().props.disabled, false, 'B 站仍可点');
+  qBtn().props.onClick(); el = B.render();
+  assert.ok(confirmQ() && text(rc()).includes('只会短暂影响QQ 渠道，不动账本和设置'), '再次手动点 QQ 才出现新确认');
+  assert.equal(count(calls, '/perch/api/restart'), 0, '全程未发重启 POST');
+});

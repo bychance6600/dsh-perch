@@ -1320,7 +1320,17 @@ window.__ModuleLoader__.load({
         getJson('/perch/api/health').then((d) => {
           if (!alive.current || epoch.current !== e || hseq.current !== mh) return;
           if (deniedOf(d)) { deny(); return; }
-          put('health', d && d.ok === true ? maintHealth(d) : { fail: true }); fin();
+          const nh = d && d.ok === true ? maintHealth(d) : { fail: true };
+          put('health', nh);
+          // ui-028：新检查结果若使待确认渠道不再可重启，立即清除确认态，避免隐藏确认框仍占 busy 卡住其它按钮/复现旧确认。
+          setRst((r) => {
+            if (r && r.phase === 'confirm') {
+              const it = nh && !nh.fail && Array.isArray(nh.items) ? nh.items.find((x) => x.key === r.key) : null;
+              if (!(it && it.retryable === true && (it.status === 'fail' || it.status === 'warn'))) return { phase: 'idle', key: '', msg: '' };
+            }
+            return r;
+          });
+          fin();
         });
         getJson('/perch/api/login/status').then((d) => {
           if (!alive.current || epoch.current !== e || lseq.current !== ml) return;
@@ -1444,7 +1454,7 @@ window.__ModuleLoader__.load({
       const checkCard = h('section', { key: 'check', className: 'lt-card lt-selfcheck', 'aria-label': '运行自检' },
         h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'lt-card-h' }, '运行自检'), h('p', { className: 'lt-sub' }, '仅显示可以采取行动的状态')), h('button', { type: 'button', className: 'perch-btn lt-recheck lt-card-recheck', disabled: chk, onClick: () => loadAll() }, '重新检查')),
         checkBody);
-      const canQQ = canRestart('qq'), others = ['bilibili', 'douyin'].filter((k) => canRestart(k)), busyR = rst.phase === 'running' || rst.phase === 'confirm';
+      const canQQ = canRestart('qq'), others = ['bilibili', 'douyin'].filter((k) => canRestart(k)), cKey = rst.phase === 'confirm' && canRestart(rst.key) ? rst.key : '', busyR = rst.phase === 'running' || (rst.phase === 'confirm' && cKey !== '');
       const qRow = h('div', { className: 'lt-row lt-restart-row lt-restart-qq' },
         h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, 'QQ 渠道'), h('p', { className: 'lt-hint' }, '重启会短暂断开连接，完成后重新检查状态。')),
         h('div', { className: 'lt-control' }, h('button', { type: 'button', className: 'perch-btn lt-danger lt-restart-qqbtn', disabled: !canQQ || busyR, onClick: () => askRestart('qq') }, '重启 QQ 渠道')));
@@ -1454,7 +1464,6 @@ window.__ModuleLoader__.load({
           const it = get(k);
           return h('div', { key: k, className: 'lt-row lt-restart-row lt-restart-other' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, it.label + '渠道'), h('p', { className: 'lt-hint' }, '重启会短暂断开连接，完成后重新检查状态。')), h('div', { className: 'lt-control' }, h('button', { type: 'button', className: 'perch-btn lt-danger lt-restart-otherbtn', disabled: busyR, onClick: () => askRestart(k) }, MAINT_RESTART[k])));
         });
-      const cKey = rst.phase === 'confirm' && canRestart(rst.key) ? rst.key : '';
       const confirmPanel = cKey ? h('div', { className: 'lt-restart-panel', role: 'group', 'aria-label': '确认重启' },
         h('p', { className: 'lt-note lt-warn' }, '只会短暂影响' + get(cKey).label + '，不动账本和设置'),
         h('div', { className: 'lt-inline-actions' }, h('button', { type: 'button', className: 'perch-btn lt-primary lt-confirm-restart', onClick: () => confirmRestart(cKey) }, '确认' + MAINT_RESTART[cKey]), h('button', { type: 'button', className: 'perch-btn lt-subtle lt-cancel-restart', onClick: cancelRestart }, '取消'))) : null;
