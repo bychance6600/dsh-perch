@@ -131,7 +131,7 @@ test('client: 图谱入口含实体；加载一次；别名显示名不为 perso
   L.sandbox.fetch = fakeFetch(urls);
   let el = r.render({ api: r.api }); await tick(); el = r.render({ api: r.api });
   btn(el, '记忆图谱').props.onClick(); el = r.render({ api: r.api });
-  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
   assert.equal(urls.filter((x) => x === C).length, 0);
   btn(el, '实体').props.onClick(); el = r.render({ api: r.api });
   assert.ok(text(el).includes('正在读…'));
@@ -146,7 +146,7 @@ test('client: 图谱入口含实体；加载一次；别名显示名不为 perso
   assert.equal(all(el, (e) => e.props.className === 'perch-note perch-cat-empty').length, 0);
   assert.ok(btn(el, '返回图谱入口') && btn(el, '返回首页'));
   btn(el, '返回图谱入口').props.onClick(); el = r.render({ api: r.api });
-  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
 });
 test('client: 点人物/印象/她自己 → fetchCatalogRef 一次并显示 kind/entry；人物列关联印象；别名与失败形状透传', async () => {
   const L = loadClient(); const r = renderer(L.captured, L.sandbox); const urls = [];

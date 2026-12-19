@@ -87,7 +87,7 @@ test('client: graph entry has 记忆状态; status loads once; renders three gro
   let el = render({ api }); await tick(); el = render({ api });
   btn(el, '记忆图谱').props.onClick(); el = render({ api });
   const labels = all(el, (e) => e.type === 'button').map((b) => text(b.props.children));
-  assert.deepEqual(labels, ['返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(labels, ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
   assert.equal(urls.filter((x) => x === M).length, 0);
   btn(el, '记忆状态').props.onClick(); el = render({ api });
   assert.ok(text(el).includes('正在读…'));

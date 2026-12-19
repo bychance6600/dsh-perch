@@ -127,7 +127,7 @@ test('client: 星图入口, fetchGraph URL(date/tz), stats/list/edges/truncated,
   L.sandbox.fetch = fakeFetch(urls);
   let el = r.render({ api: r.api }); await tick(); el = r.render({ api: r.api });
   btn(el, '记忆图谱').props.onClick(); el = r.render({ api: r.api });
-  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
   assert.equal(urls.filter((x) => x.startsWith(G + '?')).length, 0);
   btn(el, '星图').props.onClick(); el = r.render({ api: r.api });
   assert.ok(text(el).includes('正在读…'));
@@ -139,7 +139,7 @@ test('client: 星图入口, fetchGraph URL(date/tz), stats/list/edges/truncated,
   for (const s of ['星图', '总节点335', '总边7', '记忆300', '人物20', '实体15', '改口2', '矛盾3', '出处2', '只显示了部分节点，下面是稳定的展示选集', 'm1', 'm2', '2026-12-15T01:00:00.000Z', 'utterance', 'say', 'personId：p1', '2026-12-15T03:00:00.000Z', 'ref：im1', 'body：印象正文', 'refs：m1', 'person:p1 → m1', '改口（revision）', 'm1 → m2', '出处（source）', 'm2 → m1', '矛盾（contradiction）']) assert.ok(out.includes(s), s);
   assert.equal(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'), null);
   btn(el, '返回图谱入口').props.onClick(); el = r.render({ api: r.api });
-  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
 });
 test('client: memory 详情 fetchBodies([id]) 并渲染正文/转述/部分原文；person/entity 不调 fetchBodies；取不到不打 missing 数', async () => {
   const L = loadClient(); const r = renderer(L.captured, L.sandbox); const urls = [];

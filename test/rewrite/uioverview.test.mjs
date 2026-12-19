@@ -144,7 +144,7 @@ test('client: graph entry only overview; ok renders events/actions/range; no for
   btn(el, '记忆图谱').props.onClick();
   el = render({ api });
   const labels = all(el, (e) => e.type === 'button').map((b) => text(b.props.children));
-  assert.deepEqual(labels, ['返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(labels, ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
   const mapText = text(el);
   for (const w of ['检索']) assert.ok(!mapText.includes(w), w);
   btn(el, '总览').props.onClick();

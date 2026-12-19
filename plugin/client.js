@@ -206,7 +206,7 @@ window.__ModuleLoader__.load({
         }
         content = rows.length > 0 ? h('ul', { className: 'perch-day-list' }, rows) : null;
       }
-      return h('div', { className: 'perch-app' },
+      return h('div', { className: 'perch-inner' },
         h('div', { className: 'perch-nav' },
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回首页'),
           h('button', { type: 'button', className: 'perch-btn perch-map-btn', onClick: props.onMap }, '记忆图谱')),
@@ -226,7 +226,7 @@ window.__ModuleLoader__.load({
     const tsText = (v) => (typeof v === 'string' && v !== '' ? v : '—');
 
     function MapView(props) {
-      return h('div', { className: 'perch-app' },
+      return h('div', { className: 'perch-inner' },
         h('div', { className: 'perch-nav' },
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
         h('h1', { className: 'perch-title' }, '记忆图谱'),
@@ -317,7 +317,7 @@ window.__ModuleLoader__.load({
           rows.length > 0 ? h('div', { className: 'perch-rel-list' }, rows) : h('p', { className: 'perch-note perch-empty' }, REL_EMPTY),
           pairs.length > 0 ? h('div', { className: 'perch-rel-contra' }, pairs) : null);
       }
-      return h('div', { className: 'perch-app' },
+      return h('div', { className: 'perch-inner' },
         h('div', { className: 'perch-nav' },
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回图谱入口'),
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
@@ -430,7 +430,7 @@ window.__ModuleLoader__.load({
             h('h2', { className: 'perch-rel-title' }, '矛盾', h('span', { className: 'perch-status-count' }, '（' + st.pairs.length + '）')),
             st.pairs.length === 0 ? h('p', { className: 'perch-note perch-status-empty' }, MS_EMPTY_GROUP) : pairRows.length > 0 ? h('div', { className: 'perch-status-list' }, pairRows) : null));
       }
-      return h('div', { className: 'perch-app' },
+      return h('div', { className: 'perch-inner' },
         h('div', { className: 'perch-nav' },
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回图谱入口'),
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
@@ -474,7 +474,7 @@ window.__ModuleLoader__.load({
           h('p', { className: 'perch-note perch-overview-total' }, '事件：', h('b', null, String(num(o.events)))),
           h('ul', { className: 'perch-stats' }, stats));
       }
-      return h('div', { className: 'perch-app' },
+      return h('div', { className: 'perch-inner' },
         h('div', { className: 'perch-nav' },
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回图谱入口'),
           h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
@@ -575,7 +575,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'perch-cat-self' }, h('h2', { className: 'perch-cat-h' }, '她自己'), group('statements', '陈述', self.statements), group('boundaries', '边界', self.boundaries), group('milestones', '里程碑', self.milestones)),
           catDetail(detail, cat, aliases));
       }
-      return h('div', { className: 'perch-app' },
+      return h('div', { className: 'perch-inner' },
         h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onBack }, '返回图谱入口'), h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
         h('h1', { className: 'perch-title' }, '实体'),
         view.busy || view.fail ? h('button', { type: 'button', className: 'perch-btn', onClick: load }, '再试一次') : null,
@@ -1162,7 +1162,7 @@ window.__ModuleLoader__.load({
             err ? h('p', { className: 'perch-note perch-error', role: 'alert' }, err) : null, extraOf(g));
         });
       }
-      return h('div', { className: 'perch-app' },
+      return h('div', { className: 'perch-inner' },
         h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
         h('h1', { className: 'perch-title' }, '设置'), mainBody, st.denied ? null : healthBlock());
     }
@@ -1264,7 +1264,7 @@ window.__ModuleLoader__.load({
         content = newRows.length + readRows.length === 0 ? h('p', { className: 'perch-note perch-empty' }, NOTES_EMPTY) :
           h('div', null, sec('new', '还没读的', newRows), sec('read', '读过的', readRows));
       }
-      return h('div', { className: 'perch-app' },
+      return h('div', { className: 'perch-inner' },
         h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
         h('h1', { className: 'perch-title' }, '便利贴'),
         h('p', { className: 'perch-note' }, '留在这里的小纸条，看过的也还留着。'),
@@ -1404,7 +1404,7 @@ window.__ModuleLoader__.load({
             confirmAll ? h('p', { className: 'perch-note perch-warn' }, '再点一次确认删除全部查看记录') : null);
         }
       }
-      return h('div', { className: 'perch-app' },
+      return h('div', { className: 'perch-inner' },
         h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
         h('h1', { className: 'perch-title' }, '主动查阅私聊'),
         h('p', { className: 'perch-note' }, '这里只读查看私聊记录，翻页不会重复记，查询会记下筛选条件、时间和条数。'),
@@ -1487,17 +1487,17 @@ function createPerchHome(React,asset) {
         setBusy(false);
       }
 
-      if (page === 'today') return h(TodayView, { api, onBack: () => setPage('home'), onMap: () => setPage('map') });
-      if (page === 'map') return h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview'), onRelations: () => setPage('relations'), onStatus: () => setPage('status'), onEntities: () => setPage('entities'), onGraph: () => setPage('graph') });
-      if (page === 'entities') return h(EntitiesView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
-      if (page === 'overview') return h(OverviewView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
-      if (page === 'relations') return h(RelationsView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
-      if (page === 'status') return h(MemoryStatusView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
+      if (page === 'today') return h(FirstShell, { page, setPage }, h(TodayView, { api, onBack: () => setPage('home'), onMap: () => setPage('map') }));
+      if (page === 'map') return h(FirstShell, { page, setPage }, h(MapView, { onHome: () => setPage('home'), onOverview: () => setPage('overview'), onRelations: () => setPage('relations'), onStatus: () => setPage('status'), onEntities: () => setPage('entities'), onGraph: () => setPage('graph') }));
+      if (page === 'entities') return h(FirstShell, { page, setPage }, h(EntitiesView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') }));
+      if (page === 'overview') return h(FirstShell, { page, setPage }, h(OverviewView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') }));
+      if (page === 'relations') return h(FirstShell, { page, setPage }, h(RelationsView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') }));
+      if (page === 'status') return h(FirstShell, { page, setPage }, h(MemoryStatusView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') }));
       if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });
-      if (page === 'settings') return h(SettingsView, { onHome: () => setPage('home'), onDm: () => setPage('dm'), onAbout: () => setPage('about') });
-      if (page === 'notes') return h(NotesView, { api, onHome: () => setPage('home') });
-      if (page === 'dm') return h(DmView, { api, onHome: () => setPage('home') });
-      if (page === 'about') return h(AboutView, { onHome: () => setPage('home') });
+      if (page === 'settings') return h(LateShell, { page, setPage }, h(SettingsView, { onHome: () => setPage('home'), onDm: () => setPage('dm'), onAbout: () => setPage('about') }));
+      if (page === 'notes') return h(LateShell, { page, setPage }, h(NotesView, { api, onHome: () => setPage('home') }));
+      if (page === 'dm') return h(LateShell, { page, setPage }, h(DmView, { api, onHome: () => setPage('home') }));
+      if (page === 'about') return h(LateShell, { page, setPage }, h(AboutView, { onHome: () => setPage('home') }));
 
       return h(PerchHome, { entry, busy, error, hostWarn, onContinue, setPage, stopText: STOP_TEXT });
     }
@@ -1629,7 +1629,7 @@ function createPerchHome(React,asset) {
         fb.phase === 'ok' && fb.url ? h('div', { className: 'perch-about-issue-out' },
           h('a', { className: 'perch-about-link', href: fb.url, target: '_blank', rel: 'noreferrer' }, '打开 GitHub 新建 issue'),
           h('p', { className: 'perch-note' }, '在新页面填写并自行提交，公开可见。')) : null);
-      return h('div', { className: 'perch-app' },
+      return h('div', { className: 'perch-inner' },
         h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
         h('h1', { className: 'perch-title' }, '关于与反馈'),
         h('section', { className: 'perch-about-card perch-about-info-card' }, h('h2', { className: 'perch-about-h' }, '版本与链接'), infoNode),
@@ -1640,6 +1640,57 @@ function createPerchHome(React,asset) {
       return h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', 'aria-hidden': true },
         h('path', { d: 'M4 19 Q11 16 19 5 Q17 15 4 19 Z' }),
         h('path', { d: 'M6 17 Q11 12 17 8' }));
+    }
+
+    const SHELL_CSS = `.perch-app.ph-first{width:100%;height:100%;padding:0;overflow:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#496370 transparent;container:perchpage / inline-size;background:radial-gradient(ellipse at 82% 8%,#12324766,transparent 46%),#081729;color:#FFF3DC;font-size:16px} .perch-app.ph-first *{box-sizing:border-box} .perch-app .perch-inner{min-width:0;box-sizing:border-box} .perch-app.ph-first .pf-frame{position:relative;isolation:isolate;display:flex;flex-direction:column;min-height:100%;--pf-gutter:clamp(24px,4.25cqw,106px)} .perch-app.ph-first .pf-head{position:relative;z-index:20;height:clamp(76px,9.4cqw,118px);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 var(--pf-gutter);font-size:clamp(15px,1.34cqw,19px);letter-spacing:.08em} .perch-app.ph-first .pf-logo{display:block;width:clamp(116px,11.4cqw,190px);height:auto;justify-self:start} .perch-app.ph-first .pf-nav{display:flex;align-items:center;justify-self:center;gap:clamp(22px,3.65cqw,84px);color:#cfdee6} .perch-app.ph-first .pf-nav button,.perch-app.ph-first .pf-menu{appearance:none;border:0;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;cursor:pointer} .perch-app.ph-first .pf-nav button{height:48px;position:relative;padding:0 4px;white-space:nowrap;color:#cfdee6} .perch-app.ph-first .pf-nav button[aria-current=page],.perch-app.ph-first .pf-nav button:hover,.perch-app.ph-first .pf-menu:hover{color:#FFF3DC} .perch-app.ph-first .pf-nav button[aria-current=page]:after{content:"";position:absolute;inset:auto 0 0;margin:auto;width:38px;height:8px;background:#FFDA9E;clip-path:polygon(0 45%,37% 45%,37% 55%,0 55%,0 45%,43% 45%,48% 35%,50% 0,53% 35%,59% 45%,100% 45%,100% 55%,59% 55%,53% 65%,50% 100%,48% 65%,43% 55%,43% 45%)} .perch-app.ph-first .pf-nav button:focus-visible,.perch-app.ph-first .pf-menu:focus-visible{outline:2px solid #FFE1AF;outline-offset:3px;border-radius:6px} .perch-app.ph-first .pf-menu{display:none;width:44px;height:44px;justify-self:end;align-items:center;justify-content:center;margin-right:-10px;color:#cfdee6} .perch-app.ph-first .pf-menu svg{display:block;width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round} .perch-app.ph-first .pf-main{flex:1 1 auto;min-width:0;padding:clamp(26px,3.6cqw,56px) var(--pf-gutter) 56px}` +
+      `@container perchpage (max-width:820px){.perch-app.ph-first .pf-head{height:76px;grid-template-columns:1fr auto;padding:0 5.5cqw} .perch-app.ph-first .pf-nav{display:none} .perch-app.ph-first .pf-nav.pf-open{display:flex;flex-direction:column;align-items:stretch;gap:0;position:absolute;left:5.5cqw;right:5.5cqw;top:70px;padding:6px 18px;background:#0c2135;border:1px solid #375365;border-radius:18px;box-shadow:0 18px 50px #030c1999;z-index:30} .perch-app.ph-first .pf-nav.pf-open button{height:46px;padding:0;text-align:left} .perch-app.ph-first .pf-nav.pf-open button[aria-current=page]:after{left:0;right:auto;bottom:6px} .perch-app.ph-first .pf-menu{display:inline-flex} .perch-app.ph-first .pf-main{padding:24px 5.5cqw 40px}}` +
+      `.perch-app.ph-late{--lp-ink:#f4ead9;--lp-muted:#afc3c2;--lp-dim:#758d95;--lp-mint:#bce6dd;--lp-gold:#edce9b;--lp-sans:"Noto Sans SC","Source Han Sans SC","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;--lp-serif:"Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif;width:100%;height:100%;padding:0;overflow:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#496370 transparent;isolation:isolate;color:var(--lp-ink);font-family:var(--lp-sans);font-size:15px;line-height:1.65;container:perchpage / inline-size;background:radial-gradient(ellipse at 83% 8%,#16404b52,transparent 33%),radial-gradient(ellipse at 12% 88%,#18334970,transparent 40%),linear-gradient(155deg,#071522,#0a1b2a 54%,#071522)} .perch-app.ph-late *{box-sizing:border-box} .perch-app.ph-late .pl-shell{max-width:1440px;margin:0 auto;padding:0 46px 48px} .perch-app.ph-late .pl-mast{height:90px;border-bottom:1px solid #ffffff19;display:flex;align-items:center;justify-content:space-between} .perch-app.ph-late .pl-brand{font:43px/1 Georgia,serif;letter-spacing:-.05em;color:var(--lp-ink);display:flex;align-items:center;gap:13px} .perch-app.ph-late .pl-bird{display:block;width:39px;height:32px;color:var(--lp-gold)} .perch-app.ph-late .pl-brand small{font:11px var(--lp-sans);letter-spacing:.18em;color:var(--lp-muted);text-transform:uppercase} .perch-app.ph-late .pl-layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:64px;padding-top:40px} .perch-app.ph-late .pl-side{align-self:start;position:sticky;top:22px;min-width:0} .perch-app.ph-late .pl-nav{display:grid;gap:5px} .perch-app.ph-late .pl-nav button{appearance:none;border:0;text-align:left;background:transparent;color:#b9cbca;padding:12px 14px;border-radius:12px;cursor:pointer;display:flex;gap:12px;align-items:center;transition:.18s;font:inherit;letter-spacing:normal;white-space:nowrap} .perch-app.ph-late .pl-nav button:hover{background:#ffffff0b;color:var(--lp-ink)} .perch-app.ph-late .pl-nav button[aria-current=page]{background:linear-gradient(100deg,#bce6dd18,#bce6dd04);color:var(--lp-mint);box-shadow:inset 2px 0 var(--lp-mint)} .perch-app.ph-late .pl-nav button[aria-current=page] .pl-num{color:var(--lp-gold)} .perch-app.ph-late .pl-nav button[aria-disabled=true]{opacity:.42;cursor:not-allowed} .perch-app.ph-late .pl-nav button[aria-disabled=true]:hover{background:transparent;color:#b9cbca} .perch-app.ph-late .pl-nav button:focus-visible{outline:2px solid var(--lp-mint);outline-offset:3px} .perch-app.ph-late .pl-num{width:21px;color:var(--lp-dim);font:11px "Segoe UI",sans-serif} .perch-app.ph-late .pl-side-note{margin:30px 10px 0;padding:15px 0;border-top:1px solid #ffffff18;color:var(--lp-dim);font-size:12px;line-height:1.65} .perch-app.ph-late .pl-side-note strong{display:block;color:var(--lp-muted);font-size:13px;font-weight:500;margin-bottom:5px} .perch-app.ph-late .pl-content{min-width:0;width:100%;max-width:1010px;padding-bottom:48px}` +
+      `@container perchpage (max-width:1000px){.perch-app.ph-late .pl-shell{padding:0 28px 40px} .perch-app.ph-late .pl-layout{grid-template-columns:190px minmax(0,1fr);gap:34px}}` +
+      `@container perchpage (max-width:700px){.perch-app.ph-late .pl-shell{padding:0 18px 32px} .perch-app.ph-late .pl-mast{height:72px} .perch-app.ph-late .pl-brand{font-size:34px} .perch-app.ph-late .pl-brand small{display:none} .perch-app.ph-late .pl-layout{display:block;padding-top:18px} .perch-app.ph-late .pl-side{position:static;margin-bottom:24px} .perch-app.ph-late .pl-side-note{display:none} .perch-app.ph-late .pl-nav{display:flex;overflow-x:auto;gap:4px;padding:4px 0 10px;scrollbar-width:none} .perch-app.ph-late .pl-nav::-webkit-scrollbar{display:none} .perch-app.ph-late .pl-nav button{white-space:nowrap;flex:none;padding:9px 11px;font-size:12px} .perch-app.ph-late .pl-num{display:none} .perch-app.ph-late .pl-content{max-width:none}}` +
+      `@media (prefers-reduced-motion:reduce){.perch-app.ph-first .pf-nav button,.perch-app.ph-first .pf-menu,.perch-app.ph-late .pl-nav button{transition:none!important}}`;
+
+    const FIRST_NAV = [['home', '首页'], ['today', '今天'], ['map', '记忆图谱'], ['graph', '星图']];
+    function firstActive(page) {
+      if (page === 'today') return 'today';
+      if (page === 'graph') return 'graph';
+      if (page === 'home') return 'home';
+      return 'map';
+    }
+    function FirstShell(props) {
+      const [open, setOpen] = useState(false);
+      const cur = firstActive(props.page);
+      const go = (key) => { setOpen(false); props.setPage(key); };
+      return h('div', { className: 'perch-app ph-first' },
+        h('div', { className: 'pf-frame' },
+          h('header', { className: 'pf-head' },
+            h('img', { className: 'pf-logo', src: '/perch/assets?name=' + encodeURIComponent('wordmark.svg'), alt: 'perch' }),
+            h('nav', { className: 'pf-nav' + (open ? ' pf-open' : ''), 'aria-label': '页面' },
+              FIRST_NAV.map(([key, label]) => h('button', { key, type: 'button', onClick: () => go(key), 'aria-current': cur === key ? 'page' : undefined }, label))),
+            h('button', { type: 'button', className: 'pf-menu', 'aria-label': '打开导航', 'aria-expanded': open ? 'true' : 'false', onClick: () => setOpen((v) => !v) },
+              h('svg', { viewBox: '0 0 24 24', 'aria-hidden': true }, h('path', { d: 'M4 7h16M4 12h16M4 17h16' })))),
+          h('div', { className: 'pf-main' }, props.children)));
+    }
+
+    const LATE_NAV = [['settings', '01', '设置'], ['notes', '02', '便利贴'], ['dm', '03', '主动查阅私聊'], ['maintenance', '04', '维护与自检'], ['about', '05', '关于与反馈']];
+    function LateShell(props) {
+      return h('div', { className: 'perch-app ph-late' },
+        h('div', { className: 'pl-shell' },
+          h('header', { className: 'pl-mast' },
+            h('div', { className: 'pl-brand' },
+              h('svg', { className: 'pl-bird', viewBox: '0 0 64 44', fill: 'none', 'aria-hidden': true },
+                h('path', { d: 'M7 36c15-2 17-15 28-24 9-7 20-4 23 3-8-1-12 3-17 9-7 8-14 11-24 11H7Z', fill: 'currentColor' }),
+                h('circle', { cx: 45, cy: 11, r: 1.6, fill: '#10202a' }),
+                h('path', { d: 'M8 40h44', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' }),
+                h('path', { d: 'M18 32c8-1 13-7 18-14', stroke: '#10202a', strokeOpacity: '.55', strokeWidth: 1.5 })),
+              'perch', h('small', null, '栖木'))),
+          h('div', { className: 'pl-layout' },
+            h('aside', { className: 'pl-side' },
+              h('nav', { className: 'pl-nav', 'aria-label': '页面导航' },
+                LATE_NAV.map(([key, num, label]) => key === 'maintenance'
+                  ? h('button', { key, type: 'button', disabled: true, 'aria-disabled': 'true' }, h('span', { className: 'pl-num' }, num), label)
+                  : h('button', { key, type: 'button', onClick: () => props.setPage(key), 'aria-current': props.page === key ? 'page' : undefined }, h('span', { className: 'pl-num' }, num), label))),
+              h('div', { className: 'pl-side-note' }, h('strong', null, '她的东西只读'), '这里只呈现状态与已发生的记录。')),
+            h('div', { className: 'pl-content' }, props.children))));
     }
 
     return {
@@ -1659,7 +1710,7 @@ function createPerchHome(React,asset) {
         ctx.effect(() => {
           const st = document.createElement('style');
           st.setAttribute('data-perch-ui', '');
-          st.textContent = CSS + HOME_CSS;
+          st.textContent = CSS + HOME_CSS + SHELL_CSS;
           document.head.appendChild(st);
           return () => st.remove();
         }, 'perch: ui style');
