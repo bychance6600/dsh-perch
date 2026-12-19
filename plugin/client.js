@@ -1072,12 +1072,15 @@ window.__ModuleLoader__.load({
     function setLabelOf(schema, full) { for (const g of (schema && Array.isArray(schema.groups) ? schema.groups : [])) for (const f of (g && Array.isArray(g.fields) ? g.fields : [])) if (g.id + '.' + f.key === full) return typeof f.label === 'string' ? f.label : ''; return ''; }
     function biliTextOf(b) { if (b && b.loggedIn === true) return '已登录'; const s = b && b.state; return s === 'pending' || s === 'scanned' ? '扫码中' : s === 'expired' ? '已过期' : s === 'failed' ? '失败' : '未登录'; }
     const SET_META = { day: ['01 / DAY', '调度时间与频率'], speech: ['02 / TALK', '联系范围与节奏'], world: ['03 / WORLD', 'B 站 · 抖音 · 上网时段与筛选'], qq: ['04 / QQ', '桥接配置与连接状态'], stickers: ['05 / STICKERS', '内容按实际登记显示，不在页面另算淘汰规则'], data: ['06 / DATA', '哪些能看、哪些仍待单独确认'], assets: ['07 / RUNTIME', '可选依赖的安装状态'], other: ['08 / OTHER', '版本、反馈与月活统计'] };
+    const SET_MINUTE_LABELS = { '两次最少间隔': true, '主人活动窗': true };
+    function setUnitOf(f) { const label = f && typeof f.label === 'string' ? f.label.trim() : ''; return Object.prototype.hasOwnProperty.call(SET_MINUTE_LABELS, label) ? '分钟' : ''; }
     function setFieldNode(g, f, form, change, cur, hasToken) {
       const k = g.id + '.' + f.key, label = typeof f.label === 'string' && f.label !== '' ? f.label : String(f.key);
       const perm = f.fixed === true ? ['固定', 'fixed'] : f.readOnly === true ? ['只读', 'read'] : ['可改', 'edit'];
       const badge = h('span', { key: 'perm', className: 'lt-perm perm ' + perm[1] }, perm[0]), help = typeof f.help === 'string' && f.help !== '' ? h('span', { className: 'lt-hint' }, f.help) : null;
+      const unit = setUnitOf(f), unitNode = unit ? h('span', { className: 'lt-unit perch-set-unit' }, unit) : null;
       if (f.fixed === true || f.readOnly === true) return h('div', { className: 'lt-row perch-set-ro', key: k },
-        h('div', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, label, badge), help), h('div', { className: 'lt-control' }, h('span', { className: 'lt-ro-val' }, setText(cur[f.key]))));
+        h('div', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, label, badge), help), h('div', { className: 'lt-control' }, h('span', { className: 'lt-ro-val' }, setText(cur[f.key])), unitNode));
       const v = form[k], sv = v === undefined || v === null ? '' : String(v), on = (e) => change(k, e && e.target ? e.target.value : '');
       let input;
       if (f.type === 'bool') { const checked = v === true; input = h('button', { type: 'button', role: 'switch', name: k, className: 'lt-switch perch-set-in', 'aria-checked': checked ? 'true' : 'false', 'aria-label': label, onClick: () => change(k, !checked) }); }
@@ -1087,7 +1090,7 @@ window.__ModuleLoader__.load({
       else if (Array.isArray(f.enum)) input = h('select', { name: k, className: 'lt-in lt-select lt-any perch-set-in', value: sv, onChange: on }, f.enum.map((x) => h('option', { key: String(x), value: String(x) }, String(x))));
       else input = h('input', { type: 'text', name: k, className: 'lt-in perch-set-in' + (f.type === 'hhmm' ? ' lt-time' : f.key === 'bridgeUrl' ? ' lt-wide' : ''), value: sv, placeholder: f.type === 'hhmm' ? 'HH:MM' : f.key === 'bridgeUrl' ? 'wss://…' : '', onChange: on });
       return h('label', { className: 'lt-row perch-set-field', key: k },
-        h('span', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, label, badge), help), h('span', { className: 'lt-control' }, input));
+        h('span', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, label, badge), help), h('span', { className: 'lt-control' }, input, unitNode));
     }
     function setPairNode(g, f, nf, form, change, base) {
       const field = (ff) => { const k = g.id + '.' + ff.key, v = form[k], sv = v === undefined || v === null ? '' : String(v); return h('input', { type: 'text', name: k, className: 'lt-in lt-time perch-set-in', value: sv, placeholder: 'HH:MM', 'aria-label': typeof ff.label === 'string' && ff.label !== '' ? ff.label : ff.key, onChange: (e) => change(k, e && e.target ? e.target.value : '') }); };
@@ -1271,7 +1274,7 @@ window.__ModuleLoader__.load({
         h('header', { className: 'lt-head' },
           h('div', null, h('div', { className: 'lt-eyebrow' }, '环境与运行'), h('h1', { className: 'perch-title' }, '设置'), h('p', { className: 'lt-head-p' }, '调整相处的环境。她的记忆、判断与想法在这里不能编辑。')),
           h('div', { className: 'lt-head-mark' }, (gcount > 0 ? gcount + ' 组 · ' : '') + '可改 / 只读 / 固定')),
-        h('div', { className: 'lt-callout gold' }, h('strong', null, '这里没有人格设置'), h('p', null, '性格、关系评分不在这里改。模型由 DSH 管理。')),
+        h('div', { className: 'lt-callout gold' }, h('strong', null, '这里没有人格设置'), h('p', null, '模型由 DSH 管理。')),
         mainBody);
     }
 
@@ -1487,6 +1490,21 @@ window.__ModuleLoader__.load({
       const d = new Date(t);
       return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
     }
+    const NOTE_SRC_KIND = { her: '她说的话', owner: '主人说过的话', other: '别人说过的话', world: '外面看到的事', system: '账本记录' };
+    const NOTE_SRC_TYPE = { utterance: '她说的话', heard: '听到的话', do: '做过的事', think: '她的想法', see: '看到的事', leave: '她留给你的话' };
+    const NOTE_SRC_CHANNEL = { qq: 'QQ 里的记录', dsh: '会话里的记录', tool: '工具记录', ledger: '账本记录', 'owner-import': '导入的记录' };
+    function noteSrcPick(map, v) { const k = typeof v === 'string' ? v.trim().toLowerCase() : ''; return k !== '' && Object.prototype.hasOwnProperty.call(map, k) ? map[k] : ''; }
+    function noteSrcLabel(it) {
+      const src = it && typeof it === 'object' ? it : {}, inner = src.source && typeof src.source === 'object' ? src.source : {};
+      return noteSrcPick(NOTE_SRC_KIND, inner.kind) || noteSrcPick(NOTE_SRC_TYPE, inner.type) || noteSrcPick(NOTE_SRC_TYPE, src.type) || noteSrcPick(NOTE_SRC_CHANNEL, inner.channel) || noteSrcPick(NOTE_SRC_CHANNEL, src.channel) || '账本记录';
+    }
+    function noteSrcLine(it) {
+      const src = it && typeof it === 'object' ? it : {};
+      const t = typeof src.ts === 'string' ? Date.parse(src.ts) : (typeof src.ts === 'number' && Number.isFinite(src.ts) ? src.ts : NaN);
+      let when = '时间未知';
+      if (Number.isFinite(t)) { const d = new Date(t); when = d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()); }
+      return '出处：' + noteSrcLabel(src) + ' · ' + when;
+    }
     function notesCard(n, view, mark, toggleSrc) {
       const b = view.bodies[n.id];
       if (!b || typeof b !== 'object') return null;
@@ -1496,7 +1514,7 @@ window.__ModuleLoader__.load({
       if (exp) {
         if (!src) srcNode = h('p', { className: 'perch-notes-src lt-src' }, '正在找出处…');
         else if (src.fail) srcNode = h('p', { className: 'perch-notes-src lt-src' }, NOTES_SRC_FAIL);
-        else srcNode = src.items.map((it, i) => h('p', { className: 'perch-notes-src lt-src', key: 's' + i }, relSrcLine(it)));
+        else srcNode = src.items.map((it, i) => h('p', { className: 'perch-notes-src lt-src', key: 's' + i }, noteSrcLine(it)));
       }
       if (isRead) return h('li', { className: 'perch-notes-item lt-read-entry', key: n.id }, h('p', { className: 'lt-read-body' }, typeof b.body === 'string' ? b.body : ''), b.truncated === true ? h('p', { className: 'lt-clip' }, '仅显示部分原文') : null);
       return h('li', { className: 'perch-notes-item lt-note', key: n.id },
@@ -1580,7 +1598,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'perch-inner lt-view' },
         h('header', { className: 'lt-head' },
           h('div', null, h('div', { className: 'lt-eyebrow' }, '只读留言'), h('h1', { className: 'perch-title' }, '便利贴'), h('p', { className: 'lt-head-p' }, '她留给你的话，内容直接来自账本，不在这里改写。')),
-          h('div', { className: 'lt-head-mark' }, '留话 / perch_say → owner')),
+          h('div', { className: 'lt-head-mark' }, '没有正在进行的对话时，她留给你的话会出现在这里。')),
         h('div', { className: 'lt-callout' }, h('strong', null, '这和投递到 QQ 的话不同'), h('p', null, '这里显示的是没有活跃对话时留下的留言。她在主人 QQ 私聊里的直接发言照常留在原会话。')),
         view.markErr ? h('p', { className: 'perch-note perch-error lt-err', role: 'alert' }, view.markErr) : null,
         view.fail ? h('button', { type: 'button', className: 'perch-btn perch-notes-retry lt-subtle', onClick: load }, '再试一次') : null,
@@ -1589,16 +1607,24 @@ window.__ModuleLoader__.load({
           h('aside', { className: 'perch-notes-sec perch-notes-read' }, h('h3', { className: 'perch-notes-h' }, '读过的留言'),
             h('p', { className: 'lt-read-quiet' }, '只在这次打开页面期间暂存。关闭页面或重新进入后，按账本重新读取。'), readCol)),
         h('section', { className: 'lt-card lt-note-why' }, h('h2', { className: 'lt-card-h' }, '显示与消失'),
-          h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '显示条件'), h('p', null, '查询结果明确标为 perch_say、收件人为 owner，且留话时没有活跃对话。')),
+          h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '显示条件'), h('p', null, '没有正在进行的对话时，她留给你的话会出现在这里；查询结果不再符合时消失。')),
           h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '读过标记'), h('p', null, '只在当前页面临时移入“读过的留言”，不写账本、不写硬盘。')),
           h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '何时消失'), h('p', null, '源记录被删除、撤权，或派生查询确认不再符合留话条件时消失。点“读过了”不删除留言。'))));
     }
 
     const DM_FAIL = '没读出来，稍后再试', DM_DENY = DENY_TEXT, DM_EMPTY = '没找到符合条件的记录', DM_NO_AUDIT = '还没有查看记录', DM_NONE = '未筛选';
     const DM_KEYS = ['from', 'to', 'person', 'keyword'], DM_LAB = { from: '从', to: '到', person: '人物', keyword: '关键词' };
-    function dmFiltersText(flt) {
+    function dmFilterPersonName(person, aliases) {
+      const raw = typeof person === 'string' ? person.trim() : '';
+      if (raw === '') return '未命名人物';
+      const a = aliases && typeof aliases === 'object' ? aliases : {};
+      if (Object.prototype.hasOwnProperty.call(a, raw)) return raw;
+      const id = raw.indexOf('person:') === 0 ? raw.slice(7) : raw;
+      return displayName(id, a);
+    }
+    function dmFiltersText(flt, aliases) {
       const f = flt && typeof flt === 'object' ? flt : {}, out = [];
-      for (const k of DM_KEYS) if (typeof f[k] === 'string' && f[k] !== '') out.push(DM_LAB[k] + '：' + f[k]);
+      for (const k of DM_KEYS) if (typeof f[k] === 'string' && f[k] !== '') out.push(DM_LAB[k] + '：' + (k === 'person' ? dmFilterPersonName(f[k], aliases) : f[k]));
       return out.length > 0 ? out.join('；') : DM_NONE;
     }
     function DmView(props) {
@@ -1610,6 +1636,16 @@ window.__ModuleLoader__.load({
       const [confirmAll, setConfirmAll] = useState(false);
       const [auditBusy, setAuditBusy] = useState(false);
       const [auditMsg, setAuditMsg] = useState('');
+      const [aliases, setAliases] = useState({});
+      function loadCatalog() {
+        if (typeof api.fetchCatalog !== 'function') return;
+        (async () => {
+          let r; try { r = await api.fetchCatalog(); } catch { r = null; }
+          if (!alive.current) return;
+          if (!r || r.ok !== true || !r.aliases || typeof r.aliases !== 'object' || Array.isArray(r.aliases)) return;
+          setAliases(Object.assign({}, r.aliases));
+        })();
+      }
       function deny() {
         seq.current += 1; aseq.current += 1; dseq.current += 1;
         setView({ phase: 'deny', items: [], count: 0, cursor: null, filters: {}, paging: false, moreErr: false });
@@ -1669,7 +1705,7 @@ window.__ModuleLoader__.load({
           loadAudit();
         })();
       }
-      useEffect(() => { alive.current = true; loadAudit(); return () => { alive.current = false; seq.current += 1; aseq.current += 1; dseq.current += 1; }; }, []);
+      useEffect(() => { alive.current = true; loadAudit(); loadCatalog(); return () => { alive.current = false; seq.current += 1; aseq.current += 1; dseq.current += 1; }; }, []);
       const input = (k, ph) => h('label', { className: 'perch-dm-field lt-dm-field lt-dm-' + k, key: k },
         h('span', null, DM_LAB[k]),
         h('input', { type: 'text', name: k, className: 'perch-dm-in lt-in', value: typeof f[k] === 'string' ? f[k] : '', placeholder: ph, onChange: (e) => { const v = e && e.target ? e.target.value : ''; setF((x) => Object.assign({}, x, { [k]: typeof v === 'string' ? v : '' })); } }));
@@ -1688,7 +1724,7 @@ window.__ModuleLoader__.load({
             if (!it || typeof it !== 'object') continue;
             rows.push(h('li', { className: 'perch-dm-item', key: 'dm-' + i },
               h('p', { className: 'perch-dm-meta' }, noteTimeText(it.ts)),
-              h('p', { className: 'perch-dm-person' }, '人物：' + (typeof it.personRef === 'string' && it.personRef !== '' ? it.personRef : '—')),
+              h('p', { className: 'perch-dm-person' }, '人物：' + displayName(typeof it.personRef === 'string' ? it.personRef : '', aliases)),
               h('p', { className: 'perch-dm-body' }, typeof it.body === 'string' ? it.body : '')));
           }
           content = h('div', null,
@@ -1714,7 +1750,7 @@ window.__ModuleLoader__.load({
             const idx = typeof rec.index === 'number' ? rec.index : i;
             arows.push(h('li', { className: 'perch-dm-audit-item', key: 'a-' + i },
               h('p', { className: 'perch-dm-meta' }, noteTimeText(rec.at)),
-              h('p', { className: 'perch-dm-audit-filter' }, dmFiltersText(rec.filters)),
+              h('p', { className: 'perch-dm-audit-filter' }, dmFiltersText(rec.filters, aliases)),
               h('p', { className: 'perch-dm-audit-count' }, '结果 ' + num(rec.resultCount) + ' 条'),
               h('button', { type: 'button', className: 'perch-btn perch-dm-audit-del lt-subtle', disabled: auditBusy, onClick: () => del({ indexes: [idx] }) }, '删除')));
           }

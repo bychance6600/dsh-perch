@@ -90,7 +90,9 @@ test('静态：LATE_CSS 单一 style、全部 .perch-app 根限定、容器查�
 test('设置：页头/强调条/8 组卡片与徽标/紧凑控件/保存仍 POST/无人格评分入口/自检已拆出', async () => {
   const calls = [], B = boot(mk({}, calls)); let el = await enter(B, ['设置']);
   const t = text(el);
-  for (const s of ['环境与运行', '8 组 · 可改 / 只读 / 固定', '调整相处的环境。她的记忆、判断与想法在这里不能编辑。', '这里没有人格设置', '模型由 DSH 管理', '性格、关系评分不在这里改']) assert.ok(t.includes(s), s);
+  for (const s of ['环境与运行', '8 组 · 可改 / 只读 / 固定', '调整相处的环境。她的记忆、判断与想法在这里不能编辑。', '这里没有人格设置', '模型由 DSH 管理。']) assert.ok(t.includes(s), s);
+  const callout = byC(el, 'lt-callout')[0];
+  assert.ok(!t.includes('评分') && !t.includes('性格') && text(find(callout, (e) => e.type === 'p')) === '模型由 DSH 管理。', '强调条只保留两句');
   const groups = () => all(el, (e) => e.type === 'section' && /^perch-set-group perch-set-(?!health)/.test(e.props.className));
   assert.deepEqual(groups().map((g) => text(find(g, (e) => e.type === 'h2'))), ['她的一天', '说话·群', '看世界', 'QQ 渠道', '表情库', '数据', '运行资产', '其它']);
   assert.deepEqual(groups().map((g) => text(find(g, (e) => hasC(e, 'lt-group-tag')))), ['01 / DAY', '02 / TALK', '03 / WORLD', '04 / QQ', '05 / STICKERS', '06 / DATA', '07 / RUNTIME', '08 / OTHER']);
@@ -114,13 +116,15 @@ test('设置：页头/强调条/8 组卡片与徽标/紧凑控件/保存仍 POST
 test('便利贴：两栏留言卡/读过栏/读过了移入并 POST/查看出处切换/说明齐全/空态', async () => {
   const calls = [], B = boot(mk({}, calls)); let el = await enter(B, ['便利贴']);
   const t = text(el);
-  for (const s of ['只读留言', '留话 / perch_say → owner', '她留给你的话，内容直接来自账本，不在这里改写。', '这和投递到 QQ 的话不同', '这里显示的是没有活跃对话时留下的留言', '来源：账本记录 · 留言', '状态：还没读', '仅显示部分原文', '显示与消失', '显示条件', '读过标记', '何时消失', '只在这次打开页面期间暂存']) assert.ok(t.includes(s), s);
+  for (const s of ['只读留言', '没有正在进行的对话时，她留给你的话会出现在这里。', '她留给你的话，内容直接来自账本，不在这里改写。', '这和投递到 QQ 的话不同', '这里显示的是没有活跃对话时留下的留言', '来源：账本记录 · 留言', '状态：还没读', '仅显示部分原文', '显示与消失', '显示条件', '读过标记', '何时消失', '只在这次打开页面期间暂存']) assert.ok(t.includes(s), s);
+  assert.ok(!t.includes('perch_say') && !t.includes('owner') && !t.includes('留话 /') && t.includes('没有正在进行的对话时，她留给你的话会出现在这里；查询结果不再符合时消失。'), '便利贴页面不出现技术字段字样且说明为自然语言');
   const grid = byC(el, 'lt-notes-grid')[0]; assert.ok(grid && all(grid, (e) => e.type === 'section' && hasC(e, 'perch-notes-new')).length === 1 && all(grid, (e) => e.type === 'aside' && hasC(e, 'perch-notes-read')).length === 1, '留言在左、读过栏在右');
   assert.equal(all(el, (e) => e.type === 'button' && text(e.props.children) === '读过了').length, 2);
   assert.ok(text(byC(el, 'perch-notes-read')[0]).includes('已经读过的话') && !text(byC(el, 'perch-notes-read')[0]).includes('第一条'));
   btn(el, '查看出处').props.onClick(); el = B.render(); await B.settle(); el = B.render();
-  assert.ok(text(el).includes('出处：kind=chat') && text(el).includes('type=utterance') && btn(el, '收起出处'));
-  btn(el, '收起出处').props.onClick(); el = B.render(); assert.ok(btn(el, '查看出处') && !text(el).includes('出处：kind=chat'));
+  assert.ok(text(el).includes('出处：她说的话 · 时间未知') && btn(el, '收起出处'), '展开出处为可读来源与时间');
+  for (const bad of ['kind=', 'ts=', 'type=', 'action=', 'T1', 'utterance']) assert.ok(!text(el).includes(bad), bad);
+  btn(el, '收起出处').props.onClick(); el = B.render(); assert.ok(btn(el, '查看出处') && !text(el).includes('出处：她说的话'));
   btn(el, '读过了').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.ok(calls.some((c) => c.url === '/perch/api/owner-notes/read' && c.method === 'POST' && c.body.id === 'n1'));
   assert.ok(text(byC(el, 'perch-notes-read')[0]).includes('第一条') && all(el, (e) => e.type === 'button' && text(e.props.children) === '读过了').length === 1, '读过移入右栏');

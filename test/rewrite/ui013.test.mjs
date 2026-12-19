@@ -23,6 +23,7 @@ function mkServer(o = {}) {
     if (s.over[p]) return s.over[p](c, s, u);
     if (p === '/perch/api/entry') return J({ ok: true, mode: 'first', reason: 'no-binding' });
     if (p === '/perch/api/settings') return J({ ok: true, schema: { groups: [{ id: 'data', label: '数据', fields: [] }] }, settings: {}, hasAccessToken: false });
+    if (p === '/perch/api/catalog') return J({ ok: true, people: [], aliases: { '小周': '小周', '小满': '小满' }, impressions: [], self: { statements: [], boundaries: [], milestones: [] } });
     if (p === '/perch/api/owner-dm') return J({ ok: true, items: [], count: 0, cursor: null });
     if (p === '/perch/api/owner-dm/audit') {
       if (c.method === 'DELETE') {
