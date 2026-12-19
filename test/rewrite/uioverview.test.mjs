@@ -156,17 +156,19 @@ test('client: graph entry only overview; ok renders events/actions/range; no for
   el = render({ api });
   assert.equal(urls.filter((x) => x === O).length, 1);
   const out = text(el);
-  for (const s of ['日期范围', '2026-12-01T01:02:03.000Z', '2026-12-16T04:05:06.000Z', '事件', '7', 'say', 'see', 'think', 'do', '未分类', '2']) assert.ok(out.includes(s), s);
-  for (const k of ['say', 'see', 'think', 'do']) {
-    const li = find(el, (e) => e.type === 'li' && typeof e.props.key === 'string' && e.props.key === k);
-    assert.ok(li, k); assert.ok(text(li).includes('1') || text(li).includes('2') || text(li).includes('3'));
+  const day = (s) => { const d = new Date(s); return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日'; };
+  const summary = find(el, (e) => e.props && e.props.className === 'summary rd-ov-summary');
+  assert.ok(summary); assert.equal(text(summary), day(ov.firstTs) + ' 至 ' + day(ov.lastTs) + '，共 7 条事件。');
+  for (const [k, label, val] of [['say', '说过', '1'], ['see', '看见', '2'], ['think', '想过', '3'], ['do', '做过', '1']]) {
+    const fact = find(el, (e) => e.type === 'div' && e.props['data-action'] === k);
+    assert.ok(fact, k); assert.equal(text(fact), label + val);
   }
-  for (const bad of ['认识天数', '反思条数', '里程碑', '记忆条数']) assert.ok(!out.includes(bad), bad);
-  assert.equal(find(el, (e) => e.type === 'input' || e.type === 'textarea'), null);
+  for (const s of ['另有 2 条记录未计入四类动作。', '待接入授权查询', '查找记录']) assert.ok(out.includes(s), s);
+  for (const bad of ['未分类', 'say', '（say）', '认识天数', '反思条数', '里程碑', '记忆条数']) assert.ok(!out.includes(bad), bad);
+  const input = find(el, (e) => e.type === 'input'); assert.ok(input);
+  assert.equal(input.props.type, 'search'); assert.equal(input.props.disabled, true); assert.equal(input.props.title, '待接入授权查询');
+  assert.equal(find(el, (e) => e.type === 'textarea'), null);
   assert.ok(btn(el, '返回图谱入口') && btn(el, '返回首页'));
-  const say = find(el, (e) => e.type === 'li' && e.props.key === 'say');
-  assert.ok(text(say).endsWith('1')); assert.ok(text(find(el, (e) => e.type === 'p' && e.props.className === 'perch-note perch-overview-total')).endsWith('7'));
-  const no = find(el, (e) => e.type === 'li' && e.props.key === 'noAction'); assert.ok(no && text(no).endsWith('2'));
 });
 
 test('client: missing action keys default 0 and noAction 0 hides 未分类', async () => {
@@ -174,11 +176,11 @@ test('client: missing action keys default 0 and noAction 0 hides 未分类', asy
   sandbox.fetch = async (url) => url === O ? resJ({ ok: true, overview: { events: 3, firstTs: 'a0', lastTs: 'a1', byAction: { say: 3 }, noAction: 0 } }) : resJ({ ok: true, mode: 'first' });
   let el = await enter(api, render); await tick(); await tick(); el = render({ api });
   for (const k of ['say', 'see', 'think', 'do']) {
-    const li = find(el, (e) => e.type === 'li' && e.props.key === k);
-    assert.ok(li, k); const b = find(li, (e) => e.type === 'b');
+    const fact = find(el, (e) => e.type === 'div' && e.props['data-action'] === k);
+    assert.ok(fact, k); const b = find(fact, (e) => e.type === 'b');
     assert.ok(b, k); assert.equal(text(b), k === 'say' ? '3' : '0');
   }
-  assert.ok(!text(el).includes('未分类'));
+  assert.ok(!text(el).includes('未分类') && !text(el).includes('未计入四类动作'));
 });
 
 test('client: empty vs failure distinct; late old response discarded by sequence guard', async () => {

@@ -85,7 +85,7 @@ test('client 静态：createPerchHome 一次创建 / 首页替换 / PerchArt 退
   assert.ok(client.includes("const PerchHome = createPerchHome(React, file => '/perch/assets?name=' + encodeURIComponent(file));"));
   assert.ok(client.includes("return h(PerchHome, { entry, busy, error, hostWarn, onContinue, setPage, stopText: STOP_TEXT });"));
   assert.ok(!client.includes('PerchArt') && !client.includes('artImg('), '旧 PerchArt 退出');
-  assert.ok(client.includes('const HOME_CSS = `') && client.includes('const MAP_CSS = `') && client.includes('st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS;'), '同一 style 注入旧 CSS + HOME_CSS + SHELL_CSS + MAP_CSS');
+  assert.ok(client.includes('const HOME_CSS = `') && client.includes('const MAP_CSS = `') && client.includes('const READ_CSS =') && client.includes('st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS;'), '同一 style 注入旧 CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS');
   assert.equal((client.match(/data-perch-ui/g) || []).length, 1, '单个 data-perch-ui style');
   assert.ok(client.includes('container:perchhome / size') && client.includes('@container perchhome (max-width:760px)') && client.includes('@container perchhome (max-width:320px)') && client.includes('@container perchhome (min-aspect-ratio:2/1)'));
   for (const s of ['.perch-app.ph-home{', '.perch-app.ph-home .ph-frame{', '.perch-app.ph-home .ph-view{', '.perch-app.ph-home .ph-logo{', '.perch-app.ph-home .ph-main{', '.perch-app.ph-home .ph-date{', '.perch-app.ph-home h1{', '.perch-app.ph-home .ph-action{', '.perch-app.ph-home p[role=alert]{']) assert.ok(client.includes(s), s);

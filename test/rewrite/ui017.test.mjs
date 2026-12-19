@@ -56,7 +56,7 @@ function boot(fetchImpl) {
 }
 
 test('静态：FirstShell/LateShell、单 style 注入、容器查询与根限定、星图分支保持原样', () => {
-  for (const s of ['function FirstShell(props) {', 'function LateShell(props) {', 'const SHELL_CSS = `', 'const MAP_CSS = `', 'st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS;', 'h(FirstShell, { page, setPage }', 'h(LateShell, { page, setPage }', "if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });"]) assert.ok(client.includes(s), s);
+  for (const s of ['function FirstShell(props) {', 'function LateShell(props) {', 'const SHELL_CSS = `', 'const MAP_CSS = `', 'st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS;', 'h(FirstShell, { page, setPage }', 'h(LateShell, { page, setPage }', "if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });"]) assert.ok(client.includes(s), s);
   assert.ok(!client.includes("page === 'maintenance'") && !client.includes("setPage('maintenance')"), '不新增维护路由');
   assert.equal((client.match(/data-perch-ui/g) || []).length, 1);
   const css = boot(mk()).css();

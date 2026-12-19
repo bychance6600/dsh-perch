@@ -87,7 +87,7 @@ async function enter(B, path) {
 }
 const VIEWS = [
   ['Today', ['看看今天'], '秘密正文', '/perch/api/today'],
-  ['Overview', ['记忆图谱', 'perch-map-overview'], '事件：3', '/perch/api/overview'],
+  ['Overview', ['记忆图谱', 'perch-map-overview'], '共 3 条事件', '/perch/api/overview'],
   ['Relations', ['记忆图谱', 'perch-map-relations'], '原先 → 后来', '/perch/api/revisions'],
   ['Status', ['记忆图谱', 'perch-map-status'], '快固化', '/perch/api/memory-status'],
   ['Entities', ['记忆图谱', 'perch-map-entities'], '人物', '/perch/api/catalog'],
