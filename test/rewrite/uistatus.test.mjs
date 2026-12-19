@@ -118,8 +118,8 @@ test('client: empty group hint; all-empty shows three hints and skips bodies; mi
   const ms1 = { ok: true, status: { cold: ['c1'], almostSolidified: [], contradictions: [] }, summary: {}, overview: {} };
   L.sandbox.fetch = fakeFetch(urls, { ms: ms1 });
   let el = await enterStatus(r.api, r.render); el = r.render({ api: r.api });
-  assert.ok(text(find(el, (e) => e.props && e.props.className === 'perch-status-group perch-status-almost-solidified')).includes('这一组没有记录'));
-  assert.ok(text(find(el, (e) => e.props && e.props.className === 'perch-status-group perch-status-contradictions')).includes('这一组没有记录'));
+  assert.ok(text(find(el, (e) => e.props && e.props.className === 'perch-status-group rd-status-group perch-status-almost-solidified')).includes('这一组没有记录'));
+  assert.ok(text(find(el, (e) => e.props && e.props.className === 'perch-status-group rd-status-group perch-status-contradictions')).includes('这一组没有记录'));
   assert.ok(text(el).includes('冷（1）'));
   L = loadClient(); r = renderer(L.captured, L.sandbox); urls = [];
   const ms2 = { ok: true, status: { cold: [], almostSolidified: [], contradictions: [] }, summary: { cold: 0, almostSolidified: 0, contradictions: 0 }, overview: {} };

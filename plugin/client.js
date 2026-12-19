@@ -477,7 +477,7 @@ window.__ModuleLoader__.load({
         const grp = (key, title, ids) => {
           const rows = [];
           for (const id of ids) { const blk = blockOf(id); if (blk) rows.push(blk); }
-          return h('article', { className: 'perch-status-group perch-status-' + key, key },
+          return h('article', { className: 'perch-status-group rd-status-group perch-status-' + key, key },
             h('h3', { className: 'rd-group-title' }, title, h('span', { className: 'rd-count perch-status-count' }, '（' + ids.length + '）')),
             ids.length === 0 ? h('p', { className: 'perch-note perch-status-empty' }, MS_EMPTY_GROUP) : rows.length > 0 ? h('div', { className: 'rd-list perch-status-list' }, rows) : null);
         };
@@ -495,7 +495,7 @@ window.__ModuleLoader__.load({
         content = h('div', { className: 'rd-status-groups' },
           view.bodiesFail ? h('p', { className: 'perch-note perch-warn rd-note' }, MS_BODIES_FAIL) : null,
           grp('cold', '冷', st.cold), grp('almost-solidified', '快固化', st.almost),
-          h('article', { className: 'perch-status-group perch-status-contradictions' },
+          h('article', { className: 'perch-status-group rd-status-group perch-status-contradictions' },
             h('h3', { className: 'rd-group-title' }, '矛盾', h('span', { className: 'rd-count perch-status-count' }, '（' + st.pairs.length + '）')),
             st.pairs.length === 0 ? h('p', { className: 'perch-note perch-status-empty' }, MS_EMPTY_GROUP) : pairRows.length > 0 ? h('div', { className: 'rd-list perch-status-list' }, pairRows) : null));
       }

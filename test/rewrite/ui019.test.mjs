@@ -101,6 +101,7 @@ test('静态：READ_CSS 单 style、全部 .perch-app 根限定、面板容器�
     '.perch-app.ph-first .rd-log{display:grid;grid-template-columns:clamp(94px,8.5cqw,145px) minmax(0,1fr)',
     '.perch-app.ph-first .rd-log h3.perch-day-body{', 'font-size:clamp(18px,1.5cqw,23px)', 'line-height:1.78',
     '.perch-app.ph-first .rd-ov .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))',
+    '.perch-app.ph-first .rd-status-group{', '.perch-app.ph-first .rd-status-group .perch-status-empty{',
     '.perch-app.ph-first .rd-contradiction .perch-rel-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))',
     '.perch-app.ph-first .rd-cat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))',
     '@container perchpage (max-width:850px){', '.perch-app.ph-first .rd-reader{display:block;',
@@ -177,6 +178,8 @@ test('记忆状态：三组卡片清单、日期在正文上方、EP/截断、�
   const out = text(el);
   for (const s of ['冷（1）', '快固化（1）', '矛盾（1）', '冷记忆正文', '快固化正文', '矛盾的说法甲', '矛盾的说法乙', '事实', '转述', '推测', '仅显示部分原文']) assert.ok(out.includes(s), s);
   const groups = byClass(el, 'perch-status-group'); assert.equal(groups.length, 3); assert.ok(groups.every((g) => g.type === 'article'));
+  assert.ok(groups.every((g) => hasCls(g, 'rd-status-group')), '三组容器都带 rd-status-group，命中 READ_CSS 卡片/空态');
+  assert.deepEqual(groups.map((g) => g.props.className), ['perch-status-group rd-status-group perch-status-cold', 'perch-status-group rd-status-group perch-status-almost-solidified', 'perch-status-group rd-status-group perch-status-contradictions']);
   assert.deepEqual(groups.map((g) => text(find(g, (e) => e.type === 'h3'))), ['冷（1）', '快固化（1）', '矛盾（1）']);
   const opt = byClass(groups[0], 'rd-option')[0]; assert.ok(opt);
   const kids = opt.props.children; const ti = kids.findIndex((c) => c && c.props && c.props.className === 'rd-option-ts'), bi = kids.findIndex((c) => c && c.props && c.props.className === 'rd-option-body');
