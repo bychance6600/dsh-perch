@@ -46,6 +46,8 @@ const all = (el, pred, out = []) => { if (!el || typeof el !== 'object') return 
 const text = (el) => el == null ? '' : typeof el !== 'object' ? String(el) : Array.isArray(el) ? el.map(text).join('') : text(el.props && el.props.children);
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children) === label);
+const byClassBtn = (el, cls) => find(el, (e) => e.type === 'button' && typeof e.props.className === 'string' && e.props.className.split(' ').includes(cls));
+const MAP_LABELS = ['首页', '今天', '记忆图谱', '星图', '', '总览记录与时间', '关系改口与出处', '记忆状态冷、快固化与矛盾', '实体人物、别名与印象', '进入星图'];
 const u = (url) => new URL('http://x' + url);
 const MS = { ok: true, status: { cold: ['c1', 'c2'], almostSolidified: ['a1'], contradictions: [{ a: 'x1', b: 'x2' }] }, summary: { cold: 2, almostSolidified: 1, contradictions: 1 }, overview: {} };
 const BODIES = {
@@ -77,7 +79,7 @@ function fakeFetch(urls, over = {}) {
 async function enterStatus(api, render) {
   let el = render({ api }); await tick(); el = render({ api });
   btn(el, '记忆图谱').props.onClick(); el = render({ api });
-  btn(el, '记忆状态').props.onClick(); el = render({ api });
+  byClassBtn(el, 'perch-map-status').props.onClick(); el = render({ api });
   await tick(); await tick(); await tick(); await tick();
   return render({ api });
 }
@@ -87,9 +89,9 @@ test('client: graph entry has 记忆状态; status loads once; renders three gro
   let el = render({ api }); await tick(); el = render({ api });
   btn(el, '记忆图谱').props.onClick(); el = render({ api });
   const labels = all(el, (e) => e.type === 'button').map((b) => text(b.props.children));
-  assert.deepEqual(labels, ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(labels, MAP_LABELS);
   assert.equal(urls.filter((x) => x === M).length, 0);
-  btn(el, '记忆状态').props.onClick(); el = render({ api });
+  byClassBtn(el, 'perch-map-status').props.onClick(); el = render({ api });
   assert.ok(text(el).includes('正在读…'));
   await tick(); await tick(); await tick(); await tick(); el = render({ api });
   assert.equal(urls.filter((x) => x === M).length, 1);
@@ -106,8 +108,8 @@ test('client: graph entry has 记忆状态; status loads once; renders three gro
   assert.equal(find(el, (e) => e.type === 'input' || e.type === 'textarea'), null);
   assert.ok(btn(el, '返回图谱入口') && btn(el, '返回首页'));
   btn(el, '返回图谱入口').props.onClick(); el = render({ api });
-  assert.ok(btn(el, '总览') && btn(el, '关系') && btn(el, '记忆状态'));
-  btn(el, '记忆状态').props.onClick(); el = render({ api });
+  assert.ok(byClassBtn(el, 'perch-map-overview') && byClassBtn(el, 'perch-map-relations') && byClassBtn(el, 'perch-map-status') && byClassBtn(el, 'perch-map-entities'));
+  byClassBtn(el, 'perch-map-status').props.onClick(); el = render({ api });
   btn(el, '返回首页').props.onClick(); el = render({ api });
   assert.ok(btn(el, '记忆图谱'));
 });

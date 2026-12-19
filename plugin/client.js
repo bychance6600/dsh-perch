@@ -225,17 +225,43 @@ window.__ModuleLoader__.load({
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
     const tsText = (v) => (typeof v === 'string' && v !== '' ? v : '—');
 
+    const PM_ICONS = {
+      book: [['path', { d: 'M12 6c-3-2-6-3-10-3v15q5 0 10 3 5-3 10-3V3q-6 0-10 3v15' }]],
+      chain: [['circle', { cx: 5, cy: 5, r: 3 }], ['circle', { cx: 19, cy: 19, r: 3 }], ['path', { d: 'M5 8v1q0 3 4 3h6q4 0 4 3v1M10 5h9v4M5 15v4h9' }]],
+      leaf: [['path', { d: 'M4 18C2 7 10 6 22 2c0 12-4 17-17 18M2 22 16 8' }]],
+      people: [['circle', { cx: 9, cy: 7, r: 4 }], ['path', { d: 'M1 21a8 7 0 0 1 16 0M16 3a4 4 0 0 1 0 8M18 14a7 7 0 0 1 5 6' }]],
+      stars: [['path', { d: 'm4 14 5-9 11 4-5 10zM9 2v6M6 5h6M1 14h6m-3-3v6M15 16v6m-3-3h6m-1-10h6m-3-3v6' }]],
+      go: [['path', { d: 'M3 12h18m-6-6 6 6-6 6' }]],
+      ne: [['path', { d: 'M5 19 19 5M6 5h13v13' }]],
+    };
+    function pmIcon(name, cls) {
+      return h('svg', { viewBox: '0 0 24 24', className: 'ico pm-ico ' + cls, 'aria-hidden': 'true', focusable: 'false', fill: 'none', stroke: 'currentColor', strokeWidth: 1.35, strokeLinecap: 'round', strokeLinejoin: 'round' },
+        PM_ICONS[name].map(([tag, attrs], i) => h(tag, Object.assign({ key: i }, attrs))));
+    }
+    const PM_ROWS = [
+      ['overview', '总览', '记录与时间', 'perch-map-overview', 'book'],
+      ['relations', '关系', '改口与出处', 'perch-map-relations', 'chain'],
+      ['status', '记忆状态', '冷、快固化与矛盾', 'perch-map-status', 'leaf'],
+      ['entities', '实体', '人物、别名与印象', 'perch-map-entities', 'people'],
+    ];
     function MapView(props) {
-      return h('div', { className: 'perch-inner' },
-        h('div', { className: 'perch-nav' },
-          h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
-        h('h1', { className: 'perch-title' }, '记忆图谱'),
-        h('p', { className: 'perch-note' }, '这里是她留下的痕迹，挑一处慢慢看。'),
-        h('button', { type: 'button', className: 'perch-entry perch-map-overview', onClick: props.onOverview }, '总览'),
-        h('button', { type: 'button', className: 'perch-entry perch-map-relations', onClick: props.onRelations }, '关系'),
-        h('button', { type: 'button', className: 'perch-entry perch-map-status', onClick: props.onStatus }, '记忆状态'),
-        h('button', { type: 'button', className: 'perch-entry perch-map-entities', onClick: props.onEntities }, '实体'),
-        h('button', { type: 'button', className: 'perch-entry perch-map-graph', onClick: props.onGraph }, '星图'));
+      const handlers = { overview: props.onOverview, relations: props.onRelations, status: props.onStatus, entities: props.onEntities };
+      return h('section', { className: 'perch-inner pm-page' },
+        h('div', { className: 'pm-frame' },
+          h('div', { className: 'index pm-index' },
+            h('div', { className: 'art feather pm-art', 'aria-hidden': 'true' },
+              h('img', { alt: '', src: '/perch/assets?name=' + encodeURIComponent('feather.webp'), draggable: false })),
+            h('h1', null, '记忆图谱'),
+            h('div', { className: 'list pm-list' },
+              PM_ROWS.map(([key, title, sub, hook, icon]) => h('button', { key, type: 'button', className: 'row pm-row perch-entry ' + hook, onClick: handlers[key] },
+                pmIcon(icon, 'pm-ico-main'),
+                h('span', { className: 'pm-title' }, title),
+                h('small', { className: 'pm-sub' }, sub),
+                pmIcon('go', 'pm-go')))),
+            h('button', { type: 'button', className: 'cta pm-cta perch-map-graph', onClick: props.onGraph },
+              pmIcon('stars', 'pm-ico-stars'),
+              h('span', { className: 'pm-cta-label' }, '进入星图'),
+              pmIcon('ne', 'pm-ico-ne')))));
     }
 
     const REL_FAIL = '关系读不出来，稍后再试';
@@ -1649,6 +1675,47 @@ function createPerchHome(React,asset) {
       `@container perchpage (max-width:700px){.perch-app.ph-late .pl-shell{padding:0 18px 32px} .perch-app.ph-late .pl-mast{height:72px} .perch-app.ph-late .pl-brand{font-size:34px} .perch-app.ph-late .pl-brand small{display:none} .perch-app.ph-late .pl-layout{display:block;padding-top:18px} .perch-app.ph-late .pl-side{position:static;margin-bottom:24px} .perch-app.ph-late .pl-side-note{display:none} .perch-app.ph-late .pl-nav{display:flex;overflow-x:auto;gap:4px;padding:4px 0 10px;scrollbar-width:none} .perch-app.ph-late .pl-nav::-webkit-scrollbar{display:none} .perch-app.ph-late .pl-nav button{white-space:nowrap;flex:none;padding:9px 11px;font-size:12px} .perch-app.ph-late .pl-num{display:none} .perch-app.ph-late .pl-content{max-width:none}}` +
       `@media (prefers-reduced-motion:reduce){.perch-app.ph-first .pf-nav button,.perch-app.ph-first .pf-menu,.perch-app.ph-late .pl-nav button{transition:none!important}}`;
 
+    const MAP_CSS = `.perch-app.ph-first:has(.pm-page) .pf-frame{height:100%}` +
+      `.perch-app.ph-first:has(.pm-page) .pf-main{padding:0;display:flex;flex-direction:column;min-height:0}` +
+      `.perch-app .pm-page{flex:1 1 0%;min-height:0;padding:0;overflow:visible;container:perpmap / size}` +
+      `.perch-app .pm-frame{--gutter:clamp(24px,4.25cqw,106px);--head:0px;--left:clamp(32px,6.65cqw,195px);--col:clamp(310px,34.4cqw,515px);--button:clamp(15px,1.5cqw,18px);--artw:min(104cqw,calc(171cqw - (var(--left) + var(--col))*1.7 - 12px),174cqh);--band:0px;--ink:#081729;--gold:#ffda9e;--mint:#bce6dd;--serif:"Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif;--sans:"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;position:relative;display:block;height:100%;min-height:420px;overflow:visible;isolation:isolate;background:#081729;color:#fff3dc;font-family:var(--sans);font-size:16px;line-height:1.5;color-scheme:dark}` +
+      `.perch-app .pm-frame *{box-sizing:border-box}` +
+      `.perch-app .pm-frame .art{position:absolute;inset:0;z-index:-1;pointer-events:none;overflow:hidden}` +
+      `.perch-app .pm-frame .art img{position:absolute;display:block;user-select:none}` +
+      `.perch-app .pm-frame .feather img{width:var(--artw);height:auto;right:calc((100cqw - var(--artw)) * .08 - 2cqw);top:51%;transform:translateY(-50%);-webkit-mask-image:linear-gradient(transparent,#000 14%,#000 83%,transparent),linear-gradient(90deg,transparent,#000 30%,#000 97%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 83%,transparent),linear-gradient(90deg,transparent,#000 30%,#000 97%,transparent);-webkit-mask-composite:source-in;mask-composite:intersect}` +
+      `.perch-app .pm-frame .feather:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#081729 0%,#081729cf calc(var(--left) + var(--col) - 9cqw),transparent calc(var(--left) + var(--col) + 10cqw)),linear-gradient(#08172999,transparent 17%)}` +
+      `.perch-app .pm-frame .index{margin-left:var(--left);width:var(--col);padding:clamp(18px,calc(21cqh - var(--head)),138px) 0 clamp(24px,5cqh,82px)}` +
+      `.perch-app .pm-frame .index h1{font-family:var(--serif);font-weight:500;letter-spacing:.045em;line-height:1.3;color:#fff3dc;text-shadow:0 1px 15px #08172940;margin:0 0 clamp(24px,6cqh,80px) -.055em;font-size:clamp(39px,min(4.6cqw,6cqh),74px)}` +
+      `.perch-app .pm-frame .list{border-bottom:1px solid #c2d6e63b}` +
+      `.perch-app .pm-frame .row{appearance:none;display:grid;grid-template-columns:14% 31% 1fr auto;align-items:center;text-align:left;height:clamp(60px,9.5cqh,106px);width:100%;max-width:100%;margin:0;padding:0;border:0;border-top:1px solid #c2d6e63b;border-radius:0;background:none;color:inherit;font-family:var(--sans);font-weight:400;font-size:clamp(17px,1.62cqw,23px);letter-spacing:.045em;cursor:pointer;white-space:nowrap}` +
+      `.perch-app .pm-frame .ico{display:block;flex:none;width:1.45em;height:1.45em;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round}` +
+      `.perch-app .pm-frame .row .pm-ico-main{color:#ade8dc}` +
+      `.perch-app .pm-frame .row .pm-title{font-family:var(--serif);font-weight:500;letter-spacing:.045em}` +
+      `.perch-app .pm-frame .row .pm-sub{font-family:var(--sans);font-size:clamp(14px,1.35cqw,18px);color:#bdcfdf;letter-spacing:0}` +
+      `.perch-app .pm-frame .row .pm-go{width:1.15em;transition:transform .18s}` +
+      `.perch-app .pm-frame .row:hover{color:#bdebe1}` +
+      `.perch-app .pm-frame .row:hover .pm-go{transform:translateX(4px)}` +
+      `.perch-app .pm-frame .cta{appearance:none;display:flex;align-items:center;justify-content:space-between;gap:.65em;border:0;border-radius:100px;background:var(--mint);color:var(--ink);font-family:var(--sans);font-size:var(--button);font-weight:550;letter-spacing:.065em;height:clamp(48px,6.9cqh,64px);padding:0 1.18em 0 1em;width:clamp(172px,14.6cqw,218px);margin-top:clamp(22px,5.6cqh,74px);cursor:pointer;white-space:nowrap;transition:filter .16s,transform .16s}` +
+      `.perch-app .pm-frame .cta:hover{filter:brightness(1.07);transform:translateY(-2px)}` +
+      `.perch-app .pm-frame .cta:active{transform:none}` +
+      `.perch-app .pm-frame .cta .pm-ico-ne{width:1.17em;stroke-width:1.9}` +
+      `.perch-app .pm-frame .row:focus-visible,.perch-app .pm-frame .cta:focus-visible{outline:2px solid #ffe1af;outline-offset:3px}` +
+      `@container perpmap (min-aspect-ratio: 2/1){.perch-app .pm-frame .index{margin-left:max(var(--left),calc(46cqw - 76cqh))}}` +
+      `@container perpmap (min-aspect-ratio: 5/2){.perch-app .pm-frame .feather img{-webkit-mask-image:linear-gradient(transparent,#000 14%,#000 83%,transparent),linear-gradient(90deg,transparent,#000 30%,#000 87%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 83%,transparent),linear-gradient(90deg,transparent,#000 30%,#000 87%,transparent)}}` +
+      `@container perpmap (max-height:620px){.perch-app .pm-frame .index{padding-top:14px} .perch-app .pm-frame .index h1{margin-bottom:18px} .perch-app .pm-frame .row{height:54px} .perch-app .pm-frame .cta{margin-top:20px}}` +
+      `@container perpmap (max-width:560px) or ((max-width:700px) and (min-height:640px)) or (max-aspect-ratio: 9/10){` +
+      `.perch-app .pm-frame{--left:6.5cqw;--col:calc(100% - 2 * var(--left));--artw:min(132cqw,78cqh);--band:clamp(265px,min(71cqw,46cqh),560px);min-height:max(100%,530px)}` +
+      `.perch-app .pm-frame .feather img{width:max(104cqw,var(--artw));height:auto;right:-3%;top:max(calc(var(--band)*.49),calc(var(--head) + max(104cqw,var(--artw)) * .15));-webkit-mask-image:linear-gradient(transparent 0%,#000 17%,#000 65%,transparent 96%);mask-image:linear-gradient(transparent 0%,#000 17%,#000 65%,transparent 96%)}` +
+      `.perch-app .pm-frame .feather:after{background:linear-gradient(#08172988,transparent 13%),linear-gradient(90deg,#081729de,transparent 58%),linear-gradient(transparent calc(var(--band)*.69),#081729 var(--band))}` +
+      `.perch-app .pm-frame .index{padding:0 0 26px}` +
+      `.perch-app .pm-frame .index h1{font-size:clamp(30px,7cqw,47px);height:calc(var(--band) - var(--head));padding-top:clamp(16px,calc(var(--band)*.42 - var(--head) - .6em),95px);margin-bottom:0}` +
+      `.perch-app .pm-frame .row{height:clamp(55px,9.6cqh,88px);grid-template-columns:11% 28% 1fr auto}` +
+      `.perch-app .pm-frame .cta{margin-top:clamp(20px,3.6cqh,46px)}` +
+      `}` +
+      `@container perpmap (max-width:420px){.perch-app .pm-frame .row{font-size:16px;grid-template-columns:12% 29% 1fr auto} .perch-app .pm-frame .row .pm-sub{font-size:13px}}` +
+      `@container perpmap (max-width:310px){.perch-app .pm-frame .row{grid-template-columns:15% 1fr auto;grid-template-rows:auto auto;height:66px} .perch-app .pm-frame .row .pm-ico{grid-row:1/3} .perch-app .pm-frame .row .pm-go{grid-column:3} .perch-app .pm-frame .row .pm-sub{grid-column:2;grid-row:2;align-self:start}}` +
+      `@media (prefers-reduced-motion:reduce){.perch-app .pm-frame .row .pm-go,.perch-app .pm-frame .cta{transition:none!important}}`;
+
     const FIRST_NAV = [['home', '首页'], ['today', '今天'], ['map', '记忆图谱'], ['graph', '星图']];
     function firstActive(page) {
       if (page === 'today') return 'today';
@@ -1710,7 +1777,7 @@ function createPerchHome(React,asset) {
         ctx.effect(() => {
           const st = document.createElement('style');
           st.setAttribute('data-perch-ui', '');
-          st.textContent = CSS + HOME_CSS + SHELL_CSS;
+          st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS;
           document.head.appendChild(st);
           return () => st.remove();
         }, 'perch: ui style');

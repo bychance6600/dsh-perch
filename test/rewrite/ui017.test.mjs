@@ -56,7 +56,7 @@ function boot(fetchImpl) {
 }
 
 test('静态：FirstShell/LateShell、单 style 注入、容器查询与根限定、星图分支保持原样', () => {
-  for (const s of ['function FirstShell(props) {', 'function LateShell(props) {', 'const SHELL_CSS = `', 'st.textContent = CSS + HOME_CSS + SHELL_CSS;', 'h(FirstShell, { page, setPage }', 'h(LateShell, { page, setPage }', "if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });"]) assert.ok(client.includes(s), s);
+  for (const s of ['function FirstShell(props) {', 'function LateShell(props) {', 'const SHELL_CSS = `', 'const MAP_CSS = `', 'st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS;', 'h(FirstShell, { page, setPage }', 'h(LateShell, { page, setPage }', "if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });"]) assert.ok(client.includes(s), s);
   assert.ok(!client.includes("page === 'maintenance'") && !client.includes("setPage('maintenance')"), '不新增维护路由');
   assert.equal((client.match(/data-perch-ui/g) || []).length, 1);
   const css = boot(mk()).css();
@@ -81,8 +81,11 @@ test('FirstShell：字标/导航/active/路由，6 页单一 .perch-app 根且�
   const nav = (label) => { btn(byClass(el, 'pf-nav')[0], label).props.onClick(); el = B.render(); };
   check('今天', '今天');
   nav('记忆图谱'); await B.settle(); el = B.render(); check('记忆图谱', '记忆图谱');
-  for (const [label, title] of [['总览', '总览'], ['关系', '关系'], ['记忆状态', '记忆状态'], ['实体', '实体']]) {
-    btnIn(el, 'perch-inner', label).props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  for (const [cls, title] of [['perch-map-overview', '总览'], ['perch-map-relations', '关系'], ['perch-map-status', '记忆状态'], ['perch-map-entities', '实体']]) {
+    const entry = btnIn(el, 'perch-inner', '进入星图'), row = byClass(el, cls)[0];
+    assert.equal(row.type, 'button'); assert.ok(row.props.className.split(' ').includes('perch-entry') && row.props.className.split(' ').includes('pm-row'), cls);
+    assert.ok(entry && entry.props.className.split(' ').includes('perch-map-graph'), '图谱入口保留进入星图胶囊');
+    row.props.onClick(); el = B.render(); await B.settle(); el = B.render();
     check('记忆图谱', title);
     nav('记忆图谱'); await B.settle(); el = B.render();
   }
@@ -91,7 +94,7 @@ test('FirstShell：字标/导航/active/路由，6 页单一 .perch-app 根且�
   nav('星图'); await B.settle(); el = B.render();
   const g = byClass(el, 'perch-app'); assert.equal(g.length, 1); assert.equal(g[0].props.className, 'perch-app', 'GraphView 本体根不变'); assert.equal(byClass(el, 'perch-inner').length, 0); assert.equal(byClass(el, 'pf-head').length, 0, '星图不包首批壳');
   btnIn(el, 'perch-app', '返回图谱入口').props.onClick(); el = B.render(); await B.settle(); el = B.render(); check('记忆图谱', '记忆图谱');
-  btnIn(el, 'perch-inner', '星图').props.onClick(); el = B.render(); await B.settle(); el = B.render(); assert.equal(byClass(el, 'perch-app')[0].props.className, 'perch-app');
+  btnIn(el, 'perch-inner', '进入星图').props.onClick(); el = B.render(); await B.settle(); el = B.render(); assert.equal(byClass(el, 'perch-app')[0].props.className, 'perch-app');
 });
 
 test('FirstShell 窄屏菜单：aria-expanded/pf-open 开合，点导航后收起并切页；容器查询隐藏宽屏导航', async () => {

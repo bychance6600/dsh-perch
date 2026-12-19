@@ -8,6 +8,7 @@ const defer = () => { let resolve; const p = new Promise((r) => { resolve = r; }
 const all = (el, pred, out = []) => { if (!el || typeof el !== 'object') return out; if (Array.isArray(el)) { for (const c of el) all(c, pred, out); return out; } if (pred(el)) out.push(el); if (el.props) all(el.props.children, pred, out); return out; };
 const find = (el, pred) => all(el, pred)[0] || null, text = (el) => (el == null ? '' : typeof el !== 'object' ? String(el) : Array.isArray(el) ? el.map(text).join('') : text(el.props && el.props.children));
 const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children).replace('↗', '') === label);
+const byClassBtn = (el, cls) => find(el, (e) => e.type === 'button' && typeof e.props.className === 'string' && e.props.className.split(' ').includes(cls));
 const DENY = '现在不能看这些', BODY = { e1: '秘密正文', e2: '新正文', 'e-old': '迟到正文' };
 const ABOUT = { version: '0.2.0', versionLabel: '版本 0.2.0', system: { os: 'win32' }, links: { repo: 'https://a.test/r', githubIssue: 'https://a.test/i' } };
 const BASE = {
@@ -78,18 +79,19 @@ function boot(s) {
 async function enter(B, path) {
   let el = B.render();
   for (const label of path) {
-    btn(el, label).props.onClick(); el = B.render();
+    // 图谱入口行是带副标题的复合按钮，按保留的 perch-map-* hook class 点击；其余仍按文案点击。
+    (btn(el, label) || byClassBtn(el, label)).props.onClick(); el = B.render();
     if (label === '设置') { await B.settle(); el = B.render(); }
   }
   await B.settle(); return B.render();
 }
 const VIEWS = [
   ['Today', ['看看今天'], '秘密正文', '/perch/api/today'],
-  ['Overview', ['记忆图谱', '总览'], '事件：3', '/perch/api/overview'],
-  ['Relations', ['记忆图谱', '关系'], '原先 → 后来', '/perch/api/revisions'],
-  ['Status', ['记忆图谱', '记忆状态'], '快固化', '/perch/api/memory-status'],
-  ['Entities', ['记忆图谱', '实体'], '人物', '/perch/api/catalog'],
-  ['Graph', ['记忆图谱', '星图'], '总边', '/perch/api/graph'],
+  ['Overview', ['记忆图谱', 'perch-map-overview'], '事件：3', '/perch/api/overview'],
+  ['Relations', ['记忆图谱', 'perch-map-relations'], '原先 → 后来', '/perch/api/revisions'],
+  ['Status', ['记忆图谱', 'perch-map-status'], '快固化', '/perch/api/memory-status'],
+  ['Entities', ['记忆图谱', 'perch-map-entities'], '人物', '/perch/api/catalog'],
+  ['Graph', ['记忆图谱', 'perch-map-graph'], '总边', '/perch/api/graph'],
   ['Notes', ['便利贴'], '秘密正文', '/perch/api/owner-notes'],
 ];
 test('静态：deniedOf/无权文案/禁词零/无 localStorage/无 innerHTML/CSS 根限定/各视图含 deniedOf', () => {
@@ -128,19 +130,19 @@ test('先成功后 denied：迟到/再请求 denied 清空本地数据（Today/N
   btn(el, '出处').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   t = text(el);
   assert.ok(t.includes(DENY) && !t.includes('秘密正文') && !t.includes('unauthenticated') && !t.includes('没读出来'), 'Notes');
-  s = mk({}); B = boot(s); el = await enter(B, ['记忆图谱', '实体']);
+  s = mk({}); B = boot(s); el = await enter(B, ['记忆图谱', 'perch-map-entities']);
   assert.ok(text(el).includes('人物'));
   s.over['/perch/api/catalog-ref'] = () => J({ ok: false, reason: 'forbidden' }, 403);
   all(el, (e) => e.type === 'button' && e.props.className === 'perch-cat-item perch-cat-person')[0].props.onClick(); el = B.render(); await B.settle(); el = B.render();
   t = text(el);
   assert.ok(t.includes(DENY) && !t.includes('人物') && !t.includes('forbidden'), 'Entities');
-  s = mk({}); B = boot(s); el = await enter(B, ['记忆图谱', '记忆状态']);
+  s = mk({}); B = boot(s); el = await enter(B, ['记忆图谱', 'perch-map-status']);
   assert.ok(text(el).includes('秘密正文'));
   s.over['/perch/api/sources'] = () => J({ ok: false, reason: 'forbidden' }, 403);
   btn(el, '看出处').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   t = text(el);
   assert.ok(t.includes(DENY) && !t.includes('秘密正文') && !t.includes('快固化') && !t.includes('forbidden'), 'Status');
-  s = mk({}); B = boot(s); el = await enter(B, ['记忆图谱', '星图']);
+  s = mk({}); B = boot(s); el = await enter(B, ['记忆图谱', 'perch-map-graph']);
   assert.ok(text(el).includes('总边'));
   s.over['/perch/api/bodies'] = () => J({ ok: false, reason: 'forbidden' }, 403);
   all(el, (e) => e.type === 'button' && e.props.className === 'perch-graph-item perch-graph-memory')[0].props.onClick(); el = B.render(); await B.settle(); el = B.render();
@@ -197,7 +199,7 @@ test('非 denied 失败：通用失败文案（非无权）；helper 透传 deni
   let el = await enter(boot(s), ['看看今天']), t = text(el);
   assert.ok(t.includes('今天的记录没读出来，稍后再试') && !t.includes(DENY));
   s = mk({ '/perch/api/overview': () => J({ ok: false, reason: 'io' }, 500) });
-  el = await enter(boot(s), ['记忆图谱', '总览']); t = text(el);
+  el = await enter(boot(s), ['记忆图谱', 'perch-map-overview']); t = text(el);
   assert.ok(t.includes('总览读不出来，稍后再试') && !t.includes(DENY) && !t.includes('io'));
   s = mk({}); const B = boot(s);
   for (const [body, denied] of [[{ ok: false, reason: 'forbidden' }, true], [{ ok: false, reason: 'unauthenticated' }, true], [{ ok: false, denied: true }, true], [{ ok: false }, false], [{ ok: false, reason: 'x' }, false], [{ ok: true, overview: {} }, false]]) {

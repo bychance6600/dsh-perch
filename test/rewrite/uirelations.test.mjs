@@ -118,6 +118,8 @@ const text = (el) => el == null ? '' : typeof el !== 'object' ? String(el) : Arr
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const resJ = (data) => ({ ok: true, status: 200, async json() { return data; } });
 const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children) === label);
+const byClassBtn = (el, cls) => find(el, (e) => e.type === 'button' && typeof e.props.className === 'string' && e.props.className.split(' ').includes(cls));
+const MAP_LABELS = ['首页', '今天', '记忆图谱', '星图', '', '总览记录与时间', '关系改口与出处', '记忆状态冷、快固化与矛盾', '实体人物、别名与印象', '进入星图'];
 const u = (url) => new URL('http://x' + url);
 const MS = { ok: true, status: { cold: [], almostSolidified: [], contradictions: [{ a: 'ev-a', b: 'ev-b' }] }, summary: { cold: 0, almostSolidified: 0, contradictions: 1 }, overview: {} };
 const BODIES = { 'ev-a': { id: 'ev-a', body: '原先的正文甲', truncated: false }, 'ev-b': { id: 'ev-b', body: '原先的正文乙', truncated: false }, 'ev-r': { id: 'ev-r', body: '后来的正文丙', truncated: false } };
@@ -141,7 +143,7 @@ function fakeFetch(urls, over = {}) {
 async function enterRelations(api, render, sandbox) {
   let el = render({ api }); await tick(); el = render({ api });
   btn(el, '记忆图谱').props.onClick(); el = render({ api });
-  btn(el, '关系').props.onClick(); el = render({ api });
+  byClassBtn(el, 'perch-map-relations').props.onClick(); el = render({ api });
   await tick(); await tick(); await tick();
   return render({ api });
 }
@@ -150,8 +152,8 @@ test('client: graph entry has 关系; relations loads revisions/memory-status/bo
   sandbox.fetch = fakeFetch(urls);
   let el = render({ api }); await tick(); el = render({ api });
   btn(el, '记忆图谱').props.onClick(); el = render({ api });
-  const labels = all(el, (e) => e.type === 'button').map((b) => text(b.props.children)); assert.deepEqual(labels, ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
-  btn(el, '关系').props.onClick(); el = render({ api });
+  const labels = all(el, (e) => e.type === 'button').map((b) => text(b.props.children)); assert.deepEqual(labels, MAP_LABELS);
+  byClassBtn(el, 'perch-map-relations').props.onClick(); el = render({ api });
   assert.ok(text(el).includes('正在读…')); await tick(); await tick(); await tick(); el = render({ api });
   assert.ok(urls.includes(R)); assert.ok(urls.includes(M));
   const sj = urls.find((x) => x.startsWith('/perch/api/sources?')); assert.ok(sj);
@@ -167,7 +169,7 @@ test('client: graph entry has 关系; relations loads revisions/memory-status/bo
   for (const bad of ['认识天数', '反思条数', '缺失']) assert.ok(!out.includes(bad), bad);
   assert.ok(btn(el, '返回图谱入口') && btn(el, '返回首页'));
   btn(el, '返回图谱入口').props.onClick(); el = render({ api });
-  assert.ok(btn(el, '总览') && btn(el, '关系') && btn(el, '记忆状态'));
+  assert.ok(byClassBtn(el, 'perch-map-overview') && byClassBtn(el, 'perch-map-relations') && byClassBtn(el, 'perch-map-status') && byClassBtn(el, 'perch-map-entities'));
 });
 test('client: empty vs failure distinct; memory-status failure is failure; late old response discarded', async () => {
   const { captured, sandbox } = loadClient(); const r = renderer(captured, sandbox);
@@ -191,7 +193,7 @@ test('client: empty vs failure distinct; memory-status failure is failure; late 
   };
   let el = r4.render({ api: r4.api }); await tick(); el = r4.render({ api: r4.api });
   btn(el, '记忆图谱').props.onClick(); el = r4.render({ api: r4.api });
-  btn(el, '关系').props.onClick(); el = r4.render({ api: r4.api });
+  byClassBtn(el, 'perch-map-relations').props.onClick(); el = r4.render({ api: r4.api });
   assert.equal(pending.length, 1); btn(el, '再试一次').props.onClick(); el = r4.render({ api: r4.api });
   assert.equal(pending.length, 2); pending[1]({ ok: true, revisions: [] }); await tick(); await tick();
   el = r4.render({ api: r4.api }); assert.ok(text(el).includes('还没有改口记录'));

@@ -88,6 +88,8 @@ const text = (el) => el == null ? '' : typeof el !== 'object' ? String(el) : Arr
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const resJ = (data) => ({ ok: true, status: 200, async json() { return data; } });
 const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children) === label);
+const byClassBtn = (el, cls) => find(el, (e) => e.type === 'button' && typeof e.props.className === 'string' && e.props.className.split(' ').includes(cls));
+const MAP_LABELS = ['首页', '今天', '记忆图谱', '星图', '', '总览记录与时间', '关系改口与出处', '记忆状态冷、快固化与矛盾', '实体人物、别名与印象', '进入星图'];
 const u = (url) => new URL('http://x' + url);
 function graph(over = {}) {
   return { ok: true, range: { date: '2026-12-15', timeZone: 'UTC', start: '2026-12-15T00:00:00.000Z', end: '2026-12-16T00:00:00.000Z' },
@@ -117,7 +119,7 @@ function fakeFetch(urls, over = {}) {
 }
 async function enterGraph(api, render) {
   let el = render({ api }); await tick(); el = render({ api });
-  btn(el, '记忆图谱').props.onClick(); el = render({ api }); btn(el, '星图').props.onClick(); el = render({ api });
+  btn(el, '记忆图谱').props.onClick(); el = render({ api }); byClassBtn(el, 'perch-map-graph').props.onClick(); el = render({ api });
   for (let i = 0; i < 3; i += 1) await tick();
   return render({ api });
 }
@@ -127,9 +129,9 @@ test('client: 星图入口, fetchGraph URL(date/tz), stats/list/edges/truncated,
   L.sandbox.fetch = fakeFetch(urls);
   let el = r.render({ api: r.api }); await tick(); el = r.render({ api: r.api });
   btn(el, '记忆图谱').props.onClick(); el = r.render({ api: r.api });
-  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), MAP_LABELS);
   assert.equal(urls.filter((x) => x.startsWith(G + '?')).length, 0);
-  btn(el, '星图').props.onClick(); el = r.render({ api: r.api });
+  byClassBtn(el, 'perch-map-graph').props.onClick(); el = r.render({ api: r.api });
   assert.ok(text(el).includes('正在读…'));
   for (let i = 0; i < 3; i += 1) await tick(); el = r.render({ api: r.api });
   const gUrls = urls.filter((x) => x.startsWith(G + '?')); assert.equal(gUrls.length, 1);
@@ -139,7 +141,7 @@ test('client: 星图入口, fetchGraph URL(date/tz), stats/list/edges/truncated,
   for (const s of ['星图', '总节点335', '总边7', '记忆300', '人物20', '实体15', '改口2', '矛盾3', '出处2', '只显示了部分节点，下面是稳定的展示选集', 'm1', 'm2', '2026-12-15T01:00:00.000Z', 'utterance', 'say', 'personId：p1', '2026-12-15T03:00:00.000Z', 'ref：im1', 'body：印象正文', 'refs：m1', 'person:p1 → m1', '改口（revision）', 'm1 → m2', '出处（source）', 'm2 → m1', '矛盾（contradiction）']) assert.ok(out.includes(s), s);
   assert.equal(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'), null);
   btn(el, '返回图谱入口').props.onClick(); el = r.render({ api: r.api });
-  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), MAP_LABELS);
 });
 test('client: memory 详情 fetchBodies([id]) 并渲染正文/转述/部分原文；person/entity 不调 fetchBodies；取不到不打 missing 数', async () => {
   const L = loadClient(); const r = renderer(L.captured, L.sandbox); const urls = [];
@@ -193,7 +195,7 @@ test('client: 前一天/后一天重取，日期请求带对应 date，序号守
     return Promise.resolve(resJ({ ok: false }));
   };
   let el = r.render({ api: r.api }); await tick(); el = r.render({ api: r.api });
-  btn(el, '记忆图谱').props.onClick(); el = r.render({ api: r.api }); btn(el, '星图').props.onClick(); el = r.render({ api: r.api });
+  btn(el, '记忆图谱').props.onClick(); el = r.render({ api: r.api }); byClassBtn(el, 'perch-map-graph').props.onClick(); el = r.render({ api: r.api });
   assert.equal(pend.length, 1);
   const d1 = u(urls.find((x) => x.startsWith(G + '?'))).searchParams.get('date'), d2 = addDay(d1, 1);
   btn(el, '后一天').props.onClick(); el = r.render({ api: r.api });

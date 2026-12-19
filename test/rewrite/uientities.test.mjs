@@ -98,6 +98,8 @@ const text = (el) => el == null ? '' : typeof el !== 'object' ? String(el) : Arr
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const resJ = (data) => ({ ok: true, status: 200, async json() { return data; } });
 const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children) === label);
+const byClassBtn = (el, cls) => find(el, (e) => e.type === 'button' && typeof e.props.className === 'string' && e.props.className.split(' ').includes(cls));
+const MAP_LABELS = ['首页', '今天', '记忆图谱', '星图', '', '总览记录与时间', '关系改口与出处', '记忆状态冷、快固化与矛盾', '实体人物、别名与印象', '进入星图'];
 const u = (url) => new URL('http://x' + url);
 const CAT = {
   ok: true, people: [{ personId: 'p1', lastTs: '2026-12-14T08:00:00.000Z' }, { personId: 'p2', lastTs: null }], aliases: { '老周': 'p1' },
@@ -122,7 +124,7 @@ function fakeFetch(urls, over = {}) {
 }
 async function enterEntities(api, render, ticks = 3) {
   let el = render({ api }); await tick(); el = render({ api });
-  btn(el, '记忆图谱').props.onClick(); el = render({ api }); btn(el, '实体').props.onClick(); el = render({ api });
+  btn(el, '记忆图谱').props.onClick(); el = render({ api }); byClassBtn(el, 'perch-map-entities').props.onClick(); el = render({ api });
   for (let i = 0; i < ticks; i += 1) await tick();
   return render({ api });
 }
@@ -131,9 +133,9 @@ test('client: 图谱入口含实体；加载一次；别名显示名不为 perso
   L.sandbox.fetch = fakeFetch(urls);
   let el = r.render({ api: r.api }); await tick(); el = r.render({ api: r.api });
   btn(el, '记忆图谱').props.onClick(); el = r.render({ api: r.api });
-  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), MAP_LABELS);
   assert.equal(urls.filter((x) => x === C).length, 0);
-  btn(el, '实体').props.onClick(); el = r.render({ api: r.api });
+  byClassBtn(el, 'perch-map-entities').props.onClick(); el = r.render({ api: r.api });
   assert.ok(text(el).includes('正在读…'));
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   assert.equal(urls.filter((x) => x === C).length, 1);
@@ -146,7 +148,7 @@ test('client: 图谱入口含实体；加载一次；别名显示名不为 perso
   assert.equal(all(el, (e) => e.props.className === 'perch-note perch-cat-empty').length, 0);
   assert.ok(btn(el, '返回图谱入口') && btn(el, '返回首页'));
   btn(el, '返回图谱入口').props.onClick(); el = r.render({ api: r.api });
-  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), ['首页', '今天', '记忆图谱', '星图', '', '返回首页', '总览', '关系', '记忆状态', '实体', '星图']);
+  assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), MAP_LABELS);
 });
 test('client: 点人物/印象/她自己 → fetchCatalogRef 一次并显示 kind/entry；人物列关联印象；别名与失败形状透传', async () => {
   const L = loadClient(); const r = renderer(L.captured, L.sandbox); const urls = [];
@@ -208,7 +210,7 @@ test('client: 空目录三区提示；失败态与空分开；ref 打不开且�
     return Promise.resolve(resJ({ ok: true, mode: 'first' }));
   };
   el = r.render({ api: r.api }); await tick(); el = r.render({ api: r.api });
-  btn(el, '记忆图谱').props.onClick(); el = r.render({ api: r.api }); btn(el, '实体').props.onClick(); el = r.render({ api: r.api });
+  btn(el, '记忆图谱').props.onClick(); el = r.render({ api: r.api }); byClassBtn(el, 'perch-map-entities').props.onClick(); el = r.render({ api: r.api });
   assert.equal(pending.length, 1);
   btn(el, '再试一次').props.onClick(); el = r.render({ api: r.api });
   assert.equal(pending.length, 2);
