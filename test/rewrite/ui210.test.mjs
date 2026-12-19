@@ -149,13 +149,14 @@ test('先成功后 denied：迟到/再请求 denied 清空本地数据（Today/N
   t = text(el);
   assert.ok(t.includes(DENY) && !t.includes('总边') && !t.includes('forbidden'), 'Graph');
 });
-test('Settings/About：成功后子请求 denied 清空；初始 denied 不渲染表单/信息/链接', async () => {
-  let s = mk({}), B = boot(s), el = await enter(B, ['设置']);
-  assert.ok(text(el).includes('保存') && text(el).includes('重新检查'));
+test('Settings/About/Maintenance：成功后子请求 denied 清空；初始 denied 不渲染表单/信息/链接', async () => {
+  let s = mk({}), B = boot(s), el = await enter(B, ['设置', '04维护与自检']);
+  assert.ok(text(el).includes('维护与自检') && text(el).includes('运行自检') && text(el).includes('重新检查') && !text(el).includes('保存'), '主体为维护页');
   s.over['/perch/api/health'] = () => J({ ok: false, reason: 'unauthenticated' }, 401);
   btn(el, '重新检查').props.onClick(); el = B.render(); await B.settle(); el = B.render();
-  let t = text(el);
-  assert.ok(t.includes(DENY) && !t.includes('保存') && !t.includes('重新检查') && !t.includes('unauthenticated') && !t.includes('没读出来'), 'Settings 清空');
+  let t = text(el), mv = find(el, (e) => e.props && typeof e.props.className === 'string' && e.props.className.split(' ').includes('lt-view'));
+  assert.ok(t.includes(DENY) && !t.includes('保存') && !t.includes('重新检查') && !t.includes('unauthenticated') && !t.includes('没读出来'), 'Maintenance 清空');
+  assert.ok(mv && all(mv, (e) => e.type === 'button').length === 0 && !t.includes('运行自检'), 'Maintenance denied 主区无按钮/无旧内容');
   s = mk({}); B = boot(s); el = await enter(B, ['设置', '关于与反馈']);
   assert.ok(text(el).includes('版本 0.2.0'));
   s.over['/perch/api/diagnostic-preview'] = () => J({ ok: false, reason: 'forbidden' }, 403);

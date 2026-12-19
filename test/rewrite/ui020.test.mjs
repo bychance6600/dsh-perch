@@ -76,18 +76,18 @@ async function enter(B, labels) {
   return el;
 }
 
-test('静态：LATE_CSS 单一 style、全部 .perch-app 根限定、容器查询窄屏、无新路由与禁词', () => {
+test('静态：LATE_CSS 单一 style、全部 .perch-app 根限定、容器查询窄屏、仅新增维护路由与禁词', () => {
   assert.ok(client.includes('const LATE_CSS =') && client.includes('st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS + LATE_CSS;'));
   assert.equal((client.match(/data-perch-ui/g) || []).length, 1);
   for (const bad of ['他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场', 'innerHTML', 'localStorage', '未读', 'window.open', 'http://', 'https://']) assert.ok(!client.includes(bad), bad);
-  for (const x of ["page === 'maintenance'", "setPage('maintenance')"]) assert.ok(!client.includes(x), x);
+  for (const x of ["page === 'maintenance'", "setPage('maintenance')", 'h(MaintenanceView, {})']) assert.ok(client.includes(x), x);
   const B = boot(mk()); B.render(); const css = B.css();
   for (const s of ['.perch-app.ph-late .lt-head{display:flex', '.perch-app.ph-late .lt-hero{', '.perch-app.ph-late .lt-notes-grid{display:grid', '.perch-app.ph-late .lt-card.lt-gate{', '@container perchpage (max-width:1000px){.perch-app.ph-late .lt-row{grid-template-columns:minmax(0,1fr)', '@container perchpage (max-width:700px){.perch-app.ph-late .lt-head{', '.perch-app.ph-late .lt-notes-grid{grid-template-columns:minmax(0,1fr);gap:14px}', '.perch-app.ph-late .perch-notes-body.lt-note-body{', '.perch-app.ph-late .perch-dm-item{display:grid', '.perch-app.ph-late .lt-linkbtn-off{']) assert.ok(css.includes(s), s);
   const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
   for (const rule of flat.split('}').map((x) => x.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((y) => y.trim().startsWith('.perch-app')), sel); }
 });
 
-test('设置：页头/强调条/8 组卡片与徽标/紧凑控件/保存仍 POST/无人格评分入口/自检留在底部', async () => {
+test('设置：页头/强调条/8 组卡片与徽标/紧凑控件/保存仍 POST/无人格评分入口/自检已拆出', async () => {
   const calls = [], B = boot(mk({}, calls)); let el = await enter(B, ['设置']);
   const t = text(el);
   for (const s of ['环境与运行', '8 组 · 可改 / 只读 / 固定', '调整相处的环境。她的记忆、判断与想法在这里不能编辑。', '这里没有人格设置', '模型由 DSH 管理', '性格、关系评分不在这里改']) assert.ok(t.includes(s), s);
@@ -104,7 +104,11 @@ test('设置：页头/强调条/8 组卡片与徽标/紧凑控件/保存仍 POST
   assert.equal(posts().length, before + 1); assert.equal(posts().pop().body['day.eveningSummary'], false); assert.ok(text(groups()[0]).includes('已保存'));
   assert.equal(all(el, (e) => /^(input|select|textarea|button)$/.test(e.type) && typeof e.props.name === 'string' && /persona|personality|score|stage|bottleneck|stance|affection/i.test(e.props.name)).length, 0, '表单无名格/评分控件');
   assert.equal(groups().length, 8); assert.equal(all(el, (e) => e.type === 'h1').length, 1); assert.equal(btn(el, '返回首页'), null, '后批走左栏，不再有旧返回首页');
-  const health = find(el, (e) => e.props && e.props.className === 'perch-set-group perch-set-health'); assert.ok(health && text(find(health, (e) => e.type === 'h2')) === '自检' && btn(health, '重新检查') && btn(health, '求助步骤'), '维护自检仍在设置底部');
+  assert.equal(find(el, (e) => e.props && e.props.className === 'perch-set-group perch-set-health'), null, '维护自检已拆出设置页');
+  const inner = byC(el, 'perch-inner')[0];
+  assert.ok(!text(inner).includes('自检') && !text(inner).includes('重新检查') && !text(inner).includes('求助步骤'), '设置主体不含自检区');
+  assert.equal(find(inner, (e) => e.type === 'button' && ['重新检查', '求助步骤', '确认重启'].includes(text(e.props.children))), null);
+  assert.ok(!calls.some((c) => ['/perch/api/health', '/perch/api/restart', '/perch/api/restart-status', '/perch/api/help'].includes(c.path)), '设置页不拉自检/重启/求助');
 });
 
 test('便利贴：两栏留言卡/读过栏/读过了移入并 POST/查看出处切换/说明齐全/空态', async () => {

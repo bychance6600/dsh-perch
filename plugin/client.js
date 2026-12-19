@@ -1048,8 +1048,6 @@ window.__ModuleLoader__.load({
         });
       }
       function loadStickers() { ld('/perch/api/stickers', 'stickers', (d) => Array.isArray(d.items) ? { items: d.items, rules: d.rules && typeof d.rules === 'object' ? d.rules : {} } : { fail: true }); }
-      function loadHealth() { ld('/perch/api/health', 'health', (d) => ({ items: Array.isArray(d.items) ? d.items : [], checkedAt: d.checkedAt })); }
-      function loadHelp() { put('help', { busy: true }); ld('/perch/api/help', 'help', (d) => Array.isArray(d.steps) ? { steps: d.steps } : { fail: true }); }
       function biliBegin() { postJson('/perch/api/login/bilibili/begin', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'pending', loggedIn: false }, url: typeof r.url === 'string' ? r.url : '', key: typeof r.key === 'string' ? r.key : '', msg: '' }); else patch('login', { msg: '扫码没开始，稍后再试' }); }); }
       function biliCancel() { postJson('/perch/api/login/bilibili/cancel', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: false }, url: '', key: '', msg: '' }); else patch('login', { msg: '没取消成，稍后再试' }); }); }
       function douyinOpen() { postJson('/perch/api/login/douyin/open', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) { patch('login', { msg: '已在默认浏览器打开，完成后刷新' }); loadLogin(); } else patch('login', { msg: '没打开浏览器，稍后再试' }); }); }
@@ -1064,25 +1062,6 @@ window.__ModuleLoader__.load({
         if (typeof imp.label === 'string' && imp.label !== '') body.label = imp.label; if (typeof imp.caption === 'string' && imp.caption !== '') body.caption = imp.caption;
         setImp((x) => Object.assign({}, x, { busy: true, msg: '' }));
         postJson('/perch/api/stickers/import', body).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) { setImp({ scope, msg: '已导入' }); loadStickers(); } else setImp((x) => Object.assign({}, x, { busy: false, msg: '没导入成，稍后再试' })); });
-      }
-      function doRestart(key) {
-        const mine = seq.current;
-        patch('rst-' + key, { phase: 'running', msg: '处理中…', jobId: '' });
-        postJson('/perch/api/restart', { channelId: key }).then((r) => {
-          if (!alive.current || seq.current !== mine) return;
-          if (deniedOf(r)) { denySt(); return; }
-          if (!r || r.ok !== true || typeof r.jobId !== 'string' || r.jobId === '') { patch('rst-' + key, { phase: 'fail', msg: '重启失败，稍后再试' }); return; }
-          patch('rst-' + key, { phase: 'running', msg: '处理中…', jobId: r.jobId });
-          getJson('/perch/api/restart-status?jobId=' + encodeURIComponent(r.jobId)).then((j) => {
-            if (!alive.current || seq.current !== mine) return;
-            if (deniedOf(j)) { denySt(); return; }
-            const job = j && j.ok === true && j.job && typeof j.job === 'object' ? j.job : null;
-            if (!job) patch('rst-' + key, { phase: 'fail', msg: SET_FAIL });
-            else if (job.status === 'done') patch('rst-' + key, { phase: 'ok', msg: typeof job.message === 'string' && job.message !== '' ? job.message : '重启完成' });
-            else if (job.status === 'running') patch('rst-' + key, { phase: 'running', msg: '处理中…' });
-            else patch('rst-' + key, { phase: 'fail', msg: '重启失败，稍后再试' });
-          });
-        });
       }
       function saveGroup(g) {
         if (saving) return; const body = {};
@@ -1123,7 +1102,7 @@ window.__ModuleLoader__.load({
         loadLogin(); ld('/perch/api/qq-status', 'qq', (d) => d.status && typeof d.status === 'object' ? { status: d.status } : { fail: true });
         ld('/perch/api/assets-status', 'assets', (d) => Array.isArray(d.items) ? { items: d.items } : { fail: true });
         ld('/perch/api/about', 'about', (d) => d.info && typeof d.info === 'object' ? { info: d.info } : { fail: true });
-        loadStickers(); loadHealth();
+        loadStickers();
         return () => { alive.current = false; };
       }, []);
       function loginBlock() {
@@ -1185,31 +1164,6 @@ window.__ModuleLoader__.load({
         /* other.heartbeatEnabled 由 schema 渲染为可改开关，随所在组保存；此处只放告知文案 */
         return h('div', { className: 'perch-set-extra' }, infoNode, note('匿名月活心跳（只含随机安装 ID + 版本号）；默认开启，可关闭'), h('button', { type: 'button', className: 'perch-btn perch-set-about', onClick: props.onAbout }, '关于与反馈'));
       }
-      function helpBlock() {
-        const hp = sec.help; if (!hp) return null; if (hp.busy === true) return note('正在读…'); if (hp.fail) return fail();
-        const steps = Array.isArray(hp.steps) ? hp.steps : [];
-        return steps.length === 0 ? note('没有求助步骤') : h('ol', { className: 'perch-set-steps' }, steps.map((s, i) => s && typeof s === 'object' ? h('li', { key: 'step-' + i }, h('b', null, String(s.title || '') + '：'), String(s.detail || '')) : null));
-      }
-      function healthBlock() {
-        const hl = sec.health; let inner;
-        if (!hl) inner = note('正在读自检结果…'); else if (hl.fail) inner = fail();
-        else {
-          const items = Array.isArray(hl.items) ? hl.items : [];
-          inner = items.length === 0 ? note('没有自检项') : h('ul', { className: 'perch-set-list' }, items.map((it) => {
-            if (!it || typeof it.key !== 'string') return null;
-            const label = typeof it.label === 'string' && it.label !== '' ? it.label : it.key, row = sec['rst-' + it.key] || {}, can = it.retryable === true && SET_RCH.indexOf(it.key) >= 0;
-            return h('li', { key: it.key, className: 'perch-set-item perch-set-health-item' },
-              h('p', null, label + '：' + (SET_HL[it.status] || SET_HL.unknown)),
-              h('p', { className: 'perch-note' }, typeof it.message === 'string' ? it.message : ''),
-              it.checkedAt ? h('p', { className: 'perch-note' }, '最近检查：' + String(it.checkedAt)) : null,
-              !can ? null : row.phase === 'confirm' ? h('div', null, h('p', { className: 'perch-note perch-warn' }, '只会短暂影响' + label + '，不动账本和设置'), h('button', { type: 'button', className: 'perch-btn', onClick: () => doRestart(it.key) }, '确认重启'), h('button', { type: 'button', className: 'perch-btn', onClick: () => put('rst-' + it.key, {}) }, '取消'))
-                : h('div', null, row.phase ? h('p', { className: 'perch-note' }, typeof row.msg === 'string' ? row.msg : '') : null, h('button', { type: 'button', className: 'perch-btn perch-set-restart', disabled: row.phase === 'running', onClick: () => patch('rst-' + it.key, { phase: 'confirm' }) }, '重启')));
-          }));
-        }
-        return h('section', { className: 'perch-set-group perch-set-health' }, h('h2', { className: 'perch-set-h' }, '自检'),
-          h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn perch-set-recheck', onClick: loadHealth }, '重新检查'), h('button', { type: 'button', className: 'perch-btn perch-set-help-btn', onClick: loadHelp }, '求助步骤')),
-          hl && !hl.fail && hl.checkedAt ? h('p', { className: 'perch-note' }, '检查时间：' + String(hl.checkedAt)) : null, inner, helpBlock());
-      }
       function extraOf(g) {
         if (g.id === 'world') return loginBlock();
         if (g.id === 'qq') return qqBlock();
@@ -1250,7 +1204,212 @@ window.__ModuleLoader__.load({
           h('div', null, h('div', { className: 'lt-eyebrow' }, '环境与运行'), h('h1', { className: 'perch-title' }, '设置'), h('p', { className: 'lt-head-p' }, '调整相处的环境。她的记忆、判断与想法在这里不能编辑。')),
           h('div', { className: 'lt-head-mark' }, (gcount > 0 ? gcount + ' 组 · ' : '') + '可改 / 只读 / 固定')),
         h('div', { className: 'lt-callout gold' }, h('strong', null, '这里没有人格设置'), h('p', null, '性格、关系评分不在这里改。模型由 DSH 管理。')),
-        mainBody, st.denied ? null : healthBlock());
+        mainBody);
+    }
+
+    const MAINT_KEYS = ['panel', 'qq', 'bilibili', 'douyin', 'ffmpeg', 'asr', 'voiceprint'], MAINT_LABELS = { panel: '面板', qq: 'QQ 渠道', bilibili: 'B 站', douyin: '抖音', ffmpeg: 'ffmpeg', asr: '语音转写', voiceprint: '声纹' };
+    function maintTime(v) {
+      if (v === null || v === undefined || v === '') return '';
+      let d = null;
+      if (typeof v === 'number' && Number.isFinite(v)) d = new Date(v);
+      else if (v instanceof Date) d = Number.isFinite(v.getTime()) ? v : null;
+      else if (typeof v === 'string') { const t = Date.parse(v); if (Number.isFinite(t)) d = new Date(t); else return v.length > 60 ? v.slice(0, 60) : v; }
+      if (!d) return '';
+      return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
+    }
+    function maintHealth(d) {
+      const raw = Array.isArray(d.items) ? d.items : [], by = {};
+      for (const it of raw) { if (it && typeof it === 'object' && MAINT_KEYS.indexOf(it.key) >= 0) by[it.key] = it; }
+      return { checkedAt: d.checkedAt === undefined ? null : d.checkedAt, items: MAINT_KEYS.map((key) => {
+        const it = by[key] && typeof by[key] === 'object' ? by[key] : {}, st = typeof it.status === 'string' && Object.prototype.hasOwnProperty.call(SET_HL, it.status) ? it.status : 'unknown';
+        return { key, label: typeof it.label === 'string' && it.label !== '' ? it.label : MAINT_LABELS[key], status: st, message: typeof it.message === 'string' ? it.message.slice(0, 200) : '还没检查', checkedAt: it.checkedAt === undefined ? null : it.checkedAt, retryable: st !== 'unknown' && it.retryable === true };
+      }) };
+    }
+    /** 独立维护页（ui-021）：只读自检 + 主人受控重启 + 求助预览；所有数据来自既有 owner 路由。 */
+    function MaintenanceView(props) {
+      const alive = useRef(true), epoch = useRef(0), hseq = useRef(0), lseq = useRef(0), aseq = useRef(0), hpseq = useRef(0), dseq = useRef(0), rseq = useRef(0), rlock = useRef(false);
+      const [st, setSt] = useState({ denied: false, health: null, login: null, assets: null }), [chk, setChk] = useState(false);
+      const [help, setHelp] = useState({ open: false, phase: 'idle', steps: [] }), [dg, setDg] = useState({ phase: 'idle', preview: null }), [rst, setRst] = useState({ phase: 'idle', key: '', msg: '' });
+      function put(k, v) { setSt((s) => Object.assign({}, s, { [k]: v })); }
+      function deny() {
+        epoch.current += 1; hseq.current += 1; lseq.current += 1; aseq.current += 1; hpseq.current += 1; dseq.current += 1; rseq.current += 1; rlock.current = false;
+        setChk(false); setSt({ denied: true, health: null, login: null, assets: null }); setHelp({ open: false, phase: 'idle', steps: [] }); setDg({ phase: 'idle', preview: null }); setRst({ phase: 'idle', key: '', msg: '' });
+      }
+      function loadHealth() {
+        const e = epoch.current, mine = (hseq.current += 1); setChk(true);
+        getJson('/perch/api/health').then((d) => {
+          if (!alive.current || epoch.current !== e || hseq.current !== mine) return;
+          if (deniedOf(d)) { deny(); return; }
+          setChk(false); put('health', d && d.ok === true ? maintHealth(d) : { fail: true });
+        });
+      }
+      function loadLogin() {
+        const e = epoch.current, mine = (lseq.current += 1);
+        getJson('/perch/api/login/status').then((d) => {
+          if (!alive.current || epoch.current !== e || lseq.current !== mine) return;
+          if (deniedOf(d)) { deny(); return; }
+          if (!d || d.ok !== true) { put('login', { fail: true }); return; }
+          const b = d.bilibili && typeof d.bilibili === 'object' ? d.bilibili : {}, y = d.douyin && typeof d.douyin === 'object' ? d.douyin : {};
+          put('login', { ok: true, bili: b.loggedIn === true, douyin: y.loggedIn === true });
+        });
+      }
+      function loadAssets() {
+        const e = epoch.current, mine = (aseq.current += 1);
+        getJson('/perch/api/assets-status').then((d) => {
+          if (!alive.current || epoch.current !== e || aseq.current !== mine) return;
+          if (deniedOf(d)) { deny(); return; }
+          if (!d || d.ok !== true || !Array.isArray(d.items)) { put('assets', { fail: true }); return; }
+          put('assets', { ok: true, items: d.items });
+        });
+      }
+      function loadHelp() {
+        const e = epoch.current, mine = (hpseq.current += 1);
+        setHelp((s) => ({ open: true, phase: 'busy', steps: s && s.open ? s.steps : [] }));
+        getJson('/perch/api/help').then((d) => {
+          if (!alive.current || epoch.current !== e || hpseq.current !== mine) return;
+          if (deniedOf(d)) { deny(); return; }
+          setHelp(d && d.ok === true && Array.isArray(d.steps) ? { open: true, phase: 'ok', steps: d.steps } : { open: true, phase: 'fail', steps: [] });
+        });
+      }
+      function preview() {
+        const e = epoch.current, mine = (dseq.current += 1);
+        setDg({ phase: 'busy', preview: null });
+        getJson('/perch/api/diagnostic-preview').then((d) => {
+          if (!alive.current || epoch.current !== e || dseq.current !== mine) return;
+          if (deniedOf(d)) { deny(); return; }
+          const p = d && d.ok === true && d.preview && typeof d.preview === 'object' ? d.preview : null;
+          setDg(p ? { phase: 'ok', preview: p } : { phase: 'fail', preview: null });
+        });
+      }
+      function canRestart(key) {
+        if (!SET_RCH.includes(key) || !st.health || st.health.fail) return false;
+        const it = st.health.items.find((x) => x.key === key);
+        return !!(it && it.retryable === true && (it.status === 'fail' || it.status === 'warn'));
+      }
+      function askRestart(key) { if (!canRestart(key) || rst.phase === 'running' || rlock.current) return; rseq.current += 1; rlock.current = false; setRst({ phase: 'confirm', key, msg: '' }); }
+      function cancelRestart() { if (rst.phase === 'confirm') setRst({ phase: 'idle', key: '', msg: '' }); }
+      function confirmRestart(key) {
+        if (rlock.current || !canRestart(key) || rst.phase !== 'confirm' || rst.key !== key) return;
+        rlock.current = true; const e = epoch.current, mine = (rseq.current += 1);
+        setRst({ phase: 'running', key, msg: '处理中…' });
+        postJson('/perch/api/restart', { channelId: key }).then((r) => {
+          if (!alive.current || epoch.current !== e || rseq.current !== mine) return;
+          if (deniedOf(r)) { deny(); return; }
+          if (!r || r.ok !== true || typeof r.jobId !== 'string' || r.jobId === '') { rlock.current = false; setRst({ phase: 'fail', key, msg: '' }); return; }
+          getJson('/perch/api/restart-status?jobId=' + encodeURIComponent(r.jobId)).then((j) => {
+            if (!alive.current || epoch.current !== e || rseq.current !== mine) return;
+            if (deniedOf(j)) { deny(); return; }
+            const job = j && j.ok === true && j.job && typeof j.job === 'object' ? j.job : null;
+            if (!job) { rlock.current = false; setRst({ phase: 'fail', key, msg: '' }); return; }
+            if (job.status === 'done') { rlock.current = false; setRst({ phase: 'ok', key, msg: typeof job.message === 'string' && job.message !== '' ? job.message.slice(0, 200) : '重启完成' }); }
+            else if (job.status === 'running') { rlock.current = false; setRst({ phase: 'running', key, msg: '处理中…' }); }
+            else { rlock.current = false; setRst({ phase: 'fail', key, msg: '' }); }
+          });
+        });
+      }
+      useEffect(() => { alive.current = true; loadHealth(); loadLogin(); loadAssets(); return () => { alive.current = false; epoch.current += 1; hseq.current += 1; lseq.current += 1; aseq.current += 1; hpseq.current += 1; dseq.current += 1; rseq.current += 1; }; }, []);
+      const head = h('header', { className: 'lt-head' }, h('div', null, h('div', { className: 'lt-eyebrow' }, '运行状态'), h('h1', { className: 'perch-title' }, '维护与自检'), h('p', { className: 'lt-head-p' }, '这里检查项目和渠道运行情况。记忆状态仍在记忆图谱页。')), h('div', { className: 'lt-head-mark' }, '检查项目，不评判她'));
+      if (st.denied) return h('div', { className: 'perch-inner lt-view lt-maint' }, head, h('p', { className: 'perch-note perch-error lt-maint-deny', role: 'alert' }, DENY_TEXT));
+      const hh = st.health, lm = st.login, as = st.assets, items = hh && !hh.fail ? hh.items : [];
+      const get = (k) => items.find((x) => x.key === k) || { key: k, label: MAINT_LABELS[k], status: 'unknown', message: '还没检查', checkedAt: null, retryable: false };
+      const badge = (text, tone) => h('span', { key: text, className: 'lt-badge lt-badge-' + tone }, text);
+      const timeOf = (it) => maintTime(it && it.checkedAt !== undefined && it.checkedAt !== null && it.checkedAt !== '' ? it.checkedAt : hh && hh.checkedAt);
+      const alertItem = hh && !hh.fail ? items.find((it) => it.status === 'fail' || it.retryable === true) || null : null;
+      let banner = null;
+      if (alertItem) {
+        const at = timeOf(alertItem), msg = alertItem.message && alertItem.message !== '暂时没有更多信息' ? alertItem.message : '';
+        const sub = [at ? '最近一次检查 ' + at : '', msg].filter(Boolean).join(' · ') || '暂时没有更多信息';
+        const title = alertItem.key === 'qq' && alertItem.status === 'fail' ? 'QQ 渠道没有连接' : alertItem.status === 'fail' ? alertItem.label + '异常' : '需要处理：' + alertItem.label;
+        banner = h('div', { key: 'banner', className: 'lt-banner fail lt-maint-banner', role: 'alert' },
+          h('span', { className: 'lt-banner-icon', 'aria-hidden': 'true' }, '!'),
+          h('div', { className: 'lt-banner-text' }, h('strong', null, title), h('small', null, sub)),
+          h('button', { type: 'button', className: 'perch-btn lt-recheck lt-banner-btn', disabled: chk, onClick: loadHealth }, '重新检查'));
+      }
+      let checkBody = null;
+      if (!hh) checkBody = h('p', { className: 'perch-note lt-self-load', role: 'status' }, '正在读自检结果…');
+      else if (hh.fail) checkBody = h('p', { className: 'perch-note perch-error lt-self-fail', role: 'alert' }, '没读出来，稍后再试');
+      else {
+        const panel = get('panel'), qq = get('qq'), pb = SET_HL[panel.status] ? SET_HL[panel.status] : SET_HL.unknown;
+        const pTone = panel.status === 'ok' ? 'ok' : panel.status === 'warn' ? 'warn' : panel.status === 'fail' ? 'fail' : 'unknown';
+        const panelHint = panel.status === 'ok' ? (timeOf(panel) ? '最近检测 ' + timeOf(panel) : panel.message) : panel.message;
+        const qTone = qq.status === 'ok' ? 'ok' : qq.status === 'unknown' ? 'unknown' : qq.status === 'warn' ? 'warn' : 'fail', qText = qq.status === 'ok' ? '正常' : qq.status === 'unknown' ? '未知' : '需要处理';
+        const qHint = qq.status === 'ok' ? (timeOf(qq) ? '最近检测 ' + timeOf(qq) : qq.message) : qq.message, qBad = qq.status === 'fail' || qq.status === 'warn';
+        let lText = '读取中', lTone = 'unknown', lHint = '';
+        if (lm && lm.ok) {
+          if (lm.bili && lm.douyin) { lText = '已登录'; lTone = 'ok'; }
+          else if (!lm.bili && !lm.douyin) { lText = '尚未登录'; lTone = 'warn'; }
+          else { lText = '部分登录'; lTone = 'warn'; lHint = 'B 站：' + (lm.bili ? '已登录' : '未登录') + ' · 抖音：' + (lm.douyin ? '已登录' : '未登录'); }
+        } else if (lm && lm.fail) {
+          const bs = get('bilibili').status, ds = get('douyin').status, sev = bs === 'fail' || ds === 'fail' ? 'fail' : bs === 'warn' || ds === 'warn' ? 'warn' : bs === 'unknown' || ds === 'unknown' ? 'unknown' : 'ok';
+          lText = SET_HL[sev]; lTone = sev;
+        }
+        const assetBadges = ['ffmpeg', 'asr', 'voiceprint'].map((k) => {
+          const hi = get(k), nm = k === 'ffmpeg' ? 'ffmpeg' : k === 'asr' ? 'ASR' : '声纹';
+          const ai = as && as.ok && Array.isArray(as.items) ? as.items.find((x) => x && x.key === k) : null;
+          if (hi.status === 'fail') return badge(nm + ' 异常', 'fail');
+          if (ai && typeof ai.available === 'boolean') return ai.available === true ? badge(nm + ' 可用', 'ok') : badge(nm + ' 未安装' + (ai.optional === true ? '（可选）' : ''), 'warn');
+          const tn = hi.status === 'ok' ? 'ok' : hi.status === 'warn' ? 'warn' : hi.status === 'fail' ? 'fail' : 'unknown';
+          return badge(nm + ' ' + (hi.status === 'ok' ? '可用' : SET_HL[hi.status] ? SET_HL[hi.status] : SET_HL.unknown), tn);
+        });
+        checkBody = h('div', { className: 'lt-checks' },
+          h('div', { className: 'lt-row lt-check-row lt-check-panel' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, 'perch 面板'), panelHint ? h('p', { className: 'lt-hint' }, panelHint) : null), h('div', { className: 'lt-control' }, badge(pb, pTone))),
+          h('div', { className: 'lt-row lt-check-row lt-check-qq' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, 'QQ 桥'), qHint ? h('p', { className: 'lt-hint' }, qHint) : null), h('div', { className: 'lt-control' }, badge(qText, qTone), qBad ? h('button', { type: 'button', className: 'perch-btn lt-explain', disabled: help.phase === 'busy', onClick: loadHelp }, '查看说明') : null)),
+          h('div', { className: 'lt-row lt-check-row lt-check-login' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, 'B 站 / 抖音登录'), lHint ? h('p', { className: 'lt-hint' }, lHint) : null), h('div', { className: 'lt-control' }, badge(lText, lTone))),
+          h('div', { className: 'lt-row lt-check-row lt-check-assets' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, '运行资产')), h('div', { className: 'lt-control lt-asset-badges' }, assetBadges)));
+      }
+      const checkCard = h('section', { key: 'check', className: 'lt-card lt-selfcheck', 'aria-label': '运行自检' },
+        h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'lt-card-h' }, '运行自检'), h('p', { className: 'lt-sub' }, '仅显示可以采取行动的状态')), h('button', { type: 'button', className: 'perch-btn lt-recheck lt-card-recheck', disabled: chk, onClick: loadHealth }, '重新检查')),
+        checkBody);
+      const canQQ = canRestart('qq'), others = ['bilibili', 'douyin'].filter((k) => canRestart(k)), busyR = rst.phase === 'running' || rst.phase === 'confirm';
+      const qRow = h('div', { className: 'lt-row lt-restart-row lt-restart-qq' },
+        h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, 'QQ 渠道'), h('p', { className: 'lt-hint' }, '重启会短暂断开连接，完成后重新检查状态。')),
+        h('div', { className: 'lt-control' }, h('button', { type: 'button', className: 'perch-btn lt-danger lt-restart-qqbtn', disabled: !canQQ || busyR, onClick: () => askRestart('qq') }, '重启 QQ 渠道')));
+      const otherRows = others.length === 0
+        ? h('div', { className: 'lt-row lt-restart-row lt-restart-others' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, '其它渠道')), h('div', { className: 'lt-control' }, h('button', { type: 'button', className: 'perch-btn lt-subtle lt-no-restart', disabled: true }, '当前无需重启')))
+        : others.map((k) => {
+          const it = get(k);
+          return h('div', { key: k, className: 'lt-row lt-restart-row lt-restart-other' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, it.label + '渠道'), h('p', { className: 'lt-hint' }, '重启会短暂断开连接，完成后重新检查状态。')), h('div', { className: 'lt-control' }, h('button', { type: 'button', className: 'perch-btn lt-danger lt-restart-otherbtn', disabled: busyR, onClick: () => askRestart(k) }, '重启 ' + it.label + '渠道')));
+        });
+      const cKey = rst.phase === 'confirm' && canRestart(rst.key) ? rst.key : '';
+      const confirmPanel = cKey ? h('div', { className: 'lt-restart-panel', role: 'group', 'aria-label': '确认重启' },
+        h('p', { className: 'lt-note lt-warn' }, '只会短暂影响' + get(cKey).label + '，不动账本和设置'),
+        h('div', { className: 'lt-inline-actions' }, h('button', { type: 'button', className: 'perch-btn lt-primary lt-confirm-restart', onClick: () => confirmRestart(cKey) }, '确认重启'), h('button', { type: 'button', className: 'perch-btn lt-subtle lt-cancel-restart', onClick: cancelRestart }, '取消'))) : null;
+      const rstMsg = rst.phase === 'running' ? '处理中…' : rst.phase === 'ok' ? (rst.msg || '重启完成') : rst.phase === 'fail' ? '重启失败，稍后再试' : '';
+      const rstNode = rst.phase === 'running' || rst.phase === 'ok' || rst.phase === 'fail'
+        ? h('p', { className: 'lt-note lt-restart-msg lt-restart-status ' + (rst.phase === 'fail' ? 'perch-error' : rst.phase === 'ok' ? 'lt-ok' : 'lt-warn'), role: rst.phase === 'fail' ? 'alert' : 'status' }, rstMsg) : null;
+      const recoverCard = h('section', { key: 'recover', className: 'lt-card lt-recover', 'aria-label': '恢复渠道' },
+        h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'lt-card-h' }, '恢复渠道'), h('p', { className: 'lt-sub' }, '只重启渠道服务，不改账本与配置。')), h('span', { className: 'lt-perm edit lt-op' }, '运行操作')),
+        qRow, otherRows, confirmPanel, rstNode);
+      let helpNode = null;
+      if (help.open) {
+        if (help.phase === 'busy') helpNode = h('p', { className: 'lt-note lt-help-out', role: 'status' }, '正在读…');
+        else if (help.phase === 'fail') helpNode = h('p', { className: 'lt-note perch-error lt-help-out', role: 'alert' }, '没读出来，稍后再试');
+        else if (help.steps.length === 0) helpNode = h('p', { className: 'lt-note lt-help-out' }, '没有求助步骤');
+        else helpNode = h('div', { className: 'lt-help-out lt-help-steps' }, h('h3', { className: 'lt-mini-h' }, '求助步骤'), h('ol', { className: 'lt-steps' }, help.steps.map((s, i) => s && typeof s === 'object' ? h('li', { key: 'hs' + i }, h('b', null, String(s.title == null ? '' : s.title) + '：'), h('span', null, String(s.detail == null ? '' : s.detail))) : null)));
+      }
+      let dgNode = null;
+      if (dg.phase === 'busy') dgNode = h('p', { className: 'lt-note lt-help-out lt-diag-out', role: 'status' }, '正在看…');
+      else if (dg.phase === 'fail') dgNode = h('p', { className: 'lt-note perch-error lt-help-out lt-diag-out', role: 'alert' }, '没读出来，稍后再试');
+      else if (dg.phase === 'ok') {
+        const p = dg.preview || {}, fields = Array.isArray(p.fields) ? p.fields.filter((f) => f && typeof f === 'object') : [], ex = Array.isArray(p.excluded) ? p.excluded.filter((x) => typeof x === 'string' && x !== '') : [];
+        const logs = Array.isArray(p.redactedLogs) ? p.redactedLogs.filter((x) => typeof x === 'string') : [], joined = logs.join('\n'), cut = joined.length > 2000, logText = cut ? joined.slice(0, 2000) : joined;
+        dgNode = h('div', { className: 'lt-help-out lt-diag-out lt-diag-preview' },
+          h('h3', { className: 'lt-mini-h' }, '诊断包预览'),
+          h('p', { className: 'lt-note lt-diag-meta' }, '大小：' + aboutBytes(p.sizeBytes) + (typeof p.generatedAt === 'string' && p.generatedAt !== '' ? ' · 生成于 ' + p.generatedAt : '')),
+          fields.length === 0 ? h('p', { className: 'lt-note' }, '没有可预览的字段') : h('ul', { className: 'lt-diag-fields' }, fields.map((f, i) => h('li', { key: 'df' + i }, (typeof f.category === 'string' && f.category !== '' ? f.category : '字段') + '：' + (typeof f.key === 'string' ? f.key : '') + ' · ' + (f.present === true ? '有' : '无') + ' · ' + aboutBytes(f.sizeBytes)))),
+          h('p', { className: 'lt-note lt-diag-ex' }, '排除项：' + (ex.length > 0 ? ex.map((x) => ABOUT_EXCL[x] || x).join('、') : '无')),
+          h('p', { className: 'lt-note lt-diag-logcap' }, '脱敏日志' + (cut ? '（只显示前 2000 字）' : '')),
+          logs.length === 0 ? h('p', { className: 'lt-note lt-diag-empty' }, '没有日志') : h('pre', { className: 'lt-diag-log' }, logText),
+          cut ? h('p', { className: 'lt-note lt-diag-cut' }, '已截断，只显示前 2000 字') : null);
+      }
+      const helpCard = h('section', { key: 'help', className: 'lt-card lt-help', 'aria-label': '求助' },
+        h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'lt-card-h' }, '求助'), h('p', { className: 'lt-sub' }, '先看清将要分享的内容。'))),
+        h('div', { className: 'lt-two lt-help-act' },
+          h('button', { type: 'button', className: 'perch-btn lt-help-btn lt-preview', disabled: dg.phase === 'busy', onClick: preview }, '预览诊断包'),
+          h('button', { type: 'button', className: 'perch-btn lt-help-btn lt-helpguide', disabled: help.phase === 'busy', onClick: loadHelp }, '查看求助步骤')),
+        dgNode, helpNode);
+      return h('div', { className: 'perch-inner lt-view lt-maint' }, head, banner, checkCard, recoverCard, helpCard,
+        h('div', { key: 'why', className: 'lt-callout gold lt-maint-note' }, h('strong', null, '两种检查分开'), h('p', null, '“记忆状态”查看账本派生事实。“运行自检”查看渠道、进程与依赖是否可用。')));
     }
 
     const NOTES_FAIL = '没读出来，稍后再试', NOTES_EMPTY = '当前没有待看的便利贴', NOTES_SRC_FAIL = '出处没取到', NOTES_MARK_FAIL = '没标上，稍后再试';
@@ -1604,6 +1763,7 @@ function createPerchHome(React,asset) {
       if (page === 'settings') return h(LateShell, { page, setPage }, h(SettingsView, { onHome: () => setPage('home'), onDm: () => setPage('dm'), onAbout: () => setPage('about') }));
       if (page === 'notes') return h(LateShell, { page, setPage }, h(NotesView, { api, onHome: () => setPage('home') }));
       if (page === 'dm') return h(LateShell, { page, setPage }, h(DmView, { api, onHome: () => setPage('home') }));
+      if (page === 'maintenance') return h(LateShell, { page, setPage }, h(MaintenanceView, {}));
       if (page === 'about') return h(LateShell, { page, setPage }, h(AboutView, { onHome: () => setPage('home') }));
 
       return h(PerchHome, { entry, busy, error, hostWarn, onContinue, setPage, stopText: STOP_TEXT });
@@ -1856,13 +2016,17 @@ function createPerchHome(React,asset) {
       `.perch-app.ph-late .lt-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(220px,360px);align-items:center;gap:24px;margin:0;padding:13px 0;border-top:1px solid #ffffff12;color:var(--lp-ink);font-size:14px} .perch-app.ph-late .lt-card-top+.lt-row{border-top:0;padding-top:2px} .perch-app.ph-late .lt-rowtext{display:block;min-width:0} .perch-app.ph-late .lt-label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:#e7e9df;font-size:14px;line-height:1.5} .perch-app.ph-late .lt-perm{font-size:10px;letter-spacing:.05em;border-radius:6px;padding:3px 7px;line-height:1.4;white-space:nowrap} .perch-app.ph-late .lt-perm.edit{color:var(--lp-mint);background:#bce6dd12} .perch-app.ph-late .lt-perm.read{color:#b7cee3;background:#add6e312} .perch-app.ph-late .lt-perm.fixed{color:var(--lp-gold);background:#edce9b12} .perch-app.ph-late .lt-hint{display:block;color:var(--lp-dim);font-size:12px;line-height:1.55;margin-top:2px} .perch-app.ph-late .lt-control{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;min-width:0} .perch-app.ph-late .lt-ro-val{color:var(--lp-muted);font-size:13px;overflow-wrap:anywhere;text-align:right} .perch-app.ph-late .lt-unit{color:var(--lp-muted);font-size:12px}` +
       `.perch-app.ph-late .lt-in,.perch-app.ph-late .lt-area,.perch-app.ph-late .perch-set-import .perch-set-in{font:inherit;font-size:14px;line-height:1.5;min-height:38px;padding:7px 11px;border:1px solid #38505a;border-radius:10px;background:#071722;color:var(--lp-ink);min-width:0;max-width:100%;box-sizing:border-box;flex:none} .perch-app.ph-late .lt-in{width:160px} .perch-app.ph-late .lt-time{width:98px;text-align:center;font-variant-numeric:tabular-nums} .perch-app.ph-late .lt-num{width:76px;text-align:center} .perch-app.ph-late .lt-wide{width:min(100%,300px)} .perch-app.ph-late .lt-select{min-width:142px} .perch-app.ph-late .lt-any{width:100%} .perch-app.ph-late .lt-area{display:block;width:100%;min-height:64px;resize:vertical} .perch-app.ph-late .lt-in::placeholder,.perch-app.ph-late .lt-area::placeholder{color:#8fa7b5;opacity:1} .perch-app.ph-late .lt-switch{appearance:none;position:relative;flex:none;width:43px;height:25px;min-height:0;padding:2px;margin:0;border:1px solid #527076;border-radius:20px;background:#20343b;cursor:pointer;transition:.2s;box-sizing:border-box} .perch-app.ph-late .lt-switch:after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:#a4b5b2;transition:.2s} .perch-app.ph-late .lt-switch[aria-checked=true]{background:#497c75;border-color:#82b5aa} .perch-app.ph-late .lt-switch[aria-checked=true]:after{left:21px;background:#e4f2e5} .perch-app.ph-late .lt-switch:disabled{opacity:.4;cursor:not-allowed}` +
       `.perch-app.ph-late .perch-btn{display:inline-flex;align-items:center;justify-content:center;font:inherit;font-size:13px;font-weight:400;line-height:1.4;margin:0;padding:8px 13px;min-height:34px;border:1px solid #527078;border-radius:10px;background:#102b38;color:var(--lp-ink);cursor:pointer;white-space:nowrap;transition:border-color .18s,background .18s;box-sizing:border-box} .perch-app.ph-late .perch-btn:hover{border-color:#bce6dd80;background:#163541} .perch-app.ph-late .perch-btn:disabled{opacity:.48;cursor:not-allowed} .perch-app.ph-late .lt-primary{background:var(--lp-mint);border-color:var(--lp-mint);color:#10272a;font-weight:600} .perch-app.ph-late .lt-primary:hover{background:var(--lp-mint);border-color:var(--lp-mint);filter:brightness(1.05)} .perch-app.ph-late .lt-subtle{background:transparent} .perch-app.ph-late .lt-subtle:hover{background:#ffffff0a} .perch-app.ph-late .lt-linkbtn{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:8px 13px;border:1px solid #527078;border-radius:10px;background:#102b38;color:var(--lp-ink);font-size:13px;line-height:1.4;text-decoration:none;white-space:nowrap;transition:border-color .18s,background .18s} .perch-app.ph-late .lt-linkbtn:hover{border-color:#bce6dd80;background:#163541} .perch-app.ph-late .lt-linkbtn-off{opacity:.48;cursor:not-allowed;background:#0c202c;color:var(--lp-muted)} .perch-app.ph-late .perch-btn:focus-visible,.perch-app.ph-late .lt-linkbtn:focus-visible,.perch-app.ph-late .lt-in:focus-visible,.perch-app.ph-late .lt-area:focus-visible,.perch-app.ph-late .lt-switch:focus-visible{outline:2px solid var(--lp-mint);outline-offset:2px}` +
-      `.perch-app.ph-late .perch-note{color:var(--lp-muted);font-size:13px;line-height:1.65;margin:5px 0 0} .perch-app.ph-late .perch-note.perch-error,.perch-app.ph-late .perch-error{color:#f0b8ae} .perch-app.ph-late .perch-warn,.perch-app.ph-late .perch-note.perch-warn{color:var(--lp-gold)} .perch-app.ph-late .perch-set-ok{color:var(--lp-mint);font-size:12px} .perch-app.ph-late .lt-save-row{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:0;padding-top:14px;border-top:1px solid #ffffff12} .perch-app.ph-late .lt-extra,.perch-app.ph-late .perch-set-extra,.perch-app.ph-late .perch-set-login,.perch-app.ph-late .perch-set-qq,.perch-app.ph-late .perch-set-assets{margin:14px 0 0;padding-top:12px;border-top:1px solid #ffffff12;color:var(--lp-muted);font-size:13px} .perch-app.ph-late .perch-set-login p,.perch-app.ph-late .perch-set-qq p,.perch-app.ph-late .perch-set-extra p{margin:4px 0;color:var(--lp-muted);font-size:13px} .perch-app.ph-late .perch-set-qq{display:flex;flex-wrap:wrap;gap:4px 18px} .perch-app.ph-late .perch-set-link{color:var(--lp-mint);text-decoration:none} .perch-app.ph-late .perch-set-link:hover{color:var(--lp-gold)} .perch-app.ph-late .perch-set-extra>.perch-btn,.perch-app.ph-late .perch-set-about{margin-top:10px} .perch-app.ph-late .perch-set-item{margin:8px 0;padding:9px 12px;border:1px solid #ffffff12;border-left:2px solid #3d5960;background:#ffffff06;border-radius:8px;overflow-wrap:anywhere} .perch-app.ph-late .perch-set-list{list-style:none;padding:0;margin:6px 0} .perch-app.ph-late .perch-set-item p{font-size:12px;margin:3px 0 0} .perch-app.ph-late .perch-set-del{margin-left:8px;min-height:28px;padding:4px 10px;font-size:12px} .perch-app.ph-late .perch-set-import{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin-top:12px} .perch-app.ph-late .perch-set-import .perch-set-field{display:flex;flex-direction:column;flex-wrap:nowrap;align-items:flex-start;gap:4px;margin:0;padding:0;border:0} .perch-app.ph-late .perch-set-import .perch-set-label{min-width:0;color:var(--lp-muted);font-size:12px} .perch-app.ph-late .perch-set-import .perch-set-in{width:100%;font-size:13px;min-height:34px;padding:6px 10px} .perch-app.ph-late .perch-set-import-btn{align-self:end;justify-self:start} .perch-app.ph-late .perch-set-login .perch-actions,.perch-app.ph-late .perch-set-extra .perch-actions{margin:6px 0} .perch-app.ph-late .perch-set-health p{margin:3px 0;font-size:13px}` +
+      `.perch-app.ph-late .perch-note{color:var(--lp-muted);font-size:13px;line-height:1.65;margin:5px 0 0} .perch-app.ph-late .perch-note.perch-error,.perch-app.ph-late .perch-error{color:#f0b8ae} .perch-app.ph-late .perch-warn,.perch-app.ph-late .perch-note.perch-warn{color:var(--lp-gold)} .perch-app.ph-late .perch-set-ok{color:var(--lp-mint);font-size:12px} .perch-app.ph-late .lt-save-row{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:0;padding-top:14px;border-top:1px solid #ffffff12} .perch-app.ph-late .lt-extra,.perch-app.ph-late .perch-set-extra,.perch-app.ph-late .perch-set-login,.perch-app.ph-late .perch-set-qq,.perch-app.ph-late .perch-set-assets{margin:14px 0 0;padding-top:12px;border-top:1px solid #ffffff12;color:var(--lp-muted);font-size:13px} .perch-app.ph-late .perch-set-login p,.perch-app.ph-late .perch-set-qq p,.perch-app.ph-late .perch-set-extra p{margin:4px 0;color:var(--lp-muted);font-size:13px} .perch-app.ph-late .perch-set-qq{display:flex;flex-wrap:wrap;gap:4px 18px} .perch-app.ph-late .perch-set-link{color:var(--lp-mint);text-decoration:none} .perch-app.ph-late .perch-set-link:hover{color:var(--lp-gold)} .perch-app.ph-late .perch-set-extra>.perch-btn,.perch-app.ph-late .perch-set-about{margin-top:10px} .perch-app.ph-late .perch-set-item{margin:8px 0;padding:9px 12px;border:1px solid #ffffff12;border-left:2px solid #3d5960;background:#ffffff06;border-radius:8px;overflow-wrap:anywhere} .perch-app.ph-late .perch-set-list{list-style:none;padding:0;margin:6px 0} .perch-app.ph-late .perch-set-item p{font-size:12px;margin:3px 0 0} .perch-app.ph-late .perch-set-del{margin-left:8px;min-height:28px;padding:4px 10px;font-size:12px} .perch-app.ph-late .perch-set-import{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin-top:12px} .perch-app.ph-late .perch-set-import .perch-set-field{display:flex;flex-direction:column;flex-wrap:nowrap;align-items:flex-start;gap:4px;margin:0;padding:0;border:0} .perch-app.ph-late .perch-set-import .perch-set-label{min-width:0;color:var(--lp-muted);font-size:12px} .perch-app.ph-late .perch-set-import .perch-set-in{width:100%;font-size:13px;min-height:34px;padding:6px 10px} .perch-app.ph-late .perch-set-import-btn{align-self:end;justify-self:start} .perch-app.ph-late .perch-set-login .perch-actions,.perch-app.ph-late .perch-set-extra .perch-actions{margin:6px 0}` +
       `.perch-app.ph-late .lt-notes-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:17px;align-items:start;margin:0 0 17px} .perch-app.ph-late .perch-notes-sec{margin:0;min-width:0} .perch-app.ph-late .perch-notes-list{list-style:none;padding:0;margin:0} .perch-app.ph-late .lt-note-list{display:grid;gap:17px} .perch-app.ph-late .perch-notes-item.lt-note{position:relative;overflow:hidden;margin:0;min-height:220px;padding:25px 27px 22px;border:1px solid #e8ca8b35;border-radius:4px 16px 16px 16px;background:linear-gradient(145deg,#2b302c,#192b2f);box-shadow:0 22px 55px #0004} .perch-app.ph-late .lt-note:before{content:"";position:absolute;left:-1px;top:-1px;width:34px;height:34px;background:linear-gradient(45deg,#071522 49%,#b8945a 50%,#354039 54%);clip-path:polygon(0 0,100% 0,0 100%);opacity:.85} .perch-app.ph-late .lt-note-top{display:flex;justify-content:space-between;align-items:center;gap:12px;color:var(--lp-gold);font-size:11px;line-height:1.6} .perch-app.ph-late .perch-notes-ts{margin:0;color:var(--lp-gold);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap} .perch-app.ph-late .perch-notes-body.lt-note-body{font-family:var(--lp-serif);font-weight:500;font-size:clamp(19px,1.7cqw,23px);line-height:1.8;letter-spacing:.02em;margin:24px 0 22px;color:#f1e8d7;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-late .lt-clip{color:var(--lp-dim);font-size:12px;line-height:1.6;margin:0 0 8px} .perch-app.ph-late .lt-note-meta{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--lp-muted);font-size:12px;line-height:1.6;border-top:1px solid #ffffff18;padding-top:12px;margin:0} .perch-app.ph-late .perch-notes-act.lt-note-act{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 0} .perch-app.ph-late .lt-src{color:var(--lp-muted);font-size:12px;line-height:1.7;margin:10px 0 0;padding-top:9px;border-top:1px dashed #ffffff1f;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-late .perch-notes-read{min-height:240px;padding:22px;border:1px dashed #557078;border-radius:16px;color:var(--lp-muted);background:transparent} .perch-app.ph-late .perch-notes-read .perch-notes-h{color:var(--lp-ink);font-family:var(--lp-serif);font-weight:500;font-size:18px;line-height:1.4;letter-spacing:.02em;margin:0 0 8px} .perch-app.ph-late .lt-read-quiet{color:var(--lp-dim);font-size:12px;line-height:1.65;margin:0 0 14px} .perch-app.ph-late .audit-empty{padding:24px;border:1px dashed #405962;border-radius:14px;color:var(--lp-dim);text-align:center;font-size:12px;line-height:1.65;margin:0} .perch-app.ph-late .lt-read-list{margin-top:2px} .perch-app.ph-late .lt-read-entry{margin:0;padding:11px 0;border:0;border-top:1px solid #ffffff18;border-radius:0;list-style:none;color:#d6dfd8;font-size:13px;line-height:1.65;overflow-wrap:anywhere} .perch-app.ph-late .lt-read-entry:first-child{border-top:0;padding-top:2px} .perch-app.ph-late .lt-read-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere} .perch-app.ph-late .lt-read-entry .lt-clip{margin:4px 0 0} .perch-app.ph-late .lt-note-msg{margin:0;padding:22px} .perch-app.ph-late .lt-note-why{margin:0} .perch-app.ph-late .lt-note-why .lt-card-h{margin:0 0 6px} .perch-app.ph-late .lt-why-row{display:grid;grid-template-columns:minmax(160px,.7fr) minmax(0,1.3fr);gap:24px;align-items:baseline;padding:13px 0;border-top:1px solid #ffffff12} .perch-app.ph-late .lt-why-row .lt-row-title{color:#e7e9df;font-size:14px} .perch-app.ph-late .lt-why-row p{margin:0;color:var(--lp-muted);font-size:12px;line-height:1.7;text-align:right}` +
       `.perch-app.ph-late .perch-dm-filter.lt-card{display:block;padding:23px 25px;margin:0 0 15px} .perch-app.ph-late .lt-dm-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px} .perch-app.ph-late .lt-dm-person,.perch-app.ph-late .lt-dm-keyword{grid-column:1/-1} .perch-app.ph-late .lt-dm-field{display:flex;flex-direction:row;align-items:center;gap:12px;min-width:0;margin:0;padding:11px 0;border-top:1px solid #ffffff12;color:#e7e9df;font-size:14px} .perch-app.ph-late .lt-dm-field>span{flex:none;width:52px;color:#e7e9df;font-size:14px} .perch-app.ph-late .lt-dm-field .lt-in{flex:1;width:auto;min-width:0;min-height:36px;padding:6px 11px;font-size:13px} .perch-app.ph-late .lt-dm-act{display:flex;justify-content:flex-end;gap:8px;padding-top:13px;border-top:1px solid #ffffff12} .perch-app.ph-late .perch-dm-count{margin:0 0 10px;color:var(--lp-muted);font-size:12px} .perch-app.ph-late .lt-dm-thead,.perch-app.ph-late .lt-dm-ahead{display:grid;gap:14px;padding:9px 14px;background:#ffffff05;border:1px solid #ffffff16;border-bottom:0;border-radius:12px 12px 0 0;color:var(--lp-dim);font-size:11px;line-height:1.5} .perch-app.ph-late .lt-dm-thead{grid-template-columns:150px 155px minmax(0,1fr)} .perch-app.ph-late .lt-dm-ahead{grid-template-columns:150px minmax(0,1fr) 92px 54px} .perch-app.ph-late .perch-dm-list.lt-dm-list,.perch-app.ph-late .perch-dm-audit-list{list-style:none;margin:0;padding:0;border:1px solid #ffffff16;border-top:0;border-radius:0 0 12px 12px;overflow:hidden} .perch-app.ph-late .perch-dm-item{display:grid;grid-template-columns:150px 155px minmax(0,1fr);gap:14px;align-items:baseline;margin:0;padding:14px;border:0;border-bottom:1px solid #ffffff12;border-radius:0;overflow-wrap:anywhere} .perch-app.ph-late .perch-dm-item:last-child{border-bottom:0} .perch-app.ph-late .perch-dm-item .perch-dm-meta{color:var(--lp-gold);font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums;margin:0} .perch-app.ph-late .perch-dm-item .perch-dm-person{color:var(--lp-mint);font-size:13px;line-height:1.65;margin:0} .perch-app.ph-late .perch-dm-item .perch-dm-body{color:var(--lp-ink);font-size:14px;line-height:1.7;margin:0;white-space:pre-wrap;word-break:break-word} .perch-app.ph-late .perch-dm-more{margin-top:12px} .perch-app.ph-late .perch-dm-audit-item{display:grid;grid-template-columns:150px minmax(0,1fr) 92px 54px;gap:14px;align-items:center;margin:0;padding:12px 14px;border:0;border-bottom:1px solid #ffffff12;border-radius:0;overflow-wrap:anywhere} .perch-app.ph-late .perch-dm-audit-item:last-child{border-bottom:0} .perch-app.ph-late .perch-dm-audit-item p{margin:0;font-size:12px;line-height:1.65} .perch-app.ph-late .perch-dm-audit-item .perch-dm-meta{color:var(--lp-gold);font-variant-numeric:tabular-nums} .perch-app.ph-late .perch-dm-audit-item .perch-dm-audit-filter{color:var(--lp-muted);overflow-wrap:anywhere} .perch-app.ph-late .perch-dm-audit-item .perch-dm-audit-count{color:var(--lp-ink);font-size:13px;white-space:nowrap} .perch-app.ph-late .perch-dm-audit-del{min-height:28px;padding:4px 10px;font-size:12px} .perch-app.ph-late .lt-audit-act{display:flex;gap:8px;margin:12px 0 0} .perch-app.ph-late .perch-dm-audit-empty,.perch-app.ph-late .perch-dm-empty{margin:0} .perch-app.ph-late .lt-card.lt-gate{max-width:560px;margin:56px auto 0;padding:34px 30px;text-align:center} .perch-app.ph-late .lt-gate-icon{width:66px;height:66px;border:1px solid #bce6dd55;color:var(--lp-mint);border-radius:50%;display:grid;place-items:center;margin:0 auto 18px;font-size:28px;line-height:1} .perch-app.ph-late .lt-gate h2{font-family:var(--lp-serif);font-weight:500;font-size:27px;line-height:1.4;letter-spacing:.03em;color:var(--lp-ink);margin:0 0 10px} .perch-app.ph-late .lt-gate p{color:var(--lp-muted);font-size:13px;line-height:1.75;margin:6px 0 0}` +
       `.perch-app.ph-late .lt-hero{position:relative;overflow:hidden;border-radius:18px;min-height:230px;display:flex;align-items:flex-end;padding:28px;margin:0 0 16px;border:1px solid #d8e8d119;background:radial-gradient(ellipse at 72% 20%,#89d6d34a,transparent 32%),radial-gradient(ellipse at 78% 70%,#edce9b3b,transparent 34%),linear-gradient(128deg,#102637,#0b1b2a 62%,#1b3740)} .perch-app.ph-late .lt-hero:after{content:"";position:absolute;right:9%;top:15%;width:220px;height:150px;border:1px solid #d7e4cf2c;border-radius:50%;transform:rotate(-28deg);box-shadow:0 0 80px #bce6dd13,inset 0 0 40px #edce9b0a} .perch-app.ph-late .lt-hero h2{position:relative;z-index:1;max-width:620px;margin:0;font-family:var(--lp-serif);font-weight:500;font-size:clamp(22px,2.5cqw,30px);line-height:1.5;letter-spacing:.04em;color:var(--lp-ink)} .perch-app.ph-late .lt-pills{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0 4px} .perch-app.ph-late .lt-pill{border:1px solid #3d5960;color:#bfd6d1;border-radius:20px;padding:5px 10px;font-size:12px;line-height:1.5} .perch-app.ph-late .lt-info-cap{color:var(--lp-dim);font-size:11px;letter-spacing:.14em;margin:16px 0 4px;padding-top:14px;border-top:1px solid #ffffff12} .perch-app.ph-late .perch-about-info,.perch-app.ph-late .perch-about-info p{color:var(--lp-muted);font-size:13px;line-height:1.7;margin:3px 0} .perch-app.ph-late .perch-about-sys{color:var(--lp-muted);font-size:12px;margin:4px 0;overflow-wrap:anywhere} .perch-app.ph-late .perch-about-links{display:flex;flex-wrap:wrap;gap:14px;margin:9px 0 0} .perch-app.ph-late .perch-about-link{color:var(--lp-mint);font-size:13px;text-decoration:none;overflow-wrap:anywhere} .perch-app.ph-late .perch-about-link:hover{color:var(--lp-gold)} .perch-app.ph-late .lt-theory p{color:var(--lp-muted);font-size:13px;line-height:1.8;margin:8px 0 0} .perch-app.ph-late .lt-theory .lt-foot{margin-top:8px} .perch-app.ph-late .lt-mini-h{font-family:var(--lp-serif);font-weight:500;font-size:16px;line-height:1.4;letter-spacing:.04em;color:var(--lp-ink);margin:16px 0 6px} .perch-app.ph-late .lt-dg-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:0} .perch-app.ph-late .lt-dg-note{color:var(--lp-dim);font-size:12px;margin:0} .perch-app.ph-late .perch-about-preview{padding-top:10px;border-top:1px solid #ffffff12} .perch-app.ph-late .perch-about-list{list-style:none;padding:0;margin:8px 0} .perch-app.ph-late .perch-about-field{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 4px;font-size:12px;overflow-wrap:anywhere} .perch-app.ph-late .perch-about-field b{color:var(--lp-mint);font-weight:500} .perch-app.ph-late .perch-about-meta{color:var(--lp-muted);font-size:12px} .perch-app.ph-late .perch-about-log{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;margin:6px 0;padding:10px 12px;border:1px solid #ffffff1a;border-left:2px solid var(--lp-mint);border-radius:8px;background:#06151f;color:#d9e5dd;font-family:var(--lp-sans);font-size:12px;line-height:1.7} .perch-app.ph-late .perch-about-done{color:var(--lp-mint)} .perch-app.ph-late .lt-excl{margin-top:16px} .perch-app.ph-late .perch-about-fb.lt-fb{display:flex;flex-direction:column;gap:4px;margin:10px 0;color:var(--lp-muted);font-size:12px} .perch-app.ph-late .lt-fb .lt-in,.perch-app.ph-late .lt-fb .lt-area{width:100%} .perch-app.ph-late .perch-about-in{font:inherit;font-size:14px;line-height:1.5;min-height:38px;min-width:0;max-width:100%;box-sizing:border-box;padding:7px 11px;border:1px solid #38505a;border-radius:10px;background:#071722;color:var(--lp-ink)} .perch-app.ph-late .perch-about-in::placeholder{color:#8fa7b5;opacity:1} .perch-app.ph-late .lt-fb-act{margin:6px 0 0} .perch-app.ph-late .perch-about-issue-out{margin-top:12px;padding-top:10px;border-top:1px solid #ffffff12} .perch-app.ph-late .perch-about-issue-out .perch-note{margin-top:8px}` +
       `@container perchpage (max-width:1000px){.perch-app.ph-late .lt-row{grid-template-columns:minmax(0,1fr);gap:8px} .perch-app.ph-late .lt-control{justify-content:flex-start} .perch-app.ph-late .lt-head-mark{display:none}}` +
       `@container perchpage (max-width:700px){.perch-app.ph-late .lt-head{margin:2px 0 20px} .perch-app.ph-late .perch-title{font-size:34px} .perch-app.ph-late .lt-card,.perch-app.ph-late .perch-set-group,.perch-app.ph-late .perch-about-card,.perch-app.ph-late .perch-dm-card,.perch-app.ph-late .perch-dm-filter.lt-card{padding:17px 16px;border-radius:15px} .perch-app.ph-late .lt-card-top{gap:12px;margin-bottom:10px} .perch-app.ph-late .perch-set-h,.perch-app.ph-late .lt-card-h,.perch-app.ph-late .perch-about-h,.perch-app.ph-late .perch-dm-h{font-size:19px} .perch-app.ph-late .lt-row,.perch-app.ph-late .lt-dm-field{padding:11px 0} .perch-app.ph-late .lt-control{justify-content:flex-start} .perch-app.ph-late .lt-control>.lt-in{flex:1;width:auto} .perch-app.ph-late .lt-dg-control,.perch-app.ph-late .lt-dg-actions,.perch-app.ph-late .lt-dm-act,.perch-app.ph-late .lt-save-row{justify-content:flex-start} .perch-app.ph-late .lt-notes-grid{grid-template-columns:minmax(0,1fr);gap:14px} .perch-app.ph-late .lt-why-row{grid-template-columns:minmax(0,1fr);gap:5px;padding:11px 0} .perch-app.ph-late .lt-why-row p{text-align:left} .perch-app.ph-late .perch-notes-item.lt-note{min-height:200px;padding:20px 18px 16px} .perch-app.ph-late .perch-notes-body.lt-note-body{font-size:20px;line-height:1.8;margin:20px 0 18px} .perch-app.ph-late .perch-notes-read{min-height:140px;padding:18px} .perch-app.ph-late .lt-dm-fields{grid-template-columns:minmax(0,1fr)} .perch-app.ph-late .lt-dm-person,.perch-app.ph-late .lt-dm-keyword{grid-column:auto} .perch-app.ph-late .lt-dm-field>span{width:44px} .perch-app.ph-late .lt-dm-thead,.perch-app.ph-late .lt-dm-ahead{display:none} .perch-app.ph-late .perch-dm-list.lt-dm-list,.perch-app.ph-late .perch-dm-audit-list{border:0;border-radius:0} .perch-app.ph-late .perch-dm-item,.perch-app.ph-late .perch-dm-audit-item{display:block;padding:12px 0} .perch-app.ph-late .perch-dm-item .perch-dm-meta,.perch-app.ph-late .perch-dm-item .perch-dm-person,.perch-app.ph-late .perch-dm-audit-item p{margin:0 0 4px} .perch-app.ph-late .perch-set-import{grid-template-columns:minmax(0,1fr)} .perch-app.ph-late .lt-hero{min-height:180px;padding:20px} .perch-app.ph-late .lt-hero h2{font-size:22px} .perch-app.ph-late .lt-gate{margin:26px auto 0;padding:26px 18px} .perch-app.ph-late .perch-about-field{flex-direction:column;gap:0}}` +
-      `@media (prefers-reduced-motion:reduce){.perch-app.ph-late .perch-btn,.perch-app.ph-late .lt-linkbtn,.perch-app.ph-late .lt-switch,.perch-app.ph-late .lt-switch:after{transition:none!important}}`;
+      `@media (prefers-reduced-motion:reduce){.perch-app.ph-late .perch-btn,.perch-app.ph-late .lt-linkbtn,.perch-app.ph-late .lt-switch,.perch-app.ph-late .lt-switch:after{transition:none!important}}` +
+      ` .perch-app.ph-late .lt-banner{display:flex;gap:13px;align-items:center;margin:0 0 18px;padding:15px 18px;border:1px solid #e6a9a04a;border-radius:12px;background:linear-gradient(90deg,#53292b,#271f29);color:#f3d9d1} .perch-app.ph-late .lt-banner-icon{display:grid;place-items:center;flex:none;width:27px;height:27px;border:1px solid #e6a9a088;border-radius:50%;color:#f0b8ae;font-size:13px;line-height:1} .perch-app.ph-late .lt-banner-text{flex:1;min-width:0} .perch-app.ph-late .lt-banner strong{display:block;font-size:13px;font-weight:550;line-height:1.6} .perch-app.ph-late .lt-banner small{display:block;color:#d4aaa6;font-size:11px;line-height:1.6;overflow-wrap:anywhere} .perch-app.ph-late .lt-banner .perch-btn{flex:none;margin-left:auto}` +
+      ` .perch-app.ph-late .lt-badge-warn{color:#eed4a0;border-color:#edce9b35} .perch-app.ph-late .lt-badge-warn:before{background:var(--lp-gold)} .perch-app.ph-late .lt-badge-fail{color:#f0b8ae;border-color:#e6a9a035} .perch-app.ph-late .lt-badge-fail:before{background:#e6a9a0;box-shadow:0 0 10px #e6a9a066} .perch-app.ph-late .lt-badge-unknown{color:var(--lp-muted);border-color:#ffffff20;background:#ffffff06} .perch-app.ph-late .lt-badge-unknown:before{background:var(--lp-dim);box-shadow:none} .perch-app.ph-late .lt-maint .lt-row-title{color:#e7e9df;font-size:14px;line-height:1.5} .perch-app.ph-late .lt-maint .lt-row{padding:15px 0} .perch-app.ph-late .lt-maint .lt-card-top+.lt-row{padding-top:2px} .perch-app.ph-late .lt-danger{border-color:#9d625d;background:#351f25;color:#efbbb2} .perch-app.ph-late .lt-danger:hover{border-color:#e6a9a0;background:#42262c} .perch-app.ph-late .lt-ok{color:var(--lp-mint)} .perch-app.ph-late .lt-no-restart{border-color:#ffffff20;color:var(--lp-dim)}` +
+      ` .perch-app.ph-late .lt-restart-panel{margin:2px 0 14px;padding:13px 15px;border:1px solid #edce9b30;border-radius:12px;background:#edce9b08} .perch-app.ph-late .lt-restart-panel .lt-note{margin:0 0 10px} .perch-app.ph-late .lt-inline-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:0} .perch-app.ph-late .lt-restart-status{margin:4px 0 0} .perch-app.ph-late .lt-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:0} .perch-app.ph-late .lt-two .perch-btn{width:100%;min-height:44px;padding:10px 14px;font-size:14px} .perch-app.ph-late .lt-help-out{margin:14px 0 0;padding-top:12px;border-top:1px solid #ffffff12} .perch-app.ph-late .lt-help-out .lt-mini-h{margin-top:0} .perch-app.ph-late .lt-steps{margin:8px 0 0;padding-left:22px;color:#d6dfd8;font-size:13px;line-height:1.8} .perch-app.ph-late .lt-steps li{margin:0 0 6px} .perch-app.ph-late .lt-steps b{color:var(--lp-ink);font-weight:550} .perch-app.ph-late .lt-diag-fields{list-style:none;padding:0;margin:8px 0;display:grid;gap:4px} .perch-app.ph-late .lt-diag-fields li{color:#d6dfd8;font-size:12px;line-height:1.7;overflow-wrap:anywhere} .perch-app.ph-late .lt-diag-log{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;margin:6px 0;padding:10px 12px;border:1px solid #ffffff1a;border-left:2px solid var(--lp-mint);border-radius:8px;background:#06151f;color:#d9e5dd;font-family:var(--lp-sans);font-size:12px;line-height:1.7} .perch-app.ph-late .lt-maint-note{margin:6px 0 0}` +
+      `@container perchpage (max-width:700px){.perch-app.ph-late .lt-banner{flex-wrap:wrap;align-items:flex-start;padding:13px 14px} .perch-app.ph-late .lt-banner-text{flex:1 1 calc(100% - 44px)} .perch-app.ph-late .lt-banner .perch-btn{margin:2px 0 0 40px} .perch-app.ph-late .lt-two{grid-template-columns:minmax(0,1fr);gap:10px} .perch-app.ph-late .lt-inline-actions{justify-content:flex-start} .perch-app.ph-late .lt-maint .lt-card-top{flex-wrap:wrap} .perch-app.ph-late .lt-asset-badges{justify-content:flex-start} .perch-app.ph-late .lt-steps{padding-left:20px}}`;
     const LATE_NAV = [['settings', '01', '设置'], ['notes', '02', '便利贴'], ['dm', '03', '主动查阅私聊'], ['maintenance', '04', '维护与自检'], ['about', '05', '关于与反馈']];
     function LateShell(props) {
       return h('div', { className: 'perch-app ph-late' },
@@ -1878,9 +2042,7 @@ function createPerchHome(React,asset) {
           h('div', { className: 'pl-layout' },
             h('aside', { className: 'pl-side' },
               h('nav', { className: 'pl-nav', 'aria-label': '页面导航' },
-                LATE_NAV.map(([key, num, label]) => key === 'maintenance'
-                  ? h('button', { key, type: 'button', disabled: true, 'aria-disabled': 'true' }, h('span', { className: 'pl-num' }, num), label)
-                  : h('button', { key, type: 'button', onClick: () => props.setPage(key), 'aria-current': props.page === key ? 'page' : undefined }, h('span', { className: 'pl-num' }, num), label))),
+                LATE_NAV.map(([key, num, label]) => h('button', { key, type: 'button', onClick: key === 'maintenance' ? () => props.setPage('maintenance') : () => props.setPage(key), 'aria-current': props.page === key ? 'page' : undefined }, h('span', { className: 'pl-num' }, num), label))),
               h('div', { className: 'pl-side-note' }, h('strong', null, '她的东西只读'), '这里只呈现状态与已发生的记录。')),
             h('div', { className: 'pl-content' }, props.children))));
     }

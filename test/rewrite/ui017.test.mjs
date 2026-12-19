@@ -57,7 +57,7 @@ function boot(fetchImpl) {
 
 test('静态：FirstShell/LateShell、单 style 注入、容器查询与根限定、星图分支保持原样', () => {
   for (const s of ['function FirstShell(props) {', 'function LateShell(props) {', 'const SHELL_CSS = `', 'const MAP_CSS = `', 'st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS + LATE_CSS;', 'h(FirstShell, { page, setPage }', 'h(LateShell, { page, setPage }', "if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });"]) assert.ok(client.includes(s), s);
-  assert.ok(!client.includes("page === 'maintenance'") && !client.includes("setPage('maintenance')"), '不新增维护路由');
+  for (const s of ["page === 'maintenance'", "setPage('maintenance')", "if (page === 'maintenance') return h(LateShell, { page, setPage }, h(MaintenanceView, {}));"]) assert.ok(client.includes(s), s);
   assert.equal((client.match(/data-perch-ui/g) || []).length, 1);
   const css = boot(mk()).css();
   for (const s of ['container:perchpage / inline-size', '@container perchpage (max-width:820px)', '@container perchpage (max-width:1000px)', '@container perchpage (max-width:700px)', '.perch-app.ph-first{', '.perch-app.ph-first .pf-nav{display:none}', '.perch-app.ph-first .pf-menu{display:inline-flex}', '.perch-app.ph-late{', '.perch-app.ph-late .pl-layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:64px;padding-top:40px}', '.perch-app.ph-late .pl-content{min-width:0;width:100%;max-width:1010px;padding-bottom:48px}', '.perch-app.ph-late .pl-nav button[aria-current=page]{', 'box-shadow:inset 2px 0 var(--lp-mint)', '.perch-app.ph-late .pl-nav button[aria-disabled=true]{opacity:.42;cursor:not-allowed}', '.perch-app.ph-late .pl-side-note{display:none}', '.perch-app.ph-late .pl-nav{display:flex;overflow-x:auto']) assert.ok(css.includes(s), s);
@@ -109,7 +109,7 @@ test('FirstShell 窄屏菜单：aria-expanded/pf-open 开合，点导航后收�
   assert.equal(text(find(el, (e) => e.type === 'h1')), '记忆图谱'); assert.equal(menu().props['aria-expanded'], 'false'); assert.equal(navCls(), 'pf-nav');
 });
 
-test('LateShell：mast/左栏 01–05/激活/切换/维护 disabled/只读说明/单根', async () => {
+test('LateShell：mast/左栏 01–05/激活/切换/维护可点/只读说明/单根', async () => {
   const B = boot(mk()); let el = B.render(); await B.settle(); el = B.render();
   btn(el, '设置').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   const check = (active, title) => {
@@ -118,13 +118,14 @@ test('LateShell：mast/左栏 01–05/激活/切换/维护 disabled/只读说明
     const bs = all(byClass(el, 'pl-nav')[0], (e) => e.type === 'button');
     assert.deepEqual(bs.map((b) => text(b.props.children)), ['01设置', '02便利贴', '03主动查阅私聊', '04维护与自检', '05关于与反馈']);
     assert.deepEqual(bs.map((b) => b.props['aria-current'] || null), ['设置', '便利贴', '主动查阅私聊', '维护与自检', '关于与反馈'].map((l) => l === active ? 'page' : null));
-    assert.equal(bs[3].props.disabled, true); assert.equal(bs[3].props['aria-disabled'], 'true'); assert.equal(bs[3].props.onClick, undefined, '维护与自检不可点');
-    assert.ok(bs.filter((_, i) => i !== 3).every((b) => typeof b.props.onClick === 'function'));
+    assert.equal(bs[3].props.disabled, undefined); assert.equal(bs[3].props['aria-disabled'], undefined); assert.equal(typeof bs[3].props.onClick, 'function', '维护与自检可点');
+    assert.ok(bs.every((b) => typeof b.props.onClick === 'function'));
     const note = byClass(el, 'pl-side-note')[0]; assert.ok(text(note).includes('她的东西只读') && text(note).includes('这里只呈现状态与已发生的记录'));
     assert.equal(text(find(el, (e) => e.type === 'h1')), title);
   };
   const pick = async (label) => { btn(byClass(el, 'pl-nav')[0], label).props.onClick(); el = B.render(); await B.settle(); el = B.render(); };
   check('设置', '设置');
+  await pick('04维护与自检'); check('维护与自检', '维护与自检');
   await pick('02便利贴'); check('便利贴', '便利贴');
   await pick('03主动查阅私聊'); check('主动查阅私聊', '主动查阅私聊');
   await pick('05关于与反馈'); check('关于与反馈', '关于与反馈');

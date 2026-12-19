@@ -104,7 +104,7 @@ test('保存 400 映射用户文案；读失败通用文案；未配置占位', 
   const el2 = await boot(mkFetch({ '/perch/api/settings': () => J({ ok: false }, false) }).fetchImpl).enterSettings(); assert.ok(text(el2).includes('没读出来，稍后再试')); assert.equal(GROUPS(el2).length, 0);
 });
 
-test('登录/QQ/表情/资产/数据/其它 + 自检/重启/求助', async () => {
+test('登录/QQ/表情/资产/数据/其它 + 设置页不再含自检区', async () => {
   const over = {}, mf = mkFetch(over), B = boot(mf.fetchImpl); let el = await B.enterSettings(); const world = () => section(el, 'world');
   assert.ok(text(world()).includes('B 站：未登录') && text(world()).includes('抖音：未登录') && mf.calls.some((c) => c.url === '/perch/api/login/status'));
   btn(world(), '扫码登录').props.onClick(); el = B.render(); await B.settle(); el = B.render(); assert.ok(mf.calls.some((c) => c.url === '/perch/api/login/bilibili/begin' && c.method === 'POST'));
@@ -127,18 +127,10 @@ test('登录/QQ/表情/资产/数据/其它 + 自检/重启/求助', async () =>
   assert.equal(ctl(section(el, 'other'), 'other.heartbeatEnabled').props.role, 'switch', '心跳是开关而非下拉');
   ctl(el, 'other.heartbeatEnabled').props.onClick(); el = B.render(); btn(section(el, 'other'), '保存').props.onClick(); await B.settle(); el = B.render();
   const hp = mf.calls.filter((c) => c.url === '/perch/api/settings' && c.method === 'POST').pop(); assert.equal(hp.body['other.heartbeatEnabled'], false); assert.ok(!('other.updateMode' in hp.body) && !('other.version' in hp.body));
-  let hs = healthSec(el), ht = text(hs); for (const s of ['面板：正常', 'QQ 渠道：异常', '连接断开', '最近检查：T0', '检查时间：T0', 'ffmpeg：未知']) assert.ok(ht.includes(s), s);
-  assert.equal(all(hs, (e) => e.type === 'button' && text(e.props.children) === '重启').length, 1, '只有可重试渠道可重启');
-  btn(hs, '重启').props.onClick(); el = B.render(); hs = healthSec(el); assert.ok(text(hs).includes('只会短暂影响QQ 渠道，不动账本和设置')); assert.equal(mf.calls.filter((c) => c.url === '/perch/api/restart').length, 0, '先说明，后重启');
-  btn(hs, '确认重启').props.onClick(); el = B.render(); assert.ok(text(healthSec(el)).includes('处理中…')); await B.settle(); el = B.render(); hs = healthSec(el);
-  const rc = mf.calls.find((c) => c.url === '/perch/api/restart'); assert.ok(rc && rc.method === 'POST' && rc.body.channelId === 'qq'); assert.ok(mf.calls.some((c) => c.url === '/perch/api/restart-status?jobId=j1')); assert.ok(text(hs).includes('重启好了'));
-  over['/perch/api/restart'] = () => J({ ok: false, why: 'restart-failed', message: 'Error: C:\\secret\\path' }, false);
-  btn(hs, '重启').props.onClick(); el = B.render(); hs = healthSec(el); btn(hs, '确认重启').props.onClick(); await B.settle(); el = B.render(); hs = healthSec(el);
-  assert.ok(text(hs).includes('重启失败，稍后再试') && !text(hs).includes('secret') && !text(hs).includes('Error'));
-  delete over['/perch/api/restart']; over['/perch/api/restart-status'] = () => J({ ok: true, job: { jobId: 'j1', channelId: 'qq', status: 'failed', message: 'bad' } });
-  btn(hs, '重启').props.onClick(); el = B.render(); hs = healthSec(el); btn(hs, '确认重启').props.onClick(); await B.settle(); el = B.render(); hs = healthSec(el); assert.ok(text(hs).includes('重启失败，稍后再试') && !text(hs).includes('bad'));
-  const beforeH = mf.calls.filter((c) => c.url === '/perch/api/health').length;
-  btn(hs, '重新检查').props.onClick(); await B.settle(); el = B.render(); hs = healthSec(el); assert.equal(mf.calls.filter((c) => c.url === '/perch/api/health').length, beforeH + 1);
-  btn(hs, '求助步骤').props.onClick(); el = B.render(); await B.settle(); el = B.render(); hs = healthSec(el);
-  assert.ok(text(hs).includes('看自检红条') && text(hs).includes('先看哪项红了') && text(hs).includes('重启对应渠道')); assert.ok(!text(el).includes('评价'));
+  assert.equal(healthSec(el), null, '设置页底部自检区已拆出'); assert.equal(GROUPS(el).length, 8);
+  const innerText = text(find(el, (e) => e.props && e.props.className === 'perch-inner'));
+  assert.ok(!innerText.includes('自检') && !innerText.includes('重新检查') && !innerText.includes('求助步骤') && !innerText.includes('确认重启'));
+  assert.equal(find(el, (e) => e.type === 'button' && ['重新检查', '求助步骤', '确认重启'].includes(text(e.props.children))), null);
+  assert.ok(!mf.calls.some((c) => ['/perch/api/health', '/perch/api/restart', '/perch/api/restart-status', '/perch/api/help'].includes(c.url.split('?')[0])), '设置页不拉自检/重启/求助');
+  assert.ok(!text(el).includes('评价'));
 });
