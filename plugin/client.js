@@ -173,7 +173,7 @@ window.__ModuleLoader__.load({
       const kind = typeof s.kind === 'string' ? s.kind.trim() : '';
       const chRaw = typeof s.channel === 'string' ? s.channel.trim() : '';
       const raw = b && typeof b.body === 'string' ? b.body : '';
-      const isSys = kind === 'system' || /^(sched|schedule|scheduler|timer|heartbeat|cron)$/i.test(chRaw);
+      const isSys = rdTodaySys(b, it);
       if (isSys) return '系统记录';
       const ch = rdChannel(chRaw) || (kind === 'world' && /^\[(?:web_search|web_fetch|look)\]/i.test(raw) ? '网页' : '');
       if (kind === 'world') return ['看见', ch].filter((x) => x !== '').join(' · ');
@@ -200,9 +200,16 @@ window.__ModuleLoader__.load({
       [/^import-mark:/, () => '导入了一段旧记录'],
       [/^quiet:/, () => '安静了一会儿'],
     ];
-    function rdTodayBody(b) {
+    function rdTodaySys(b, it) {
+      const s = (b && b.source) || (it && it.source) || {};
+      const kind = typeof s.kind === 'string' ? s.kind.trim() : '';
+      const chRaw = typeof s.channel === 'string' ? s.channel.trim() : '';
+      return kind === 'system' || /^(sched|schedule|scheduler|timer|heartbeat|cron)$/i.test(chRaw);
+    }
+    function rdTodayBody(b, it) {
       const raw = b && typeof b.body === 'string' ? b.body : '';
       if (raw === '') return '';
+      if (!rdTodaySys(b, it)) return raw;
       let m = /^wake-opportunity \d{4}-\d{2}-\d{2}#(\d+)$/.exec(raw);
       if (m) return '给了她一次自己开口的时间（第 ' + (Number(m[1]) + 1) + ' 次）';
       m = /^wake-outcome ([a-z]+)$/.exec(raw);
@@ -278,7 +285,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'logtime rd-time' }, rdTime(when), h('i', { 'aria-hidden': 'true' })),
             h('div', { className: 'rd-log-main' },
               ev || meta ? h('small', { className: 'rd-log-meta' }, ev, meta || null) : null,
-              h('h3', { className: 'perch-day-body' }, rdTodayBody(b)),
+              h('h3', { className: 'perch-day-body' }, rdTodayBody(b, it)),
               b.truncated === true ? h('small', { className: 'clip rd-clip' }, '仅显示部分原文') : null)));
         }
         content = logs.length > 0 ? h('div', { className: 'rd-logs' }, logs) : null;

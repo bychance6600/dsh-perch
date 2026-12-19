@@ -246,6 +246,27 @@ test('client: 网页看见不标对话；调度记录改人话', async () => {
   assert.ok(!out.includes('wake-opportunity') && !out.includes('wake-outcome') && !out.includes('sched:'), '调度不露技术字符串');
 });
 
+test('client: 普通对话以协议/英文冒号开头不被当成系统记录改写', async () => {
+  const { captured, sandbox } = loadClient(); const { api, render } = renderer(captured, sandbox);
+  const items = [
+    { id: 'c1', ts: '2026-12-16T01:00:00.000Z', type: 'utterance', action: 'say', source: { kind: 'owner', channel: 'qq' } },
+    { id: 'c2', ts: '2026-12-16T02:00:00.000Z', type: 'utterance', action: 'say', source: { kind: 'her' } },
+    { id: 'c3', ts: '2026-12-16T03:00:00.000Z', type: 'see', action: 'see', source: { kind: 'world', channel: 'web' } },
+  ];
+  const raw = { c1: 'https://example.test/article', c2: 'note: 记得带伞；sleep: 明天再补', c3: 'sleep: 只是正文开头的英文' };
+  const bodies = Object.fromEntries(Object.keys(raw).map((id) => [id, { id, body: raw[id], truncated: false, epistemic: 'fact' }]));
+  sandbox.fetch = async (url) => {
+    if (url.startsWith('/perch/api/entry')) return resJ({ ok: true, mode: 'first' });
+    if (url.startsWith(T)) return resJ({ ok: true, state: 'ready', coverage: 'complete', range: { date: u(url).searchParams.get('date'), timeZone: 'UTC' }, items });
+    const ids = u(url).searchParams.get('ids').split(',');
+    return resJ({ ok: true, items: ids.filter((id) => bodies[id]).map((id) => bodies[id]), missing: [] });
+  };
+  const out = text(await enterToday(api, render));
+  for (const id of Object.keys(raw)) assert.ok(out.includes(raw[id]), '普通正文原样：' + id);
+  assert.ok(!out.includes('系统做了一件事'), '普通对话不落系统兜底');
+  assert.ok(!out.includes('排好了这一天的安排') && !out.includes('去休息了'), '普通对话不按旧账前缀改写');
+});
+
 test('static: no html sink/links, CSS stays under .perch-app', () => {
   const { code, captured, sandbox } = loadClient(); const { css } = renderer(captured, sandbox);
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body']) assert.ok(!code.includes(bad), bad);
