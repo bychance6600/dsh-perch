@@ -144,16 +144,6 @@ window.__ModuleLoader__.load({
     async function fetchOwnerDmAudit() { return dmReq('/perch/api/owner-dm/audit', 'GET'); }
     async function deleteOwnerDmAudit(payload) { return dmReq('/perch/api/owner-dm/audit', 'DELETE', payload); }
 
-    function greet(d) { const hr = d.getHours(); return hr < 6 ? '夜深了' : hr < 12 ? '早上好' : hr < 18 ? '下午好' : '晚上好'; }
-
-    const ASSET_BASE = '/perch/assets';
-    function PerchArt() {
-      const artImg = (name, cls) => h('img', { className: 'perch-art-' + cls, src: ASSET_BASE + '?name=' + name, alt: '', 'aria-hidden': true, draggable: false });
-      return h('div', { className: 'perch-art', 'aria-hidden': true },
-        artImg('lake', 'lake'), artImg('window', 'window'),
-        artImg('feather', 'feather'), artImg('wordmark', 'wordmark'));
-    }
-
     const EP = { fact: '事实', relay: '转述', inference: '推测' };
     const FAIL_TEXT = '今天的记录没读出来，稍后再试';
     const DENY_TEXT = '现在不能看这些';
@@ -1430,6 +1420,39 @@ window.__ModuleLoader__.load({
           auditMsg ? h('p', { className: 'perch-note perch-error', role: 'alert' }, auditMsg) : null));
     }
 
+    const HOME_CSS = `.perch-app.ph-home{height:100%;width:100%;padding:0;background:#081729;color:#fff3dc;container:perchhome / size;overflow:auto;font:16px/1.6 "Noto Sans SC","Source Han Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif} .perch-app.ph-home *{box-sizing:border-box} .perch-app.ph-home .ph-frame{isolation:isolate;position:relative;min-height:max(100%,420px);overflow:hidden;--hh:clamp(76px,11.9cqh,142px)} .perch-app.ph-home .ph-view{display:block;position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;object-position:76% 46%;pointer-events:none;z-index:-2} .perch-app.ph-home .ph-frame:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(#061424ad,transparent 24%),linear-gradient(90deg,#08172999,#08172955 32%,transparent 68%)} .perch-app.ph-home header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;height:var(--hh);padding:0 4.25cqw;font-size:clamp(15px,1.34cqw,19px);letter-spacing:.065em} .perch-app.ph-home .ph-logo{width:clamp(116px,11.4cqw,190px);height:auto} .perch-app.ph-home nav,.perch-app.ph-home .ph-tools{display:flex;align-items:center;gap:clamp(15px,3.4cqw,68px)} .perch-app.ph-home .ph-tools{justify-self:end;gap:1.65cqw} .perch-app.ph-home button{cursor:pointer;color:#e1edf3;min-height:44px;line-height:1.5;border:0;padding:0 4px;letter-spacing:inherit;font:inherit;background:transparent;white-space:nowrap} .perch-app.ph-home button:focus-visible{outline:2px solid #bce6dd;outline-offset:3px} .perch-app.ph-home header button:hover,.perch-app.ph-home button[aria-current]{color:#ffda9e} .perch-app.ph-home button[aria-current]{position:relative} .perch-app.ph-home button[aria-current]:after{content:'';position:absolute;bottom:0;left:calc(50% - 19px);width:38px;height:8px;background:#ffda9e;clip-path:polygon(0 42%,39% 42%,50% 0,61% 42%,100% 42%,100% 58%,61% 58%,50% 100%,39% 58%,0 58%)} .perch-app.ph-home .ph-main{margin-left:7.6cqw;padding:clamp(35px,calc(31cqh - var(--hh)),36cqh) 0 44px;max-width:49cqw} .perch-app.ph-home .ph-date{display:flex;align-items:center;gap:1em;color:#ffdfad;letter-spacing:.13em;font-size:clamp(14px,1.4cqw,21px)} .perch-app.ph-home .ph-date i{width:2em;height:1px;background:currentColor;opacity:.6} .perch-app.ph-home h1{font:500 clamp(56px,min(7.2cqw,10.3cqh),116px)/1.25 "Noto Serif SC","Source Han Serif SC",SimSun,serif;margin:clamp(20px,4.2cqh,58px) 0 clamp(38px,7.2cqh,98px) -.05em;letter-spacing:.075em;color:#fff3dc;text-shadow:0 2px 24px #08172966} .perch-app.ph-home h1.ph-night{font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;font-weight:300;letter-spacing:.11em} .perch-app.ph-home .ph-action{display:inline-flex;align-items:center;gap:30px;padding:0 1.4em;height:clamp(48px,6.9cqh,64px);font-size:clamp(15px,1.5cqw,18px);letter-spacing:.065em;border-radius:99px;color:#081729;background:#ffda9e} .perch-app.ph-home .ph-action:hover{filter:brightness(1.07)} .perch-app.ph-home .ph-action:disabled{cursor:wait} .perch-app.ph-home p{font-size:15px;overflow-wrap:anywhere;color:#d8e8ef;margin:14px 0;text-shadow:0 1px 5px #04121f} .perch-app.ph-home p[role=alert]{color:#ffcec0;background:#3e2327e6;padding:6px 12px;border-radius:8px} @container perchhome (max-width:760px){ .perch-app.ph-home header{grid-template-columns:1fr auto;grid-template-rows:62px 46px;height:108px;width:100%;min-width:0} .perch-app.ph-home .ph-logo{width:105px} .perch-app.ph-home nav{grid-row:2;grid-column:1/-1;justify-content:space-between;gap:0;min-width:0} .perch-app.ph-home .ph-main{padding-top:clamp(20px,5cqh,50px);margin-left:7cqw;max-width:86cqw} .perch-app.ph-home h1{font-size:clamp(32px,min(10.5cqw,8cqh),65px);margin:14px 0 26px} .perch-app.ph-home .ph-view{height:78%;top:auto;object-position:80% 50%;mask-image:linear-gradient(transparent,#000 32%)} .perch-app.ph-home .ph-frame:before{background:linear-gradient(#081729 18%,#081729aa 35%,transparent 62%)} } @container perchhome (max-width:320px){.perch-app.ph-home header{font-size:13px} .perch-app.ph-home .ph-logo{width:78px}} @container perchhome (min-aspect-ratio:2/1){.perch-app.ph-home .ph-view{width:200cqh;left:auto;mask-image:linear-gradient(90deg,transparent,#000 30%)}}`;
+
+function createPerchHome(React,asset) {
+  const h=React.createElement;
+  return function PerchHome({entry,busy,error,hostWarn,onContinue,setPage,stopText}) {
+    const [now,tick]=React.useState(()=>new Date());
+    React.useEffect(()=>{
+      const timer=setInterval(()=>tick(new Date()),30000);
+      return ()=>clearInterval(timer);
+    },[]);
+    const hr=now.getHours(),scene=hr<6||hr>=19?'lake':hr<8||hr>=17?'dusk':'day';
+    const greeting=hr<5?'夜深了':hr<9?'早上好':hr<12?'上午好':hr<14?'中午好':hr<18?'下午好':hr<19?'暮色正好':'夜色正好';
+    const day=(now.getMonth()+1)+' 月 '+now.getDate()+' 日';
+    const chat=entry?.ok===true && entry.mode==='continue';
+    const hint=error||(!entry?'正在看看…':chat?'':entry.ok&&entry.mode==='first'?'还没有会话':stopText?.[entry.reason]||'暂时打不开');
+    const go=(key,text)=>h('button',{type:'button',onClick:()=>setPage(key),'aria-current':key==='home'?'page':undefined},text);
+    return h('div',{className:'perch-app ph-home'},
+      h('section',{className:'ph-frame','aria-label':'perch 首页'},
+        h('img',{className:'ph-view',src:asset(scene+'.webp'),alt:'',draggable:false}),
+        h('header',null,h('img',{src:asset('wordmark.svg'),alt:'perch',className:'ph-logo'}),
+          h('nav',{'aria-label':'页面'},go('home','首页'),go('today','今天'),go('map','记忆图谱'),go('graph','星图')),
+          h('div',{className:'ph-tools'},go('notes','便利贴'),go('settings','设置'))),
+        h('div',{className:'ph-main'},
+          hostWarn?h('p',{role:'alert'},hostWarn):null,
+          h('div',{className:'ph-date'},day,h('i',null),'星期'+'日一二三四五六'[now.getDay()]),
+          h('h1',{className:scene==='lake'?'ph-night':''},greeting),
+          h('button',{type:'button',className:'ph-action',disabled:chat&&busy,onClick:chat?onContinue:()=>setPage('today')},
+            chat?(busy?'正在看看…':'继续聊天'):'看看今天',h('span',{'aria-hidden':true},'↗')),
+          hint?h('p',{role:error?'alert':'status'},hint):null)));
+  };
+}
+    const PerchHome = createPerchHome(React, file => '/perch/assets?name=' + encodeURIComponent(file));
+
     function PerchApp(props) {
       const api = (props && props.api) || {};
       const [page, setPage] = useState('home');
@@ -1476,27 +1499,7 @@ window.__ModuleLoader__.load({
       if (page === 'dm') return h(DmView, { api, onHome: () => setPage('home') });
       if (page === 'about') return h(AboutView, { onHome: () => setPage('home') });
 
-      const now = new Date();
-      const dateText = now.getFullYear() + '年' + (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + '日一二三四五六'.charAt(now.getDay());
-      const note = (text) => h('p', { className: 'perch-note' }, text);
-      let action;
-      if (entry && entry.ok === true && entry.mode === 'continue') action = h('button', { type: 'button', className: 'perch-btn', onClick: onContinue, disabled: busy }, busy ? '正在看看…' : '继续聊天');
-      else if (entry && entry.ok === true && entry.mode === 'first') action = note('还没有会话');
-      else action = note(entry ? STOP_TEXT[entry.reason] || '暂时打不开' : '正在看看…');
-
-      return h('div', { className: 'perch-app' },
-        hostWarn ? h('div', { className: 'perch-host-warn', role: 'status' }, hostWarn) : null,
-        h('div', { className: 'perch-hero' },
-          h('div', { className: 'perch-hero-copy' },
-            h('p', { className: 'perch-date' }, dateText),
-            h('h1', { className: 'perch-title' }, greet(now)),
-            action,
-            error ? h('p', { className: 'perch-note perch-error', role: 'alert' }, error) : null,
-            h('button', { type: 'button', className: 'perch-btn perch-today-btn', onClick: () => setPage('today') }, '看看今天'),
-            h('button', { type: 'button', className: 'perch-btn perch-notes-btn', onClick: () => setPage('notes') }, '便利贴'),
-            h('button', { type: 'button', className: 'perch-btn perch-map-btn', onClick: () => setPage('map') }, '记忆图谱'),
-            h('button', { type: 'button', className: 'perch-btn perch-set-btn', onClick: () => setPage('settings') }, '设置')),
-          h(PerchArt)));
+      return h(PerchHome, { entry, busy, error, hostWarn, onContinue, setPage, stopText: STOP_TEXT });
     }
 
     const ABOUT_FAIL = '没读出来，稍后再试', ABOUT_SAVED = '已保存', ABOUT_EXPORT_FAIL = '没保存下来，稍后再试', ABOUT_ISSUE_FAIL = '现在不能生成反馈链接';
@@ -1656,7 +1659,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           const st = document.createElement('style');
           st.setAttribute('data-perch-ui', '');
-          st.textContent = CSS;
+          st.textContent = CSS + HOME_CSS;
           document.head.appendChild(st);
           return () => st.remove();
         }, 'perch: ui style');

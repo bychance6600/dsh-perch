@@ -36,7 +36,7 @@ function mkFetch(over = {}) {
 }
 function boot(fetchImpl) {
   let captured; const els = [];
-  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } } }, document: { hidden: false, head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; }, addEventListener() {}, removeEventListener() {} }, FileReader: class { readAsDataURL() { this.result = 'data:image/png;base64,QQ=='; this.onload(); } } };
+  const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } } }, document: { hidden: false, head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; }, addEventListener() {}, removeEventListener() {} }, FileReader: class { readAsDataURL() { this.result = 'data:image/png;base64,QQ=='; this.onload(); } } };
   vm.runInNewContext(client, sandbox); sandbox.fetch = fetchImpl; const states = new Map(); let cur = null, main = null;
   const fakeReact = {
     createElement(type, props, ...ch) { const out = { ...(props || {}) }; if (ch.length) out.children = ch.length === 1 ? ch[0] : ch; return { type, props: out }; },
@@ -64,9 +64,9 @@ function boot(fetchImpl) {
 
 test('静态：禁词/无 innerHTML/无外链/导航入口/仅 schema 驱动/CSS 根限定', () => {
   for (const bad of ['他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场', 'innerHTML', 'dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', '备份', '自动更新']) assert.ok(!client.includes(bad), bad); assert.doesNotMatch(client, /}[.]perch-/);
-  const flat = boot(mkFetch().fetchImpl).css().replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, ''); let rules = 0;
+  const flat = boot(mkFetch().fetchImpl).css().replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, ''); let rules = 0;
   for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) { rules += 1; const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel); }
-  assert.ok(rules > 50 && client.includes('@media (max-width:600px)')); assert.ok(client.includes("page === 'settings'") && client.includes("setPage('settings')") && client.includes("onDm: () => setPage('dm')") && client.includes("className: 'perch-btn perch-set-btn'"));
+  assert.ok(rules > 50 && client.includes('@media (max-width:600px)')); assert.ok(client.includes("page === 'settings'") && client.includes("go('settings','设置')") && client.includes("onDm: () => setPage('dm')") && client.includes("onClick:()=>setPage(key)"));
   for (const k of ['perRoundMax', 'neverProactiveStrangers', 'shortVideoSeconds', 'libraryLimit', 'allowBackup', 'wakesPerDay', 'windowStart']) assert.ok(!client.includes(k), '字段只来自 schema：' + k);
   assert.ok(client.includes('other.heartbeatEnabled') && client.includes('匿名月活心跳（只含随机安装 ID + 版本号）；默认开启，可关闭'));
 });

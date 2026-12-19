@@ -5,37 +5,34 @@ import vm from 'node:vm';
 import { apply } from '../../plugin/index.js';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
-const NAMES = ['lake', 'window', 'feather', 'wordmark'];
+const readBuf = (p) => readFileSync(new URL(p, import.meta.url));
+const ASSETS = ['day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp'];
 const A = '/perch/assets';
 const client = read('../../plugin/client.js');
-const PALETTE = ['#071727', '#081729', '#FFF3DC', '#C1D6E1', '#FFDA9E', '#BCE6DD'];
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const resJ = (d) => ({ ok: true, status: 200, async json() { return d; } });
 const all = (el, pred, out = []) => { if (!el || typeof el !== 'object') return out; if (Array.isArray(el)) { for (const c of el) all(c, pred, out); return out; } if (pred(el)) out.push(el); if (el.props) all(el.props.children, pred, out); return out; };
 const find = (el, pred) => all(el, pred)[0] || null;
 const text = (el) => (el == null ? '' : typeof el !== 'object' ? String(el) : Array.isArray(el) ? el.map(text).join('') : text(el.props && el.props.children));
 const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children) === label);
-const ask = (route, url, method = 'GET') => { const res = { statusCode: null, headers: {}, body: undefined, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(c) { if (c !== undefined) this.body = String(c); } }; route.handler({ method, url }, res); return res; };
-const svg = (n) => read('../../plugin/assets/' + n + '.svg');
+const byClass = (el, cls) => find(el, (e) => e.props && typeof e.props.className === 'string' && e.props.className.split(' ').includes(cls));
+const ask = (route, url, method = 'GET') => { const res = { statusCode: null, headers: {}, body: undefined, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(c) { if (c !== undefined) this.body = Buffer.isBuffer(c) ? c : String(c); } }; route.handler({ method, url }, res); return res; };
 
-test('素材：四个独立 SVG 合法纯静态（无 script/on*/外链/字体下载），色只用视觉既有色', () => {
-  for (const n of NAMES) {
-    const s = svg(n);
-    assert.ok(s.startsWith('<svg'), n + ' 以 <svg 开头');
-    assert.ok(s.includes('xmlns="http://www.w3.org/2000/svg"'), n + ' SVG 命名空间');
-    const rest = s.replace('xmlns="http://www.w3.org/2000/svg"', '');
-    assert.ok(!/https?:\/\//i.test(rest), n + ' 无外链（xmlns 非外链，已剔除）');
-    assert.ok(!/<script/i.test(s) && !/\son[a-z]+\s*=/i.test(s), n + ' 无脚本/事件属性');
-    assert.ok(!/<foreignObject|<image|<iframe|<object|<embed/i.test(s) && !/\shref\s*=|url\(\s*['"]?[^#)]|@import|@font-face/i.test(s), n + ' 无外部引用');
-    assert.ok(s.includes('preserveAspectRatio'), n);
-    for (const c of [...s.matchAll(/#[0-9A-Fa-f]{6}/g)].map((m) => m[0].toUpperCase())) assert.ok(PALETTE.includes(c), n + ' 颜色 ' + c);
+test('素材：5 个文件就位；webp 为合法 RIFF/WEBP；wordmark.svg 纯静态图形字标', () => {
+  for (const n of ASSETS) assert.ok(readBuf('../../plugin/assets/' + n).length > 0, n + ' 存在且非空');
+  for (const n of ['day.webp', 'dusk.webp', 'lake.webp', 'feather.webp']) {
+    const b = readBuf('../../plugin/assets/' + n);
+    assert.equal(b.subarray(0, 4).toString('latin1'), 'RIFF', n + ' RIFF');
+    assert.equal(b.subarray(8, 12).toString('latin1'), 'WEBP', n + ' WEBP');
+    assert.ok(b.readUInt32LE(4) + 8 <= b.length, n + ' RIFF 长度字段');
   }
-  const l = svg('lake'), w = svg('window'), f = svg('feather'), m = svg('wordmark');
-  assert.ok(l.includes('viewBox="0 0 640 360"') && l.includes('#FFDA9E') && l.includes('#BCE6DD'));
-  assert.ok(w.includes('viewBox="0 0 320 320"') && w.includes('#FFDA9E'));
-  assert.ok(f.includes('viewBox="0 0 160 160"') && f.includes('#BCE6DD') && f.includes('#FFF3DC'));
-  assert.ok(m.includes('viewBox="0 0 240 64"'));
-  assert.match(m, /<text[^>]*>perch<\/text>/, '字标只写 perch');
+  const s = read('../../plugin/assets/wordmark.svg');
+  assert.ok(s.startsWith('<svg') && s.includes('xmlns="http://www.w3.org/2000/svg"'), 'SVG 命名空间');
+  assert.ok(s.includes('viewBox="0 0 380 100"') && s.includes('#FFF3DC') && s.includes('<path'));
+  const rest = s.replace('xmlns="http://www.w3.org/2000/svg"', '');
+  assert.ok(!/https?:\/\//i.test(rest), '无外链');
+  assert.ok(!/<script/i.test(s) && !/\son[a-z]+\s*=/i.test(s), '无脚本/事件属性');
+  assert.ok(!/<foreignObject|<image|<iframe|<object|<embed|<text/i.test(s) && !/\shref\s*=|url\(\s*['"]?[^#)]|@import|@font-face/i.test(s), '无外部引用/不依赖字体');
 });
 
 function host() {
@@ -44,59 +41,61 @@ function host() {
   apply(ctx, {});
   return { seen, route: seen.routes.find((r) => r.path === A) };
 }
-test('路由：GET /perch/assets 四 name → 200 SVG + cache/nosniff；exact 注册进 effect（34 条，清理）', () => {
+test('路由：GET /perch/assets 5 个完整文件名 → 200 + MIME/cache/nosniff；exact 注册进 effect（34 条，清理）', () => {
   const { seen, route } = host();
   assert.equal(seen.routes.length, 34);
   assert.equal(route.kind, 'exact'); assert.equal(typeof route.handler, 'function');
-  for (const n of NAMES) {
-    const res = ask(route, A + '?name=' + n);
+  for (const n of ASSETS) {
+    const res = ask(route, A + '?name=' + encodeURIComponent(n));
     assert.equal(res.statusCode, 200, n);
-    assert.equal(res.headers['content-type'], 'image/svg+xml; charset=utf-8');
+    assert.equal(res.headers['content-type'], n.endsWith('.svg') ? 'image/svg+xml' : 'image/webp', n + ' MIME');
     assert.equal(res.headers['cache-control'], 'public, max-age=86400');
     assert.equal(res.headers['x-content-type-options'], 'nosniff');
-    assert.ok(res.body.startsWith('<svg') && res.body.includes('viewBox'), n);
-    assert.equal(res.body, svg(n), n + ' 内容即随包文件');
+    assert.ok(Buffer.isBuffer(res.body) && res.body.equals(readBuf('../../plugin/assets/' + n)), n + ' 内容即随包文件');
   }
   for (const d of seen.disposers) if (typeof d === 'function') d();
   assert.equal(seen.disposed, 34);
 });
-test('路由：缺失/未知/遍历 name → 400 bad-asset；非 GET → 405 Allow GET；异常 → 500 不抛；读失败分支 404', () => {
+test('路由：缺失/未知/旧名/遍历 name → 400 bad-asset；非 GET → 405 Allow GET；异常 → 500 不抛；读失败分支 404', () => {
   const { route } = host();
-  for (const u of [A, A + '?name=', A + '?name=unknown', A + '?name=../x', A + '?name=lake/../index', A + '?name=%2e%2e%2findex', A + '?name=LAKE', A + '?name=lake.svg']) {
+  for (const u of [A, A + '?name=', A + '?name=unknown', A + '?name=../x', A + '?name=day.webp/../index', A + '?name=%2e%2e%2findex', A + '?name=DAY.WEBP', A + '?name=day', A + '?name=day.webp%00', A + '?name=lake', A + '?name=window.svg', A + '?name=feather.svg', A + '?name=lake.svg', A + '&name=day.webp']) {
     const res = ask(route, u);
     assert.equal(res.statusCode, 400, u);
     assert.equal(res.headers['content-type'], 'application/json; charset=utf-8');
     assert.equal(res.headers['cache-control'], 'no-store');
     assert.deepEqual(JSON.parse(res.body), { ok: false, reason: 'bad-asset' });
   }
-  for (const method of ['POST', 'PUT', 'DELETE', null]) {
-    const res = ask(route, A + '?name=lake', method);
+  for (const method of ['POST', 'PUT', 'DELETE', 'HEAD', null]) {
+    const res = ask(route, A + '?name=day.webp', method);
     assert.equal(res.statusCode, 405); assert.equal(res.headers.allow, 'GET'); assert.equal(res.body, undefined);
   }
   const boom = { statusCode: null, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { if (b !== undefined) this.body = String(b); } };
   assert.doesNotThrow(() => route.handler({ method: 'GET', get url() { throw new Error('x'); } }, boom));
   assert.equal(boom.statusCode, 500); assert.equal(JSON.parse(boom.body).reason, 'server-error');
   const idx = read('../../plugin/index.js');
-  assert.ok(idx.includes("ASSET_NAMES = new Set(['lake', 'window', 'feather', 'wordmark'])"));
-  assert.ok(idx.includes("readFileSync(new URL('./assets/' + name + '.svg', import.meta.url))"));
+  assert.ok(idx.includes("ASSET_NAMES = new Set(['day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp'])"));
+  assert.ok(idx.includes("ASSET_TYPES = { webp: 'image/webp', svg: 'image/svg+xml' }"));
+  assert.ok(idx.includes("readFileSync(new URL('./assets/' + name, import.meta.url))"));
   assert.ok(idx.includes("'perch: assets route'"));
   assert.match(idx, /catch \{ res\.statusCode = 404; res\.end\(\); return; \}/, '读文件失败 → 404');
 });
 
-test('client 静态：四素材 img / 字体栈回退 / 金环条件/#FFDA9E / milestone 分组 / 窄屏与 reduced-motion', () => {
-  assert.ok(client.includes("const ASSET_BASE = '/perch/assets'"));
-  assert.ok(client.includes("ASSET_BASE + '?name=' + name"));
-  for (const n of NAMES) assert.ok(client.includes("artImg('" + n + "', '" + n + "')"), n);
-  assert.ok(client.includes("alt: ''") && client.includes("'aria-hidden': true"));
-  assert.ok(client.includes('"Noto Serif SC","Source Han Serif SC","Songti SC",SimSun,serif'), '标题宋体回退');
-  assert.ok(client.includes('"Noto Sans SC","Source Han Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif'), '正文系统黑体回退');
+test('client 静态：createPerchHome 一次创建 / 首页替换 / PerchArt 退出 / HOME_CSS 合入同一 style / 旧 CSS 与星图保留', () => {
+  assert.ok(client.includes('function createPerchHome(React,asset) {'));
+  assert.ok(client.includes("const PerchHome = createPerchHome(React, file => '/perch/assets?name=' + encodeURIComponent(file));"));
+  assert.ok(client.includes("return h(PerchHome, { entry, busy, error, hostWarn, onContinue, setPage, stopText: STOP_TEXT });"));
+  assert.ok(!client.includes('PerchArt') && !client.includes('artImg('), '旧 PerchArt 退出');
+  assert.ok(client.includes('const HOME_CSS = `') && client.includes('st.textContent = CSS + HOME_CSS;'), '同一 style 注入旧 CSS + HOME_CSS');
+  assert.equal((client.match(/data-perch-ui/g) || []).length, 1, '单个 data-perch-ui style');
+  assert.ok(client.includes('container:perchhome / size') && client.includes('@container perchhome (max-width:760px)') && client.includes('@container perchhome (max-width:320px)') && client.includes('@container perchhome (min-aspect-ratio:2/1)'));
+  for (const s of ['.perch-app.ph-home{', '.perch-app.ph-home .ph-frame{', '.perch-app.ph-home .ph-view{', '.perch-app.ph-home .ph-logo{', '.perch-app.ph-home .ph-main{', '.perch-app.ph-home .ph-date{', '.perch-app.ph-home h1{', '.perch-app.ph-home .ph-action{', '.perch-app.ph-home p[role=alert]{']) assert.ok(client.includes(s), s);
+  assert.ok(client.includes('object-position:76% 46%') && client.includes('grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)'), '首页容器查询 + 其他页 CSS 原样');
   assert.ok(!/@font-face|fonts\.googleapis|\.woff/i.test(client), '不下载字体');
   assert.ok(client.includes('milestone: KIND_LABEL.milestone') && client.includes("group('milestone')"), 'milestone 分组');
   assert.ok(client.includes("milestone = n.kind === 'milestone'"));
   assert.ok(client.includes('if (milestone || n.node.ring === true)') && client.includes("ctx.strokeStyle = '#FFDA9E'"), '金环条件与色');
   assert.ok(client.includes('arc(p.sx, p.sy, s + 5') && client.includes('lineWidth = 1.1') && client.includes('globalAlpha = .26'), '金环半径/细描边/低 alpha 光晕');
   assert.ok(client.includes('@media (max-width:600px)') && client.includes('@media (prefers-reduced-motion:reduce)'));
-  assert.ok(client.includes('.perch-art-feather{display:none}') && client.includes('.perch-art-feather{animation:none}') && client.includes('animation:perch-float 6s ease-in-out infinite'));
   assert.ok(client.includes('overflow-wrap:anywhere') && client.includes('overflow-x:hidden') && client.includes('height:min(52vh,400px)'));
 });
 
@@ -113,51 +112,63 @@ test('星图冻结：既有常量/投影/paint/数量/旋臂/相机原样在（�
   assert.ok(!client.includes('decor: false'));
 });
 
-test('静态：禁词/无 innerHTML/无外链/document.body；CSS 规则根限定 .perch-app', () => {
+test('静态：禁词/无 innerHTML/无外链/document.body；CSS 规则根限定 .perch-app（含 @container）', () => {
   for (const bad of ['他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场', 'innerHTML', 'dangerouslySetInnerHTML', 'http://', 'https://', 'document.body']) assert.ok(!client.includes(bad), bad);
   assert.doesNotMatch(client, /}[.]perch-/);
   const B = boot(graph());
-  const flat = B.css().replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  const flat = B.css().replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
   let rules = 0;
   for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) { rules += 1; const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel); }
-  assert.ok(rules > 50, '规则确实被扫描');
+  assert.ok(rules > 70, '规则确实被扫描 ' + rules);
 });
 
 const mem = (id, over = {}) => ({ id, kind: 'memory', ts: '2026-12-15T01:00:00.000Z', type: 'utterance', action: 'say', ...over });
 const MS = { id: 'milestone:first-memory', kind: 'milestone', label: '第一条记忆', quote: '原话', body: '原话', at: '2026-12-15T01:00:00.000Z', refs: ['m1'], milestoneKind: 'first-memory', ring: true };
 const graph = (over = {}) => ({ ok: true, range: { date: '2026-12-15', timeZone: 'UTC', start: '2026-12-15T00:00:00.000Z', end: '2026-12-16T00:00:00.000Z' }, stats: { totalNodes: 0, totalEdges: 0, byKind: {}, byEdgeKind: {} }, nodes: [], edges: [], truncated: false, ...over });
+const STOP = { 'swap-incomplete': '换个地方还没收拾好', 'stale-epoch': '会话状态变了，需要刷新', forbidden: '现在没权限打开', 'no-host-support': '这个宿主不支持打开会话' };
 
-function boot(g, reduced = true) {
-  let captured;
-  const strokes = [], els = [];
-  const ctx = { strokeStyle: '', fillStyle: '', lineWidth: 1, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }), setTransform() {}, clearRect() {}, fillRect() {}, save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, fill() {}, arc() {}, stroke() { strokes.push(this.strokeStyle + '|' + this.lineWidth + '|' + this.globalAlpha); } };
-  const canvas = { style: {}, width: 0, height: 0, getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 520 }), addEventListener() {}, removeEventListener() {} };
+function boot(opt = {}) {
+  const o = opt && opt.ok === true ? { g: opt } : opt;
+  const entry = o.entry || { ok: true, mode: 'first', reason: 'no-binding' };
+  const hostCompat = o.hostCompat || { ok: true, compatible: true, missing: [], message: '' };
+  let captured, main = null;
+  const strokes = [], styles = [], appended = [], disposers = [], comps = {}, timers = { intervals: [], cleared: [] };
+  let nowMs = new Date(2026, 11, 19, o.nowHour == null ? 15 : o.nowHour, 0, 0).getTime();
+  let entryCall = 0;
+  class FakeDate extends Date { constructor(...a) { if (a.length === 0) super(nowMs); else super(...a); } static now() { return nowMs; } }
+  const ctx2d = { strokeStyle: '', fillStyle: '', lineWidth: 1, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }), setTransform() {}, clearRect() {}, fillRect() {}, save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, fill() {}, arc() {}, stroke() { strokes.push(this.strokeStyle + '|' + this.lineWidth + '|' + this.globalAlpha); } };
+  const canvas = { style: {}, width: 0, height: 0, getContext: () => ctx2d, getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 520 }), addEventListener() {}, removeEventListener() {} };
   const sandbox = {
-    window: { __ModuleLoader__: { load(def) { captured = def; } }, matchMedia: (q) => ({ media: q, matches: reduced, addEventListener() {} }) },
-    document: { hidden: false, head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; }, addEventListener() {}, removeEventListener() {} },
+    window: { __ModuleLoader__: { load(def) { captured = def; } }, matchMedia: (q) => ({ media: q, matches: true, addEventListener() {} }) },
+    document: { hidden: false, head: { appendChild(el) { appended.push(el); } }, createElement() { const el = { attrs: {}, textContent: '', removed: false, setAttribute(k, v) { this.attrs[k] = v; }, remove() { this.removed = true; } }; styles.push(el); return el; }, addEventListener() {}, removeEventListener() {} },
     performance: { now: () => 0 }, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, ResizeObserver: class { observe() {} disconnect() {} },
+    Date: FakeDate,
+    setInterval: (fn, ms) => { timers.intervals.push({ fn, ms }); return timers.intervals.length; },
+    clearInterval: (id) => { timers.cleared.push(id); },
   };
   vm.runInNewContext(client, sandbox);
   sandbox.fetch = async (url) => {
-    if (url.startsWith('/perch/api/entry')) return resJ({ ok: true, mode: 'first', reason: 'no-binding' });
-    if (url.startsWith('/perch/api/graph?')) return resJ(g);
+    if (url.startsWith('/perch/api/entry')) return resJ(Array.isArray(o.entries) ? o.entries[Math.min(entryCall++, o.entries.length - 1)] : entry);
+    if (url.startsWith('/perch/api/host-compat')) return resJ(hostCompat);
+    if (url.startsWith('/perch/api/graph?')) return resJ(o.g || graph());
     if (url.startsWith('/perch/api/bodies?')) return resJ({ ok: true, items: [], missing: [] });
     return resJ({ ok: false });
   };
-  const states = new Map(); let cur = null, main = null;
+  const states = new Map(); let cur = null, rendered = new Set(), homeProps = null;
   const fakeReact = {
-    createElement(type, props, ...ch) { const out = { ...(props || {}) }; if (type === 'canvas' && out.ref && typeof out.ref === 'object') out.ref.current = canvas; if (ch.length) out.children = ch.length === 1 ? ch[0] : ch; return { type, props: out }; },
+    createElement(type, props, ...ch) { const out = { ...(props || {}) }; if (typeof type === 'function' && type.name) comps[type.name] = type; if (type === 'canvas' && out.ref && typeof out.ref === 'object') out.ref.current = canvas; if (ch.length) out.children = ch.length === 1 ? ch[0] : ch; return { type, props: out }; },
     useState(init) { const s = cur, i = s.cursor++; if (!(i in s.hooks)) s.hooks[i] = typeof init === 'function' ? init() : init; return [s.hooks[i], (v) => { s.hooks[i] = typeof v === 'function' ? v(s.hooks[i]) : v; }]; },
     useRef(init) { const s = cur, i = s.cursor++; if (!(i in s.hooks)) s.hooks[i] = { current: init }; return s.hooks[i]; },
     useEffect(fn, d) { const s = cur; s.pending.push({ i: s.cursor++, fn, d }); },
   };
   const mod = captured.factory(() => fakeReact);
-  mod.apply({ effect(fn) { return fn(); }, slots: { inject(n, cb) { return cb(); }, register(o, c) { if (o.name === 'main') main = { o, c }; return () => {}; } }, get() { return undefined; } });
+  mod.apply({ effect(fn, label) { const d = fn(); disposers.push({ d, label }); return d; }, slots: { inject(n, cb) { return cb(); }, register(x, c) { if (x.name === 'main') main = { o: x, c }; return () => {}; } }, get(name) { return name === 'uiWorkspace' ? { openSession() { return true; } } : undefined; } });
   const api = main.o.inject().api;
   function node(el) {
     if (el == null || typeof el !== 'object') return el;
     if (Array.isArray(el)) return el.map(node);
     if (typeof el.type === 'function') {
+      rendered.add(el.type); if (el.type.name === 'PerchHome') homeProps = el.props;
       let s = states.get(el.type); if (!s) { s = { hooks: [], prev: [], pending: [], cursor: 0 }; states.set(el.type, s); }
       cur = s; s.cursor = 0; s.pending = []; const out = el.type(el.props);
       for (const e of s.pending) { const p = s.prev[e.i], d = e.d, changed = !p || !d || !p.d || d.length !== p.d.length || d.some((x, k) => x !== p.d[k]); if (changed) { if (p && typeof p.cleanup === 'function') p.cleanup(); s.prev[e.i] = { d, cleanup: e.fn() }; } }
@@ -166,23 +177,124 @@ function boot(g, reduced = true) {
     const props = { ...el.props }; if (props.children !== undefined) props.children = Array.isArray(props.children) ? props.children.map(node) : node(props.children);
     return { type: el.type, props };
   }
-  const render = () => node({ type: main.c, props: { api } });
+  const sweep = () => { for (const [t, s] of states) if (!rendered.has(t)) { for (const p of s.prev) if (p && typeof p.cleanup === 'function') p.cleanup(); states.delete(t); } };
+  const renderRoot = (el) => { rendered = new Set(); const out = node(el); sweep(); return out; };
+  const render = () => renderRoot({ type: main.c, props: { api } });
+  const settle = async (n = 4) => { let el = render(); for (let i = 0; i < n; i += 1) { await tick(); el = render(); } return el; };
+  const resetHome = () => { const s = states.get(comps.PerchHome); if (s) { for (const p of s.prev) if (p && typeof p.cleanup === 'function') p.cleanup(); states.delete(comps.PerchHome); } timers.intervals.length = 0; timers.cleared.length = 0; };
+  const renderHome = (props = {}) => { if (!comps.PerchHome) render(); return renderRoot({ type: comps.PerchHome, props: { entry, busy: false, error: '', hostWarn: '', onContinue() {}, setPage() {}, stopText: (homeProps && homeProps.stopText) || STOP, ...props } }); };
+  const freshHome = (props = {}) => { if (!comps.PerchHome) render(); resetHome(); return renderHome(props); };
   const enterGraph = async () => {
     let el = render(); await tick(); el = render();
     btn(el, '记忆图谱').props.onClick(); el = render(); btn(el, '星图').props.onClick(); el = render();
-    for (let i = 0; i < 3; i += 1) await tick();
-    return render();
+    for (let i = 0; i < 3; i += 1) { await tick(); el = render(); }
+    return el;
   };
-  return { render, enterGraph, strokes, css: () => els.map((e) => e.textContent).join('') };
+  return { render, settle, enterGraph, renderHome, freshHome, resetHome, strokes, styles, appended, disposers, timers, comps, unmount() { rendered = new Set(); sweep(); }, setNow(h) { nowMs = new Date(2026, 11, 19, h, 0, 0).getTime(); }, css: () => styles.map((e) => e.textContent).join('') };
 }
 
-test('PerchArt：首页四张装饰 img（alt 空 / aria-hidden / src=/perch/assets?name=lake|window|feather|wordmark）', () => {
-  const B = boot(graph()), el = B.render();
-  const imgs = all(el, (e) => e.type === 'img');
-  assert.deepEqual(imgs.map((e) => e.props.src), NAMES.map((n) => A + '?name=' + n));
-  assert.deepEqual(imgs.map((e) => e.props.className), NAMES.map((n) => 'perch-art-' + n));
-  for (const im of imgs) { assert.equal(im.props.alt, ''); assert.equal(im.props['aria-hidden'], true); }
-  assert.ok(find(el, (e) => e.props && e.props.className === 'perch-art'));
+test('PerchHome 三时段：day/dusk/lake 原画、问候、夜间 h1 类、日期与字标；首页不渲染旧四图', () => {
+  const cases = [[4, 'lake', '夜深了', true], [5, 'lake', '早上好', true], [6, 'dusk', '早上好', false], [7, 'dusk', '早上好', false], [8, 'day', '早上好', false], [9, 'day', '上午好', false], [12, 'day', '中午好', false], [15, 'day', '下午好', false], [17, 'dusk', '下午好', false], [18, 'dusk', '暮色正好', false], [19, 'lake', '夜色正好', true], [21, 'lake', '夜色正好', true]];
+  const wk = '日一二三四五六'[new Date(2026, 11, 19).getDay()];
+  for (const [h, scene, greeting, night] of cases) {
+    const el = boot({ nowHour: h }).freshHome({});
+    const roots = all(el, (e) => e.props && typeof e.props.className === 'string' && e.props.className.split(' ').includes('perch-app'));
+    assert.equal(roots.length, 1, h + ' 单一 .perch-app 根（组件自带 ph-home，不再外包）'); assert.equal(roots[0].props.className, 'perch-app ph-home');
+    const frame = find(el, (e) => e.type === 'section' && e.props.className === 'ph-frame');
+    assert.ok(frame && frame.props['aria-label'] === 'perch 首页', 'ph-frame 语义');
+    const imgs = all(el, (e) => e.type === 'img');
+    assert.deepEqual(imgs.map((e) => e.props.src), [A + '?name=' + scene + '.webp', A + '?name=wordmark.svg'], h + ' 首屏只两图：时段原画 + 字标');
+    assert.equal(imgs[0].props.className, 'ph-view'); assert.equal(imgs[0].props.alt, ''); assert.equal(imgs[0].props.draggable, false);
+    assert.equal(imgs[1].props.className, 'ph-logo'); assert.equal(imgs[1].props.alt, 'perch');
+    const h1 = find(el, (e) => e.type === 'h1');
+    assert.equal(text(h1), greeting, h + ' 问候'); assert.equal(h1.props.className, night ? 'ph-night' : '', h + ' 夜间类');
+    const date = find(el, (e) => e.props && e.props.className === 'ph-date');
+    assert.ok(text(date).includes('12 月 19 日') && text(date).includes('星期' + wk), h + ' 日期');
+    assert.equal(find(el, (e) => e.props && e.props.className === 'perch-art'), null, '旧 PerchArt 不在首页');
+  }
+});
+
+test('PerchHome 导航与路由映射：home/today/map/graph/notes/settings 一键一页', () => {
+  const calls = [];
+  const el = boot().freshHome({ setPage: (k) => calls.push(k) });
+  const nav = find(el, (e) => e.type === 'nav' && e.props['aria-label'] === '页面');
+  const nb = all(nav, (e) => e.type === 'button');
+  assert.deepEqual(nb.map((b) => text(b.props.children)), ['首页', '今天', '记忆图谱', '星图']);
+  assert.equal(nb[0].props['aria-current'], 'page'); assert.ok(nb.slice(1).every((b) => b.props['aria-current'] === undefined));
+  const tools = find(el, (e) => e.props && e.props.className === 'ph-tools');
+  const tb = all(tools, (e) => e.type === 'button');
+  assert.deepEqual(tb.map((b) => text(b.props.children)), ['便利贴', '设置']);
+  for (const b of [...nb, ...tb]) b.props.onClick();
+  assert.deepEqual(calls, ['home', 'today', 'map', 'graph', 'notes', 'settings']);
+});
+
+test('PerchHome 主操作：看看今天/继续聊天/busy 禁用/first/stopText/error/hostWarn/无 entry', () => {
+  const action = (el) => find(el, (e) => e.type === 'button' && e.props.className === 'ph-action');
+  let calls = [], el;
+  el = boot().freshHome({ entry: null, setPage: (k) => calls.push(k) });
+  assert.ok(text(action(el)).startsWith('看看今天')); action(el).props.onClick(); assert.deepEqual(calls, ['today']);
+  assert.equal(find(el, (e) => e.type === 'p' && e.props.role === 'status').props.children, '正在看看…');
+  calls = []; el = boot().freshHome({ entry: { ok: true, mode: 'first', reason: 'no-binding' }, setPage: (k) => calls.push(k) });
+  assert.ok(text(action(el)).startsWith('看看今天')); action(el).props.onClick(); assert.deepEqual(calls, ['today']);
+  assert.equal(text(find(el, (e) => e.type === 'p' && e.props.role === 'status')), '还没有会话');
+  let cont = 0, pages = [];
+  el = boot().freshHome({ entry: { ok: true, mode: 'continue' }, onContinue: () => { cont += 1; }, setPage: (k) => pages.push(k) });
+  assert.ok(text(action(el)).startsWith('继续聊天')); assert.equal(action(el).props.disabled, false);
+  action(el).props.onClick(); assert.equal(cont, 1); assert.deepEqual(pages, []);
+  assert.equal(find(el, (e) => e.type === 'p' && (e.props.role === 'status' || e.props.role === 'alert')), null, '可用会话不显示提示');
+  el = boot().freshHome({ entry: { ok: true, mode: 'continue' }, busy: true });
+  assert.equal(action(el).props.disabled, true); assert.ok(text(action(el)).startsWith('正在看看…'));
+  el = boot().freshHome({ entry: { ok: true, mode: 'stop', reason: 'swap-incomplete' } });
+  assert.equal(text(find(el, (e) => e.type === 'p' && e.props.role === 'status')), '换个地方还没收拾好');
+  el = boot().freshHome({ entry: { ok: true, mode: 'stop', reason: 'forbidden' }, error: '现在没法继续，稍后再试' });
+  assert.equal(text(find(el, (e) => e.type === 'p' && e.props.role === 'alert')), '现在没法继续，稍后再试', 'error 优先于 stopText');
+  el = boot().freshHome({ entry: { ok: true, mode: 'stop', reason: 'other' } });
+  assert.equal(text(find(el, (e) => e.type === 'p' && e.props.role === 'status')), '暂时打不开');
+  el = boot().freshHome({ entry: { ok: true, mode: 'first', reason: 'no-binding' }, hostWarn: '宿主版本不兼容/缺某能力：工具注册能力' });
+  const alerts = all(el, (e) => e.type === 'p' && e.props.role === 'alert');
+  assert.equal(alerts.length, 1); assert.equal(text(alerts[0]), '宿主版本不兼容/缺某能力：工具注册能力');
+});
+
+test('PerchHome 定时刷新 + 卸载清理；PerchApp 首页接入 entry 现查并在切页时清定时器', async () => {
+  const B = boot({ nowHour: 15 });
+  let el = B.freshHome({});
+  assert.equal(B.timers.intervals.length, 1); assert.equal(B.timers.intervals[0].ms, 30000);
+  assert.equal(text(find(el, (e) => e.type === 'h1')), '下午好');
+  B.setNow(21); B.timers.intervals[0].fn(); el = B.renderHome({});
+  assert.equal(text(find(el, (e) => e.type === 'h1')), '夜色正好');
+  assert.equal(find(el, (e) => e.type === 'img').props.src, A + '?name=lake.webp');
+  B.unmount(); assert.deepEqual(B.timers.cleared, [1], '卸载时 clearInterval');
+  const A2 = boot({ entry: { ok: true, mode: 'first', reason: 'no-binding' } });
+  let tree = await A2.settle();
+  assert.ok(text(find(tree, (e) => e.type === 'button' && e.props.className === 'ph-action')).startsWith('看看今天'));
+  assert.ok(text(tree).includes('还没有会话'));
+  assert.equal(A2.timers.intervals.length, 1);
+  btn(tree, '今天').props.onClick(); tree = A2.render(); await tick(); tree = A2.render();
+  assert.deepEqual(A2.timers.cleared, [1], '离开首页即清理定时器');
+  assert.equal(find(tree, (e) => e.props && e.props.className === 'ph-frame'), null, '已进入今天页');
+});
+
+test('PerchApp 宿主不兼容横幅：home 的 hostWarn 走 alert 呈现', async () => {
+  const B = boot({ entry: { ok: true, mode: 'first', reason: 'no-binding' }, hostCompat: { ok: true, compatible: false, missing: [{ api: 'tools.register', label: '工具注册能力', critical: false }], message: 'x' } });
+  const el = await B.settle();
+  const alerts = all(el, (e) => e.type === 'p' && e.props.role === 'alert');
+  assert.equal(alerts.length, 1); assert.equal(text(alerts[0]), '宿主版本不兼容/缺某能力：工具注册能力');
+  const C = boot({ entry: { ok: true, mode: 'first', reason: 'no-binding' } });
+  const tree = await C.settle();
+  assert.equal(find(tree, (e) => e.type === 'p' && e.props.role === 'alert'), null);
+});
+
+test('样式生命周期：旧 CSS + HOME_CSS 注入单个 data-perch-ui style；容器查询原样；卸载移除', () => {
+  const B = boot(); B.render();
+  const st = B.styles[0];
+  assert.equal(B.styles.length, 1); assert.equal(st.attrs['data-perch-ui'], ''); assert.ok(B.appended.includes(st));
+  const css = B.css();
+  for (const s of ['.perch-app .perch-title{', '.perch-app .perch-star{', '.perch-app.ph-home{', 'container:perchhome / size', '.perch-app.ph-home .ph-frame{', '.perch-app.ph-home .ph-view{', '.perch-app.ph-home .ph-logo{', '.perch-app.ph-home .ph-main{', '.perch-app.ph-home .ph-date{', '.perch-app.ph-home h1{', '.perch-app.ph-home .ph-action{', '.perch-app.ph-home p[role=alert]{', '@container perchhome (max-width:760px)', '@container perchhome (max-width:320px)', '@container perchhome (min-aspect-ratio:2/1)', 'grid-template-rows:62px 46px;height:108px', 'width:200cqh;left:auto']) assert.ok(css.includes(s), s);
+  assert.ok(css.indexOf('.perch-app .perch-title{') < css.indexOf('.perch-app.ph-home{'), '旧 CSS 在前、HOME_CSS 在后');
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
+  for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel); }
+  const eff = B.disposers.find((x) => x.label === 'perch: ui style');
+  assert.equal(typeof eff.d, 'function'); eff.d(); assert.equal(st.removed, true);
 });
 
 test('星图金环动态：只对 milestone / ring:true 节点画两笔 #FFDA9E（细描边+光晕），普通节点不画', async () => {

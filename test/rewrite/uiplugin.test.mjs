@@ -109,7 +109,7 @@ test('host: handler errors become 500 without internals', () => {
 function loadClient() {
   const code = read('../../plugin/client.js');
   let captured = null;
-  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: undefined, document: undefined };
+  const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: undefined, document: undefined };
   vm.runInNewContext(code, sandbox);
   return { code, captured, sandbox };
 }
@@ -152,38 +152,52 @@ test('client: loader, factory, slots registration and cleanup', () => {
   assert.doesNotThrow(() => slotEff.d()); assert.doesNotThrow(() => styleEff.d());
   assert.equal(offCalls.length, 2); assert.equal(removed.length, 1);
   const el = main.comp({ api: { fetchEntry: async () => ({ ok: true, mode: 'first' }), openSession: () => true } });
-  assert.equal(el.type, 'div'); assert.equal(el.props.className, 'perch-app');
+  assert.equal(typeof el.type, 'function'); assert.equal(el.type.name, 'PerchHome');
+  assert.equal(el.props.busy, false); assert.equal(typeof el.props.setPage, 'function'); assert.equal(typeof el.props.onContinue, 'function');
+  assert.equal(el.props.stopText['swap-incomplete'], '换个地方还没收拾好');
+  assert.ok(appended[0].textContent.includes('.perch-app.ph-home{'), 'HOME_CSS 合入同一 style');
 });
 
 test('client: click re-queries entry and updates view to stop', async () => {
   const { captured, sandbox } = loadClient();
-  let st = [], cursor = 0, fx = [], ran = {}, calls = 0;
+  let main, cur = null, calls = 0; const states = new Map();
   const seq = [
     { ok: true, mode: 'continue', target: { sessionId: 's1' } },
     { ok: true, mode: 'stop', reason: 'swap-incomplete', target: null },
   ];
   const fakeReact = {
     createElement(type, props, ...ch) { const out = { ...(props || {}) }; if (ch.length) out.children = ch.length === 1 ? ch[0] : ch; return { type, props: out }; },
-    useState(init) { const i = cursor++; if (!(i in st)) st[i] = init; return [st[i], (v) => { st[i] = typeof v === 'function' ? v(st[i]) : v; }]; },
-    useEffect(fn) { const i = cursor++; fx.push({ i, fn }); },
+    useState(init) { const s = cur, i = s.cursor++; if (!(i in s.hooks)) s.hooks[i] = typeof init === 'function' ? init() : init; return [s.hooks[i], (v) => { s.hooks[i] = typeof v === 'function' ? v(s.hooks[i]) : v; }]; },
+    useEffect(fn, d) { const s = cur; s.pending.push({ i: s.cursor++, fn, d }); },
   };
   const mod = captured.factory(() => fakeReact);
-  sandbox.document = { head: { appendChild() {} }, createElement() { return { setAttribute() {}, remove() {} }; } };
-  let main;
+  sandbox.document = { head: { appendChild() {} }, createElement() { return { setAttribute() {}, remove() {}, textContent: '' }; } };
   mod.apply({ effect(fn) { return fn(); }, slots: { inject(n, cb) { return cb(); }, register(o, c) { if (o.name === 'main') main = { o, c }; return () => {}; } }, get() { return undefined; } });
   const api = { fetchEntry: async () => seq[calls++], openSession: () => true };
-  const render = () => { cursor = 0; fx = []; const el = main.c({ api }); for (const e of fx) if (!ran[e.i]) { ran[e.i] = true; e.fn(); } return el; };
+  function node(el) {
+    if (el == null || typeof el !== 'object') return el;
+    if (Array.isArray(el)) return el.map(node);
+    if (typeof el.type === 'function') {
+      let s = states.get(el.type); if (!s) { s = { hooks: [], prev: [], pending: [], cursor: 0 }; states.set(el.type, s); }
+      cur = s; s.cursor = 0; s.pending = []; const out = el.type(el.props);
+      for (const e of s.pending) { const p = s.prev[e.i], d = e.d, changed = !p || !d || !p.d || d.length !== p.d.length || d.some((x, k) => x !== p.d[k]); if (changed) { if (p && typeof p.cleanup === 'function') p.cleanup(); s.prev[e.i] = { d, cleanup: e.fn() }; } }
+      return node(out);
+    }
+    const props = { ...el.props }; if (props.children !== undefined) props.children = Array.isArray(props.children) ? props.children.map(node) : node(props.children);
+    return { type: el.type, props };
+  }
+  const render = () => node({ type: main.c, props: { api } });
   const find = (el, pred) => { if (!el || typeof el !== 'object') return null; if (Array.isArray(el)) { for (const c of el) { const r = find(c, pred); if (r) return r; } return null; } if (pred(el)) return el; return el.props ? find(el.props.children, pred) : null; };
   const text = (el) => el == null ? '' : typeof el !== 'object' ? String(el) : Array.isArray(el) ? el.map(text).join('') : text(el.props && el.props.children);
   const tick = () => new Promise((r) => setTimeout(r, 0));
   render(); await tick();
-  const b = find(render(), (e) => e.type === 'button');
-  assert.ok(b && text(b.props.children) === '继续聊天');
+  const b = find(render(), (e) => e.type === 'button' && e.props.className === 'ph-action');
+  assert.ok(b && text(b.props.children).startsWith('继续聊天'));
   await b.props.onClick();
   const after = render();
-  assert.equal(find(after, (e) => e.type === 'button' && text(e.props.children) === '继续聊天'), null);
-  assert.ok(text(after).includes('换个地方还没收拾好'));
+  assert.equal(find(after, (e) => e.type === 'button' && text(e.props.children).includes('继续聊天')), null);
   assert.ok(text(after).includes('现在没法继续，稍后再试'));
+  assert.ok(!text(after).includes('换个地方还没收拾好'), 'error 优先于 stopText（home.js hint）');
   assert.equal(calls, 2);
 });
 

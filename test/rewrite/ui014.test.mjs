@@ -34,7 +34,7 @@ function mkServer(o = {}) {
 }
 function boot(s) {
   let captured; const els = []; const opened = [];
-  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } }, open(...a) { opened.push(a); } }, document: { head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; } } };
+  const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } }, open(...a) { opened.push(a); } }, document: { head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; } } };
   vm.runInNewContext(client, sandbox); sandbox.fetch = s.fetchImpl;
   const states = new Map(); let cur = null, main = null, rendered = new Set();
   const fakeReact = {
@@ -68,7 +68,7 @@ test('静态：about 分支/设置入口/禁词/根限定/600px/无自动更新/
   const B = boot(mkServer()), css = B.css();
   for (const bad of ['他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场', 'innerHTML', 'dangerouslySetInnerHTML', 'localStorage', 'http://', 'https://', 'document.body', '检查更新', '立即更新', '自动更新', 'window.open', 'FormData']) assert.ok(!client.includes(bad), bad);
   assert.doesNotMatch(client, /}[.]perch-/);
-  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
   for (const rule of flat.split('}').map((x) => x.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((y) => y.trim().startsWith('.perch-app')), sel); }
   const li = css.indexOf('.perch-about-log{'), logRule = css.slice(li, li + 300);
   assert.ok(css.includes('.perch-app .perch-about-card{') && logRule.includes('white-space:pre-wrap') && /max-height:\d+px;overflow:auto/.test(logRule), '日志 pre-wrap 限高');

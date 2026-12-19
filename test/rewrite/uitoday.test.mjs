@@ -99,7 +99,7 @@ test('host: bodies ok/missing/truncate, bad-request, 405, 500, no webServer', ()
 
 function loadClient() {
   const code = read('../../plugin/client.js'); let captured = null;
-  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: undefined, document: undefined };
+  const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: undefined, document: undefined };
   vm.runInNewContext(code, sandbox);
   return { code, captured, sandbox };
 }
@@ -139,7 +139,7 @@ const text = (el) => el == null ? '' : typeof el !== 'object' ? String(el) : Arr
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const resJ = (data) => ({ ok: true, status: 200, async json() { return data; } });
 const u = (url) => new URL('http://x' + url);
-const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children) === label);
+const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children).replace('↗', '') === label);
 const enterToday = async (api, render) => { let el = render({ api }); await tick(); el = render({ api }); btn(el, '看看今天').props.onClick(); el = render({ api }); await tick(); await tick(); return render({ api }); };
 
 test('client: fetchBodies batches 50 at a time; any bad batch fails', async () => {
@@ -224,7 +224,7 @@ test('static: no html sink/links, CSS stays under .perch-app', () => {
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body']) assert.ok(!code.includes(bad), bad);
   assert.doesNotMatch(code, /}[.]perch-/);
   assert.ok(css.includes('.perch-app .perch-day-item{'));
-  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
   for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) {
     const sel = rule.slice(0, rule.indexOf('{')).trim();
     assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel);

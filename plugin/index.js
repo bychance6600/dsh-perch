@@ -336,11 +336,11 @@ const DIAG_PREVIEW_PATH = '/perch/api/diagnostic-preview', DIAG_EXPORT_PATH = '/
 const LOGIN_STATUS_PATH = '/perch/api/login/status', BILI_BEGIN_PATH = '/perch/api/login/bilibili/begin', BILI_CANCEL_PATH = '/perch/api/login/bilibili/cancel', DOUYIN_OPEN_PATH = '/perch/api/login/douyin/open';
 const STICKERS_PATH = '/perch/api/stickers', STICKER_IMPORT_PATH = '/perch/api/stickers/import', STICKER_DELETE_PATH = '/perch/api/stickers/delete', ASSETS_STATUS_PATH = '/perch/api/assets-status';
 const MAX_BODY = 64 * 1024;
-const ASSET_NAMES = new Set(['lake', 'window', 'feather', 'wordmark']);
-const SVG_TYPE = 'image/svg+xml; charset=utf-8';
+const ASSET_NAMES = new Set(['day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp']);
+const ASSET_TYPES = { webp: 'image/webp', svg: 'image/svg+xml' };
 const JSON_TYPE = 'application/json; charset=utf-8';
 
-/** 独立视觉素材：exact GET /perch/assets?name=白名单；只读随包文件，未知/缺失 name → 400 bad-asset，读文件失败 → 404。 */
+/** 独立视觉素材：exact GET /perch/assets?name=<完整文件名白名单>；只读随包文件，未知/缺失 name → 400 bad-asset，读文件失败 → 404。 */
 function assetHandler() {
   return function handler(req, res) {
     try {
@@ -351,9 +351,9 @@ function assetHandler() {
         res.end('{"ok":false,"reason":"bad-asset"}'); return;
       }
       let data;
-      try { data = readFileSync(new URL('./assets/' + name + '.svg', import.meta.url)); } catch { res.statusCode = 404; res.end(); return; }
+      try { data = readFileSync(new URL('./assets/' + name, import.meta.url)); } catch { res.statusCode = 404; res.end(); return; }
       res.statusCode = 200;
-      res.setHeader('Content-Type', SVG_TYPE);
+      res.setHeader('Content-Type', ASSET_TYPES[name.slice(name.lastIndexOf('.') + 1)] || 'application/octet-stream');
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.end(data);

@@ -33,7 +33,7 @@ function mkServer(o = {}) {
 }
 function boot(fetchImpl) {
   let captured; const els = [];
-  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } } }, document: { head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; } } };
+  const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } } }, document: { head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; } } };
   vm.runInNewContext(client, sandbox); sandbox.fetch = fetchImpl;
   const states = new Map(); let cur = null, main = null;
   const fakeReact = {
@@ -63,12 +63,12 @@ function boot(fetchImpl) {
 test('静态：禁词/无 innerHTML/无 localStorage/无计数/导航入口/CSS 根限定/600px', () => {
   for (const bad of ['他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场', 'innerHTML', 'dangerouslySetInnerHTML', 'localStorage', '未读', 'http://', 'https://', 'document.body']) assert.ok(!client.includes(bad), bad);
   assert.doesNotMatch(client, /}[.]perch-/);
-  assert.ok(client.includes("page === 'notes'") && client.includes("setPage('notes')") && client.includes('perch-btn perch-notes-btn') && client.includes("'便利贴'"));
+  assert.ok(client.includes("page === 'notes'") && client.includes("go('notes','便利贴')") && client.includes("onClick:()=>setPage(key)") && client.includes("'便利贴'"));
   assert.ok(client.includes('white-space:pre-wrap') && client.includes('@media (max-width:600px)'));
   const B = boot(mkServer().fetchImpl), css = B.css();
   assert.ok(css.includes('.perch-app .perch-notes-item') && css.includes('.perch-app .perch-notes-body{'));
   assert.ok(/@media \(max-width:600px\)\{[^}]*perch-notes/.test(css));
-  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
   for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel); }
 });
 

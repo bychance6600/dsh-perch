@@ -87,7 +87,7 @@ test('host: empty ledger is ok, missing/corrupt ledger is read-failed, 405, 500,
 
 function loadClient() {
   const code = read('../../plugin/client.js'); let captured = null;
-  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: undefined, document: undefined };
+  const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: undefined, document: undefined };
   vm.runInNewContext(code, sandbox);
   return { code, captured, sandbox };
 }
@@ -214,7 +214,7 @@ test('static: scoped CSS, plain text, no forbidden wording', () => {
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body']) assert.ok(!code.includes(bad), bad);
   for (const bad of ['认识天数', '反思条数', '记忆条数']) assert.ok(!code.includes(bad), bad);
   assert.doesNotMatch(code, /}[.]perch-/);
-  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
   for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) {
     const sel = rule.slice(0, rule.indexOf('{')).trim();
     assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel);

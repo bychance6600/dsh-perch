@@ -39,7 +39,7 @@ function fakeFetch(urls, over = {}) {
 }
 function boot(opts = {}) {
   let captured = null;
-  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: undefined, document: undefined };
+  const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: undefined, document: undefined };
   vm.runInNewContext(src, sandbox);
   const states = new Map(); let cur = null, main = null; const els = []; const docEv = {};
   const doc = {
@@ -124,7 +124,7 @@ test('static: 冻结视觉常量/公式/降级与停帧标记/无外链与 sink/
   assert.ok(!src.includes('decor: false'));
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body', 'innerHTML', '认识天数', '反思条数', '好感度', '亲密度']) assert.ok(!src.includes(bad), bad);
   const B = boot(); const css = B.css(); assert.doesNotMatch(src, /}[.]perch-/);
-  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
   for (const rule of flat.split('}').map((s) => s.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel); }
   assert.ok(css.includes('.perch-app .perch-star{') && css.includes('.perch-app .perch-star-canvas{') && css.includes('.perch-app .perch-star-canvas-off{'));
 });

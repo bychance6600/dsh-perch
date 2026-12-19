@@ -38,7 +38,7 @@ function mkServer(o = {}) {
 }
 function boot(s) {
   let captured; const els = [];
-  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } } }, document: { head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; } } };
+  const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } } }, document: { head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; } } };
   vm.runInNewContext(client, sandbox); sandbox.fetch = s.fetchImpl;
   const states = new Map(); let cur = null, main = null, rendered = new Set();
   const fakeReact = {
@@ -73,7 +73,7 @@ test('静态：禁词/无 innerHTML/localStorage/根限定/600px/dm 分支/无�
   assert.doesNotMatch(client, /}[.]perch-/);
   const B = boot(mkServer()), css = B.css();
   assert.ok(css.includes('.perch-app .perch-dm-item,') && css.includes('.perch-app .perch-dm-body{') && /@media \(max-width:600px\)\{[^}]*perch-dm-field/.test(css));
-  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
   for (const rule of flat.split('}').map((x) => x.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((y) => y.trim().startsWith('.perch-app')), sel); }
   for (const x of ["page === 'dm'", "setPage('dm')", "h(DmView", "perch-btn perch-dm-query", "记录保留 90 天", "'查看记录'", "'下一页'", "'删除全部'", "'确认删除全部'"]) assert.ok(client.includes(x), x);
   for (const k of ['fetchOwnerDm', 'fetchOwnerDmAudit', 'deleteOwnerDmAudit']) assert.equal(typeof B.api[k], 'function', k);

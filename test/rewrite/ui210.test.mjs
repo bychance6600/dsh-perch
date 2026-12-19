@@ -7,7 +7,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0)), J = (d, status = 200) =
 const defer = () => { let resolve; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
 const all = (el, pred, out = []) => { if (!el || typeof el !== 'object') return out; if (Array.isArray(el)) { for (const c of el) all(c, pred, out); return out; } if (pred(el)) out.push(el); if (el.props) all(el.props.children, pred, out); return out; };
 const find = (el, pred) => all(el, pred)[0] || null, text = (el) => (el == null ? '' : typeof el !== 'object' ? String(el) : Array.isArray(el) ? el.map(text).join('') : text(el.props && el.props.children));
-const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children) === label);
+const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children).replace('↗', '') === label);
 const DENY = '现在不能看这些', BODY = { e1: '秘密正文', e2: '新正文', 'e-old': '迟到正文' };
 const ABOUT = { version: '0.2.0', versionLabel: '版本 0.2.0', system: { os: 'win32' }, links: { repo: 'https://a.test/r', githubIssue: 'https://a.test/i' } };
 const BASE = {
@@ -47,7 +47,7 @@ function mk(over = {}) {
 }
 function boot(s) {
   let captured; const els = [];
-  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } } }, document: { head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; } } };
+  const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } } }, document: { head: { appendChild() {} }, createElement() { const el = { setAttribute() {}, textContent: '', remove() {} }; els.push(el); return el; } } };
   vm.runInNewContext(client, sandbox); sandbox.fetch = s.fetchImpl;
   const states = new Map(); let cur = null, main = null, rendered = new Set();
   const fakeReact = {
@@ -96,7 +96,7 @@ test('静态：deniedOf/无权文案/禁词零/无 localStorage/无 innerHTML/CS
   for (const bad of ['他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场', 'innerHTML', 'dangerouslySetInnerHTML', 'localStorage', 'sessionStorage', 'http://', 'https://', 'document.body']) assert.ok(!client.includes(bad), bad);
   assert.ok(client.includes('function deniedOf(r)') && client.includes('r.reason === \'unauthenticated\'') && client.includes('r.reason === \'forbidden\'') && client.includes('r.denied === true') && client.includes("'现在不能看这些'"));
   assert.doesNotMatch(client, /}[.]perch-/);
-  const flat = boot(mk()).css().replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@media[^{]*\{/g, '');
+  const flat = boot(mk()).css().replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
   for (const rule of flat.split('}').map((x) => x.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((y) => y.trim().startsWith('.perch-app')), sel); }
   for (const name of ['TodayView', 'OverviewView', 'RelationsView', 'MemoryStatusView', 'EntitiesView', 'GraphView', 'NotesView', 'SettingsView', 'AboutView']) {
     const i = client.indexOf('function ' + name + '('); assert.ok(i >= 0, name);

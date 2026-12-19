@@ -96,7 +96,7 @@ test('域2：apply 缺 webServer 警告不注册；缺 effect 照常 34 路由�
 /* client 迷你 hooks 运行时：只渲染 PerchApp 首页，验证横幅开关。 */
 function boot(fetchImpl) {
   let captured = null, cur = null, main = null;
-  const sandbox = { window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: fetchImpl, document: { head: { appendChild() {} }, createElement() { return { setAttribute() {}, textContent: '', remove() {} }; } } };
+  const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: fetchImpl, document: { head: { appendChild() {} }, createElement() { return { setAttribute() {}, textContent: '', remove() {} }; } } };
   vm.runInNewContext(client, sandbox);
   const states = new Map();
   const React = {
@@ -105,15 +105,22 @@ function boot(fetchImpl) {
     useEffect(fn) { const st = cur; st.pending.push({ i: st.cursor++, fn }); },
   };
   captured.factory(() => React).apply({ effect(fn) { return fn(); }, slots: { inject(n, cb) { return cb(); }, register(o, c) { if (o.name === 'main') main = c; return () => {}; } }, get() { return undefined; } });
-  const render = () => {
-    let st = states.get(main); if (!st) { st = { hooks: [], cursor: 0, pending: [], ran: new Set() }; states.set(main, st); }
-    cur = st; st.cursor = 0; st.pending = [];
-    const out = main({ api: { fetchEntry: async () => ({ ok: true, mode: 'first', reason: 'no-binding' }) } });
-    for (const e of st.pending) if (!st.ran.has(e.i)) { st.ran.add(e.i); e.fn(); }
-    return out;
-  };
+  function node(el) {
+    if (el == null || typeof el !== 'object') return el;
+    if (Array.isArray(el)) return el.map(node);
+    if (typeof el.type === 'function') {
+      let st = states.get(el.type); if (!st) { st = { hooks: [], prev: [], pending: [], cursor: 0 }; states.set(el.type, st); }
+      cur = st; st.cursor = 0; st.pending = []; const out = el.type(el.props);
+      for (const e of st.pending) { const p = st.prev[e.i]; if (!p) { st.prev[e.i] = { fn: e.fn }; e.fn(); } }
+      return node(out);
+    }
+    const props = { ...el.props }; if (props.children !== undefined) props.children = Array.isArray(props.children) ? props.children.map(node) : node(props.children);
+    return { type: el.type, props };
+  }
+  const render = () => node({ type: main, props: { api: { fetchEntry: async () => ({ ok: true, mode: 'first', reason: 'no-binding' }) } } });
   return { render };
 }
+const findAlert = (el) => { if (!el || typeof el !== 'object') return null; if (Array.isArray(el)) { for (const c of el) { const r = findAlert(c); if (r) return r; } return null; } if (el.type === 'p' && el.props && el.props.role === 'alert') return el; return el.props ? findAlert(el.props.children) : null; };
 const textOf = (el) => el == null ? '' : typeof el !== 'object' ? String(el) : Array.isArray(el) ? el.map(textOf).join('') : textOf(el.props && el.props.children);
 const findCls = (el, cls) => { if (!el || typeof el !== 'object') return null; if (Array.isArray(el)) { for (const c of el) { const r = findCls(c, cls); if (r) return r; } return null; } if (el.props && el.props.className === cls) return el; return el.props ? findCls(el.props.children, cls) : null; };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -122,7 +129,7 @@ test('域3 静态：client 调 host-compat；横幅根限定 + 600px；无 inner
   assert.ok(client.includes('/perch/api/host-compat'));
   assert.ok(client.includes('.perch-app .perch-host-warn{'));
   assert.ok(/@media \(max-width:600px\)\{[^}]*perch-host-warn/.test(client));
-  assert.ok(client.includes("role: 'status'"));
+  assert.ok(client.includes("hostWarn?h('p',{role:'alert'},hostWarn)"), '首页分支保留 hostWarn alert');
   assert.ok(!/}[.]perch-host-warn/.test(client));
   for (const bad of ['innerHTML', 'dangerouslySetInnerHTML', 'localStorage', 'http://', 'https://', 'document.body', '他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场']) assert.ok(!client.includes(bad), bad);
 });
@@ -135,13 +142,13 @@ test('域3 动态：compatible:false 顶部横幅（可读+标签）；true/抛�
   });
   const warn = { ok: true, compatible: false, message: '宿主版本不兼容/缺某能力：工具注册能力', missing: [{ api: 'tools.register', label: '工具注册能力', critical: false }] };
   const b = mk(warn); let el = b.render(); await tick(); await tick(); el = b.render();
-  const banner = findCls(el, 'perch-host-warn');
-  assert.ok(banner, 'compatible:false 有横幅'); assert.equal(banner.props.role, 'status');
+  const banner = findAlert(el);
+  assert.ok(banner, 'compatible:false 有横幅'); assert.equal(banner.props.role, 'alert');
   const txt = textOf(banner);
   assert.ok(txt.includes('宿主版本不兼容/缺某能力') && txt.includes('工具注册能力'));
   assert.ok(!txt.includes('ctx') && !txt.includes('stack'));
   for (const resp of [{ ok: true, compatible: true, missing: [], message: '' }, () => { throw new Error('boom'); }]) {
     const x = mk(resp); let e = x.render(); await tick(); await tick(); e = x.render();
-    assert.equal(findCls(e, 'perch-host-warn'), null);
+    assert.equal(findAlert(e), null);
   }
 });
