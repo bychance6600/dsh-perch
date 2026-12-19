@@ -1279,6 +1279,8 @@ window.__ModuleLoader__.load({
     }
 
     const MAINT_KEYS = ['panel', 'qq', 'bilibili', 'douyin', 'ffmpeg', 'asr', 'voiceprint'], MAINT_LABELS = { panel: '面板', qq: 'QQ 渠道', bilibili: 'B 站', douyin: '抖音', ffmpeg: 'ffmpeg', asr: '语音转写', voiceprint: '声纹' };
+    /* ui-026：重启任务跟踪节奏。立刻查第 1 次，running 后每 1500ms 递归一次，最多 21 次（约 30s）仍未完成即超时；测试用假时钟推进。 */
+    const MAINT_POLL_MS = 1500, MAINT_POLL_MAX = 21, MAINT_TIMEOUT_MSG = '重启还在进行中，请稍后重新检查。', MAINT_RESTART = { qq: '重启 QQ 渠道', bilibili: '重启 B 站采集器', douyin: '重启抖音采集器' };
     function maintTime(v) {
       if (v === null || v === undefined || v === '') return '';
       let d = null;
@@ -1298,39 +1300,39 @@ window.__ModuleLoader__.load({
     }
     /** 独立维护页（ui-021）：只读自检 + 主人受控重启 + 求助预览；所有数据来自既有 owner 路由。 */
     function MaintenanceView(props) {
-      const alive = useRef(true), epoch = useRef(0), hseq = useRef(0), lseq = useRef(0), aseq = useRef(0), hpseq = useRef(0), dseq = useRef(0), rseq = useRef(0), rlock = useRef(false);
+      const alive = useRef(true), epoch = useRef(0), hseq = useRef(0), lseq = useRef(0), aseq = useRef(0), cseq = useRef(0), hpseq = useRef(0), dseq = useRef(0), rseq = useRef(0), rlock = useRef(false), rtimer = useRef(null), clock = useRef(false);
       const [st, setSt] = useState({ denied: false, health: null, login: null, assets: null }), [chk, setChk] = useState(false);
       const [help, setHelp] = useState({ open: false, phase: 'idle', steps: [] }), [dg, setDg] = useState({ phase: 'idle', preview: null }), [rst, setRst] = useState({ phase: 'idle', key: '', msg: '' });
       function put(k, v) { setSt((s) => Object.assign({}, s, { [k]: v })); }
+      function stopPoll() { if (rtimer.current !== null) { clearTimeout(rtimer.current); rtimer.current = null; } }
       function deny() {
-        epoch.current += 1; hseq.current += 1; lseq.current += 1; aseq.current += 1; hpseq.current += 1; dseq.current += 1; rseq.current += 1; rlock.current = false;
+        epoch.current += 1; hseq.current += 1; lseq.current += 1; aseq.current += 1; cseq.current += 1; hpseq.current += 1; dseq.current += 1; rseq.current += 1; rlock.current = false; clock.current = false; stopPoll();
         setChk(false); setSt({ denied: true, health: null, login: null, assets: null }); setHelp({ open: false, phase: 'idle', steps: [] }); setDg({ phase: 'idle', preview: null }); setRst({ phase: 'idle', key: '', msg: '' });
       }
-      function loadHealth() {
-        const e = epoch.current, mine = (hseq.current += 1); setChk(true);
+      /** 三项同步刷新（ui-026）：health / login / assets 并行发出、各自更新对应行；任一 denied 走 deny 清空；三项都返回才解除共享 busy，迟到响应按 epoch/seq 丢弃。force=true 供重启终态覆盖进行中的手动刷新。 */
+      function loadAll(force) {
+        if (clock.current && force !== true) return;
+        clock.current = true;
+        const e = epoch.current, c = (cseq.current += 1), mh = (hseq.current += 1), ml = (lseq.current += 1), ma = (aseq.current += 1);
+        let left = 3;
+        const fin = () => { left -= 1; if (left === 0 && alive.current && epoch.current === e && cseq.current === c) { clock.current = false; setChk(false); } };
+        setChk(true);
         getJson('/perch/api/health').then((d) => {
-          if (!alive.current || epoch.current !== e || hseq.current !== mine) return;
+          if (!alive.current || epoch.current !== e || hseq.current !== mh) return;
           if (deniedOf(d)) { deny(); return; }
-          setChk(false); put('health', d && d.ok === true ? maintHealth(d) : { fail: true });
+          put('health', d && d.ok === true ? maintHealth(d) : { fail: true }); fin();
         });
-      }
-      function loadLogin() {
-        const e = epoch.current, mine = (lseq.current += 1);
         getJson('/perch/api/login/status').then((d) => {
-          if (!alive.current || epoch.current !== e || lseq.current !== mine) return;
+          if (!alive.current || epoch.current !== e || lseq.current !== ml) return;
           if (deniedOf(d)) { deny(); return; }
-          if (!d || d.ok !== true) { put('login', { fail: true }); return; }
+          if (!d || d.ok !== true) { put('login', { fail: true }); fin(); return; }
           const b = d.bilibili && typeof d.bilibili === 'object' ? d.bilibili : {}, y = d.douyin && typeof d.douyin === 'object' ? d.douyin : {};
-          put('login', { ok: true, bili: b.loggedIn === true, douyin: y.loggedIn === true });
+          put('login', { ok: true, bili: b.loggedIn === true, douyin: y.loggedIn === true }); fin();
         });
-      }
-      function loadAssets() {
-        const e = epoch.current, mine = (aseq.current += 1);
         getJson('/perch/api/assets-status').then((d) => {
-          if (!alive.current || epoch.current !== e || aseq.current !== mine) return;
+          if (!alive.current || epoch.current !== e || aseq.current !== ma) return;
           if (deniedOf(d)) { deny(); return; }
-          if (!d || d.ok !== true || !Array.isArray(d.items)) { put('assets', { fail: true }); return; }
-          put('assets', { ok: true, items: d.items });
+          put('assets', !d || d.ok !== true || !Array.isArray(d.items) ? { fail: true } : { ok: true, items: d.items }); fin();
         });
       }
       function loadHelp() {
@@ -1357,44 +1359,55 @@ window.__ModuleLoader__.load({
         const it = st.health.items.find((x) => x.key === key);
         return !!(it && it.retryable === true && (it.status === 'fail' || it.status === 'warn'));
       }
-      function askRestart(key) { if (!canRestart(key) || rst.phase === 'running' || rlock.current) return; rseq.current += 1; rlock.current = false; setRst({ phase: 'confirm', key, msg: '' }); }
+      function askRestart(key) { if (!canRestart(key) || rst.phase === 'running' || rlock.current) return; rseq.current += 1; rlock.current = false; stopPoll(); setRst({ phase: 'confirm', key, msg: '' }); }
       function cancelRestart() { if (rst.phase === 'confirm') setRst({ phase: 'idle', key: '', msg: '' }); }
+      /** 跟踪 jobId：立刻查一次，running 则每 MAINT_POLL_MS 递归轮询，到 MAINT_POLL_MAX 次仍未完成即超时；done/failed/未知/非 200 都停止轮询，done/failed 后重查三项。 */
+      function trackRestart(key, jobId, e, mine, n) {
+        getJson('/perch/api/restart-status?jobId=' + encodeURIComponent(jobId)).then((j) => {
+          if (!alive.current || epoch.current !== e || rseq.current !== mine) return;
+          if (deniedOf(j)) { deny(); return; }
+          const job = j && j.ok === true && j.job && typeof j.job === 'object' ? j.job : null, s = job && job.status;
+          if (s === 'running' && n < MAINT_POLL_MAX) {
+            rtimer.current = setTimeout(() => { rtimer.current = null; if (alive.current && epoch.current === e && rseq.current === mine) trackRestart(key, jobId, e, mine, n + 1); }, MAINT_POLL_MS);
+            return;
+          }
+          rlock.current = false; rtimer.current = null;
+          if (s === 'done') setRst({ phase: 'ok', key, msg: typeof job.message === 'string' && job.message.trim() !== '' ? job.message.trim().slice(0, 200) : '重启完成' });
+          else if (s === 'running') { setRst({ phase: 'timeout', key, msg: '' }); return; }
+          else setRst({ phase: 'fail', key, msg: '' });
+          loadAll(true);
+        });
+      }
       function confirmRestart(key) {
         if (rlock.current || !canRestart(key) || rst.phase !== 'confirm' || rst.key !== key) return;
         rlock.current = true; const e = epoch.current, mine = (rseq.current += 1);
-        setRst({ phase: 'running', key, msg: '处理中…' });
+        stopPoll(); setRst({ phase: 'running', key, msg: '处理中…' });
         postJson('/perch/api/restart', { channelId: key }).then((r) => {
           if (!alive.current || epoch.current !== e || rseq.current !== mine) return;
           if (deniedOf(r)) { deny(); return; }
           if (!r || r.ok !== true || typeof r.jobId !== 'string' || r.jobId === '') { rlock.current = false; setRst({ phase: 'fail', key, msg: '' }); return; }
-          getJson('/perch/api/restart-status?jobId=' + encodeURIComponent(r.jobId)).then((j) => {
-            if (!alive.current || epoch.current !== e || rseq.current !== mine) return;
-            if (deniedOf(j)) { deny(); return; }
-            const job = j && j.ok === true && j.job && typeof j.job === 'object' ? j.job : null;
-            if (!job) { rlock.current = false; setRst({ phase: 'fail', key, msg: '' }); return; }
-            if (job.status === 'done') { rlock.current = false; setRst({ phase: 'ok', key, msg: typeof job.message === 'string' && job.message !== '' ? job.message.slice(0, 200) : '重启完成' }); }
-            else if (job.status === 'running') { rlock.current = false; setRst({ phase: 'running', key, msg: '处理中…' }); }
-            else { rlock.current = false; setRst({ phase: 'fail', key, msg: '' }); }
-          });
+          trackRestart(key, r.jobId, e, mine, 1);
         });
       }
-      useEffect(() => { alive.current = true; loadHealth(); loadLogin(); loadAssets(); return () => { alive.current = false; epoch.current += 1; hseq.current += 1; lseq.current += 1; aseq.current += 1; hpseq.current += 1; dseq.current += 1; rseq.current += 1; }; }, []);
+      useEffect(() => { alive.current = true; loadAll(true); return () => { alive.current = false; epoch.current += 1; hseq.current += 1; lseq.current += 1; aseq.current += 1; cseq.current += 1; hpseq.current += 1; dseq.current += 1; rseq.current += 1; rlock.current = false; clock.current = false; stopPoll(); }; }, []);
       const head = h('header', { className: 'lt-head' }, h('div', null, h('div', { className: 'lt-eyebrow' }, '运行状态'), h('h1', { className: 'perch-title' }, '维护与自检'), h('p', { className: 'lt-head-p' }, '这里检查项目和渠道运行情况。记忆状态仍在记忆图谱页。')), h('div', { className: 'lt-head-mark' }, '检查项目，不评判她'));
       if (st.denied) return h('div', { className: 'perch-inner lt-view lt-maint' }, head, h('p', { className: 'perch-note perch-error lt-maint-deny', role: 'alert' }, DENY_TEXT));
       const hh = st.health, lm = st.login, as = st.assets, items = hh && !hh.fail ? hh.items : [];
       const get = (k) => items.find((x) => x.key === k) || { key: k, label: MAINT_LABELS[k], status: 'unknown', message: '还没检查', checkedAt: null, retryable: false };
       const badge = (text, tone) => h('span', { key: text, className: 'lt-badge lt-badge-' + tone }, text);
       const timeOf = (it) => maintTime(it && it.checkedAt !== undefined && it.checkedAt !== null && it.checkedAt !== '' ? it.checkedAt : hh && hh.checkedAt);
-      const alertItem = hh && !hh.fail ? items.find((it) => it.status === 'fail' || it.retryable === true) || null : null;
+      /* ui-026 红/金分级：健康数据成功时按 status 分级（不看 retryable）；fail→红色失败条（QQ 优先、其余按 items 顺序）；无 fail 才看 warn→淡金注意条；ok/unknown/读取失败不出条。 */
+      const pickItem = (s) => hh && !hh.fail ? items.find((it) => it.key === 'qq' && it.status === s) || items.find((it) => it.status === s) || null : null;
+      const failItem = pickItem('fail'), warnItem = failItem ? null : pickItem('warn'), alertItem = failItem || warnItem;
       let banner = null;
       if (alertItem) {
-        const at = timeOf(alertItem), msg = alertItem.message && alertItem.message !== '暂时没有更多信息' ? alertItem.message : '';
+        const isFail = !!failItem, at = timeOf(alertItem), msg = alertItem.message && alertItem.message !== '暂时没有更多信息' ? alertItem.message : '';
         const sub = [at ? '最近一次检查 ' + at : '', msg].filter(Boolean).join(' · ') || '暂时没有更多信息';
-        const title = alertItem.key === 'qq' && alertItem.status === 'fail' ? 'QQ 渠道没有连接' : alertItem.status === 'fail' ? alertItem.label + '异常' : '需要处理：' + alertItem.label;
-        banner = h('div', { key: 'banner', className: 'lt-banner fail lt-maint-banner', role: 'alert' },
-          h('span', { className: 'lt-banner-icon', 'aria-hidden': 'true' }, '!'),
+        const title = isFail ? (alertItem.key === 'qq' ? 'QQ 渠道没有连接' : alertItem.label + '异常') : (alertItem.key === 'qq' ? 'QQ 渠道需要注意' : alertItem.label + '需要注意');
+        banner = h('div', { key: 'banner', className: 'lt-banner ' + (isFail ? 'fail' : 'warn') + ' lt-maint-banner', role: isFail ? 'alert' : 'status' },
+          h('span', { className: 'lt-banner-icon', 'aria-hidden': 'true' }, isFail ? '!' : 'i'),
           h('div', { className: 'lt-banner-text' }, h('strong', null, title), h('small', null, sub)),
-          h('button', { type: 'button', className: 'perch-btn lt-recheck lt-banner-btn', disabled: chk, onClick: loadHealth }, '重新检查'));
+          h('button', { type: 'button', className: 'perch-btn lt-recheck lt-banner-btn', disabled: chk, onClick: () => loadAll() }, '重新检查'));
       }
       let checkBody = null;
       if (!hh) checkBody = h('p', { className: 'perch-note lt-self-load', role: 'status' }, '正在读自检结果…');
@@ -1403,7 +1416,7 @@ window.__ModuleLoader__.load({
         const panel = get('panel'), qq = get('qq'), pb = SET_HL[panel.status] ? SET_HL[panel.status] : SET_HL.unknown;
         const pTone = panel.status === 'ok' ? 'ok' : panel.status === 'warn' ? 'warn' : panel.status === 'fail' ? 'fail' : 'unknown';
         const panelHint = panel.status === 'ok' ? (timeOf(panel) ? '最近检测 ' + timeOf(panel) : panel.message) : panel.message;
-        const qTone = qq.status === 'ok' ? 'ok' : qq.status === 'unknown' ? 'unknown' : qq.status === 'warn' ? 'warn' : 'fail', qText = qq.status === 'ok' ? '正常' : qq.status === 'unknown' ? '未知' : '需要处理';
+        const qTone = qq.status === 'ok' ? 'ok' : qq.status === 'unknown' ? 'unknown' : qq.status === 'warn' ? 'warn' : 'fail', qText = qq.status === 'ok' ? '正常' : qq.status === 'unknown' ? '未知' : qq.status === 'warn' ? SET_HL.warn : '需要处理';
         const qHint = qq.status === 'ok' ? (timeOf(qq) ? '最近检测 ' + timeOf(qq) : qq.message) : qq.message, qBad = qq.status === 'fail' || qq.status === 'warn';
         let lText = '读取中', lTone = 'unknown', lHint = '';
         if (lm && lm.ok) {
@@ -1429,7 +1442,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'lt-row lt-check-row lt-check-assets' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, '运行资产')), h('div', { className: 'lt-control lt-asset-badges' }, assetBadges)));
       }
       const checkCard = h('section', { key: 'check', className: 'lt-card lt-selfcheck', 'aria-label': '运行自检' },
-        h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'lt-card-h' }, '运行自检'), h('p', { className: 'lt-sub' }, '仅显示可以采取行动的状态')), h('button', { type: 'button', className: 'perch-btn lt-recheck lt-card-recheck', disabled: chk, onClick: loadHealth }, '重新检查')),
+        h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'lt-card-h' }, '运行自检'), h('p', { className: 'lt-sub' }, '仅显示可以采取行动的状态')), h('button', { type: 'button', className: 'perch-btn lt-recheck lt-card-recheck', disabled: chk, onClick: () => loadAll() }, '重新检查')),
         checkBody);
       const canQQ = canRestart('qq'), others = ['bilibili', 'douyin'].filter((k) => canRestart(k)), busyR = rst.phase === 'running' || rst.phase === 'confirm';
       const qRow = h('div', { className: 'lt-row lt-restart-row lt-restart-qq' },
@@ -1439,14 +1452,14 @@ window.__ModuleLoader__.load({
         ? h('div', { className: 'lt-row lt-restart-row lt-restart-others' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, '其它渠道')), h('div', { className: 'lt-control' }, h('button', { type: 'button', className: 'perch-btn lt-subtle lt-no-restart', disabled: true }, '当前无需重启')))
         : others.map((k) => {
           const it = get(k);
-          return h('div', { key: k, className: 'lt-row lt-restart-row lt-restart-other' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, it.label + '渠道'), h('p', { className: 'lt-hint' }, '重启会短暂断开连接，完成后重新检查状态。')), h('div', { className: 'lt-control' }, h('button', { type: 'button', className: 'perch-btn lt-danger lt-restart-otherbtn', disabled: busyR, onClick: () => askRestart(k) }, '重启 ' + it.label + '渠道')));
+          return h('div', { key: k, className: 'lt-row lt-restart-row lt-restart-other' }, h('div', { className: 'lt-rowtext' }, h('div', { className: 'lt-row-title' }, it.label + '渠道'), h('p', { className: 'lt-hint' }, '重启会短暂断开连接，完成后重新检查状态。')), h('div', { className: 'lt-control' }, h('button', { type: 'button', className: 'perch-btn lt-danger lt-restart-otherbtn', disabled: busyR, onClick: () => askRestart(k) }, MAINT_RESTART[k])));
         });
       const cKey = rst.phase === 'confirm' && canRestart(rst.key) ? rst.key : '';
       const confirmPanel = cKey ? h('div', { className: 'lt-restart-panel', role: 'group', 'aria-label': '确认重启' },
         h('p', { className: 'lt-note lt-warn' }, '只会短暂影响' + get(cKey).label + '，不动账本和设置'),
-        h('div', { className: 'lt-inline-actions' }, h('button', { type: 'button', className: 'perch-btn lt-primary lt-confirm-restart', onClick: () => confirmRestart(cKey) }, '确认重启'), h('button', { type: 'button', className: 'perch-btn lt-subtle lt-cancel-restart', onClick: cancelRestart }, '取消'))) : null;
-      const rstMsg = rst.phase === 'running' ? '处理中…' : rst.phase === 'ok' ? (rst.msg || '重启完成') : rst.phase === 'fail' ? '重启失败，稍后再试' : '';
-      const rstNode = rst.phase === 'running' || rst.phase === 'ok' || rst.phase === 'fail'
+        h('div', { className: 'lt-inline-actions' }, h('button', { type: 'button', className: 'perch-btn lt-primary lt-confirm-restart', onClick: () => confirmRestart(cKey) }, '确认' + MAINT_RESTART[cKey]), h('button', { type: 'button', className: 'perch-btn lt-subtle lt-cancel-restart', onClick: cancelRestart }, '取消'))) : null;
+      const rstMsg = rst.phase === 'running' ? '处理中…' : rst.phase === 'ok' ? (rst.msg || '重启完成') : rst.phase === 'fail' ? '重启失败，稍后再试' : rst.phase === 'timeout' ? MAINT_TIMEOUT_MSG : '';
+      const rstNode = ['running', 'ok', 'fail', 'timeout'].includes(rst.phase)
         ? h('p', { className: 'lt-note lt-restart-msg lt-restart-status ' + (rst.phase === 'fail' ? 'perch-error' : rst.phase === 'ok' ? 'lt-ok' : 'lt-warn'), role: rst.phase === 'fail' ? 'alert' : 'status' }, rstMsg) : null;
       const recoverCard = h('section', { key: 'recover', className: 'lt-card lt-recover', 'aria-label': '恢复渠道' },
         h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'lt-card-h' }, '恢复渠道'), h('p', { className: 'lt-sub' }, '只重启渠道服务，不改账本与配置。')), h('span', { className: 'lt-perm edit lt-op' }, '运行操作')),
@@ -2128,6 +2141,7 @@ function createPerchHome(React,asset) {
       `@container perchpage (max-width:700px){.perch-app.ph-late .lt-head{margin:2px 0 20px} .perch-app.ph-late .perch-title{font-size:34px} .perch-app.ph-late .lt-card,.perch-app.ph-late .perch-set-group,.perch-app.ph-late .perch-about-card,.perch-app.ph-late .perch-dm-card,.perch-app.ph-late .perch-dm-filter.lt-card{padding:17px 16px;border-radius:15px} .perch-app.ph-late .lt-card-top{gap:12px;margin-bottom:10px} .perch-app.ph-late .perch-set-h,.perch-app.ph-late .lt-card-h,.perch-app.ph-late .perch-about-h,.perch-app.ph-late .perch-dm-h{font-size:19px} .perch-app.ph-late .lt-row,.perch-app.ph-late .lt-dm-field{padding:11px 0} .perch-app.ph-late .lt-control{justify-content:flex-start} .perch-app.ph-late .lt-control>.lt-in{flex:1;width:auto} .perch-app.ph-late .lt-dg-control,.perch-app.ph-late .lt-dg-actions,.perch-app.ph-late .lt-dm-act,.perch-app.ph-late .lt-save-row{justify-content:flex-start} .perch-app.ph-late .lt-notes-grid{grid-template-columns:minmax(0,1fr);gap:14px} .perch-app.ph-late .lt-why-row{grid-template-columns:minmax(0,1fr);gap:5px;padding:11px 0} .perch-app.ph-late .lt-why-row p{text-align:left} .perch-app.ph-late .perch-notes-item.lt-note{min-height:200px;padding:20px 18px 16px} .perch-app.ph-late .perch-notes-body.lt-note-body{font-size:20px;line-height:1.8;margin:20px 0 18px} .perch-app.ph-late .perch-notes-read{min-height:140px;padding:18px} .perch-app.ph-late .lt-dm-fields{grid-template-columns:minmax(0,1fr)} .perch-app.ph-late .lt-dm-person,.perch-app.ph-late .lt-dm-keyword{grid-column:auto} .perch-app.ph-late .lt-dm-field>span{width:44px} .perch-app.ph-late .lt-dm-thead,.perch-app.ph-late .lt-dm-ahead{display:none} .perch-app.ph-late .perch-dm-list.lt-dm-list,.perch-app.ph-late .perch-dm-audit-list{border:0;border-radius:0} .perch-app.ph-late .perch-dm-item,.perch-app.ph-late .perch-dm-audit-item{display:block;padding:12px 0} .perch-app.ph-late .perch-dm-item .perch-dm-meta,.perch-app.ph-late .perch-dm-item .perch-dm-person,.perch-app.ph-late .perch-dm-audit-item p{margin:0 0 4px} .perch-app.ph-late .perch-set-import{grid-template-columns:minmax(0,1fr)} .perch-app.ph-late .lt-hero{min-height:180px;padding:20px} .perch-app.ph-late .lt-hero h2{font-size:22px} .perch-app.ph-late .lt-gate{margin:26px auto 0;padding:26px 18px} .perch-app.ph-late .perch-about-field{flex-direction:column;gap:0}}` +
       `@media (prefers-reduced-motion:reduce){.perch-app.ph-late .perch-btn,.perch-app.ph-late .lt-linkbtn,.perch-app.ph-late .lt-switch,.perch-app.ph-late .lt-switch:after{transition:none!important}}` +
       ` .perch-app.ph-late .lt-banner{display:flex;gap:13px;align-items:center;margin:0 0 18px;padding:15px 18px;border:1px solid #e6a9a04a;border-radius:12px;background:linear-gradient(90deg,#53292b,#271f29);color:#f3d9d1} .perch-app.ph-late .lt-banner-icon{display:grid;place-items:center;flex:none;width:27px;height:27px;border:1px solid #e6a9a088;border-radius:50%;color:#f0b8ae;font-size:13px;line-height:1} .perch-app.ph-late .lt-banner-text{flex:1;min-width:0} .perch-app.ph-late .lt-banner strong{display:block;font-size:13px;font-weight:550;line-height:1.6} .perch-app.ph-late .lt-banner small{display:block;color:#d4aaa6;font-size:11px;line-height:1.6;overflow-wrap:anywhere} .perch-app.ph-late .lt-banner .perch-btn{flex:none;margin-left:auto}` +
+      `.perch-app.ph-late .lt-banner.warn{border-color:#edce9b4a;background:linear-gradient(90deg,#3a3323,#1f2629);color:#f0e2c4} .perch-app.ph-late .lt-banner.warn .lt-banner-icon{border-color:#edce9b88;color:#eed4a0} .perch-app.ph-late .lt-banner.warn small{color:#d9c49a}` +
       ` .perch-app.ph-late .lt-badge-warn{color:#eed4a0;border-color:#edce9b35} .perch-app.ph-late .lt-badge-warn:before{background:var(--lp-gold)} .perch-app.ph-late .lt-badge-fail{color:#f0b8ae;border-color:#e6a9a035} .perch-app.ph-late .lt-badge-fail:before{background:#e6a9a0;box-shadow:0 0 10px #e6a9a066} .perch-app.ph-late .lt-badge-unknown{color:var(--lp-muted);border-color:#ffffff20;background:#ffffff06} .perch-app.ph-late .lt-badge-unknown:before{background:var(--lp-dim);box-shadow:none} .perch-app.ph-late .lt-maint .lt-row-title{color:#e7e9df;font-size:14px;line-height:1.5} .perch-app.ph-late .lt-maint .lt-row{padding:15px 0} .perch-app.ph-late .lt-maint .lt-card-top+.lt-row{padding-top:2px} .perch-app.ph-late .lt-danger{border-color:#9d625d;background:#351f25;color:#efbbb2} .perch-app.ph-late .lt-danger:hover{border-color:#e6a9a0;background:#42262c} .perch-app.ph-late .lt-ok{color:var(--lp-mint)} .perch-app.ph-late .lt-no-restart{border-color:#ffffff20;color:var(--lp-dim)}` +
       ` .perch-app.ph-late .lt-restart-panel{margin:2px 0 14px;padding:13px 15px;border:1px solid #edce9b30;border-radius:12px;background:#edce9b08} .perch-app.ph-late .lt-restart-panel .lt-note{margin:0 0 10px} .perch-app.ph-late .lt-inline-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:0} .perch-app.ph-late .lt-restart-status{margin:4px 0 0} .perch-app.ph-late .lt-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:0} .perch-app.ph-late .lt-two .perch-btn{width:100%;min-height:44px;padding:10px 14px;font-size:14px} .perch-app.ph-late .lt-help-out{margin:14px 0 0;padding-top:12px;border-top:1px solid #ffffff12} .perch-app.ph-late .lt-help-out .lt-mini-h{margin-top:0} .perch-app.ph-late .lt-steps{margin:8px 0 0;padding-left:22px;color:#d6dfd8;font-size:13px;line-height:1.8} .perch-app.ph-late .lt-steps li{margin:0 0 6px} .perch-app.ph-late .lt-steps b{color:var(--lp-ink);font-weight:550} .perch-app.ph-late .lt-diag-fields{list-style:none;padding:0;margin:8px 0;display:grid;gap:4px} .perch-app.ph-late .lt-diag-fields li{color:#d6dfd8;font-size:12px;line-height:1.7;overflow-wrap:anywhere} .perch-app.ph-late .lt-diag-log{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;margin:6px 0;padding:10px 12px;border:1px solid #ffffff1a;border-left:2px solid var(--lp-mint);border-radius:8px;background:#06151f;color:#d9e5dd;font-family:var(--lp-sans);font-size:12px;line-height:1.7} .perch-app.ph-late .lt-maint-note{margin:6px 0 0}` +
       `@container perchpage (max-width:700px){.perch-app.ph-late .lt-banner{flex-wrap:wrap;align-items:flex-start;padding:13px 14px} .perch-app.ph-late .lt-banner-text{flex:1 1 calc(100% - 44px)} .perch-app.ph-late .lt-banner .perch-btn{margin:2px 0 0 40px} .perch-app.ph-late .lt-two{grid-template-columns:minmax(0,1fr);gap:10px} .perch-app.ph-late .lt-inline-actions{justify-content:flex-start} .perch-app.ph-late .lt-maint .lt-card-top{flex-wrap:wrap} .perch-app.ph-late .lt-asset-badges{justify-content:flex-start} .perch-app.ph-late .lt-steps{padding-left:20px}}`;
