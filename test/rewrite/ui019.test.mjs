@@ -93,7 +93,7 @@ async function enter(B, labels) {
 }
 const day = (s) => { const d = new Date(s); return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日'; };
 test('静态：READ_CSS 单 style、全部 .perch-app 根限定、面板容器查询窄屏排布', () => {
-  assert.ok(client.includes('const READ_CSS =') && client.includes('st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS;'));
+  assert.ok(client.includes('const READ_CSS =') && client.includes('st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS + LATE_CSS;'));
   assert.equal((client.match(/data-perch-ui/g) || []).length, 1);
   const B = boot(mk()); B.render(); const css = B.css();
   for (const s of [

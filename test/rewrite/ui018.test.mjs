@@ -159,7 +159,7 @@ test('MapView 点击：四行分别到总览/关系/记忆状态/实体，进入
 });
 
 test('CSS：MAP_CSS 追加同一 style；feather 宽屏右置/渐变遮罩/#081729、窄屏顶部 band 与列表让位、四列行/分隔线/mint 胶囊；全规则根限定 .perch-app 无全局', async () => {
-  for (const s of ['const MAP_CSS = `', 'st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS;']) assert.ok(client.includes(s), s);
+  for (const s of ['const MAP_CSS = `', 'st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS + LATE_CSS;']) assert.ok(client.includes(s), s);
   assert.equal((client.match(/data-perch-ui/g) || []).length, 1, '仍只有一处 data-perch-ui');
   const B = boot(mk()); B.render();
   assert.equal(B.styles.length, 1); const css = B.css(); assert.ok(css.length > 10000);

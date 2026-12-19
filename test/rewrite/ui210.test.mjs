@@ -127,7 +127,7 @@ test('先成功后 denied：迟到/再请求 denied 清空本地数据（Today/N
   s = mk({}); B = boot(s); el = await enter(B, ['便利贴']);
   assert.ok(text(el).includes('秘密正文'));
   s.over['/perch/api/sources'] = () => J({ ok: false, reason: 'unauthenticated' }, 401);
-  btn(el, '出处').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  btn(el, '查看出处').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   t = text(el);
   assert.ok(t.includes(DENY) && !t.includes('秘密正文') && !t.includes('unauthenticated') && !t.includes('没读出来'), 'Notes');
   s = mk({}); B = boot(s); el = await enter(B, ['记忆图谱', 'perch-map-entities']);

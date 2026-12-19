@@ -112,7 +112,7 @@ test('diagnostic：预览字段/排除项/日志 pre-wrap 截断/大小；先预
   let el = await B.enterAbout(); await B.settle(); el = B.render();
   const dgSec = () => sec(el, DG), exCount = () => s.calls.filter((c) => c.path === '/perch/api/diagnostic-export').length, pvCount = () => s.calls.filter((c) => c.path === '/perch/api/diagnostic-preview').length;
   assert.equal(btn(el, '导出到本地').props.disabled, true, '未预览不可导出');
-  assert.ok(text(el).includes('先预览') && text(dgSec()).includes('不含账号、凭据、正文')); assert.equal(pvCount(), 0, '进页不自动预览');
+  assert.ok(text(el).includes('先预览') && text(dgSec()).includes('诊断包明确不包含') && text(dgSec()).includes('账本、对话正文、登录凭据、私聊内容与查看记录'), '不包含清单齐备'); assert.equal(pvCount(), 0, '进页不自动预览');
   btn(el, '预览').props.onClick(); el = B.render(); assert.ok(text(el).includes('正在看…'));
   await B.settle(); el = B.render(); assert.equal(pvCount(), 1);
   let dt = text(dgSec());
@@ -154,7 +154,8 @@ test('diagnostic：预览字段/排除项/日志 pre-wrap 截断/大小；先预
   assert.ok(dt3.includes('没读出来，稍后再试') && !dt3.includes('preview-reason') && btn(e3, '导出到本地').props.disabled === true, '预览失败不可导出');
   const d = defer(), s4 = mkServer({ over: { '/perch/api/diagnostic-preview': () => d.p } }), B4 = boot(s4);
   let e4 = await B4.enterAbout(); await B4.settle(); e4 = B4.render();
-  btn(e4, '预览').props.onClick(); e4 = B4.render(); btn(e4, '返回首页').props.onClick(); e4 = B4.render();
+  btn(e4, '预览').props.onClick(); e4 = B4.render();
+  find(find(e4, (e) => e.props && e.props.className === 'pl-nav'), (e) => e.type === 'button' && text(e.props.children).includes('便利贴')).props.onClick(); e4 = B4.render();
   d.resolve(J({ ok: true, preview: PREVIEW })); await B4.settle(); e4 = B4.render();
   assert.equal(s4.lateSet || 0, 0, '卸载后迟到的预览不 setState');
 });

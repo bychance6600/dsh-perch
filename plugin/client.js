@@ -1003,18 +1003,29 @@ window.__ModuleLoader__.load({
     }
     function setLabelOf(schema, full) { for (const g of (schema && Array.isArray(schema.groups) ? schema.groups : [])) for (const f of (g && Array.isArray(g.fields) ? g.fields : [])) if (g.id + '.' + f.key === full) return typeof f.label === 'string' ? f.label : ''; return ''; }
     function biliTextOf(b) { if (b && b.loggedIn === true) return '已登录'; const s = b && b.state; return s === 'pending' || s === 'scanned' ? '扫码中' : s === 'expired' ? '已过期' : s === 'failed' ? '失败' : '未登录'; }
+    const SET_META = { day: ['01 / DAY', '调度时间与频率'], speech: ['02 / TALK', '联系范围与节奏'], world: ['03 / WORLD', 'B 站 · 抖音 · 上网时段与筛选'], qq: ['04 / QQ', '桥接配置与连接状态'], stickers: ['05 / STICKERS', '内容按实际登记显示，不在页面另算淘汰规则'], data: ['06 / DATA', '哪些能看、哪些仍待单独确认'], assets: ['07 / RUNTIME', '可选依赖的安装状态'], other: ['08 / OTHER', '版本、反馈与月活统计'] };
     function setFieldNode(g, f, form, change, cur, hasToken) {
       const k = g.id + '.' + f.key, label = typeof f.label === 'string' && f.label !== '' ? f.label : String(f.key);
-      if (f.fixed === true || f.readOnly === true) return h('p', { className: 'perch-set-ro', key: k }, label + '：' + setText(cur[f.key]) + '（' + (f.fixed === true ? '固定' : '只读') + '）');
-      const v = form[k], sv = v === undefined || v === null ? '' : String(v), on = (e) => change(k, e && e.target ? e.target.value : ''), cls = 'perch-set-in';
+      const perm = f.fixed === true ? ['固定', 'fixed'] : f.readOnly === true ? ['只读', 'read'] : ['可改', 'edit'];
+      const badge = h('span', { key: 'perm', className: 'lt-perm perm ' + perm[1] }, perm[0]), help = typeof f.help === 'string' && f.help !== '' ? h('span', { className: 'lt-hint' }, f.help) : null;
+      if (f.fixed === true || f.readOnly === true) return h('div', { className: 'lt-row perch-set-ro', key: k },
+        h('div', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, label, badge), help), h('div', { className: 'lt-control' }, h('span', { className: 'lt-ro-val' }, setText(cur[f.key]))));
+      const v = form[k], sv = v === undefined || v === null ? '' : String(v), on = (e) => change(k, e && e.target ? e.target.value : '');
       let input;
-      if (f.secret === true) input = h('input', { type: 'password', name: k, className: cls, value: sv, placeholder: hasToken ? '已配置' : '未配置', autoComplete: 'off', onChange: on });
-      else if (f.type === 'bool') input = h('select', { name: k, className: cls, value: v === true ? 'true' : 'false', onChange: (e) => change(k, !!(e && e.target && e.target.value === 'true')) }, h('option', { value: 'true' }, '开'), h('option', { value: 'false' }, '关'));
-      else if (f.type === 'int') input = h('input', { type: 'number', name: k, className: cls, min: f.min, max: f.max, value: sv, onChange: on });
-      else if (f.type === 'stringList' || f.type === 'map') input = h('textarea', { name: k, className: cls, rows: 2, value: sv, placeholder: f.type === 'map' ? '每行一条：gid:quiet' : '逗号或换行分隔', onChange: on });
-      else if (Array.isArray(f.enum)) input = h('select', { name: k, className: cls, value: sv, onChange: on }, f.enum.map((x) => h('option', { key: String(x), value: String(x) }, String(x))));
-      else input = h('input', { type: 'text', name: k, className: cls, value: sv, placeholder: f.type === 'hhmm' ? 'HH:MM' : f.key === 'bridgeUrl' ? 'wss://…' : '', onChange: on });
-      return h('label', { className: 'perch-set-field', key: k }, h('span', { className: 'perch-set-label' }, label + '（可改）'), input);
+      if (f.type === 'bool') { const checked = v === true; input = h('button', { type: 'button', role: 'switch', name: k, className: 'lt-switch perch-set-in', 'aria-checked': checked ? 'true' : 'false', 'aria-label': label, onClick: () => change(k, !checked) }); }
+      else if (f.secret === true) input = h('input', { type: 'password', name: k, className: 'lt-in perch-set-in', value: sv, placeholder: hasToken ? '已配置' : '未配置', autoComplete: 'off', onChange: on });
+      else if (f.type === 'int') input = h('input', { type: 'number', name: k, className: 'lt-in lt-num perch-set-in', min: f.min, max: f.max, value: sv, onChange: on });
+      else if (f.type === 'stringList' || f.type === 'map') input = h('textarea', { name: k, className: 'lt-area lt-any perch-set-in', rows: 2, value: sv, placeholder: f.type === 'map' ? '每行一条：gid:quiet' : '逗号或换行分隔', onChange: on });
+      else if (Array.isArray(f.enum)) input = h('select', { name: k, className: 'lt-in lt-select lt-any perch-set-in', value: sv, onChange: on }, f.enum.map((x) => h('option', { key: String(x), value: String(x) }, String(x))));
+      else input = h('input', { type: 'text', name: k, className: 'lt-in perch-set-in' + (f.type === 'hhmm' ? ' lt-time' : f.key === 'bridgeUrl' ? ' lt-wide' : ''), value: sv, placeholder: f.type === 'hhmm' ? 'HH:MM' : f.key === 'bridgeUrl' ? 'wss://…' : '', onChange: on });
+      return h('label', { className: 'lt-row perch-set-field', key: k },
+        h('span', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, label, badge), help), h('span', { className: 'lt-control' }, input));
+    }
+    function setPairNode(g, f, nf, form, change, base) {
+      const field = (ff) => { const k = g.id + '.' + ff.key, v = form[k], sv = v === undefined || v === null ? '' : String(v); return h('input', { type: 'text', name: k, className: 'lt-in lt-time perch-set-in', value: sv, placeholder: 'HH:MM', 'aria-label': typeof ff.label === 'string' && ff.label !== '' ? ff.label : ff.key, onChange: (e) => change(k, e && e.target ? e.target.value : '') }); };
+      return h('div', { className: 'lt-row lt-pair', key: g.id + '.' + f.key },
+        h('div', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, base, h('span', { className: 'lt-perm perm edit' }, '可改'))),
+        h('div', { className: 'lt-control' }, field(f), h('span', { className: 'lt-unit' }, '至'), field(nf)));
     }
     function SettingsView(props) {
       const alive = useRef(true), seq = useRef(0);
@@ -1214,22 +1225,35 @@ window.__ModuleLoader__.load({
       else if (st.fail) mainBody = fail();
       else {
         const groups = Array.isArray(st.schema.groups) ? st.schema.groups : [];
-        mainBody = groups.length === 0 ? note('没有可显示的设置') : groups.map((g) => {
+        mainBody = groups.length === 0 ? note('没有可显示的设置') : groups.map((g, gi) => {
           if (!g || typeof g.id !== 'string') return null;
           const cur = st.settings && st.settings[g.id] && typeof st.settings[g.id] === 'object' ? st.settings[g.id] : {}, err = sec['err-' + g.id];
+          const meta = SET_META[g.id] || [two(gi + 1), ''], fs = Array.isArray(g.fields) ? g.fields : [], fnodes = [], open = (x) => x && x.fixed !== true && x.readOnly !== true && x.secret !== true;
+          for (let fi = 0; fi < fs.length; fi += 1) {
+            const f = fs[fi], nf = fs[fi + 1];
+            if (open(f) && open(nf) && f.type === 'hhmm' && nf.type === 'hhmm' && typeof f.label === 'string' && typeof nf.label === 'string') {
+              const base = f.label.replace(/(开始|起始)$/, '');
+              if (base !== f.label && base !== '' && nf.label.indexOf(base) === 0) { fnodes.push(setPairNode(g, f, nf, form, change, base)); fi += 1; continue; }
+            }
+            if (f && typeof f.key === 'string') fnodes.push(setFieldNode(g, f, form, change, cur, st.hasToken === true));
+          }
           return h('section', { key: g.id, className: 'perch-set-group perch-set-' + g.id },
-            h('h2', { className: 'perch-set-h' }, typeof g.label === 'string' && g.label !== '' ? g.label : g.id),
-            (Array.isArray(g.fields) ? g.fields : []).map((f) => f && typeof f.key === 'string' ? setFieldNode(g, f, form, change, cur, st.hasToken === true) : null),
-            h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn perch-set-save', disabled: saving === g.id, onClick: () => saveGroup(g) }, saving === g.id ? '正在保存…' : '保存'), sec.saved === g.id ? h('span', { className: 'perch-set-ok' }, '已保存') : null),
-            err ? h('p', { className: 'perch-note perch-error', role: 'alert' }, err) : null, extraOf(g));
+            h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-set-h' }, typeof g.label === 'string' && g.label !== '' ? g.label : g.id), meta[1] ? h('p', { className: 'lt-sub' }, meta[1]) : null), h('span', { className: 'lt-group-tag' }, meta[0])),
+            fnodes,
+            h('div', { className: 'lt-save-row' }, h('button', { type: 'button', className: 'perch-btn perch-set-save lt-primary', disabled: saving === g.id, onClick: () => saveGroup(g) }, saving === g.id ? '正在保存…' : '保存'), sec.saved === g.id ? h('span', { className: 'perch-set-ok lt-saved' }, '已保存') : null),
+            err ? h('p', { className: 'perch-note perch-error lt-err', role: 'alert' }, err) : null, extraOf(g));
         });
       }
-      return h('div', { className: 'perch-inner' },
-        h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
-        h('h1', { className: 'perch-title' }, '设置'), mainBody, st.denied ? null : healthBlock());
+      const gcount = st.schema && Array.isArray(st.schema.groups) ? st.schema.groups.length : 0;
+      return h('div', { className: 'perch-inner lt-view' },
+        h('header', { className: 'lt-head' },
+          h('div', null, h('div', { className: 'lt-eyebrow' }, '环境与运行'), h('h1', { className: 'perch-title' }, '设置'), h('p', { className: 'lt-head-p' }, '调整相处的环境。她的记忆、判断与想法在这里不能编辑。')),
+          h('div', { className: 'lt-head-mark' }, (gcount > 0 ? gcount + ' 组 · ' : '') + '可改 / 只读 / 固定')),
+        h('div', { className: 'lt-callout gold' }, h('strong', null, '这里没有人格设置'), h('p', null, '性格、关系评分不在这里改。模型由 DSH 管理。')),
+        mainBody, st.denied ? null : healthBlock());
     }
 
-    const NOTES_FAIL = '没读出来，稍后再试', NOTES_EMPTY = '还没有留话', NOTES_SRC_FAIL = '出处没取到', NOTES_MARK_FAIL = '没标上，稍后再试';
+    const NOTES_FAIL = '没读出来，稍后再试', NOTES_EMPTY = '当前没有待看的便利贴', NOTES_SRC_FAIL = '出处没取到', NOTES_MARK_FAIL = '没标上，稍后再试';
     function noteTimeText(ts) {
       const t = typeof ts === 'string' ? Date.parse(ts) : NaN;
       if (!Number.isFinite(t)) return typeof ts === 'string' && ts !== '' ? ts : '—';
@@ -1243,17 +1267,19 @@ window.__ModuleLoader__.load({
       const exp = !!view.expanded[n.id], src = view.srcById[n.id];
       let srcNode = null;
       if (exp) {
-        if (!src) srcNode = h('p', { className: 'perch-notes-src' }, '正在找出处…');
-        else if (src.fail) srcNode = h('p', { className: 'perch-notes-src' }, NOTES_SRC_FAIL);
-        else srcNode = src.items.map((it, i) => h('p', { className: 'perch-notes-src', key: 's' + i }, relSrcLine(it)));
+        if (!src) srcNode = h('p', { className: 'perch-notes-src lt-src' }, '正在找出处…');
+        else if (src.fail) srcNode = h('p', { className: 'perch-notes-src lt-src' }, NOTES_SRC_FAIL);
+        else srcNode = src.items.map((it, i) => h('p', { className: 'perch-notes-src lt-src', key: 's' + i }, relSrcLine(it)));
       }
-      return h('li', { className: 'perch-notes-item', key: n.id },
-        h('p', { className: 'perch-notes-ts' }, noteTimeText(n.ts)),
-        h('p', { className: 'perch-notes-body' }, typeof b.body === 'string' ? b.body : ''),
-        b.truncated === true ? h('p', { className: 'perch-note' }, '仅显示部分原文') : null,
-        h('div', { className: 'perch-notes-act' },
-          isRead ? null : h('button', { type: 'button', className: 'perch-btn perch-notes-read-btn', onClick: () => mark(n.id) }, '读过了'),
-          refs.length > 0 ? h('button', { type: 'button', className: 'perch-btn perch-notes-src-btn', 'aria-expanded': exp, onClick: () => toggleSrc(n, exp) }, '出处') : null),
+      if (isRead) return h('li', { className: 'perch-notes-item lt-read-entry', key: n.id }, h('p', { className: 'lt-read-body' }, typeof b.body === 'string' ? b.body : ''), b.truncated === true ? h('p', { className: 'lt-clip' }, '仅显示部分原文') : null);
+      return h('li', { className: 'perch-notes-item lt-note', key: n.id },
+        h('div', { className: 'lt-note-top' }, h('span', null, '留给你'), h('time', { className: 'perch-notes-ts', dateTime: typeof n.ts === 'string' ? n.ts : undefined }, noteTimeText(n.ts))),
+        h('p', { className: 'perch-notes-body lt-note-body' }, typeof b.body === 'string' ? b.body : ''),
+        b.truncated === true ? h('p', { className: 'lt-clip' }, '仅显示部分原文') : null,
+        h('p', { className: 'lt-note-meta' }, '来源：账本记录 · 留言', h('span', { className: 'lt-dot', 'aria-hidden': 'true' }, '　'), '状态：还没读'),
+        h('div', { className: 'perch-notes-act lt-note-act' },
+          h('button', { type: 'button', className: 'perch-btn perch-notes-read-btn lt-primary', onClick: () => mark(n.id) }, '读过了'),
+          refs.length > 0 ? h('button', { type: 'button', className: 'perch-btn perch-notes-src-btn lt-subtle', 'aria-expanded': exp, onClick: () => toggleSrc(n, exp) }, exp ? '收起出处' : '查看出处') : null),
         srcNode);
     }
     function NotesView(props) {
@@ -1308,10 +1334,10 @@ window.__ModuleLoader__.load({
           setView((v) => Object.assign({}, v, { srcById: Object.assign({}, v.srcById, { [id]: rec }) }));
         })();
       }
-      let content;
-      if (view.busy) content = h('p', { className: 'perch-note' }, '正在读…');
-      else if (view.denied) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DENY_TEXT);
-      else if (view.fail) content = h('p', { className: 'perch-note perch-error', role: 'alert' }, NOTES_FAIL);
+      let content, readCol;
+      if (view.busy) content = h('p', { className: 'lt-note-msg perch-note' }, '正在读…');
+      else if (view.denied) content = h('p', { className: 'lt-note-msg perch-note perch-error', role: 'alert' }, DENY_TEXT);
+      else if (view.fail) content = h('p', { className: 'lt-note-msg perch-note perch-error', role: 'alert' }, NOTES_FAIL);
       else {
         const notes = Array.isArray(view.notes) ? view.notes : [], readSet = new Set(view.read || []);
         const seen = { readSet, expanded: view.expanded || {}, srcById: view.srcById || {}, bodies: view.bodies || {} };
@@ -1321,18 +1347,24 @@ window.__ModuleLoader__.load({
           if (!card) continue;
           (readSet.has(n.id) ? readRows : newRows).push(card);
         }
-        const sec = (key, title, rows) => rows.length === 0 ? null : h('section', { className: 'perch-notes-sec perch-notes-' + key, key },
-          h('h2', { className: 'perch-notes-h' }, title), h('ul', { className: 'perch-notes-list' }, rows));
-        content = newRows.length + readRows.length === 0 ? h('p', { className: 'perch-note perch-empty' }, NOTES_EMPTY) :
-          h('div', null, sec('new', '还没读的', newRows), sec('read', '读过的', readRows));
+        content = newRows.length === 0 ? h('p', { className: 'lt-note-empty audit-empty perch-empty' }, NOTES_EMPTY) : h('ul', { className: 'perch-notes-list lt-note-list' }, newRows);
+        readCol = readRows.length === 0 ? h('p', { className: 'audit-empty lt-read-empty' }, '这次还没有读过留言') : h('ul', { className: 'perch-notes-list lt-read-list' }, readRows);
       }
-      return h('div', { className: 'perch-inner' },
-        h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
-        h('h1', { className: 'perch-title' }, '便利贴'),
-        h('p', { className: 'perch-note' }, '留在这里的小纸条，看过的也还留着。'),
-        view.fail ? h('button', { type: 'button', className: 'perch-btn perch-notes-retry', onClick: load }, '再试一次') : null,
-        view.markErr ? h('p', { className: 'perch-note perch-error', role: 'alert' }, view.markErr) : null,
-        content);
+      return h('div', { className: 'perch-inner lt-view' },
+        h('header', { className: 'lt-head' },
+          h('div', null, h('div', { className: 'lt-eyebrow' }, '只读留言'), h('h1', { className: 'perch-title' }, '便利贴'), h('p', { className: 'lt-head-p' }, '她留给你的话，内容直接来自账本，不在这里改写。')),
+          h('div', { className: 'lt-head-mark' }, '留话 / perch_say → owner')),
+        h('div', { className: 'lt-callout' }, h('strong', null, '这和投递到 QQ 的话不同'), h('p', null, '这里显示的是没有活跃对话时留下的留言。她在主人 QQ 私聊里的直接发言照常留在原会话。')),
+        view.markErr ? h('p', { className: 'perch-note perch-error lt-err', role: 'alert' }, view.markErr) : null,
+        view.fail ? h('button', { type: 'button', className: 'perch-btn perch-notes-retry lt-subtle', onClick: load }, '再试一次') : null,
+        h('div', { className: 'lt-notes-grid' },
+          h('section', { className: 'perch-notes-sec perch-notes-new' }, h('h2', { className: 'perch-notes-h lt-sr' }, '还没读的'), content),
+          h('aside', { className: 'perch-notes-sec perch-notes-read' }, h('h3', { className: 'perch-notes-h' }, '读过的留言'),
+            h('p', { className: 'lt-read-quiet' }, '只在这次打开页面期间暂存。关闭页面或重新进入后，按账本重新读取。'), readCol)),
+        h('section', { className: 'lt-card lt-note-why' }, h('h2', { className: 'lt-card-h' }, '显示与消失'),
+          h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '显示条件'), h('p', null, '查询结果明确标为 perch_say、收件人为 owner，且留话时没有活跃对话。')),
+          h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '读过标记'), h('p', null, '只在当前页面临时移入“读过的留言”，不写账本、不写硬盘。')),
+          h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '何时消失'), h('p', null, '源记录被删除、撤权，或派生查询确认不再符合留话条件时消失。点“读过了”不删除留言。'))));
     }
 
     const DM_FAIL = '没读出来，稍后再试', DM_DENY = DENY_TEXT, DM_EMPTY = '没找到符合条件的记录', DM_NO_AUDIT = '还没有查看记录', DM_NONE = '未筛选';
@@ -1411,17 +1443,17 @@ window.__ModuleLoader__.load({
         })();
       }
       useEffect(() => { alive.current = true; loadAudit(); return () => { alive.current = false; seq.current += 1; aseq.current += 1; dseq.current += 1; }; }, []);
-      const input = (k, ph) => h('label', { className: 'perch-dm-field', key: k },
+      const input = (k, ph) => h('label', { className: 'perch-dm-field lt-dm-field lt-dm-' + k, key: k },
         h('span', null, DM_LAB[k]),
-        h('input', { type: 'text', name: k, className: 'perch-dm-in', value: typeof f[k] === 'string' ? f[k] : '', placeholder: ph, onChange: (e) => { const v = e && e.target ? e.target.value : ''; setF((x) => Object.assign({}, x, { [k]: typeof v === 'string' ? v : '' })); } }));
+        h('input', { type: 'text', name: k, className: 'perch-dm-in lt-in', value: typeof f[k] === 'string' ? f[k] : '', placeholder: ph, onChange: (e) => { const v = e && e.target ? e.target.value : ''; setF((x) => Object.assign({}, x, { [k]: typeof v === 'string' ? v : '' })); } }));
       let content;
-      if (view.phase === 'idle') content = h('p', { className: 'perch-note' }, '填好条件后点「查看」');
-      else if (view.phase === 'busy') content = h('p', { className: 'perch-note' }, '正在读…');
+      if (view.phase === 'idle') content = h('p', { className: 'perch-note audit-empty lt-dm-hint' }, '填好条件后点「查看」');
+      else if (view.phase === 'busy') content = h('p', { className: 'perch-note lt-dm-hint' }, '正在读…');
       else if (view.phase === 'deny') content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DM_DENY);
-      else if (view.phase === 'fail') content = h('p', { className: 'perch-note perch-error', role: 'alert' }, DM_FAIL);
+      else if (view.phase === 'fail') content = h('p', { className: 'perch-note perch-error lt-dm-hint', role: 'alert' }, DM_FAIL);
       else {
         const items = Array.isArray(view.items) ? view.items : [];
-        if (items.length === 0) content = h('p', { className: 'perch-note perch-dm-empty' }, DM_EMPTY);
+        if (items.length === 0) content = h('p', { className: 'perch-note perch-dm-empty audit-empty' }, DM_EMPTY);
         else {
           const rows = [];
           for (let i = 0; i < items.length; i += 1) {
@@ -1433,10 +1465,11 @@ window.__ModuleLoader__.load({
               h('p', { className: 'perch-dm-body' }, typeof it.body === 'string' ? it.body : '')));
           }
           content = h('div', null,
-            h('p', { className: 'perch-note perch-dm-count' }, '共 ' + num(view.count) + ' 条，已加载 ' + items.length + ' 条'),
-            h('ul', { className: 'perch-dm-list' }, rows),
+            h('p', { className: 'perch-note perch-dm-count lt-dm-count' }, '共 ' + num(view.count) + ' 条，已加载 ' + items.length + ' 条'),
+            h('div', { className: 'lt-dm-thead', 'aria-hidden': 'true' }, h('span', null, '时间'), h('span', null, '人物'), h('span', null, '私聊正文')),
+            h('ul', { className: 'perch-dm-list lt-dm-list' }, rows),
             view.moreErr ? h('p', { className: 'perch-note perch-error', role: 'alert' }, DM_FAIL) : null,
-            view.cursor ? h('button', { type: 'button', className: 'perch-btn perch-dm-more', disabled: view.paging === true, onClick: more }, view.paging ? '正在读…' : '下一页') : null);
+            view.cursor ? h('button', { type: 'button', className: 'perch-btn perch-dm-more lt-subtle', disabled: view.paging === true, onClick: more }, view.paging ? '正在读…' : '下一页') : null);
         }
       }
       let auditBody;
@@ -1445,7 +1478,7 @@ window.__ModuleLoader__.load({
       else if (audit.phase === 'fail') auditBody = h('p', { className: 'perch-note perch-error', role: 'alert' }, DM_FAIL);
       else {
         const recs = Array.isArray(audit.records) ? audit.records : [];
-        if (recs.length === 0) auditBody = h('p', { className: 'perch-note perch-dm-audit-empty' }, DM_NO_AUDIT);
+        if (recs.length === 0) auditBody = h('p', { className: 'perch-note perch-dm-audit-empty audit-empty' }, DM_NO_AUDIT);
         else {
           const arows = [];
           for (let i = 0; i < recs.length; i += 1) {
@@ -1456,30 +1489,41 @@ window.__ModuleLoader__.load({
               h('p', { className: 'perch-dm-meta' }, noteTimeText(rec.at)),
               h('p', { className: 'perch-dm-audit-filter' }, dmFiltersText(rec.filters)),
               h('p', { className: 'perch-dm-audit-count' }, '结果 ' + num(rec.resultCount) + ' 条'),
-              h('button', { type: 'button', className: 'perch-btn perch-dm-audit-del', disabled: auditBusy, onClick: () => del({ indexes: [idx] }) }, '删除')));
+              h('button', { type: 'button', className: 'perch-btn perch-dm-audit-del lt-subtle', disabled: auditBusy, onClick: () => del({ indexes: [idx] }) }, '删除')));
           }
           auditBody = h('div', null,
+            h('div', { className: 'lt-dm-ahead', 'aria-hidden': 'true' }, h('span', null, '查看时间'), h('span', null, '筛选条件'), h('span', null, '结果条数'), h('span', null, '')),
             h('ul', { className: 'perch-dm-audit-list' }, arows),
-            h('div', { className: 'perch-actions' },
-              h('button', { type: 'button', className: 'perch-btn perch-dm-audit-clear', disabled: auditBusy, onClick: () => { if (confirmAll) del({ all: true }); else setConfirmAll(true); } }, confirmAll ? '确认删除全部' : '删除全部'),
-              confirmAll ? h('button', { type: 'button', className: 'perch-btn perch-dm-audit-cancel', onClick: () => setConfirmAll(false) }, '取消') : null),
+            h('div', { className: 'perch-actions lt-audit-act' },
+              h('button', { type: 'button', className: 'perch-btn perch-dm-audit-clear lt-subtle', disabled: auditBusy, onClick: () => { if (confirmAll) del({ all: true }); else setConfirmAll(true); } }, confirmAll ? '确认删除全部' : '删除全部'),
+              confirmAll ? h('button', { type: 'button', className: 'perch-btn perch-dm-audit-cancel lt-subtle', onClick: () => setConfirmAll(false) }, '取消') : null),
             confirmAll ? h('p', { className: 'perch-note perch-warn' }, '再点一次确认删除全部查看记录') : null);
         }
       }
-      return h('div', { className: 'perch-inner' },
-        h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
-        h('h1', { className: 'perch-title' }, '主动查阅私聊'),
-        h('p', { className: 'perch-note' }, '这里只读查看私聊记录，翻页不会重复记，查询会记下筛选条件、时间和条数。'),
-        h('div', { className: 'perch-dm-filter' }, input('from', '起始日期或时间'), input('to', '结束日期或时间'), input('person', '人物'), input('keyword', '搜索词')),
-        h('div', { className: 'perch-actions' },
-          h('button', { type: 'button', className: 'perch-btn perch-dm-query', onClick: submit }, '查看'),
-          h('button', { type: 'button', className: 'perch-btn perch-dm-reset', onClick: () => setF({ from: '', to: '', person: '', keyword: '' }) }, '清空')),
-        content,
-        h('section', { className: 'perch-dm-card perch-dm-audit' },
-          h('h2', { className: 'perch-dm-h' }, '查看记录'),
-          h('p', { className: 'perch-note' }, '记录保留 90 天，只记时间、筛选条件和结果条数。'),
-          auditBody,
-          auditMsg ? h('p', { className: 'perch-note perch-error', role: 'alert' }, auditMsg) : null));
+      const denied = view.phase === 'deny' || audit.phase === 'deny';
+      return h('div', { className: 'perch-inner lt-view' },
+        h('header', { className: 'lt-head' },
+          h('div', null, h('div', { className: 'lt-eyebrow' }, '主人专用 · 只读'), h('h1', { className: 'perch-title' }, '主动查阅私聊'), h('p', { className: 'lt-head-p' }, '只供主人查阅。筛选和阅读不会进入她的上下文，也不会作为她之后回答时的引用。')),
+          h('div', { className: 'lt-head-mark' }, '可信宿主权限校验')),
+        denied ? h('section', { className: 'lt-card gate lt-gate' },
+          h('div', { className: 'lt-gate-icon', 'aria-hidden': 'true' }, '⌑'), h('h2', null, DM_DENY),
+          h('p', null, '只供主人查阅。需要可信宿主确认主人身份后，才能读取私聊记录。'),
+          h('p', { className: 'lt-foot' }, '页面不接受自己填写的身份或实例。')) : h('div', null,
+          h('div', { className: 'lt-callout red' }, h('strong', null, '单独的只读查阅区'), h('p', null, '查询先按当前主人权限过滤，再按时间、人物和关键词筛选。未授权记录不参与结果、计数或空状态。')),
+          h('section', { className: 'lt-card perch-dm-filter lt-card-pad' },
+            h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-dm-h lt-card-h' }, '筛选记录'), h('p', { className: 'lt-sub' }, '执行查询后记录本次查阅元数据，不记录正文。')), h('span', { className: 'lt-badge lt-badge-ok' }, '按主人权限过滤')),
+            h('div', { className: 'lt-dm-fields' }, input('from', '起始日期或时间'), input('to', '结束日期或时间'), input('person', '人物'), input('keyword', '搜索词')),
+            h('div', { className: 'lt-dm-act' },
+              h('button', { type: 'button', className: 'perch-btn perch-dm-query lt-primary', onClick: submit }, '查看'),
+              h('button', { type: 'button', className: 'perch-btn perch-dm-reset lt-subtle', onClick: () => setF({ from: '', to: '', person: '', keyword: '' }) }, '清空'))),
+          h('section', { className: 'lt-card perch-dm-res' },
+            h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-dm-h lt-card-h' }, '查阅结果'), h('p', { className: 'lt-sub' }, '提交筛选条件后显示可见记录')), h('span', { className: 'lt-badge' }, '正文不进入记忆')),
+            content),
+          h('section', { className: 'lt-card perch-dm-card perch-dm-audit' },
+            h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-dm-h lt-card-h' }, '查看记录'), h('p', { className: 'lt-sub' }, '记录保留 90 天，只记时间、筛选条件和结果条数。')), h('span', { className: 'lt-badge' }, '仅主人可看')),
+            auditBody,
+            auditMsg ? h('p', { className: 'perch-note perch-error', role: 'alert' }, auditMsg) : null,
+            h('p', { className: 'lt-foot' }, '记录只用于核对本次查阅，不写入她的账本，也不进入她的上下文。'))));
     }
 
     const HOME_CSS = `.perch-app.ph-home{height:100%;width:100%;padding:0;background:#081729;color:#fff3dc;container:perchhome / size;overflow:auto;font:16px/1.6 "Noto Sans SC","Source Han Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif} .perch-app.ph-home *{box-sizing:border-box} .perch-app.ph-home .ph-frame{isolation:isolate;position:relative;min-height:max(100%,420px);overflow:hidden;--hh:clamp(76px,11.9cqh,142px)} .perch-app.ph-home .ph-view{display:block;position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;object-position:76% 46%;pointer-events:none;z-index:-2} .perch-app.ph-home .ph-frame:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(#061424ad,transparent 24%),linear-gradient(90deg,#08172999,#08172955 32%,transparent 68%)} .perch-app.ph-home header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;height:var(--hh);padding:0 4.25cqw;font-size:clamp(15px,1.34cqw,19px);letter-spacing:.065em} .perch-app.ph-home .ph-logo{width:clamp(116px,11.4cqw,190px);height:auto} .perch-app.ph-home nav,.perch-app.ph-home .ph-tools{display:flex;align-items:center;gap:clamp(15px,3.4cqw,68px)} .perch-app.ph-home .ph-tools{justify-self:end;gap:1.65cqw} .perch-app.ph-home button{cursor:pointer;color:#e1edf3;min-height:44px;line-height:1.5;border:0;padding:0 4px;letter-spacing:inherit;font:inherit;background:transparent;white-space:nowrap} .perch-app.ph-home button:focus-visible{outline:2px solid #bce6dd;outline-offset:3px} .perch-app.ph-home header button:hover,.perch-app.ph-home button[aria-current]{color:#ffda9e} .perch-app.ph-home button[aria-current]{position:relative} .perch-app.ph-home button[aria-current]:after{content:'';position:absolute;bottom:0;left:calc(50% - 19px);width:38px;height:8px;background:#ffda9e;clip-path:polygon(0 42%,39% 42%,50% 0,61% 42%,100% 42%,100% 58%,61% 58%,50% 100%,39% 58%,0 58%)} .perch-app.ph-home .ph-main{margin-left:7.6cqw;padding:clamp(35px,calc(31cqh - var(--hh)),36cqh) 0 44px;max-width:49cqw} .perch-app.ph-home .ph-date{display:flex;align-items:center;gap:1em;color:#ffdfad;letter-spacing:.13em;font-size:clamp(14px,1.4cqw,21px)} .perch-app.ph-home .ph-date i{width:2em;height:1px;background:currentColor;opacity:.6} .perch-app.ph-home h1{font:500 clamp(56px,min(7.2cqw,10.3cqh),116px)/1.25 "Noto Serif SC","Source Han Serif SC",SimSun,serif;margin:clamp(20px,4.2cqh,58px) 0 clamp(38px,7.2cqh,98px) -.05em;letter-spacing:.075em;color:#fff3dc;text-shadow:0 2px 24px #08172966} .perch-app.ph-home h1.ph-night{font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;font-weight:300;letter-spacing:.11em} .perch-app.ph-home .ph-action{display:inline-flex;align-items:center;gap:30px;padding:0 1.4em;height:clamp(48px,6.9cqh,64px);font-size:clamp(15px,1.5cqw,18px);letter-spacing:.065em;border-radius:99px;color:#081729;background:#ffda9e} .perch-app.ph-home .ph-action:hover{filter:brightness(1.07)} .perch-app.ph-home .ph-action:disabled{cursor:wait} .perch-app.ph-home p{font-size:15px;overflow-wrap:anywhere;color:#d8e8ef;margin:14px 0;text-shadow:0 1px 5px #04121f} .perch-app.ph-home p[role=alert]{color:#ffcec0;background:#3e2327e6;padding:6px 12px;border-radius:8px} @container perchhome (max-width:760px){ .perch-app.ph-home header{grid-template-columns:1fr auto;grid-template-rows:62px 46px;height:108px;width:100%;min-width:0} .perch-app.ph-home .ph-logo{width:105px} .perch-app.ph-home nav{grid-row:2;grid-column:1/-1;justify-content:space-between;gap:0;min-width:0} .perch-app.ph-home .ph-main{padding-top:clamp(20px,5cqh,50px);margin-left:7cqw;max-width:86cqw} .perch-app.ph-home h1{font-size:clamp(32px,min(10.5cqw,8cqh),65px);margin:14px 0 26px} .perch-app.ph-home .ph-view{height:78%;top:auto;object-position:80% 50%;mask-image:linear-gradient(transparent,#000 32%)} .perch-app.ph-home .ph-frame:before{background:linear-gradient(#081729 18%,#081729aa 35%,transparent 62%)} } @container perchhome (max-width:320px){.perch-app.ph-home header{font-size:13px} .perch-app.ph-home .ph-logo{width:78px}} @container perchhome (min-aspect-ratio:2/1){.perch-app.ph-home .ph-view{width:200cqh;left:auto;mask-image:linear-gradient(90deg,transparent,#000 30%)}}`;
@@ -1642,17 +1686,17 @@ function createPerchHome(React,asset) {
       }
       const ready = dg.phase === 'ok';
       let dgActions;
-      if (!ready) dgActions = h('div', { className: 'perch-actions' },
-        h('button', { type: 'button', className: 'perch-btn perch-about-preview', disabled: dg.phase === 'busy', onClick: preview }, '预览'),
-        h('button', { type: 'button', className: 'perch-btn perch-about-export', disabled: true }, '导出到本地'),
-        h('span', { className: 'perch-note' }, '先预览'));
-      else if (dg.confirm === true) dgActions = h('div', { className: 'perch-actions' },
-        h('button', { type: 'button', className: 'perch-btn perch-about-preview', disabled: dg.busy === true, onClick: preview }, '预览'),
-        h('button', { type: 'button', className: 'perch-btn perch-about-export-ok', disabled: dg.busy === true, onClick: doExport }, dg.busy === true ? '正在保存…' : '确认导出'),
-        h('button', { type: 'button', className: 'perch-btn perch-about-export-cancel', disabled: dg.busy === true, onClick: () => setDg((v) => Object.assign({}, v, { confirm: false })) }, '取消'));
-      else dgActions = h('div', { className: 'perch-actions' },
-        h('button', { type: 'button', className: 'perch-btn perch-about-preview', disabled: dg.busy === true, onClick: preview }, '预览'),
-        h('button', { type: 'button', className: 'perch-btn perch-about-export', disabled: dg.busy === true, onClick: () => setDg((v) => Object.assign({}, v, { confirm: true })) }, '导出到本地'));
+      if (!ready) dgActions = h('div', { className: 'perch-actions lt-dg-actions' },
+        h('button', { type: 'button', className: 'perch-btn perch-about-preview lt-subtle', disabled: dg.phase === 'busy', onClick: preview }, '预览'),
+        h('button', { type: 'button', className: 'perch-btn perch-about-export lt-primary', disabled: true }, '导出到本地'),
+        h('span', { className: 'perch-note lt-dg-note' }, '先预览'));
+      else if (dg.confirm === true) dgActions = h('div', { className: 'perch-actions lt-dg-actions' },
+        h('button', { type: 'button', className: 'perch-btn perch-about-preview lt-subtle', disabled: dg.busy === true, onClick: preview }, '预览'),
+        h('button', { type: 'button', className: 'perch-btn perch-about-export-ok lt-primary', disabled: dg.busy === true, onClick: doExport }, dg.busy === true ? '正在保存…' : '确认导出'),
+        h('button', { type: 'button', className: 'perch-btn perch-about-export-cancel lt-subtle', disabled: dg.busy === true, onClick: () => setDg((v) => Object.assign({}, v, { confirm: false })) }, '取消'));
+      else dgActions = h('div', { className: 'perch-actions lt-dg-actions' },
+        h('button', { type: 'button', className: 'perch-btn perch-about-preview lt-subtle', disabled: dg.busy === true, onClick: preview }, '预览'),
+        h('button', { type: 'button', className: 'perch-btn perch-about-export lt-primary', disabled: dg.busy === true, onClick: () => setDg((v) => Object.assign({}, v, { confirm: true })) }, '导出到本地'));
       let dgBody = null;
       if (ready) {
         const p = dg.preview || {};
@@ -1673,30 +1717,51 @@ function createPerchHome(React,asset) {
       } else if (dg.phase === 'busy') dgBody = h('p', { className: 'perch-note' }, '正在看…');
       else if (dg.phase === 'fail') dgBody = h('p', { className: 'perch-note perch-error', role: 'alert' }, ABOUT_FAIL);
       const dgMsgCls = dg.msg === ABOUT_SAVED ? 'perch-note perch-about-done' : 'perch-note perch-error';
+      const infoLinks = ab.phase === 'ok' && ab.info && ab.info.links && typeof ab.info.links === 'object' ? ab.info.links : {};
+      const linkBtn = (k, href, txt) => typeof href === 'string' && href !== '' ? h('a', { key: k, className: 'lt-linkbtn', href, target: '_blank', rel: 'noreferrer' }, txt) : h('button', { key: k, type: 'button', className: 'lt-linkbtn lt-linkbtn-off', disabled: true }, txt + ' · 未配置');
       const dgCard = h('section', { className: 'perch-about-card perch-about-dg' },
-        h('h2', { className: 'perch-about-h' }, '诊断包'),
-        h('p', { className: 'perch-note' }, '只含版本、系统、错误码和脱敏日志等白名单内容；不含账号、凭据、正文、转写、路径、用户名、声纹、媒体、安装 ID、原始载荷和私聊内容与查看记录。'),
-        dgActions,
+        h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-about-h lt-card-h' }, '反馈通道'), h('p', { className: 'lt-sub' }, '诊断包由你预览、确认并导出。')), h('span', { className: 'lt-badge' }, '不会自动发送')),
+        h('div', { className: 'lt-row lt-dg-row' },
+          h('div', null, h('div', { className: 'lt-row-title' }, '诊断包预览与导出'), h('p', { className: 'lt-hint' }, '版本 / 系统 / 脱敏日志 / 配置摘要')),
+          h('div', { className: 'lt-control lt-dg-control' }, dgActions)),
         ready && dg.confirm === true ? h('p', { className: 'perch-note perch-warn' }, '确认后保存到本地，不上传') : null,
         dg.msg ? h('p', { className: dgMsgCls, role: dg.msg === ABOUT_SAVED ? undefined : 'alert' }, dg.msg) : null,
-        dgBody);
+        dgBody ? h('h3', { className: 'lt-mini-h' }, '诊断包') : null, dgBody,
+        h('div', { className: 'lt-row' }, h('div', null, h('div', { className: 'lt-row-title' }, 'QQ 群'), h('p', { className: 'lt-hint' }, '反馈主入口。链接由项目提供。')), h('div', { className: 'lt-control' }, linkBtn('qq', infoLinks.qqGroup, '打开 QQ 群'))),
+        h('div', { className: 'lt-row' }, h('div', null, h('div', { className: 'lt-row-title' }, 'GitHub issue'), h('p', { className: 'lt-hint' }, '打开项目提供的 issue 入口，不自动提交。')), h('div', { className: 'lt-control' }, linkBtn('issue', infoLinks.githubIssue, '准备 issue'))),
+        h('div', { className: 'lt-callout red lt-excl' }, h('strong', null, '诊断包明确不包含'), h('p', null, '账本、对话正文、登录凭据、私聊内容与查看记录。导出前再次逐项检查实际脱敏结果。')));
       const canIssue = fb.title.trim() !== '' && fb.body.trim() !== '' && fb.phase !== 'busy';
       const fbCard = h('section', { className: 'perch-about-card perch-about-fbcard' },
-        h('h2', { className: 'perch-about-h' }, '反馈'),
-        h('p', { className: 'perch-note' }, '提交前请先看一遍，公开可见。只发送你写的文字，不附带诊断包。'),
-        h('label', { className: 'perch-about-fb' }, h('span', null, '标题'), h('input', { type: 'text', name: 'title', className: 'perch-about-in', value: fb.title, placeholder: '一句话说明', onChange: (e) => setField('title', e) })),
-        h('label', { className: 'perch-about-fb' }, h('span', null, '说明'), h('textarea', { name: 'body', className: 'perch-about-in', rows: 4, value: fb.body, placeholder: '发生了什么，你期待什么', onChange: (e) => setField('body', e) })),
-        h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn perch-about-issue', disabled: !canIssue, onClick: genIssue }, fb.phase === 'busy' ? '正在生成…' : '生成反馈链接')),
+        h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-about-h lt-card-h' }, '反馈'), h('p', { className: 'lt-sub' }, '提交前请先看一遍，公开可见。只发送你写的文字，不附带诊断包。')), h('span', { className: 'lt-badge' }, '只生成草稿')),
+        h('label', { className: 'perch-about-fb lt-fb' }, h('span', null, '标题'), h('input', { type: 'text', name: 'title', className: 'perch-about-in lt-in', value: fb.title, placeholder: '一句话说明', onChange: (e) => setField('title', e) })),
+        h('label', { className: 'perch-about-fb lt-fb' }, h('span', null, '说明'), h('textarea', { name: 'body', className: 'perch-about-in lt-area', rows: 4, value: fb.body, placeholder: '发生了什么，你期待什么', onChange: (e) => setField('body', e) })),
+        h('div', { className: 'perch-actions lt-fb-act' }, h('button', { type: 'button', className: 'perch-btn perch-about-issue lt-primary', disabled: !canIssue, onClick: genIssue }, fb.phase === 'busy' ? '正在生成…' : '生成反馈链接')),
         !canIssue && fb.phase !== 'busy' ? h('p', { className: 'perch-note' }, '标题和说明都要填') : null,
         fb.phase === 'fail' ? h('p', { className: 'perch-note perch-error', role: 'alert' }, ABOUT_ISSUE_FAIL) : null,
         fb.phase === 'ok' && fb.url ? h('div', { className: 'perch-about-issue-out' },
-          h('a', { className: 'perch-about-link', href: fb.url, target: '_blank', rel: 'noreferrer' }, '打开 GitHub 新建 issue'),
+          h('a', { className: 'lt-linkbtn', href: fb.url, target: '_blank', rel: 'noreferrer' }, '打开 GitHub 新建 issue'),
           h('p', { className: 'perch-note' }, '在新页面填写并自行提交，公开可见。')) : null);
-      return h('div', { className: 'perch-inner' },
-        h('div', { className: 'perch-nav' }, h('button', { type: 'button', className: 'perch-btn', onClick: props.onHome }, '返回首页')),
-        h('h1', { className: 'perch-title' }, '关于与反馈'),
-        h('section', { className: 'perch-about-card perch-about-info-card' }, h('h2', { className: 'perch-about-h' }, '版本与链接'), infoNode),
-        ab.phase === 'deny' ? null : dgCard, ab.phase === 'deny' ? null : fbCard);
+      const infoCard = h('section', { className: 'perch-about-card perch-about-info-card' },
+        h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-about-h lt-card-h' }, '项目现在是什么'), h('p', { className: 'lt-sub' }, '先作为 DSH 插件使用，独立运行是后续方向。')), h('span', { className: 'lt-group-tag' }, '当前状态')),
+        h('div', { className: 'lt-pills' }, h('span', { key: 'a', className: 'lt-pill' }, '当前：DSH 插件'), h('span', { key: 'b', className: 'lt-pill' }, '记忆：perch 账本'), h('span', { key: 'c', className: 'lt-pill' }, '方向：独立运行')),
+        h('p', { className: 'lt-info-cap' }, '版本与链接'), infoNode,
+        h('p', { className: 'lt-foot' }, 'perch 仍在建设中。页面按已完成的能力逐步开放，不把计划中的功能写成已经可用。'));
+      return h('div', { className: 'perch-inner lt-view' },
+        h('header', { className: 'lt-head' },
+          h('div', null, h('div', { className: 'lt-eyebrow' }, '项目说明与反馈'), h('h1', { className: 'perch-title' }, '关于与反馈'), h('p', { className: 'lt-head-p' }, '了解 perch 的设计方向，或检查诊断内容后反馈问题。')),
+          h('div', { className: 'lt-head-mark' }, '项目现状 · 反馈入口')),
+        h('section', { className: 'lt-hero' }, h('h2', null, '她不是从一份设定开始，', h('br'), '而是从一起经历过的日子里慢慢长出来。')),
+        ab.phase === 'deny' ? null : dgCard,
+        ab.phase === 'deny' ? null : h('section', { className: 'lt-card lt-theory' },
+          h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'lt-card-h' }, '她怎么长'), h('p', { className: 'lt-sub' }, '从记录到记忆，再到稳定的自我认识。')), h('span', { className: 'lt-group-tag' }, '原理')),
+          h('p', null, '账本保存她经历过的事。派生层整理记忆与出处；权限层决定哪些内容可见；模型可以更换，账本仍属于这个实例。'),
+          h('p', { className: 'lt-foot' }, '这里只解释已经确认的机制，不用“成长分数”衡量她。')),
+        ab.phase === 'deny' ? null : h('section', { className: 'lt-card lt-theory' },
+          h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'lt-card-h' }, '记忆让她保持连续'), h('p', { className: 'lt-sub' }, 'perch 想做的，是让共同经历有处可寻。')), h('span', { className: 'lt-group-tag' }, '设计目标')),
+          h('p', null, '记忆留在 perch 的账本里，重要的改口与出处可以回看。模型可以更换，记录仍属于这个实例。哪些内容能被看见，由权限决定。'),
+          h('p', null, '主动查阅的私聊只供主人查看，不进入她之后的上下文。每一条边界，都应该在产品里说清楚。')),
+        infoCard,
+        ab.phase === 'deny' ? null : fbCard);
     }
 
     function PerchIcon({ size = 16 }) {
@@ -1784,6 +1849,20 @@ function createPerchHome(React,asset) {
           h('div', { className: 'pf-main' }, props.children)));
     }
 
+    const LATE_CSS =
+      `.perch-app.ph-late .lt-view{min-width:0} .perch-app.ph-late .lt-head{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;margin:2px 0 26px} .perch-app.ph-late .lt-eyebrow{color:var(--lp-mint);font-size:11px;letter-spacing:.18em;text-transform:uppercase;line-height:1.6} .perch-app.ph-late .perch-title{font-family:var(--lp-serif);font-weight:500;font-size:clamp(34px,4.4cqw,54px);line-height:1.15;letter-spacing:.04em;color:var(--lp-ink);margin:10px 0 8px} .perch-app.ph-late .lt-head-p{margin:0;color:var(--lp-muted);font-size:14px;line-height:1.7;max-width:650px} .perch-app.ph-late .lt-head-mark{font-size:12px;color:var(--lp-dim);text-align:right;white-space:nowrap;padding-bottom:5px} .perch-app.ph-late .lt-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}` +
+      `.perch-app.ph-late .lt-callout{padding:15px 17px;background:#bce6dd0a;border-left:2px solid var(--lp-mint);border-radius:0 12px 12px 0;color:#c4d7d1;font-size:13px;line-height:1.7;margin:0 0 16px} .perch-app.ph-late .lt-callout.gold{background:#edce9b0a;border-left-color:var(--lp-gold)} .perch-app.ph-late .lt-callout.red{background:#e6a9a00b;border-left-color:var(--lp-rose)} .perch-app.ph-late .lt-callout strong{display:block;color:var(--lp-ink);font-weight:550} .perch-app.ph-late .lt-callout p{margin:4px 0 0} .perch-app.ph-late .lt-foot{color:var(--lp-dim);font-size:11px;line-height:1.7;margin:9px 1px 0} .perch-app.ph-late .lt-badge{display:inline-flex;align-items:center;gap:7px;border-radius:20px;padding:5px 10px;border:1px solid #ffffff20;background:#ffffff06;color:var(--lp-muted);font-size:11px;line-height:1.4;white-space:nowrap} .perch-app.ph-late .lt-badge:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--lp-dim)} .perch-app.ph-late .lt-badge-ok{color:#c5e8db;border-color:#bce6dd35} .perch-app.ph-late .lt-badge-ok:before{background:var(--lp-mint);box-shadow:0 0 10px #bce6dd80}` +
+      `.perch-app.ph-late .lt-card,.perch-app.ph-late .perch-set-group,.perch-app.ph-late .perch-about-card,.perch-app.ph-late .perch-dm-card{padding:23px 25px;margin:0 0 15px;border:1px solid #d2e2d51b;border-radius:18px;background:linear-gradient(135deg,#0e2532e8,#0a1c29df);box-shadow:0 18px 50px #00000015} .perch-app.ph-late .lt-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin:0 0 14px} .perch-app.ph-late .perch-set-h,.perch-app.ph-late .lt-card-h,.perch-app.ph-late .perch-about-h,.perch-app.ph-late .perch-dm-h{font-family:var(--lp-serif);font-weight:500;font-size:22px;line-height:1.35;letter-spacing:.03em;color:var(--lp-ink);margin:0;padding:0} .perch-app.ph-late .lt-sub{color:var(--lp-muted);font-size:13px;line-height:1.65;margin:4px 0 0} .perch-app.ph-late .lt-group-tag{color:var(--lp-dim);font-size:11px;letter-spacing:.07em;white-space:nowrap;padding-top:5px}` +
+      `.perch-app.ph-late .lt-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(220px,360px);align-items:center;gap:24px;margin:0;padding:13px 0;border-top:1px solid #ffffff12;color:var(--lp-ink);font-size:14px} .perch-app.ph-late .lt-card-top+.lt-row{border-top:0;padding-top:2px} .perch-app.ph-late .lt-rowtext{display:block;min-width:0} .perch-app.ph-late .lt-label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:#e7e9df;font-size:14px;line-height:1.5} .perch-app.ph-late .lt-perm{font-size:10px;letter-spacing:.05em;border-radius:6px;padding:3px 7px;line-height:1.4;white-space:nowrap} .perch-app.ph-late .lt-perm.edit{color:var(--lp-mint);background:#bce6dd12} .perch-app.ph-late .lt-perm.read{color:#b7cee3;background:#add6e312} .perch-app.ph-late .lt-perm.fixed{color:var(--lp-gold);background:#edce9b12} .perch-app.ph-late .lt-hint{display:block;color:var(--lp-dim);font-size:12px;line-height:1.55;margin-top:2px} .perch-app.ph-late .lt-control{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;min-width:0} .perch-app.ph-late .lt-ro-val{color:var(--lp-muted);font-size:13px;overflow-wrap:anywhere;text-align:right} .perch-app.ph-late .lt-unit{color:var(--lp-muted);font-size:12px}` +
+      `.perch-app.ph-late .lt-in,.perch-app.ph-late .lt-area,.perch-app.ph-late .perch-set-import .perch-set-in{font:inherit;font-size:14px;line-height:1.5;min-height:38px;padding:7px 11px;border:1px solid #38505a;border-radius:10px;background:#071722;color:var(--lp-ink);min-width:0;max-width:100%;box-sizing:border-box;flex:none} .perch-app.ph-late .lt-in{width:160px} .perch-app.ph-late .lt-time{width:98px;text-align:center;font-variant-numeric:tabular-nums} .perch-app.ph-late .lt-num{width:76px;text-align:center} .perch-app.ph-late .lt-wide{width:min(100%,300px)} .perch-app.ph-late .lt-select{min-width:142px} .perch-app.ph-late .lt-any{width:100%} .perch-app.ph-late .lt-area{display:block;width:100%;min-height:64px;resize:vertical} .perch-app.ph-late .lt-in::placeholder,.perch-app.ph-late .lt-area::placeholder{color:#8fa7b5;opacity:1} .perch-app.ph-late .lt-switch{appearance:none;position:relative;flex:none;width:43px;height:25px;min-height:0;padding:2px;margin:0;border:1px solid #527076;border-radius:20px;background:#20343b;cursor:pointer;transition:.2s;box-sizing:border-box} .perch-app.ph-late .lt-switch:after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:#a4b5b2;transition:.2s} .perch-app.ph-late .lt-switch[aria-checked=true]{background:#497c75;border-color:#82b5aa} .perch-app.ph-late .lt-switch[aria-checked=true]:after{left:21px;background:#e4f2e5} .perch-app.ph-late .lt-switch:disabled{opacity:.4;cursor:not-allowed}` +
+      `.perch-app.ph-late .perch-btn{display:inline-flex;align-items:center;justify-content:center;font:inherit;font-size:13px;font-weight:400;line-height:1.4;margin:0;padding:8px 13px;min-height:34px;border:1px solid #527078;border-radius:10px;background:#102b38;color:var(--lp-ink);cursor:pointer;white-space:nowrap;transition:border-color .18s,background .18s;box-sizing:border-box} .perch-app.ph-late .perch-btn:hover{border-color:#bce6dd80;background:#163541} .perch-app.ph-late .perch-btn:disabled{opacity:.48;cursor:not-allowed} .perch-app.ph-late .lt-primary{background:var(--lp-mint);border-color:var(--lp-mint);color:#10272a;font-weight:600} .perch-app.ph-late .lt-primary:hover{background:var(--lp-mint);border-color:var(--lp-mint);filter:brightness(1.05)} .perch-app.ph-late .lt-subtle{background:transparent} .perch-app.ph-late .lt-subtle:hover{background:#ffffff0a} .perch-app.ph-late .lt-linkbtn{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:8px 13px;border:1px solid #527078;border-radius:10px;background:#102b38;color:var(--lp-ink);font-size:13px;line-height:1.4;text-decoration:none;white-space:nowrap;transition:border-color .18s,background .18s} .perch-app.ph-late .lt-linkbtn:hover{border-color:#bce6dd80;background:#163541} .perch-app.ph-late .lt-linkbtn-off{opacity:.48;cursor:not-allowed;background:#0c202c;color:var(--lp-muted)} .perch-app.ph-late .perch-btn:focus-visible,.perch-app.ph-late .lt-linkbtn:focus-visible,.perch-app.ph-late .lt-in:focus-visible,.perch-app.ph-late .lt-area:focus-visible,.perch-app.ph-late .lt-switch:focus-visible{outline:2px solid var(--lp-mint);outline-offset:2px}` +
+      `.perch-app.ph-late .perch-note{color:var(--lp-muted);font-size:13px;line-height:1.65;margin:5px 0 0} .perch-app.ph-late .perch-note.perch-error,.perch-app.ph-late .perch-error{color:#f0b8ae} .perch-app.ph-late .perch-warn,.perch-app.ph-late .perch-note.perch-warn{color:var(--lp-gold)} .perch-app.ph-late .perch-set-ok{color:var(--lp-mint);font-size:12px} .perch-app.ph-late .lt-save-row{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:0;padding-top:14px;border-top:1px solid #ffffff12} .perch-app.ph-late .lt-extra,.perch-app.ph-late .perch-set-extra,.perch-app.ph-late .perch-set-login,.perch-app.ph-late .perch-set-qq,.perch-app.ph-late .perch-set-assets{margin:14px 0 0;padding-top:12px;border-top:1px solid #ffffff12;color:var(--lp-muted);font-size:13px} .perch-app.ph-late .perch-set-login p,.perch-app.ph-late .perch-set-qq p,.perch-app.ph-late .perch-set-extra p{margin:4px 0;color:var(--lp-muted);font-size:13px} .perch-app.ph-late .perch-set-qq{display:flex;flex-wrap:wrap;gap:4px 18px} .perch-app.ph-late .perch-set-link{color:var(--lp-mint);text-decoration:none} .perch-app.ph-late .perch-set-link:hover{color:var(--lp-gold)} .perch-app.ph-late .perch-set-extra>.perch-btn,.perch-app.ph-late .perch-set-about{margin-top:10px} .perch-app.ph-late .perch-set-item{margin:8px 0;padding:9px 12px;border:1px solid #ffffff12;border-left:2px solid #3d5960;background:#ffffff06;border-radius:8px;overflow-wrap:anywhere} .perch-app.ph-late .perch-set-list{list-style:none;padding:0;margin:6px 0} .perch-app.ph-late .perch-set-item p{font-size:12px;margin:3px 0 0} .perch-app.ph-late .perch-set-del{margin-left:8px;min-height:28px;padding:4px 10px;font-size:12px} .perch-app.ph-late .perch-set-import{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;margin-top:12px} .perch-app.ph-late .perch-set-import .perch-set-field{display:flex;flex-direction:column;flex-wrap:nowrap;align-items:flex-start;gap:4px;margin:0;padding:0;border:0} .perch-app.ph-late .perch-set-import .perch-set-label{min-width:0;color:var(--lp-muted);font-size:12px} .perch-app.ph-late .perch-set-import .perch-set-in{width:100%;font-size:13px;min-height:34px;padding:6px 10px} .perch-app.ph-late .perch-set-import-btn{align-self:end;justify-self:start} .perch-app.ph-late .perch-set-login .perch-actions,.perch-app.ph-late .perch-set-extra .perch-actions{margin:6px 0} .perch-app.ph-late .perch-set-health p{margin:3px 0;font-size:13px}` +
+      `.perch-app.ph-late .lt-notes-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:17px;align-items:start;margin:0 0 17px} .perch-app.ph-late .perch-notes-sec{margin:0;min-width:0} .perch-app.ph-late .perch-notes-list{list-style:none;padding:0;margin:0} .perch-app.ph-late .lt-note-list{display:grid;gap:17px} .perch-app.ph-late .perch-notes-item.lt-note{position:relative;overflow:hidden;margin:0;min-height:220px;padding:25px 27px 22px;border:1px solid #e8ca8b35;border-radius:4px 16px 16px 16px;background:linear-gradient(145deg,#2b302c,#192b2f);box-shadow:0 22px 55px #0004} .perch-app.ph-late .lt-note:before{content:"";position:absolute;left:-1px;top:-1px;width:34px;height:34px;background:linear-gradient(45deg,#071522 49%,#b8945a 50%,#354039 54%);clip-path:polygon(0 0,100% 0,0 100%);opacity:.85} .perch-app.ph-late .lt-note-top{display:flex;justify-content:space-between;align-items:center;gap:12px;color:var(--lp-gold);font-size:11px;line-height:1.6} .perch-app.ph-late .perch-notes-ts{margin:0;color:var(--lp-gold);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap} .perch-app.ph-late .perch-notes-body.lt-note-body{font-family:var(--lp-serif);font-weight:500;font-size:clamp(19px,1.7cqw,23px);line-height:1.8;letter-spacing:.02em;margin:24px 0 22px;color:#f1e8d7;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-late .lt-clip{color:var(--lp-dim);font-size:12px;line-height:1.6;margin:0 0 8px} .perch-app.ph-late .lt-note-meta{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--lp-muted);font-size:12px;line-height:1.6;border-top:1px solid #ffffff18;padding-top:12px;margin:0} .perch-app.ph-late .perch-notes-act.lt-note-act{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 0} .perch-app.ph-late .lt-src{color:var(--lp-muted);font-size:12px;line-height:1.7;margin:10px 0 0;padding-top:9px;border-top:1px dashed #ffffff1f;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-late .perch-notes-read{min-height:240px;padding:22px;border:1px dashed #557078;border-radius:16px;color:var(--lp-muted);background:transparent} .perch-app.ph-late .perch-notes-read .perch-notes-h{color:var(--lp-ink);font-family:var(--lp-serif);font-weight:500;font-size:18px;line-height:1.4;letter-spacing:.02em;margin:0 0 8px} .perch-app.ph-late .lt-read-quiet{color:var(--lp-dim);font-size:12px;line-height:1.65;margin:0 0 14px} .perch-app.ph-late .audit-empty{padding:24px;border:1px dashed #405962;border-radius:14px;color:var(--lp-dim);text-align:center;font-size:12px;line-height:1.65;margin:0} .perch-app.ph-late .lt-read-list{margin-top:2px} .perch-app.ph-late .lt-read-entry{margin:0;padding:11px 0;border:0;border-top:1px solid #ffffff18;border-radius:0;list-style:none;color:#d6dfd8;font-size:13px;line-height:1.65;overflow-wrap:anywhere} .perch-app.ph-late .lt-read-entry:first-child{border-top:0;padding-top:2px} .perch-app.ph-late .lt-read-body{margin:0;white-space:pre-wrap;overflow-wrap:anywhere} .perch-app.ph-late .lt-read-entry .lt-clip{margin:4px 0 0} .perch-app.ph-late .lt-note-msg{margin:0;padding:22px} .perch-app.ph-late .lt-note-why{margin:0} .perch-app.ph-late .lt-note-why .lt-card-h{margin:0 0 6px} .perch-app.ph-late .lt-why-row{display:grid;grid-template-columns:minmax(160px,.7fr) minmax(0,1.3fr);gap:24px;align-items:baseline;padding:13px 0;border-top:1px solid #ffffff12} .perch-app.ph-late .lt-why-row .lt-row-title{color:#e7e9df;font-size:14px} .perch-app.ph-late .lt-why-row p{margin:0;color:var(--lp-muted);font-size:12px;line-height:1.7;text-align:right}` +
+      `.perch-app.ph-late .perch-dm-filter.lt-card{display:block;padding:23px 25px;margin:0 0 15px} .perch-app.ph-late .lt-dm-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px} .perch-app.ph-late .lt-dm-person,.perch-app.ph-late .lt-dm-keyword{grid-column:1/-1} .perch-app.ph-late .lt-dm-field{display:flex;flex-direction:row;align-items:center;gap:12px;min-width:0;margin:0;padding:11px 0;border-top:1px solid #ffffff12;color:#e7e9df;font-size:14px} .perch-app.ph-late .lt-dm-field>span{flex:none;width:52px;color:#e7e9df;font-size:14px} .perch-app.ph-late .lt-dm-field .lt-in{flex:1;width:auto;min-width:0;min-height:36px;padding:6px 11px;font-size:13px} .perch-app.ph-late .lt-dm-act{display:flex;justify-content:flex-end;gap:8px;padding-top:13px;border-top:1px solid #ffffff12} .perch-app.ph-late .perch-dm-count{margin:0 0 10px;color:var(--lp-muted);font-size:12px} .perch-app.ph-late .lt-dm-thead,.perch-app.ph-late .lt-dm-ahead{display:grid;gap:14px;padding:9px 14px;background:#ffffff05;border:1px solid #ffffff16;border-bottom:0;border-radius:12px 12px 0 0;color:var(--lp-dim);font-size:11px;line-height:1.5} .perch-app.ph-late .lt-dm-thead{grid-template-columns:150px 155px minmax(0,1fr)} .perch-app.ph-late .lt-dm-ahead{grid-template-columns:150px minmax(0,1fr) 92px 54px} .perch-app.ph-late .perch-dm-list.lt-dm-list,.perch-app.ph-late .perch-dm-audit-list{list-style:none;margin:0;padding:0;border:1px solid #ffffff16;border-top:0;border-radius:0 0 12px 12px;overflow:hidden} .perch-app.ph-late .perch-dm-item{display:grid;grid-template-columns:150px 155px minmax(0,1fr);gap:14px;align-items:baseline;margin:0;padding:14px;border:0;border-bottom:1px solid #ffffff12;border-radius:0;overflow-wrap:anywhere} .perch-app.ph-late .perch-dm-item:last-child{border-bottom:0} .perch-app.ph-late .perch-dm-item .perch-dm-meta{color:var(--lp-gold);font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums;margin:0} .perch-app.ph-late .perch-dm-item .perch-dm-person{color:var(--lp-mint);font-size:13px;line-height:1.65;margin:0} .perch-app.ph-late .perch-dm-item .perch-dm-body{color:var(--lp-ink);font-size:14px;line-height:1.7;margin:0;white-space:pre-wrap;word-break:break-word} .perch-app.ph-late .perch-dm-more{margin-top:12px} .perch-app.ph-late .perch-dm-audit-item{display:grid;grid-template-columns:150px minmax(0,1fr) 92px 54px;gap:14px;align-items:center;margin:0;padding:12px 14px;border:0;border-bottom:1px solid #ffffff12;border-radius:0;overflow-wrap:anywhere} .perch-app.ph-late .perch-dm-audit-item:last-child{border-bottom:0} .perch-app.ph-late .perch-dm-audit-item p{margin:0;font-size:12px;line-height:1.65} .perch-app.ph-late .perch-dm-audit-item .perch-dm-meta{color:var(--lp-gold);font-variant-numeric:tabular-nums} .perch-app.ph-late .perch-dm-audit-item .perch-dm-audit-filter{color:var(--lp-muted);overflow-wrap:anywhere} .perch-app.ph-late .perch-dm-audit-item .perch-dm-audit-count{color:var(--lp-ink);font-size:13px;white-space:nowrap} .perch-app.ph-late .perch-dm-audit-del{min-height:28px;padding:4px 10px;font-size:12px} .perch-app.ph-late .lt-audit-act{display:flex;gap:8px;margin:12px 0 0} .perch-app.ph-late .perch-dm-audit-empty,.perch-app.ph-late .perch-dm-empty{margin:0} .perch-app.ph-late .lt-card.lt-gate{max-width:560px;margin:56px auto 0;padding:34px 30px;text-align:center} .perch-app.ph-late .lt-gate-icon{width:66px;height:66px;border:1px solid #bce6dd55;color:var(--lp-mint);border-radius:50%;display:grid;place-items:center;margin:0 auto 18px;font-size:28px;line-height:1} .perch-app.ph-late .lt-gate h2{font-family:var(--lp-serif);font-weight:500;font-size:27px;line-height:1.4;letter-spacing:.03em;color:var(--lp-ink);margin:0 0 10px} .perch-app.ph-late .lt-gate p{color:var(--lp-muted);font-size:13px;line-height:1.75;margin:6px 0 0}` +
+      `.perch-app.ph-late .lt-hero{position:relative;overflow:hidden;border-radius:18px;min-height:230px;display:flex;align-items:flex-end;padding:28px;margin:0 0 16px;border:1px solid #d8e8d119;background:radial-gradient(ellipse at 72% 20%,#89d6d34a,transparent 32%),radial-gradient(ellipse at 78% 70%,#edce9b3b,transparent 34%),linear-gradient(128deg,#102637,#0b1b2a 62%,#1b3740)} .perch-app.ph-late .lt-hero:after{content:"";position:absolute;right:9%;top:15%;width:220px;height:150px;border:1px solid #d7e4cf2c;border-radius:50%;transform:rotate(-28deg);box-shadow:0 0 80px #bce6dd13,inset 0 0 40px #edce9b0a} .perch-app.ph-late .lt-hero h2{position:relative;z-index:1;max-width:620px;margin:0;font-family:var(--lp-serif);font-weight:500;font-size:clamp(22px,2.5cqw,30px);line-height:1.5;letter-spacing:.04em;color:var(--lp-ink)} .perch-app.ph-late .lt-pills{display:flex;flex-wrap:wrap;gap:7px;margin:12px 0 4px} .perch-app.ph-late .lt-pill{border:1px solid #3d5960;color:#bfd6d1;border-radius:20px;padding:5px 10px;font-size:12px;line-height:1.5} .perch-app.ph-late .lt-info-cap{color:var(--lp-dim);font-size:11px;letter-spacing:.14em;margin:16px 0 4px;padding-top:14px;border-top:1px solid #ffffff12} .perch-app.ph-late .perch-about-info,.perch-app.ph-late .perch-about-info p{color:var(--lp-muted);font-size:13px;line-height:1.7;margin:3px 0} .perch-app.ph-late .perch-about-sys{color:var(--lp-muted);font-size:12px;margin:4px 0;overflow-wrap:anywhere} .perch-app.ph-late .perch-about-links{display:flex;flex-wrap:wrap;gap:14px;margin:9px 0 0} .perch-app.ph-late .perch-about-link{color:var(--lp-mint);font-size:13px;text-decoration:none;overflow-wrap:anywhere} .perch-app.ph-late .perch-about-link:hover{color:var(--lp-gold)} .perch-app.ph-late .lt-theory p{color:var(--lp-muted);font-size:13px;line-height:1.8;margin:8px 0 0} .perch-app.ph-late .lt-theory .lt-foot{margin-top:8px} .perch-app.ph-late .lt-mini-h{font-family:var(--lp-serif);font-weight:500;font-size:16px;line-height:1.4;letter-spacing:.04em;color:var(--lp-ink);margin:16px 0 6px} .perch-app.ph-late .lt-dg-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:0} .perch-app.ph-late .lt-dg-note{color:var(--lp-dim);font-size:12px;margin:0} .perch-app.ph-late .perch-about-preview{padding-top:10px;border-top:1px solid #ffffff12} .perch-app.ph-late .perch-about-list{list-style:none;padding:0;margin:8px 0} .perch-app.ph-late .perch-about-field{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 4px;font-size:12px;overflow-wrap:anywhere} .perch-app.ph-late .perch-about-field b{color:var(--lp-mint);font-weight:500} .perch-app.ph-late .perch-about-meta{color:var(--lp-muted);font-size:12px} .perch-app.ph-late .perch-about-log{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;margin:6px 0;padding:10px 12px;border:1px solid #ffffff1a;border-left:2px solid var(--lp-mint);border-radius:8px;background:#06151f;color:#d9e5dd;font-family:var(--lp-sans);font-size:12px;line-height:1.7} .perch-app.ph-late .perch-about-done{color:var(--lp-mint)} .perch-app.ph-late .lt-excl{margin-top:16px} .perch-app.ph-late .perch-about-fb.lt-fb{display:flex;flex-direction:column;gap:4px;margin:10px 0;color:var(--lp-muted);font-size:12px} .perch-app.ph-late .lt-fb .lt-in,.perch-app.ph-late .lt-fb .lt-area{width:100%} .perch-app.ph-late .perch-about-in{font:inherit;font-size:14px;line-height:1.5;min-height:38px;min-width:0;max-width:100%;box-sizing:border-box;padding:7px 11px;border:1px solid #38505a;border-radius:10px;background:#071722;color:var(--lp-ink)} .perch-app.ph-late .perch-about-in::placeholder{color:#8fa7b5;opacity:1} .perch-app.ph-late .lt-fb-act{margin:6px 0 0} .perch-app.ph-late .perch-about-issue-out{margin-top:12px;padding-top:10px;border-top:1px solid #ffffff12} .perch-app.ph-late .perch-about-issue-out .perch-note{margin-top:8px}` +
+      `@container perchpage (max-width:1000px){.perch-app.ph-late .lt-row{grid-template-columns:minmax(0,1fr);gap:8px} .perch-app.ph-late .lt-control{justify-content:flex-start} .perch-app.ph-late .lt-head-mark{display:none}}` +
+      `@container perchpage (max-width:700px){.perch-app.ph-late .lt-head{margin:2px 0 20px} .perch-app.ph-late .perch-title{font-size:34px} .perch-app.ph-late .lt-card,.perch-app.ph-late .perch-set-group,.perch-app.ph-late .perch-about-card,.perch-app.ph-late .perch-dm-card,.perch-app.ph-late .perch-dm-filter.lt-card{padding:17px 16px;border-radius:15px} .perch-app.ph-late .lt-card-top{gap:12px;margin-bottom:10px} .perch-app.ph-late .perch-set-h,.perch-app.ph-late .lt-card-h,.perch-app.ph-late .perch-about-h,.perch-app.ph-late .perch-dm-h{font-size:19px} .perch-app.ph-late .lt-row,.perch-app.ph-late .lt-dm-field{padding:11px 0} .perch-app.ph-late .lt-control{justify-content:flex-start} .perch-app.ph-late .lt-control>.lt-in{flex:1;width:auto} .perch-app.ph-late .lt-dg-control,.perch-app.ph-late .lt-dg-actions,.perch-app.ph-late .lt-dm-act,.perch-app.ph-late .lt-save-row{justify-content:flex-start} .perch-app.ph-late .lt-notes-grid{grid-template-columns:minmax(0,1fr);gap:14px} .perch-app.ph-late .lt-why-row{grid-template-columns:minmax(0,1fr);gap:5px;padding:11px 0} .perch-app.ph-late .lt-why-row p{text-align:left} .perch-app.ph-late .perch-notes-item.lt-note{min-height:200px;padding:20px 18px 16px} .perch-app.ph-late .perch-notes-body.lt-note-body{font-size:20px;line-height:1.8;margin:20px 0 18px} .perch-app.ph-late .perch-notes-read{min-height:140px;padding:18px} .perch-app.ph-late .lt-dm-fields{grid-template-columns:minmax(0,1fr)} .perch-app.ph-late .lt-dm-person,.perch-app.ph-late .lt-dm-keyword{grid-column:auto} .perch-app.ph-late .lt-dm-field>span{width:44px} .perch-app.ph-late .lt-dm-thead,.perch-app.ph-late .lt-dm-ahead{display:none} .perch-app.ph-late .perch-dm-list.lt-dm-list,.perch-app.ph-late .perch-dm-audit-list{border:0;border-radius:0} .perch-app.ph-late .perch-dm-item,.perch-app.ph-late .perch-dm-audit-item{display:block;padding:12px 0} .perch-app.ph-late .perch-dm-item .perch-dm-meta,.perch-app.ph-late .perch-dm-item .perch-dm-person,.perch-app.ph-late .perch-dm-audit-item p{margin:0 0 4px} .perch-app.ph-late .perch-set-import{grid-template-columns:minmax(0,1fr)} .perch-app.ph-late .lt-hero{min-height:180px;padding:20px} .perch-app.ph-late .lt-hero h2{font-size:22px} .perch-app.ph-late .lt-gate{margin:26px auto 0;padding:26px 18px} .perch-app.ph-late .perch-about-field{flex-direction:column;gap:0}}` +
+      `@media (prefers-reduced-motion:reduce){.perch-app.ph-late .perch-btn,.perch-app.ph-late .lt-linkbtn,.perch-app.ph-late .lt-switch,.perch-app.ph-late .lt-switch:after{transition:none!important}}`;
     const LATE_NAV = [['settings', '01', '设置'], ['notes', '02', '便利贴'], ['dm', '03', '主动查阅私聊'], ['maintenance', '04', '维护与自检'], ['about', '05', '关于与反馈']];
     function LateShell(props) {
       return h('div', { className: 'perch-app ph-late' },
@@ -1823,7 +1902,7 @@ function createPerchHome(React,asset) {
         ctx.effect(() => {
           const st = document.createElement('style');
           st.setAttribute('data-perch-ui', '');
-          st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS;
+          st.textContent = CSS + HOME_CSS + SHELL_CSS + MAP_CSS + READ_CSS + LATE_CSS;
           document.head.appendChild(st);
           return () => st.remove();
         }, 'perch: ui style');
