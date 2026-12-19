@@ -136,7 +136,7 @@ test('静态：禁词清零、便利贴不再含旧技术出处/技术字段、�
   const notesRegion = client.slice(client.indexOf('function notesCard('), client.indexOf('function DmView('));
   assert.ok(notesRegion.length > 1000);
   for (const bad of ['perch_say', 'owner', 'relSrcLine', 'kind=', 'ts=', 'type=', 'action=']) assert.ok(!notesRegion.includes(bad), '便利贴呈现层不出现 ' + bad);
-  assert.ok(client.includes('function relSrcLine(src)') && client.includes('relSrcLine(it)'), '关系/记忆状态页的出处格式保持原样');
+  assert.ok(client.includes('function relSrcLine(src)'), '关系/记忆状态页的出处 helper 保持原样；调用点由 ui-024 可读化，不在本卡范围');
   for (const s of ['模型由 DSH 管理。', '这里没有人格设置', '分钟', '没有正在进行的对话时，她留给你的话会出现在这里。', '没有正在进行的对话时，她留给你的话会出现在这里；查询结果不再符合时消失。', '未命名人物', '时间未知', '账本记录']) assert.ok(client.includes(s), s);
   assert.ok(client.includes('api.fetchCatalog()'));
 });
