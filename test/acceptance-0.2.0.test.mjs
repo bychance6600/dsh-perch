@@ -102,16 +102,28 @@ test('近况只写陈述句：不含因果词与建议词', () => {
   }
 })
 
-test('nowLine：给「现在」一个钟（2026-12-02 分不清时间）', () => {
+test('nowLine：给「现在」一个钟（2026-12-02 分不清时间；core-229 只挪位置，函数与分钟精度不变）', () => {
   const line = nowLine(T0)
   assert.ok(/^现在是 \d{4}年\d{1,2}月\d{1,2}日，周[日一二三四五六]，\d{2}:\d{2}。$/.test(line), line)
   assert.ok(line.startsWith('现在是 2026年11月10日，周二，'), line)
+  // 同一分钟内的任意秒落到同一行；跨分钟必变——不降到天/小时精度。
+  assert.equal(nowLine(T0 + 59_000), line)
+  const next = nowLine(T0 + MIN)
+  assert.notEqual(next, line)
+  const d = new Date(T0 + MIN)
+  const p = (n) => String(n).padStart(2, '0')
+  assert.ok(next.endsWith(`，${p(d.getHours())}:${p(d.getMinutes())}。`), next)
 })
 
-test('personaLine 的「现在」段带当前时刻', () => {
+// core-229（2026-12-19）：时刻不再进身份文档 / system prompt 前缀——它走动态上下文动态追加。
+test('core-229：personaLine 的「现在」段不再带当前时刻（只留存在天数等事实）', () => {
   const model = deriveSelf([], { now: T0 })
   const text = personaLine(model, { now: T0 })
-  assert.ok(text.includes('现在是 2026年11月10日'), text)
+  assert.ok(text.includes('## 现在'), '「## 现在」段仍保留')
+  assert.ok(text.includes('你存在了'), '存在天数仍保留')
+  assert.ok(!text.includes(nowLine(T0)), '身份文档不许再含 nowLine 文本')
+  assert.ok(!text.includes(nowLine(T0 + MIN)), '换一个时刻也不该出现')
+  assert.ok(!/现在是 \d{4}年\d{1,2}月\d{1,2}日/.test(text), '身份文档里不许再出现「现在是 YYYY年…」')
 })
 
 test('遗忘阈值：Dice 0.44 不命中，0.45 与 0.46 命中', () => {
