@@ -33,7 +33,9 @@ import { buildIdentityDoc } from '../src/capabilities.js';
 import { formatTimeLine } from '../src/timenow.js';
 import { herRootOf, herActiveBinding, ensureHerHome } from '../src/herhome.js';
 
-export const inject = ['webServer', 'tools', 'systemPrompt'];
+// core-229：挂载期 bootstrap 要用 workspaceRegistry/sessionController，必须声明依赖让 cordis 等到服务就绪再 apply
+// （真机 rc.4 实测：不写进 inject 时 apply 瞬间 ctx.get 两者皆 undefined，ensureHerHome 以 no-workspace-registry 静默降级）。
+export const inject = ['webServer', 'tools', 'systemPrompt', 'workspaceRegistry', 'sessionController'];
 
 /** 身份文档（常驻）走宿主系统提示词段（core-223）：宿主组装 prompt 时纳入，不进对话历史。 */
 export const IDENTITY_SECTION_NAME = 'perch:identity';
@@ -753,14 +755,28 @@ function mount(ctx, config = {}) {
   registerTimePrompt(ctx, config);
   // core-228 挂载期 bootstrap：自动确保「她的家」工作区 +「跟她说话」会话 + rooms 绑定；失败降级不阻断。agent/created 若在绑定落盘前触发，先存着，收尾后补 restrict。
   const pendingAgents = []; let bootstrapped = false;
-  try {
-    const p = ensureHerHome(ctx, config);
-    if (p && typeof p.then === 'function') p.then((out) => {
-      bootstrapped = true;
-      for (const a of pendingAgents.splice(0)) restrictAgent(a, config);
-      try { if (out && out.ok !== true && !['no-root', 'no-workspace-registry', 'no-session-controller'].includes(out.why)) console.warn('perch: 她的家/会话 bootstrap 未完成：' + String(out.why)); } catch { /* 无 console 也不抛 */ }
+  const BOOT_RETRY_DELAYS = [150, 400, 800, 1500, 3000];
+  let bootTimer = null; let bootTries = 0; let bootDisposed = false;
+  const settleBootstrap = (out) => {
+    bootstrapped = true;
+    for (const a of pendingAgents.splice(0)) restrictAgent(a, config);
+    try { if (out && out.ok !== true && !['no-root', 'no-workspace-registry', 'no-session-controller'].includes(out.why)) console.warn('perch: 她的家/会话 bootstrap 未完成：' + String(out.why)); } catch { /* 无 console 也不抛 */ }
+  };
+  const runBootstrap = () => {
+    if (bootDisposed) return;
+    let p = null;
+    try { p = ensureHerHome(ctx, config); } catch { /* 降级不阻断 */ }
+    if (!p || typeof p.then !== 'function') { bootstrapped = true; return; }
+    p.then((out) => {
+      const why = out && out.why;
+      // core-229：真机 rc.4 实测 apply 瞬间 workspaceRegistry/sessionController 尚未 provide（ctx.get 为 undefined）→ 有界重试。
+      const wantRetry = !!out && out.ok !== true && (why === 'no-workspace-registry' || why === 'no-session-controller') && typeof ctx.get === 'function' && bootTries < BOOT_RETRY_DELAYS.length && !bootDisposed;
+      if (wantRetry) { const d = BOOT_RETRY_DELAYS[bootTries]; bootTries += 1; bootTimer = setTimeout(() => { bootTimer = null; runBootstrap(); }, d); return; }
+      settleBootstrap(out);
     }).catch(() => { bootstrapped = true; });
-  } catch { bootstrapped = true; /* 降级不阻断 */ }
+  };
+  runBootstrap();
+  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };

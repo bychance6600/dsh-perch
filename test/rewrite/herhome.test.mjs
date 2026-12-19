@@ -186,3 +186,19 @@ test('r11 新工作区有旧 active 时 create 失败保留 rebind：下次挂�
   assert.deepEqual(createRoomStore({ root }).table().map((x) => [x.sessionId, x.state, x.epoch]), [['old-device', 'retiring', 3], ['new-device', 'active', 4]]);
   assert.equal(existsSync(join(root, 'rooms', 'rebind.json')), false);
 });
+
+test('core-229 挂载依赖：inject 声明 workspaceRegistry/sessionController；apply 时服务未就绪 → 就绪后自动重试成功', async (t) => {
+  const mod = await import('../../plugin/index.js');
+  for (const k of ['workspaceRegistry', 'sessionController']) assert.ok(mod.inject.includes(k), 'inject 应包含 ' + k);
+  const root = rootOf(t), h = hostMock(), routes = [];
+  let ready = false;
+  const ctx = { webServer: { register(route) { routes.push(route); return () => {}; } }, tools: { register() { return () => {}; }, guard() { return () => {}; } }, on() { return () => {}; }, effect(fn) { return fn(); },
+    get(k) { if (!ready) return undefined; if (k === 'workspaceRegistry') return h.reg; if (k === 'sessionController') return h.sc; return undefined; } };
+  apply(ctx, { root });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(herActiveBinding(root), null);
+  ready = true;
+  for (let i = 0; i < 100 && !herActiveBinding(root); i += 1) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(herActiveBinding(root), '服务就绪后重试应建成绑定');
+  assert.equal(ask(routes.find((x) => x.path === '/perch/api/entry')).mode, 'continue');
+});

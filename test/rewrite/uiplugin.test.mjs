@@ -39,7 +39,7 @@ test('host: one exact route, default auth, first entry', () => {
   const route = seen.routes[0];
   assert.equal(seen.routes.length, 34); assert.equal(route.kind, 'exact'); assert.equal(route.path, '/perch/api/entry');
   assert.notEqual(route.auth, 'anonymous'); assert.equal(typeof route.handler, 'function');
-  assert.equal(seen.disposers[0].label, 'perch: entry route');
+  assert.ok(seen.disposers.some((x) => x.label === 'perch: entry route')); // core-229 新增 bootstrap 重试 effect 在前，按 label 找
   const res = ask(route);
   assert.equal(res.statusCode, 200); assert.equal(res.headers['content-type'], 'application/json; charset=utf-8'); assert.equal(res.headers['cache-control'], 'no-store');
   const j = JSON.parse(res.body);
@@ -86,8 +86,9 @@ test('host: missing webServer, failing register and disposer never throw', () =>
   assert.doesNotThrow(() => apply({ webServer: { register() { throw new Error('denied'); } }, effect(fn) { fn(); } }));
   const { ctx, seen } = makeHost();
   apply(ctx, {});
-  assert.equal(typeof seen.disposers[0].d, 'function');
-  assert.doesNotThrow(() => seen.disposers[0].d());
+  const entryEff = seen.disposers.find((x) => x.label === 'perch: entry route');
+  assert.equal(typeof entryEff.d, 'function');
+  assert.doesNotThrow(() => entryEff.d());
   assert.equal(seen.disposed, true);
 });
 

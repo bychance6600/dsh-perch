@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,7 +39,7 @@ function cfgOf(t, extra = {}) {
 const toolNamed = (seen, name) => seen.registered.find((tool) => tool.name === name);
 
 test('注册 11 个 perch_* 工具：名字、描述、schema、render', (t) => {
-  assert.deepEqual(inject, ['webServer', 'tools', 'systemPrompt']); // core-223：身份文档走宿主系统提示词段
+  assert.deepEqual(inject, ['webServer', 'tools', 'systemPrompt', 'workspaceRegistry', 'sessionController']); // core-223 身份文档走系统提示词段；core-229 bootstrap 等两服务就绪
   const { ctx, seen } = makeCtx();
   apply(ctx, cfgOf(t));
   assert.equal(seen.registered.length, 11);

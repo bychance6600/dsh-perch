@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os'; import path from 'node:path';
@@ -59,9 +59,9 @@ test('装配：假 ctx 上 34 条路由 + 工具/监听器，空账本 entry fir
   assert.equal(seen.restricts.length, 0); // 2026-12-18 真机 bug：restrict scope 级掩码污染宿主 → 不再调用
   assert.equal(typeof seen.listeners['tools/result'], 'function');
   assert.equal(typeof seen.listeners['agent/created'], 'function');
-  assert.equal(seen.disposers.length, 35);
+  assert.equal(seen.disposers.length, 36);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 48, '34 路由 + guard + 11 工具 + tools/result + agent/created 监听器');
+  assert.equal(seen.disposed, 48, '34 路由 + guard + 11 工具 + tools/result + agent/created 监听器（core-229 bootstrap 重试 effect 的清理不计入这些 off）');
   assert.equal(existsSync(file), false, '只读路由不写账本');
 });
 
