@@ -40,9 +40,13 @@ export const inject = ['webServer', 'tools', 'systemPrompt', 'workspaceRegistry'
 /** 身份文档（常驻）走宿主系统提示词段（core-223）：宿主组装 prompt 时纳入，不进对话历史。 */
 export const IDENTITY_SECTION_NAME = 'perch:identity';
 export const IDENTITY_SECTION_ORDER = 100;
-/** core-226：时间注入节，排在身份节之后；时间只是环境信息（不写账本、不是经历）。 */
-export const TIME_SECTION_NAME = 'perch:time';
-export const TIME_SECTION_ORDER = 101;
+/** core-226/229：时间只是环境信息（不写账本、不是经历）。core-229 起从 systemPrompt 缓存段挪到 dynamic context
+ *  （消息侧每 step 可刷新的 runtime context 快照），不进缓存前缀。 */
+export const TIME_CONTEXT_NAME = 'perch:time';
+export const TIME_CONTEXT_ORDER = 9000;
+/** 旧名兼容别名：自 core-229 起指向 dynamic context 的 name/order，不再注册成 systemPrompt section。 */
+export const TIME_SECTION_NAME = TIME_CONTEXT_NAME;
+export const TIME_SECTION_ORDER = TIME_CONTEXT_ORDER;
 
 /** 住处事实：只有能过 identityProblems 的自然语句才进文档（不写路径/数字/字段名/禁令）。 */
 const IDENTITY_PLACE_FACT = '我住在一台常开的电脑里。';
@@ -80,19 +84,22 @@ export function buildIdentityPrompt({ config = {}, brief = null } = {}) {
   return buildIdentityDoc({ facts: identityFacts(config), brief });
 }
 
-/** core-226：把「现在是」节注册进宿主 systemPrompt；组装失败/宿主缺服务/时区非法/时间取不出 → 不注册、不崩。
- *  时区按 config.timeZone 取（缺省回落系统本地时区，取不到回落 Asia/Shanghai）；时间每轮组装时按当下算。 */
+/** core-229：把「现在是」注册进宿主 dynamic context（ctx.systemPrompt.context，每次 assemble/refreshContext 以当时时间求值，
+ *  作为消息侧的 durable user-role runtime context 快照），不进缓存 system 前缀。
+ *  仅在宿主提供 systemPrompt.context 时注册，永不回退 sp.section；宿主缺服务 / 时区非法 / 任何异常 → 返回 null，不崩。
+ *  时区按 config.timeZone 取（缺省回落系统本地时区，取不到回落 Asia/Shanghai）；分钟精度（formatTimeLine 输出不变）。
+ *  非她的会话（或无 session id）返回空串；required:true 让它在 optional runtime context 被 suppress 时仍保留。 */
 export function registerTimePrompt(ctx, config = {}) {
   try {
     const sp = ctx && ctx.systemPrompt;
-    if (!sp || typeof sp.section !== 'function') return null;
+    if (!sp || typeof sp.context !== 'function') return null;
     const timeZone = (() => { try { const t = config && config.timeZone; return typeof t === 'string' && t !== '' ? t : undefined; } catch { return undefined; } })();
-    // 时区非法 / 格式算不出 → 整个节不注册（不是注册后每轮回空串）
+    // 时区非法 / 格式算不出 → 整个 context 不注册（不是注册后每轮回空串）
     if (timeZone !== undefined && formatTimeLine({ now: new Date(0), timeZone }) === null) return null;
-    return sp.section({
-      name: TIME_SECTION_NAME, order: TIME_SECTION_ORDER,
+    return sp.context({
+      name: TIME_CONTEXT_NAME, order: TIME_CONTEXT_ORDER,
       text: (context) => (isPerchSessionContext(context, config) ? (formatTimeLine({ timeZone }) ?? '') : ''),
-      interpolate: false,
+      interpolate: false, required: true,
     });
   } catch { return null; }
 }
