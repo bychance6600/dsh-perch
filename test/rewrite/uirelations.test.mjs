@@ -121,13 +121,14 @@ const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.c
 const byClassBtn = (el, cls) => find(el, (e) => e.type === 'button' && typeof e.props.className === 'string' && e.props.className.split(' ').includes(cls));
 const MAP_LABELS = ['首页', '今天', '记忆图谱', '星图', '', '总览记录与时间', '关系改口与出处', '记忆状态冷、快固化与矛盾', '实体人物、别名与印象', '进入星图'];
 const u = (url) => new URL('http://x' + url);
+const day = (s) => { const d = new Date(s); return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日'; };
 const MS = { ok: true, status: { cold: [], almostSolidified: [], contradictions: [{ a: 'ev-a', b: 'ev-b' }] }, summary: { cold: 0, almostSolidified: 0, contradictions: 1 }, overview: {} };
-const BODIES = { 'ev-a': { id: 'ev-a', body: '原先的正文甲', truncated: false }, 'ev-b': { id: 'ev-b', body: '原先的正文乙', truncated: false }, 'ev-r': { id: 'ev-r', body: '后来的正文丙', truncated: false } };
-const srcOf = (id) => ({ id, ts: 'ts-' + id, type: 'ty-' + id, action: 'ac-' + id, source: { kind: 'ki-' + id }, refs: [] });
+const BODIES = { 'ev-a': { id: 'ev-a', body: '原先的正文甲', truncated: false, ts: '2026-12-15T00:00:00.000Z' }, 'ev-b': { id: 'ev-b', body: '原先的正文乙', truncated: false, ts: '2026-12-16T00:00:00.000Z' }, 'ev-r': { id: 'ev-r', body: '后来的正文丙', truncated: false, ts: '2026-12-17T00:00:00.000Z' } };
+const srcOf = (id) => ({ id, ts: '2026-12-16T05:00:00.000Z', type: 'utterance', action: 'say', source: { kind: 'her', channel: 'qq' }, refs: [] });
 function fakeFetch(urls, over = {}) {
   return async (url) => { urls.push(url);
     if (url.startsWith('/perch/api/entry')) return resJ({ ok: true, mode: 'first', reason: 'no-binding' });
-    if (url === R) return resJ(over.rev || { ok: true, revisions: [{ id: 'ev-r', ts: 't-r', refs: ['ev-a', 'ev-b', 'ev-gone'] }] });
+    if (url === R) return resJ(over.rev || { ok: true, revisions: [{ id: 'ev-r', ts: '2026-12-17T00:00:00.000Z', refs: ['ev-a', 'ev-b', 'ev-gone'] }] });
     if (url === M) return resJ(over.ms || MS);
     if (url.startsWith('/perch/api/bodies?')) {
       const ids = u(url).searchParams.get('ids').split(',');
@@ -160,8 +161,13 @@ test('client: graph entry has 关系; relations loads revisions/memory-status/bo
   const sids = u(sj).searchParams.get('ids').split(',');
   for (const id of ['ev-r', 'ev-a', 'ev-b']) assert.ok(sids.includes(id), id);
   assert.ok(urls.find((x) => x.startsWith('/perch/api/bodies?')));
-  const out = text(el);
-  for (const s of ['原先 → 后来', '原先', '后来', '原先的正文甲', '原先的正文乙', '后来的正文丙', '出处：kind=ki-ev-a', 'ts=ts-ev-a', 'type=ty-ev-a', 'action=ac-ev-a', '矛盾 ev-a 与 ev-b']) assert.ok(out.includes(s), s);
+  let out = text(el);
+  for (const s of ['原先 → 后来', '原先', '后来', '原先的正文甲', '原先的正文乙', '后来的正文丙', '矛盾：' + day('2026-12-15T00:00:00.000Z') + ' 与 ' + day('2026-12-16T00:00:00.000Z') + ' 的说法']) assert.ok(out.includes(s), s);
+  assert.ok(!out.includes('kind=') && !out.includes('ts=') && !out.includes('矛盾 ev-a'), '默认收起出处，不露内部标识/原始 ID');
+  const tog = btn(el, '查看改口出处'); assert.ok(tog); assert.equal(tog.props['aria-expanded'], 'false'); assert.ok(!out.includes('出处：来自她'));
+  tog.props.onClick(); el = render({ api });
+  out = text(el);
+  assert.ok(out.includes('出处：来自她 · QQ · ' + day('2026-12-16T05:00:00.000Z')), '展开后出处可读');
   const pair = find(el, (e) => e.props && e.props.className === 'perch-rel-pair'); assert.ok(pair);
   assert.ok(text(find(pair, (e) => e.props && e.props.className === 'perch-rel-side perch-rel-a')).includes('原先的正文甲'));
   assert.ok(text(find(pair, (e) => e.props && e.props.className === 'perch-rel-side perch-rel-b')).includes('原先的正文乙'));

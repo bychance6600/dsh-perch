@@ -101,10 +101,13 @@ const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.c
 const byClassBtn = (el, cls) => find(el, (e) => e.type === 'button' && typeof e.props.className === 'string' && e.props.className.split(' ').includes(cls));
 const MAP_LABELS = ['首页', '今天', '记忆图谱', '星图', '', '总览记录与时间', '关系改口与出处', '记忆状态冷、快固化与矛盾', '实体人物、别名与印象', '进入星图'];
 const u = (url) => new URL('http://x' + url);
+const day = (s) => { const d = new Date(s); return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日'; };
+const hhmm = (s) => { const d = new Date(s); const p = (n) => (n < 10 ? '0' : '') + n; return p(d.getHours()) + ':' + p(d.getMinutes()); };
+const when = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) ? day(s) : day(s) + ' ' + hhmm(s);
 const CAT = {
   ok: true, people: [{ personId: 'p1', lastTs: '2026-12-14T08:00:00.000Z' }, { personId: 'p2', lastTs: null }], aliases: { '老周': 'p1' },
-  impressions: [{ id: 'im1', ts: 't-im1', subject: 'p1', body: '印象正文一', refs: ['e1'], status: 'stated' }, { id: 'im2', ts: 't-im2', subject: 'p2', body: '印象正文二', refs: [] }],
-  self: { statements: [{ id: 'st1', ts: 't-st1', body: '陈述正文', refs: [] }], boundaries: [{ id: 'b1', ts: 't-b1', body: '边界正文', refs: ['e9'] }], milestones: [{ id: 'm1', ts: '2026-12-14', body: '节点正文', refs: [] }] },
+  impressions: [{ id: 'im1', ts: '2026-12-15T00:00:00.000Z', subject: 'p1', body: '印象正文一', refs: ['e1'], status: 'stated' }, { id: 'im2', ts: '2026-12-16T00:00:00.000Z', subject: 'p2', body: '印象正文二', refs: [] }],
+  self: { statements: [{ id: 'st1', ts: '2026-12-14T00:00:00.000Z', body: '陈述正文', refs: [] }], boundaries: [{ id: 'b1', ts: '2026-12-13T00:00:00.000Z', body: '边界正文', refs: ['e9'] }], milestones: [{ id: 'm1', ts: '2026-12-14', body: '节点正文', refs: [] }] },
 };
 function refOf(id) {
   if (id === 'p1') return { ok: true, kind: 'person', id: 'p1', entry: { personId: 'p1', lastTs: '2026-12-14T08:00:00.000Z' } };
@@ -140,7 +143,8 @@ test('client: 图谱入口含实体；加载一次；别名显示名不为 perso
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   assert.equal(urls.filter((x) => x === C).length, 1);
   const out = text(el);
-  for (const s of ['人物', '实体', '她自己', '老周', '未命名人物', '2026-12-14T08:00:00.000Z', '印象正文一', '印象正文二', '陈述正文', '边界正文', '里程碑', '节点正文', '引用：e1']) assert.ok(out.includes(s), s);
+  for (const s of ['人物', '实体', '她自己', '老周', '未命名人物', when('2026-12-14T08:00:00.000Z'), '2026年12月14日', '2026年12月13日', '印象正文一', '印象正文二', '陈述正文', '边界正文', '里程碑', '节点正文', '引用：e1']) assert.ok(out.includes(s), s);
+  assert.ok(!out.includes('2026-12-14T08:00:00.000Z'), '不露原始时间戳');
   assert.ok(all(el, (e) => e.type === 'h2').some((h) => text(h.props.children) === '里程碑'));
   assert.ok(!out.includes('p1') && !out.includes('p2'));
   const personBtns = all(el, (e) => e.type === 'button' && e.props.className === 'perch-cat-item perch-cat-person');
@@ -161,18 +165,19 @@ test('client: 点人物/印象/她自己 → fetchCatalogRef 一次并显示 kin
   assert.ok(text(el).includes('正在读…'));
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   let d = detail();
-  for (const s of ['类型：人物（person）', 'personId：p1', 'lastTs：2026-12-14T08:00:00.000Z', '关联印象', '印象正文一', '引用：e1']) assert.ok(d.includes(s), s);
+  for (const s of ['类型：人物（person）', 'personId：p1', 'lastTs：' + when('2026-12-14T08:00:00.000Z'), '关联印象', '印象正文一', '引用：e1']) assert.ok(d.includes(s), s);
+  assert.ok(!d.includes('2026-12-14T08:00:00.000Z'), '详情时间也自然中文');
   assert.ok(!d.includes('印象正文二') && !d.includes('陈述正文'));
   click('perch-cat-item perch-cat-impression', 0);
   assert.equal(urls.filter((x) => x.startsWith(CR + '?')).length, 2);
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   d = detail();
-  for (const s of ['类型：印象（impression）', 'body：印象正文一', 'subject：p1', 'ts：t-im1', 'refs：e1', 'status：stated']) assert.ok(d.includes(s), s);
+  for (const s of ['类型：印象（impression）', 'body：印象正文一', 'subject：p1', 'ts：' + when('2026-12-15T00:00:00.000Z'), 'refs：e1', 'status：stated']) assert.ok(d.includes(s), s);
   click('perch-cat-item perch-cat-milestones', 0);
   assert.equal(urls.filter((x) => x.startsWith(CR + '?')).length, 3);
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   d = detail();
-  for (const s of ['类型：里程碑（milestone）', 'body：节点正文', 'ts：2026-12-14']) assert.ok(d.includes(s), s);
+  for (const s of ['类型：里程碑（milestone）', 'body：节点正文', 'ts：2026年12月14日']) assert.ok(d.includes(s), s);
   const urls2 = [];
   L.sandbox.fetch = async (url) => { urls2.push(url); if (url.startsWith(CR + '?')) return resJ(refOf(u(url).searchParams.get('ref'))); if (url === C) return resJ(CAT); return resJ({ ok: false }); };
   const a = await r.api.fetchCatalogRef('老周');

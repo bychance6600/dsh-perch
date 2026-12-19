@@ -157,7 +157,26 @@ window.__ModuleLoader__.load({
     function rdTime(v) { if (typeof v !== 'string' || v === '') return ''; const d = new Date(v); return Number.isNaN(d.getTime()) ? v : two(d.getHours()) + ':' + two(d.getMinutes()); }
     function rdDay(v) { if (typeof v !== 'string' || v === '') return '—'; const d = new Date(v); return Number.isNaN(d.getTime()) ? v : d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日'; }
     function rdEvidence(ep) { const k = EP[ep] ? ep : ''; return k ? h('span', { className: 'evidence ' + k }, EP[k]) : null; }
-    function rdMeta(b, it) { const s = (b && b.source) || (it && it.source) || {}; if (typeof s.channel === 'string' && s.channel.trim() !== '') return s.channel; return typeof s.kind === 'string' && s.kind.trim() !== '' ? s.kind : ''; }
+    const RD_WHO = { her: '她', owner: '你', other: '别人', world: '外部', person: '某个人' };
+    const RD_CH = { qq: 'QQ', web: '网页', dsh: '当前对话', tool: '工具', ledger: '账本', cli: '终端', api: '接口', 'owner-import': '主人导入' };
+    function rdChannel(ch) {
+      if (typeof ch !== 'string') return '';
+      const v = ch.trim();
+      if (v === '') return '';
+      if (RD_CH[v]) return RD_CH[v];
+      return /[\u4e00-\u9fff]/.test(v) ? v : '';
+    }
+    function rdWhen(v) { if (typeof v !== 'string' || v === '') return ''; if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return rdCalDate(v); const d = new Date(v); return Number.isNaN(d.getTime()) ? '' : rdDay(v) + ' ' + rdTime(v); }
+    function rdCalDate(v) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v)); return m ? Number(m[1]) + '年' + Number(m[2]) + '月' + Number(m[3]) + '日' : rdDay(v); }
+    function rdTodayMeta(b, it) {
+      const s = (b && b.source) || (it && it.source) || {};
+      const kind = typeof s.kind === 'string' ? s.kind.trim() : '';
+      const chRaw = typeof s.channel === 'string' ? s.channel.trim() : '';
+      const isSys = kind === 'system' || /^(sched|schedule|scheduler|timer|heartbeat|cron)$/i.test(chRaw);
+      const who = isSys ? '' : (RD_WHO[kind] || '');
+      const ch = isSys ? '' : rdChannel(chRaw);
+      return [isSys ? '系统记录' : '对话', who, ch].filter((x) => x !== '').join(' · ');
+    }
     function rdEmpty(msg) { return h('div', { className: 'empty rd-empty' }, pmIcon('leaf', 'rd-empty-ico'), h('h3', { className: 'rd-empty-text' }, msg)); }
     const RD_NAV = [['today', '今天', 'onToday'], ['overview', '总览', 'onOverview'], ['relations', '关系', 'onRelations'], ['status', '记忆状态', 'onStatus'], ['entities', '实体', 'onEntities']];
     function rdReader(props, active, title, body) {
@@ -218,7 +237,7 @@ window.__ModuleLoader__.load({
           if (!b) continue;
           const when = String(it.ts || b.ts || '');
           const ev = rdEvidence(b.epistemic);
-          const meta = rdMeta(b, it);
+          const meta = rdTodayMeta(b, it);
           logs.push(h('article', { key: it.id, className: 'log rd-log' },
             h('div', { className: 'logtime rd-time' }, rdTime(when), h('i', { 'aria-hidden': 'true' })),
             h('div', { className: 'rd-log-main' },
@@ -235,7 +254,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'rd-toplink perch-map-btn', onClick: props.onMap }, '记忆图谱')),
           h('div', { className: 'eyeline calendar rd-calendar' },
             h('button', { type: 'button', className: 'rd-cal-btn perch-day-prev', onClick: () => setDate((d) => moveDay(d, -1)) }, '前一天'),
-            h('span', { className: 'perch-day-date rd-cal-date' }, shownDate),
+            h('span', { className: 'perch-day-date rd-cal-date' }, rdCalDate(shownDate)),
             h('button', { type: 'button', className: 'rd-cal-btn perch-day-next', onClick: () => setDate((d) => moveDay(d, 1)) }, '后一天')),
           h('h1', { className: 'perch-title rd-title' }, '今天'),
           t && t.coverage === 'partial' ? h('p', { className: 'notice rd-notice', role: 'status' }, '记录不完整，可能遗漏') : null,
@@ -295,6 +314,23 @@ window.__ModuleLoader__.load({
       const kind = src && src.source && typeof src.source === 'object' ? src.source.kind : null;
       return '出处：kind=' + relVal(kind) + ' ts=' + relVal(src && src.ts) + ' type=' + relVal(src && src.type) + ' action=' + relVal(src && src.action);
     }
+    function relSrcReadable(src) {
+      if (!src || typeof src !== 'object') return '';
+      const s = src.source && typeof src.source === 'object' ? src.source : {};
+      const kind = typeof s.kind === 'string' ? s.kind.trim() : '';
+      const parts = [];
+      if (RD_WHO[kind]) parts.push('来自' + RD_WHO[kind]);
+      else if (kind === 'system') parts.push('来自系统');
+      const ch = rdChannel(s.channel);
+      if (ch) parts.push(ch);
+      const when = rdWhen(src.ts);
+      if (when) parts.push(when);
+      return parts.length > 0 ? '出处：' + parts.join(' · ') : '';
+    }
+    function relPairTitle(ba, bb) {
+      const da = rdDay(ba && ba.ts), db = rdDay(bb && bb.ts);
+      return da !== '—' && db !== '—' ? '矛盾：' + da + ' 与 ' + db + ' 的说法' : '矛盾：两段说法对不上';
+    }
     function relFacts(id, view, o, openMap, toggle) {
       const b = view.bodies[id];
       if (!b || typeof b !== 'object') return null;
@@ -302,14 +338,16 @@ window.__ModuleLoader__.load({
       const nodes = [];
       const epKey = EP[b.epistemic] ? b.epistemic : '';
       const ts = typeof b.ts === 'string' && b.ts !== '' ? b.ts : (typeof opt.when === 'string' && opt.when !== '' ? opt.when : '');
-      if (opt.label || epKey || ts) nodes.push(h('small', { key: 'meta', className: 'rd-step-meta' }, epKey ? h('span', { className: 'evidence ' + epKey }, EP[epKey]) : null, opt.label ? h('span', { className: 'rd-step-label' }, opt.label) : null, ts ? h('time', { className: 'rd-when', dateTime: ts }, ts) : null));
+      const tsLabel = rdWhen(ts);
+      if (opt.label || epKey || tsLabel) nodes.push(h('small', { key: 'meta', className: 'rd-step-meta' }, epKey ? h('span', { className: 'evidence ' + epKey }, EP[epKey]) : null, opt.label ? h('span', { className: 'rd-step-label' }, opt.label) : null, tsLabel ? h('time', { className: 'rd-when', dateTime: ts }, tsLabel) : null));
       nodes.push(h('p', { key: 'body', className: 'rd-step-body' }, typeof b.body === 'string' ? b.body : ''));
       if (b.truncated === true) nodes.push(h('small', { key: 'clip', className: 'clip rd-clip' }, '仅显示部分原文'));
       const src = view.sources[id];
-      if (src) {
-        const open = openMap[id] !== false;
+      const srcLine = src ? relSrcReadable(src) : '';
+      if (srcLine) {
+        const open = openMap[id] === true;
         nodes.push(h('button', { key: 'tog', type: 'button', className: 'textlink rd-src-toggle', 'aria-expanded': open ? 'true' : 'false', onClick: () => toggle(id) }, opt.toggleLabel || '查看出处'));
-        if (open) nodes.push(h('p', { key: 'src', className: 'rd-source' }, relSrcLine(src)));
+        if (open) nodes.push(h('p', { key: 'src', className: 'rd-source' }, srcLine));
       }
       return nodes;
     }
@@ -318,7 +356,7 @@ window.__ModuleLoader__.load({
       const [view, setView] = useState({ busy: true });
       const [openSrc, setOpenSrc] = useState({});
       const seq = useRef(0);
-      function toggleSrc(id) { setOpenSrc((m) => Object.assign({}, m, { [id]: m[id] === false ? true : false })); }
+      function toggleSrc(id) { setOpenSrc((m) => Object.assign({}, m, { [id]: !m[id] })); }
       function load() {
         const mine = seq.current + 1;
         seq.current = mine;
@@ -381,7 +419,7 @@ window.__ModuleLoader__.load({
           const fa = relFacts(p.a, view, { toggleLabel: '查看出处' }, openSrc, toggleSrc);
           const fb = relFacts(p.b, view, { toggleLabel: '查看出处' }, openSrc, toggleSrc);
           pairs.push(h('article', { className: 'revision rd-revision rd-contradiction', key: 'pair-' + i },
-            h('h2', { className: 'rd-revision-title' }, '矛盾 ' + p.a + ' 与 ' + p.b),
+            h('h2', { className: 'rd-revision-title' }, relPairTitle(view.bodies[p.a], view.bodies[p.b])),
             h('div', { className: 'perch-rel-pair' },
               h('div', { className: 'perch-rel-side perch-rel-a' }, h('div', { className: 'step rd-step' }, fa)),
               h('div', { className: 'perch-rel-side perch-rel-b' }, h('div', { className: 'step rd-step' }, fb)))));
@@ -398,6 +436,7 @@ window.__ModuleLoader__.load({
     const MS_EMPTY_GROUP = '这一组没有记录';
     const MS_BODIES_FAIL = '正文没取到，只看得到分组';
     const MS_SRC_FAIL = '出处没取到';
+    const RD_BATCH = 20;
     function statusBlock(id, view, toggleSrc) {
       const b = view.bodies[id];
       if (!b || typeof b !== 'object') return null;
@@ -408,10 +447,11 @@ window.__ModuleLoader__.load({
       if (exp) {
         if (!src) srcNodes = h('p', { className: 'rd-source' }, '正在找出处…');
         else if (src.fail) srcNodes = h('p', { className: 'rd-source' }, MS_SRC_FAIL);
-        else srcNodes = src.items.map((it) => h('p', { className: 'rd-source', key: String(it.id) }, relSrcLine(it)));
+        else { const lines = src.items.map((it) => relSrcReadable(it)).filter((ln) => ln !== ''); srcNodes = lines.length > 0 ? lines.map((ln, i) => h('p', { className: 'rd-source', key: 's' + i }, ln)) : null; }
       }
+      const when = rdWhen(b.ts);
       return h('article', { className: 'option rd-option', key: id },
-        typeof b.ts === 'string' && b.ts !== '' ? h('p', { className: 'rd-option-ts' }, b.ts) : null,
+        when !== '' ? h('p', { className: 'rd-option-ts' }, when) : null,
         epKey ? h('span', { className: 'evidence ' + epKey + ' rd-option-ep' }, EP[epKey]) : null,
         h('p', { className: 'rd-option-body' }, typeof b.body === 'string' ? b.body : ''),
         b.truncated === true ? h('small', { className: 'clip rd-clip' }, '仅显示部分原文') : null,
@@ -420,18 +460,18 @@ window.__ModuleLoader__.load({
     }
     function MemoryStatusView(props) {
       const api = props.api || {};
-      const [view, setView] = useState({ busy: true, expanded: {}, sourcesById: {} });
+      const [view, setView] = useState({ busy: true, expanded: {}, sourcesById: {}, tab: 'cold', shown: {} });
       const seq = useRef(0);
       function load() {
         const mine = seq.current + 1;
         seq.current = mine;
-        setView({ busy: true, expanded: {}, sourcesById: {} });
+        setView({ busy: true, expanded: {}, sourcesById: {}, tab: 'cold', shown: {} });
         (async () => {
           let m;
           try { m = await api.fetchMemoryStatus(); } catch { m = null; }
           if (seq.current !== mine) return;
-          if (deniedOf(m)) { setView({ busy: false, denied: true, expanded: {}, sourcesById: {} }); return; }
-          if (!m || m.ok !== true || !m.status || typeof m.status !== 'object') { setView({ busy: false, fail: true, expanded: {}, sourcesById: {} }); return; }
+          if (deniedOf(m)) { setView({ busy: false, denied: true, expanded: {}, sourcesById: {}, tab: 'cold', shown: {} }); return; }
+          if (!m || m.ok !== true || !m.status || typeof m.status !== 'object') { setView({ busy: false, fail: true, expanded: {}, sourcesById: {}, tab: 'cold', shown: {} }); return; }
           const st = m.status;
           const cold = Array.isArray(st.cold) ? st.cold : [];
           const almost = Array.isArray(st.almostSolidified) ? st.almostSolidified : [];
@@ -446,9 +486,9 @@ window.__ModuleLoader__.load({
             try { b = await api.fetchBodies(ids); } catch { b = { ok: false }; }
             if (seq.current !== mine) return;
           }
-          if (deniedOf(b)) { setView({ busy: false, denied: true, expanded: {}, sourcesById: {} }); return; }
+          if (deniedOf(b)) { setView({ busy: false, denied: true, expanded: {}, sourcesById: {}, tab: 'cold', shown: {} }); return; }
           const okB = !!(b && b.ok === true && b.byId && typeof b.byId === 'object');
-          setView({ busy: false, status: { cold, almost, pairs }, bodies: okB ? b.byId : {}, bodiesFail: !okB, expanded: {}, sourcesById: {} });
+          setView({ busy: false, status: { cold, almost, pairs }, bodies: okB ? b.byId : {}, bodiesFail: !okB, expanded: {}, sourcesById: {}, tab: 'cold', shown: {} });
         })();
       }
       useEffect(() => { load(); return () => { seq.current += 1; }; }, []);
@@ -461,7 +501,7 @@ window.__ModuleLoader__.load({
           let r;
           try { r = await api.fetchSources([id]); } catch { r = { ok: false }; }
           if (seq.current !== mine) return;
-          if (deniedOf(r)) { seq.current += 1; setView({ busy: false, denied: true, expanded: {}, sourcesById: {} }); return; }
+          if (deniedOf(r)) { seq.current += 1; setView({ busy: false, denied: true, expanded: {}, sourcesById: {}, tab: 'cold', shown: {} }); return; }
           const items = r && r.ok === true && Array.isArray(r.items) ? r.items.filter((it) => it && it.id === id) : null;
           const rec = items && items.length > 0 ? { items } : { fail: true };
           setView((v) => Object.assign({}, v, { sourcesById: Object.assign({}, v.sourcesById, { [id]: rec }) }));
@@ -473,31 +513,47 @@ window.__ModuleLoader__.load({
       else if (view.fail) content = h('p', { className: 'perch-note perch-error rd-note', role: 'alert' }, MS_FAIL);
       else {
         const st = view.status || { cold: [], almost: [], pairs: [] };
+        const tab = view.tab || 'cold';
+        const shownMap = view.shown || {};
+        const limitOf = (k) => (typeof shownMap[k] === 'number' && shownMap[k] > 0 ? shownMap[k] : RD_BATCH);
+        const more = (k) => setView((v) => Object.assign({}, v, { shown: Object.assign({}, v.shown, { [k]: limitOf(k) + RD_BATCH }) }));
         const blockOf = (id) => (typeof id === 'string' && id !== '' ? statusBlock(id, view, toggleSrc) : null);
-        const grp = (key, title, ids) => {
+        const grp = (key, title, cls, ids) => {
+          const lim = limitOf(key);
           const rows = [];
-          for (const id of ids) { const blk = blockOf(id); if (blk) rows.push(blk); }
-          return h('article', { className: 'perch-status-group rd-status-group perch-status-' + key, key },
+          for (const id of ids.slice(0, lim)) { const blk = blockOf(id); if (blk) rows.push(blk); }
+          return h('article', { className: 'perch-status-group rd-status-group perch-status-' + cls, key },
             h('h3', { className: 'rd-group-title' }, title, h('span', { className: 'rd-count perch-status-count' }, '（' + ids.length + '）')),
-            ids.length === 0 ? h('p', { className: 'perch-note perch-status-empty' }, MS_EMPTY_GROUP) : rows.length > 0 ? h('div', { className: 'rd-list perch-status-list' }, rows) : null);
+            ids.length === 0 ? h('p', { className: 'perch-note perch-status-empty' }, MS_EMPTY_GROUP) : rows.length > 0 ? h('div', { className: 'rd-list perch-status-list' }, rows) : null,
+            ids.length > lim ? h('button', { type: 'button', className: 'perch-btn rd-more perch-status-more', onClick: () => more(key) }, '再看一批') : null);
         };
-        const pairRows = [];
+        const validPairs = [];
         for (let i = 0; i < st.pairs.length; i += 1) {
           const p = st.pairs[i];
           if (!p || typeof p.a !== 'string' || typeof p.b !== 'string') continue;
           const ba = blockOf(p.a), bb = blockOf(p.b);
           if (!ba || !bb) continue;
-          pairRows.push(h('article', { className: 'revision rd-revision rd-contradiction rd-status-pair', key: 'pair-' + i },
+          validPairs.push([i, p, ba, bb]);
+        }
+        const pairCard = () => {
+          const lim = limitOf('contradictions');
+          const pairs = validPairs.slice(0, lim).map(([i, p, ba, bb]) => h('article', { className: 'revision rd-revision rd-contradiction rd-status-pair', key: 'pair-' + i },
+            h('p', { className: 'rd-pair-title' }, relPairTitle(view.bodies[p.a], view.bodies[p.b])),
             h('div', { className: 'perch-rel-pair' },
               h('div', { className: 'perch-rel-side perch-rel-a' }, ba),
               h('div', { className: 'perch-rel-side perch-rel-b' }, bb))));
-        }
+          return h('article', { className: 'perch-status-group rd-status-group perch-status-contradictions', key: 'contradictions' },
+            h('h3', { className: 'rd-group-title' }, '矛盾', h('span', { className: 'rd-count perch-status-count' }, '（' + st.pairs.length + '）')),
+            st.pairs.length === 0 ? h('p', { className: 'perch-note perch-status-empty' }, MS_EMPTY_GROUP) : pairs.length > 0 ? h('div', { className: 'rd-list perch-status-list' }, pairs) : null,
+            st.pairs.length > lim ? h('button', { type: 'button', className: 'perch-btn rd-more perch-status-more', onClick: () => more('contradictions') }, '再看一批') : null);
+        };
+        const tabs = h('div', { className: 'rd-status-tabs', role: 'tablist', 'aria-label': '记忆状态分组' },
+          [['cold', '冷', st.cold.length], ['almost', '快固化', st.almost.length], ['contradictions', '矛盾', st.pairs.length]].map(([k, label, n]) =>
+            h('button', { key: k, type: 'button', role: 'tab', 'aria-selected': tab === k ? 'true' : 'false', className: 'rd-status-tab' + (tab === k ? ' chosen' : ''), onClick: () => setView((v) => Object.assign({}, v, { tab: k })) }, label + '（' + n + '）')));
+        const selected = tab === 'almost' ? grp('almost', '快固化', 'almost-solidified', st.almost) : tab === 'contradictions' ? pairCard() : grp('cold', '冷', 'cold', st.cold);
         content = h('div', { className: 'rd-status-groups' },
           view.bodiesFail ? h('p', { className: 'perch-note perch-warn rd-note' }, MS_BODIES_FAIL) : null,
-          grp('cold', '冷', st.cold), grp('almost-solidified', '快固化', st.almost),
-          h('article', { className: 'perch-status-group rd-status-group perch-status-contradictions' },
-            h('h3', { className: 'rd-group-title' }, '矛盾', h('span', { className: 'rd-count perch-status-count' }, '（' + st.pairs.length + '）')),
-            st.pairs.length === 0 ? h('p', { className: 'perch-note perch-status-empty' }, MS_EMPTY_GROUP) : pairRows.length > 0 ? h('div', { className: 'rd-list perch-status-list' }, pairRows) : null));
+          tabs, selected);
       }
       const retry = view.busy || view.fail ? h('button', { type: 'button', className: 'perch-btn rd-retry', onClick: load }, '再试一次') : null;
       return rdReader(props, 'status', '记忆状态', h('div', { className: 'rd-body' }, retry, content));
@@ -540,7 +596,7 @@ window.__ModuleLoader__.load({
           noAction > 0 ? h('p', { className: 'perch-note rd-ov-note' }, '另有 ' + noAction + ' 条记录未计入四类动作。') : null,
           h('div', { className: 'search rd-search' },
             h('label', { htmlFor: 'rd-query' }, '查找记录'),
-            h('input', { id: 'rd-query', type: 'search', placeholder: '示例内搜索，如「书屋」', maxLength: 60, autoComplete: 'off', spellCheck: false, disabled: true, title: '待接入授权查询', 'aria-describedby': 'rd-query-note' })),
+            h('input', { id: 'rd-query', type: 'search', placeholder: '搜索还没接入', maxLength: 60, autoComplete: 'off', spellCheck: false, disabled: true, title: '待接入授权查询', 'aria-describedby': 'rd-query-note' })),
           h('p', { className: 'perch-note rd-search-note', id: 'rd-query-note' }, '待接入授权查询'));
       }
       const retry = !view.denied && (view.busy || view.fail || !o) ? h('button', { type: 'button', className: 'perch-btn rd-retry', onClick: load }, '再试一次') : null;
@@ -553,6 +609,12 @@ window.__ModuleLoader__.load({
     function displayName(personId, aliases) {
       const names = []; try { if (aliases && typeof aliases === 'object') for (const k of Object.keys(aliases)) if (k.trim() !== '' && aliases[k] === personId) names.push(k); } catch { /* keep */ }
       return names.length > 0 ? names.join('/') : '未命名人物';
+    }
+    function entLabel(personId, aliases, when) {
+      const n = displayName(personId, aliases);
+      if (n !== '未命名人物') return n;
+      const w = rdWhen(when);
+      return w !== '' ? n + '（' + w.split(' ')[0] + '）' : n;
     }
     function catRefs(refs) {
       const ids = Array.isArray(refs) ? refs.filter((id) => typeof id === 'string' && id !== '') : [];
@@ -570,12 +632,16 @@ window.__ModuleLoader__.load({
       else {
         const d = detail.data || {}, entry = d.entry && typeof d.entry === 'object' ? d.entry : {}, kind = typeof d.kind === 'string' ? d.kind : '';
         const fields = [];
-        for (const k of ['personId', 'lastTs', 'alias', 'canonical', 'subject', 'body', 'ts', 'refs', 'status']) { const f = catField(k, entry[k]); if (f) fields.push(f); }
+        for (const k of ['personId', 'lastTs', 'alias', 'canonical', 'subject', 'body', 'ts', 'refs', 'status']) {
+          let v = entry[k];
+          if ((k === 'lastTs' || k === 'ts') && typeof v === 'string') { const w = rdWhen(v); if (w === '') continue; v = w; }
+          const f = catField(k, v); if (f) fields.push(f);
+        }
         const related = [];
         if (kind === 'person' && Array.isArray(cat.impressions)) for (const imp of cat.impressions) {
           if (!imp || imp.subject !== entry.personId || typeof imp.id !== 'string') continue;
           const rl = catRefs(imp.refs);
-          related.push(h('li', { className: 'perch-cat-row', key: 'rel-' + imp.id }, h('span', { className: 'perch-cat-name' }, displayName(imp.subject, aliases)), h('span', { className: 'perch-cat-body' }, typeof imp.body === 'string' ? imp.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null));
+          related.push(h('li', { className: 'perch-cat-row', key: 'rel-' + imp.id }, h('span', { className: 'perch-cat-name' }, entLabel(imp.subject, aliases, imp.ts)), h('span', { className: 'perch-cat-body' }, typeof imp.body === 'string' ? imp.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null));
         }
         const label = KIND_LABEL[kind] ? KIND_LABEL[kind] + '（' + kind + '）' : (kind || '—');
         body = h('div', null, h('p', { className: 'perch-cat-kind' }, '类型：' + label), fields,
@@ -617,19 +683,21 @@ window.__ModuleLoader__.load({
         const personRows = [], impressionRows = [];
         for (const p of people) {
           if (!p || typeof p.personId !== 'string' || p.personId === '') continue;
-          personRows.push(h('li', { key: 'p-' + p.personId, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-person', onClick: () => open(p.personId) }, h('span', { className: 'perch-cat-name' }, displayName(p.personId, aliases)), typeof p.lastTs === 'string' && p.lastTs !== '' ? h('span', { className: 'perch-cat-ts' }, p.lastTs) : null)));
+          const when = rdWhen(p.lastTs);
+          personRows.push(h('li', { key: 'p-' + p.personId, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-person', onClick: () => open(p.personId) }, h('span', { className: 'perch-cat-name' }, entLabel(p.personId, aliases, p.lastTs)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null)));
         }
         for (const im of impressions) {
           if (!im || typeof im.id !== 'string' || im.id === '') continue;
           const rl = catRefs(im.refs);
-          impressionRows.push(h('li', { key: 'i-' + im.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-impression', onClick: () => open(im.id) }, h('span', { className: 'perch-cat-name' }, displayName(im.subject, aliases)), h('span', { className: 'perch-cat-body' }, typeof im.body === 'string' ? im.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
+          impressionRows.push(h('li', { key: 'i-' + im.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-impression', onClick: () => open(im.id) }, h('span', { className: 'perch-cat-name' }, entLabel(im.subject, aliases, im.ts)), h('span', { className: 'perch-cat-body' }, typeof im.body === 'string' ? im.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
         }
         const group = (key, title, list) => {
           const rows = [];
           for (const it of (Array.isArray(list) ? list : [])) {
             if (!it || typeof it.id !== 'string' || it.id === '') continue;
             const rl = catRefs(it.refs);
-            rows.push(h('li', { key: key + '-' + it.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-' + key, onClick: () => open(it.id) }, typeof it.ts === 'string' && it.ts !== '' ? h('span', { className: 'perch-cat-ts' }, it.ts) : null, h('span', { className: 'perch-cat-body' }, typeof it.body === 'string' ? it.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
+            const when = rdWhen(it.ts);
+            rows.push(h('li', { key: key + '-' + it.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-' + key, onClick: () => open(it.id) }, when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null, h('span', { className: 'perch-cat-body' }, typeof it.body === 'string' ? it.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
           }
           return section('self-' + key, title, '这一组没有记录', rows);
         };
@@ -1823,7 +1891,7 @@ function createPerchHome(React,asset) {
       `.perch-app.ph-first .rd-page{--rd-ink:#081729;--rd-gold:#FFDA9E;--rd-mint:#BCE6DD;--rd-soft:#C1D6E1;--rd-rule:1px solid #bce6dd36;--rd-serif:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","SimSun",serif;--rd-sans:"Noto Sans SC","Microsoft YaHei UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;--rd-num:"Segoe UI Variable","Segoe UI","Bahnschrift",var(--rd-sans);color:#FFF3DC;font-family:var(--rd-sans);font-size:clamp(16px,1.28cqw,21px);line-height:1.78;letter-spacing:.018em} .perch-app.ph-first .rd-page button:focus-visible,.perch-app.ph-first .rd-page input:focus-visible{outline:2px solid #ffe1af;outline-offset:3px;border-radius:6px} .perch-app.ph-first .rd-title{font-family:var(--rd-serif);font-weight:500;letter-spacing:.045em;color:#FFF3DC;line-height:1.3;font-size:clamp(37px,4.1cqw,68px);margin:0 0 .85em;overflow-wrap:anywhere} .perch-app.ph-first .rd-note{margin:.6em 0 1.2em;color:var(--rd-soft);font-size:.92em} .perch-app.ph-first .rd-retry{margin:0 0 1.3em} .perch-app.ph-first .rd-reader{display:grid;grid-template-columns:clamp(166px,19cqw,300px) minmax(0,1fr);gap:3cqw;margin:clamp(10px,2.4cqw,32px) 0 0;padding-bottom:72px;max-width:1320px} .perch-app.ph-first .rd-side{align-self:start;position:sticky;top:32px;min-width:0} .perch-app.ph-first .rd-side-back{display:block;appearance:none;border:0;background:none;font:inherit;color:var(--rd-gold);font-size:.91em;letter-spacing:.1em;padding:.7em 0;cursor:pointer;text-align:left;min-height:40px} .perch-app.ph-first .rd-side-back:before{content:"← "} .perch-app.ph-first .rd-side-back:hover{color:#FFF3DC} .perch-app.ph-first .rd-side-links{margin-top:1.5em;display:flex;flex-direction:column} .perch-app.ph-first .rd-side-link{appearance:none;border:0;background:none;display:flex;align-items:center;gap:1em;width:100%;height:3.6em;text-align:left;color:var(--rd-soft);font:inherit;font-size:.96em;letter-spacing:.03em;cursor:pointer;white-space:nowrap} .perch-app.ph-first .rd-side-link:hover{color:#FFF3DC} .perch-app.ph-first .rd-side-link.chosen{color:var(--rd-mint)} .perch-app.ph-first .rd-side-link.chosen:after{content:"✦";font-size:11px;color:var(--rd-gold);margin-left:auto} .perch-app.ph-first .rd-home-link{margin-top:1.2em;appearance:none;border:0;background:none;color:var(--rd-soft);font:inherit;font-size:.88em;letter-spacing:.04em;padding:.5em 0;min-height:40px;cursor:pointer;text-align:left} .perch-app.ph-first .rd-home-link:hover{color:#FFF3DC} .perch-app.ph-first .rd-reading{min-width:0;max-width:780px} .perch-app.ph-first .rd-body{min-width:0} .perch-app.ph-first .rd-page .textlink{appearance:none;border:0;background:none;display:inline-flex;align-items:center;gap:8px;min-height:40px;color:var(--rd-mint);font:inherit;font-size:.88em;letter-spacing:.04em;cursor:pointer;padding:.2em 0} .perch-app.ph-first .rd-page .textlink:hover{color:var(--rd-gold)} .perch-app.ph-first .rd-page .textlink:after{content:"↗";font-size:.85em;line-height:1} .perch-app.ph-first .rd-page .evidence{font:400 13px/1.6 var(--rd-sans);display:inline-block;padding:0 .66em;background:#bce6dd14;border:1px solid #bce6dd42;color:var(--rd-mint);border-radius:6px;letter-spacing:.06em;margin-right:.85em;vertical-align:1px} .perch-app.ph-first .rd-page .evidence.relay{color:#f7d7aa;background:#f7d7aa0a;border-color:#f7d7aa47}` +
       ` .perch-app.ph-first .rd-page .evidence.inference{color:#ded6f5;border-color:#ded6f54a;background:#ded6f50c} .perch-app.ph-first .rd-page .clip{display:block;color:var(--rd-soft);margin-top:8px;font:400 14px/1.65 var(--rd-sans);letter-spacing:.02em} .perch-app.ph-first .rd-empty{display:flex;flex-direction:column;align-items:flex-start;gap:1em;padding-top:clamp(28px,6cqw,72px)} .perch-app.ph-first .rd-empty .ico{width:40px;height:40px;color:var(--rd-mint)} .perch-app.ph-first .rd-empty h3{margin:0;font:500 clamp(20px,1.9cqw,27px)/1.7 var(--rd-serif);letter-spacing:.045em;color:#FFF3DC} .perch-app.ph-first .rd-journal{width:min(100%,760px);margin:clamp(8px,2.2cqw,28px) 0 0 clamp(0px,2.4cqw,44px);padding:0 0 64px} .perch-app.ph-first .rd-top{display:flex;align-items:center;gap:1.8em;margin-bottom:.4em} .perch-app.ph-first .rd-toplink{appearance:none;border:0;background:none;font:inherit;color:var(--rd-soft);font-size:.88em;letter-spacing:.06em;cursor:pointer;padding:.35em 0;min-height:40px;white-space:nowrap} .perch-app.ph-first .rd-toplink:hover{color:var(--rd-gold)} .perch-app.ph-first .rd-calendar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-family:var(--rd-num);font-variant-numeric:tabular-nums;font-size:.91em;color:var(--rd-gold);letter-spacing:.06em;margin:0 0 1.1em} .perch-app.ph-first .rd-cal-btn{appearance:none;border:0;background:none;font:inherit;color:var(--rd-mint);font-size:.94em;letter-spacing:0;cursor:pointer;padding:.35em 0;min-height:40px;white-space:nowrap} .perch-app.ph-first .rd-cal-btn:hover{color:var(--rd-gold)} .perch-app.ph-first .rd-cal-date{font-family:var(--rd-num);font-variant-numeric:tabular-nums;font-size:.94em;color:var(--rd-soft);letter-spacing:0} .perch-app.ph-first .rd-journal .rd-title{margin-bottom:.85em} .perch-app.ph-first .rd-notice{margin:0 0 24px;color:var(--rd-gold);font-size:.92em;letter-spacing:.04em} .perch-app.ph-first .rd-today-back{appearance:none;border:0;background:none;color:var(--rd-mint);font:inherit;font-size:.88em;letter-spacing:.04em;min-height:40px;cursor:pointer;padding:.5em 0;margin-top:14px} .perch-app.ph-first .rd-log{display:grid;grid-template-columns:clamp(94px,8.5cqw,145px) minmax(0,1fr);margin:0;min-width:0} .perch-app.ph-first .rd-time{height:100%;position:relative;color:var(--rd-gold);font-family:var(--rd-num);font-variant-numeric:tabular-nums;font-weight:350;font-size:clamp(16px,1.35cqw,20px);line-height:1.35;padding-top:.1em;min-width:0;white-space:nowrap} .perch-app.ph-first .rd-time:before{content:"";position:absolute;top:1.65em;right:1.04em;width:1px;height:calc(100% - 1.5em);background:linear-gradient(#ffd89977,#ffd89911)} .perch-app.ph-first .rd-time i{position:absolute;right:.72em;top:.62em;width:.7em;height:.7em;background:var(--rd-gold);clip-path:polygon(50% 0,61% 38%,100% 50%,61% 60%,50% 100%,39% 60%,0 50%,39% 38%)} .perch-app.ph-first .rd-log-main{min-width:0;padding-bottom:clamp(28px,4.6cqw,62px)} .perch-app.ph-first .rd-log-meta{display:block;color:#bed5de;font-size:.86em;line-height:1.8;letter-spacing:.06em;overflow-wrap:anywhere} .perch-app.ph-first .rd-log h3.perch-day-body{font-family:var(--rd-sans);font-weight:400;font-size:clamp(18px,1.5cqw,23px);line-height:1.78;letter-spacing:.018em;color:#FFF3DC;margin:.45em 0 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}` +
       ` .perch-app.ph-first .rd-ov-summary{margin:0 0 1em;color:var(--rd-soft);font-size:1.02em;line-height:1.8;letter-spacing:.02em} .perch-app.ph-first .rd-ov-summary b{color:#FFF3DC;font-weight:500} .perch-app.ph-first .rd-ov-range{font-family:var(--rd-num);font-variant-numeric:tabular-nums;color:#FFF3DC} .perch-app.ph-first .rd-ov .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.6em;align-items:stretch;margin:1em 0 1.4em;padding:0;border:0;color:var(--rd-soft);font-size:.9em} .perch-app.ph-first .rd-ov .rd-fact{border-top:var(--rd-rule);border-bottom:var(--rd-rule);padding:1.1em .9em;min-width:0} .perch-app.ph-first .rd-ov .rd-fact+.rd-fact{border-left:var(--rd-rule)} .perch-app.ph-first .rd-ov .rd-fact-label{display:block;font-family:var(--rd-sans);font-size:.9em;letter-spacing:.06em;color:var(--rd-soft)} .perch-app.ph-first .rd-ov .rd-fact b{display:block;font-family:var(--rd-num);font-variant-numeric:tabular-nums;font-weight:350;font-size:clamp(26px,2.6cqw,40px);line-height:1.35;color:var(--rd-gold);margin-top:.25em} .perch-app.ph-first .rd-ov-note{margin:.2em 0 1em;color:var(--rd-soft);font-size:.86em} .perch-app.ph-first .rd-search{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.6em;margin:1.4em 0 .6em;font-size:.94em;color:var(--rd-soft)} .perch-app.ph-first .rd-search label{letter-spacing:.06em} .perch-app.ph-first .rd-search input{min-width:0;width:min(62%,340px);padding:.65em 1.1em;border:var(--rd-rule);background:#081729a6;color:#FFF3DC;font:inherit;border-radius:22px} .perch-app.ph-first .rd-search input::placeholder{color:#8fa7b5;opacity:1} .perch-app.ph-first .rd-search input:disabled{opacity:.62;cursor:not-allowed;border-style:dashed} .perch-app.ph-first .rd-search-note{margin:.2em 0 1.4em;color:var(--rd-soft);font-size:.84em;letter-spacing:.04em} .perch-app.ph-first .rd-revision{margin:0 0 1.75em;padding-top:1.45em;border-top:var(--rd-rule);min-width:0} .perch-app.ph-first .rd-revision-title{margin:0 0 .35em;font-family:var(--rd-serif);font-weight:500;font-size:clamp(20px,1.63cqw,27px);line-height:1.7;letter-spacing:.04em;color:#FFF3DC;overflow-wrap:anywhere} .perch-app.ph-first .rd-contradiction .rd-revision-title{font-size:clamp(16px,1.25cqw,20px);color:var(--rd-gold);overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-first .rd-step{position:relative;border-left:var(--rd-rule);padding:0 0 1.1em 1.65em;margin:.8em .3em 0;min-width:0} .perch-app.ph-first .rd-step:before{content:"✦";position:absolute;left:-.5em;top:0;color:var(--rd-gold);background:#0d2030;line-height:1.45;font-size:.8em} .perch-app.ph-first .rd-step-meta{display:block;color:#bed5de;font-size:.86em;line-height:1.8;letter-spacing:.06em;overflow-wrap:anywhere} .perch-app.ph-first .rd-step-label{color:var(--rd-mint);font-family:var(--rd-sans);letter-spacing:.08em;margin-right:.7em} .perch-app.ph-first .rd-when{font-family:var(--rd-num);font-variant-numeric:tabular-nums;color:var(--rd-soft);font-size:.94em;overflow-wrap:anywhere} .perch-app.ph-first .rd-step-body{margin:.4em 0 0;color:#f5eddd;font-family:var(--rd-sans);font-weight:400;font-size:clamp(16px,1.28cqw,21px);line-height:1.78;letter-spacing:.018em;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-first .rd-orig-rec+.rd-orig-rec{margin-top:1em;padding-top:1em;border-top:var(--rd-rule)}` +
-      ` .perch-app.ph-first .rd-orig-rec .rd-step-meta{margin-top:.15em} .perch-app.ph-first .rd-orig-rec .rd-step-body{margin-top:.25em} .perch-app.ph-first .rd-source{margin:.5em 0 0;color:var(--rd-soft);font-family:var(--rd-num);font-size:.82em;line-height:1.7;letter-spacing:.02em;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-first .rd-src-toggle,.perch-app.ph-first .rd-source-btn{margin:.5em 0 .1em} .perch-app.ph-first .rd-contra{margin-top:1.6em} .perch-app.ph-first .rd-contradiction .perch-rel-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(14px,2.4cqw,36px);margin:.6em 0 0;align-items:start} .perch-app.ph-first .rd-contradiction .perch-rel-side{min-width:0;padding:0;border:0;background:none;border-radius:0} .perch-app.ph-first .rd-contradiction .perch-rel-side .step{margin-top:0} .perch-app.ph-first .rd-status-groups{display:flex;flex-direction:column;gap:1.4em} .perch-app.ph-first .rd-status-group{margin:0;padding:1.35em clamp(16px,2.2cqw,30px) 1.1em;border:var(--rd-rule);border-radius:18px;background:linear-gradient(160deg,#122b4055,#0a1a2a44);min-width:0} .perch-app.ph-first .rd-group-title{margin:0 0 .8em;font-family:var(--rd-serif);font-weight:500;font-size:clamp(21px,1.7cqw,28px);line-height:1.6;letter-spacing:.045em;color:#FFF3DC} .perch-app.ph-first .rd-count{font-family:var(--rd-num);font-variant-numeric:tabular-nums;color:var(--rd-gold);font-weight:350;font-size:.82em;letter-spacing:.02em;margin-left:.15em} .perch-app.ph-first .rd-list{display:flex;flex-direction:column} .perch-app.ph-first .rd-option{margin:0;padding:1.15em 0 .9em;border-top:var(--rd-rule);min-width:0} .perch-app.ph-first .rd-option:first-child{border-top:0;padding-top:.2em} .perch-app.ph-first .rd-option-ts{margin:0 0 .35em;color:var(--rd-gold);font-family:var(--rd-num);font-variant-numeric:tabular-nums;font-weight:350;font-size:.84em;line-height:1.6;letter-spacing:.03em;overflow-wrap:anywhere} .perch-app.ph-first .rd-option-ep{font-size:12px;margin:0 0 .35em} .perch-app.ph-first .rd-option-body{margin:.3em 0 0;color:#f5eddd;font-family:var(--rd-sans);font-weight:400;font-size:clamp(16px,1.3cqw,21px);line-height:1.78;letter-spacing:.018em;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-first .rd-status-group .perch-status-empty{margin:.6em 0 0;color:var(--rd-soft);font-size:.92em} .perch-app.ph-first .rd-status-pair{border-top:0;padding-top:0;margin:0 0 1em} .perch-app.ph-first .rd-status-groups .rd-option .rd-source{margin:.4em 0 0} .perch-app.ph-first .rd-cat{display:flex;flex-direction:column;gap:clamp(18px,2.4cqw,34px);min-width:0} .perch-app.ph-first .rd-cat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,3cqw,48px);align-items:start} .perch-app.ph-first .rd-entry{margin:0;padding:0;border:0;background:none;border-radius:0;min-width:0} .perch-app.ph-first .rd-cat-list{list-style:none;padding:0;margin:0} .perch-app.ph-first .rd-cat .perch-cat-row{margin:0;min-width:0} .perch-app.ph-first .rd-cat .perch-cat-item{appearance:none;position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:.2em;font:inherit;width:100%;text-align:left;padding:1em 2.2em 1em 0;border:0;border-top:var(--rd-rule);border-radius:0;background:none;color:#FFF3DC;cursor:pointer;white-space:normal;overflow-wrap:anywhere}` +
+      ` .perch-app.ph-first .rd-orig-rec .rd-step-meta{margin-top:.15em} .perch-app.ph-first .rd-orig-rec .rd-step-body{margin-top:.25em} .perch-app.ph-first .rd-source{margin:.5em 0 0;color:var(--rd-soft);font-family:var(--rd-num);font-size:.82em;line-height:1.7;letter-spacing:.02em;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-first .rd-src-toggle,.perch-app.ph-first .rd-source-btn{margin:.5em 0 .1em} .perch-app.ph-first .rd-contra{margin-top:1.6em} .perch-app.ph-first .rd-contradiction .perch-rel-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(14px,2.4cqw,36px);margin:.6em 0 0;align-items:start} .perch-app.ph-first .rd-contradiction .perch-rel-side{min-width:0;padding:0;border:0;background:none;border-radius:0} .perch-app.ph-first .rd-contradiction .perch-rel-side .step{margin-top:0} .perch-app.ph-first .rd-status-tabs{display:flex;flex-wrap:wrap;gap:.5em 1.1em;margin:0 0 1.3em} .perch-app.ph-first .rd-status-tab{appearance:none;border:var(--rd-rule);border-radius:999px;background:transparent;color:var(--rd-soft);font:inherit;font-size:.9em;line-height:1.4;letter-spacing:.04em;padding:.5em 1.1em;min-height:38px;cursor:pointer;white-space:nowrap} .perch-app.ph-first .rd-status-tab:hover{color:var(--rd-gold);border-color:#ffda9e66} .perch-app.ph-first .rd-status-tab.chosen{color:#FFF3DC;border-color:var(--rd-mint);background:#142f4555} .perch-app.ph-first .rd-more{display:inline-flex;margin:1em 0 0} .perch-app.ph-first .rd-status-groups{display:flex;flex-direction:column;gap:1.4em} .perch-app.ph-first .rd-status-group{margin:0;padding:1.35em clamp(16px,2.2cqw,30px) 1.1em;border:var(--rd-rule);border-radius:18px;background:linear-gradient(160deg,#122b4055,#0a1a2a44);min-width:0} .perch-app.ph-first .rd-group-title{margin:0 0 .8em;font-family:var(--rd-serif);font-weight:500;font-size:clamp(21px,1.7cqw,28px);line-height:1.6;letter-spacing:.045em;color:#FFF3DC} .perch-app.ph-first .rd-count{font-family:var(--rd-num);font-variant-numeric:tabular-nums;color:var(--rd-gold);font-weight:350;font-size:.82em;letter-spacing:.02em;margin-left:.15em} .perch-app.ph-first .rd-list{display:flex;flex-direction:column} .perch-app.ph-first .rd-option{margin:0;padding:1.15em 0 .9em;border-top:var(--rd-rule);min-width:0} .perch-app.ph-first .rd-option:first-child{border-top:0;padding-top:.2em} .perch-app.ph-first .rd-option-ts{margin:0 0 .35em;color:var(--rd-gold);font-family:var(--rd-num);font-variant-numeric:tabular-nums;font-weight:350;font-size:.84em;line-height:1.6;letter-spacing:.03em;overflow-wrap:anywhere} .perch-app.ph-first .rd-option-ep{font-size:12px;margin:0 0 .35em} .perch-app.ph-first .rd-option-body{margin:.3em 0 0;color:#f5eddd;font-family:var(--rd-sans);font-weight:400;font-size:clamp(16px,1.3cqw,21px);line-height:1.78;letter-spacing:.018em;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-first .rd-status-group .perch-status-empty{margin:.6em 0 0;color:var(--rd-soft);font-size:.92em} .perch-app.ph-first .rd-status-pair{border-top:0;padding-top:0;margin:0 0 1em} .perch-app.ph-first .rd-status-groups .rd-option .rd-source{margin:.4em 0 0} .perch-app.ph-first .rd-cat{display:flex;flex-direction:column;gap:clamp(18px,2.4cqw,34px);min-width:0} .perch-app.ph-first .rd-cat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,3cqw,48px);align-items:start} .perch-app.ph-first .rd-entry{margin:0;padding:0;border:0;background:none;border-radius:0;min-width:0} .perch-app.ph-first .rd-cat-list{list-style:none;padding:0;margin:0} .perch-app.ph-first .rd-cat .perch-cat-row{margin:0;min-width:0} .perch-app.ph-first .rd-cat .perch-cat-item{appearance:none;position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:.2em;font:inherit;width:100%;text-align:left;padding:1em 2.2em 1em 0;border:0;border-top:var(--rd-rule);border-radius:0;background:none;color:#FFF3DC;cursor:pointer;white-space:normal;overflow-wrap:anywhere}` +
       ` .perch-app.ph-first .rd-cat .perch-cat-item:hover{color:var(--rd-mint)} .perch-app.ph-first .rd-cat .perch-cat-item:after{content:"→";position:absolute;right:.1em;top:1em;color:var(--rd-mint);font-family:var(--rd-sans);font-size:.95em} .perch-app.ph-first .rd-cat .perch-cat-item:hover:after{color:var(--rd-gold)} .perch-app.ph-first .rd-cat .perch-cat-person{flex-direction:row;align-items:baseline;justify-content:space-between;gap:.4em 1em;flex-wrap:wrap} .perch-app.ph-first .rd-cat .perch-cat-name{display:inline-block;color:var(--rd-gold);font-family:var(--rd-serif);font-weight:500;font-size:clamp(17px,1.35cqw,21px);letter-spacing:.045em;line-height:1.7;margin:0} .perch-app.ph-first .rd-cat .perch-cat-ts{color:var(--rd-soft);font-family:var(--rd-num);font-variant-numeric:tabular-nums;font-size:.78em;line-height:1.7;margin:0;white-space:nowrap} .perch-app.ph-first .rd-cat .perch-cat-body{display:block;width:100%;color:#FFF3DC;font-family:var(--rd-sans);font-weight:400;font-size:clamp(16px,1.22cqw,19px);line-height:1.78;letter-spacing:.018em;margin:.1em 0 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-first .rd-cat .perch-cat-refs{display:block;color:var(--rd-soft);font-family:var(--rd-num);font-variant-numeric:tabular-nums;font-size:.78em;line-height:1.75;letter-spacing:.02em;margin-top:.25em;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-first .rd-cat .perch-cat-h{margin:0 0 .55em;font-family:var(--rd-serif);font-weight:500;font-size:clamp(21px,1.63cqw,27px);line-height:1.6;letter-spacing:.045em;color:#FFF3DC} .perch-app.ph-first .rd-cat .perch-cat-empty{margin:.4em 0 .2em;color:var(--rd-soft);font-size:.9em;letter-spacing:.03em} .perch-app.ph-first .rd-self{padding:clamp(18px,2.4cqw,30px);border:var(--rd-rule);border-radius:18px;background:linear-gradient(160deg,#122b4055,#0a1a2a44);min-width:0} .perch-app.ph-first .rd-self-title{margin:0 0 .7em} .perch-app.ph-first .rd-self-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(16px,2.4cqw,34px);align-items:start} .perch-app.ph-first .rd-reading .perch-cat-detail{margin:0;padding:clamp(18px,2.4cqw,32px);border:var(--rd-rule);border-radius:20px;background:linear-gradient(160deg,#163248,#0c1e31);box-shadow:0 18px 66px #030c1955;min-width:0} .perch-app.ph-first .rd-reading .perch-cat-detail .perch-cat-h{margin:0 0 .6em;font-family:var(--rd-serif);font-weight:500;font-size:clamp(20px,1.7cqw,26px);letter-spacing:.045em;line-height:1.6;color:#FFF3DC} .perch-app.ph-first .rd-reading .perch-cat-detail .perch-cat-kind{margin:0 0 .7em;color:var(--rd-mint);font-size:.9em;letter-spacing:.04em} .perch-app.ph-first .rd-reading .perch-cat-detail .perch-cat-field{margin:.35em 0;color:var(--rd-soft);font-size:.9em;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word} .perch-app.ph-first .rd-reading .perch-cat-detail .perch-cat-related{margin-top:1.2em;padding-top:1em;border-top:var(--rd-rule)} .perch-app.ph-first .rd-reading .perch-cat-detail .perch-cat-related .perch-cat-h{font-size:clamp(17px,1.3cqw,21px);margin-bottom:.5em} .perch-app.ph-first .rd-reading .perch-cat-detail .perch-cat-list{list-style:none;margin:0;padding:0} .perch-app.ph-first .rd-reading .perch-cat-detail .perch-cat-row{margin:0;padding:.8em 0;border-top:var(--rd-rule)}` +
       ` .perch-app.ph-first .rd-reading .perch-cat-detail .perch-cat-name{color:var(--rd-gold);font-family:var(--rd-serif);font-weight:500;letter-spacing:.045em;margin-right:.6em} .perch-app.ph-first .rd-reading .perch-cat-detail .perch-cat-body{display:block;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:.2em 0 0;color:#FFF3DC;line-height:1.78} .perch-app.ph-first .rd-reading .perch-cat-detail .perch-cat-refs{display:block;color:var(--rd-soft);font-family:var(--rd-num);font-size:.8em;margin-top:.2em;overflow-wrap:anywhere} @container perchpage (max-width:850px){.perch-app.ph-first .rd-reader{display:block;margin-top:10px;padding-bottom:48px} .perch-app.ph-first .rd-side{position:static;display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;margin:0 0 1.5em;min-width:0} .perch-app.ph-first .rd-side-links{order:3;flex:1 0 100%;margin-top:0;display:flex;flex-direction:row;flex-wrap:wrap;gap:2px 2cqw;border-bottom:var(--rd-rule);padding-bottom:4px} .perch-app.ph-first .rd-side-link{width:auto;height:auto;padding:.5em 0;font-size:.94em;gap:.45em} .perch-app.ph-first .rd-side-link.chosen:after{display:none} .perch-app.ph-first .rd-home-link{margin-top:0} .perch-app.ph-first .rd-journal{width:min(100%,86cqw);margin-left:0;padding-bottom:48px} .perch-app.ph-first .rd-reading{max-width:none}} @container perchpage (max-width:700px){.perch-app.ph-first .rd-cat-grid{grid-template-columns:minmax(0,1fr);gap:22px} .perch-app.ph-first .rd-self-groups{grid-template-columns:minmax(0,1fr);gap:18px} .perch-app.ph-first .rd-title{font-size:clamp(30px,7cqw,44px)}} @container perchpage (max-width:600px){.perch-app.ph-first .rd-page{font-size:16px} .perch-app.ph-first .rd-journal{width:100%;padding-top:6px} .perch-app.ph-first .rd-journal .rd-title{font-size:34px} .perch-app.ph-first .rd-reading .rd-title{font-size:32px} .perch-app.ph-first .rd-log{grid-template-columns:75px minmax(0,1fr)} .perch-app.ph-first .rd-time{font-size:15px} .perch-app.ph-first .rd-time:before{right:.76em} .perch-app.ph-first .rd-time i{right:.42em} .perch-app.ph-first .rd-log h3.perch-day-body{font-size:20px} .perch-app.ph-first .rd-top{gap:1.1em;flex-wrap:wrap} .perch-app.ph-first .rd-calendar{gap:10px;font-size:13px} .perch-app.ph-first .rd-page .evidence{font-size:12px} .perch-app.ph-first .rd-ov .facts{gap:.3em} .perch-app.ph-first .rd-ov .rd-fact{padding:1em .4em} .perch-app.ph-first .rd-ov .rd-fact b{font-size:26px} .perch-app.ph-first .rd-search{flex-direction:column;align-items:flex-start;gap:.35em} .perch-app.ph-first .rd-search input{width:100%} .perch-app.ph-first .rd-contradiction .perch-rel-pair{grid-template-columns:minmax(0,1fr);gap:1em} .perch-app.ph-first .rd-step{padding-left:1.3em;margin-left:.15em} .perch-app.ph-first .rd-self{padding:18px}} @container perchpage (max-width:400px){.perch-app.ph-first .rd-log{grid-template-columns:70px minmax(0,1fr)} .perch-app.ph-first .rd-side-link{font-size:14px} .perch-app.ph-first .rd-calendar{gap:6px} .perch-app.ph-first .rd-ov .rd-fact{padding:.9em .3em}} @media (prefers-reduced-motion:reduce){.perch-app.ph-first .rd-page *{transition:none!important;animation:none!important}}`;
 
