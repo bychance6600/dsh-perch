@@ -1,5 +1,7 @@
-## 未发布
+## 0.6.3（2026-12-19）
 
+- **时间注入移出缓存前缀（core-229，老版本最后一次修复）**：`nowLine` 不再写进身份文档 / 系统提示词前缀；改为她的 agent 的 scoped 动态上下文 `perch:time`（`systemPrompt.context({ name: 'perch:time', order: 9000, interpolate: false, required: true })`，每轮现算，**分钟精度保留**）。身份前缀跨分钟逐字不变，缓存前缀不再被每分钟的「现在 HH:MM」重写；不写账本/事件，不改人格与权限；宿主没有 `sp.context` 时跳过，不退回 section。
+- **适配 DSH 0.3 / 0.4（721b1c9 / 8acde67）**：`engines.dsh` 放宽为 `>=0.2.0-rc.1 <0.5.0-0`；信任栅栏 requestRejection→admit 兜底、路由 auth:required、`restrict` view→getAll 兜底与 known inherited tools、proactive hiddenMessage source + openStepAt 回合坐标；预取段补 order，修 DSH 0.3.0 下 system/message 非 JSON 序列化数据。
 - **热修同步（core-045，2026-12-13）**：主树修好的 pastclaims 误伤同步到本稳定副本——过去断言降档只认**第一人称经历类**否定（我没去过/见过/吃过/玩过/听过/读过/养过/写过/喝过/认识/答应过/收到过），不再认「我没说/问/做/去/见/听/提/聊/加/用」这类日常澄清；「从/从来没」限定主语为「我」，第三人称故事不再被当成她的记忆断言。降档文案从「这个我真想不起来了，你从头说一句？」改成「这句我记不清了，你提我一句？」。备份：`lib/pastclaims.js.bak-20261213-core045`、`test/m2-m5d-claims.test.mjs.bak-20261213-core045`、`test/channel-router.test.mjs.bak-20261213-core045`。
 
 ## 0.6.2（2026-12-12）
