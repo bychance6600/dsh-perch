@@ -122,6 +122,7 @@ function fakeFetch(urls, over = {}) {
     if (url.startsWith('/perch/api/entry')) return resJ({ ok: true, mode: 'first', reason: 'no-binding' });
     if (url === C) return resJ(over.catalog || CAT);
     if (url.startsWith(CR + '?')) { if (over.refFail) return resJ(over.refFail); return resJ(over.ref || refOf(u(url).searchParams.get('ref'))); }
+    if (url.startsWith('/perch/api/sources')) { const ids = (u(url).searchParams.get('ids') || '').split(',').filter(Boolean); return resJ({ ok: true, items: ids.map((id) => ({ id, ts: '2026-12-15T00:00:00Z', type: 'utterance', action: 'say', source: { kind: 'her', channel: 'qq' } })), missing: [] }); }
     return resJ({ ok: false });
   };
 }
@@ -143,7 +144,7 @@ test('client: 图谱入口含实体；加载一次；别名显示名不为 perso
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   assert.equal(urls.filter((x) => x === C).length, 1);
   const out = text(el);
-  for (const s of ['人物', '实体', '她自己', '老周', '未命名人物', when('2026-12-14T08:00:00.000Z'), '2026年12月14日', '2026年12月13日', '印象正文一', '印象正文二', '陈述正文', '边界正文', '里程碑', '节点正文', '引用：e1']) assert.ok(out.includes(s), s);
+  for (const s of ['人物', '实体', '她自己', '老周', '未命名人物', when('2026-12-14T08:00:00.000Z'), '2026年12月14日', '2026年12月13日', '印象正文一', '印象正文二', '陈述正文', '边界正文', '里程碑', '节点正文', '出处：来自她 · QQ · ' + when('2026-12-15T00:00:00Z')]) assert.ok(out.includes(s), s);
   assert.ok(!out.includes('2026-12-14T08:00:00.000Z'), '不露原始时间戳');
   assert.ok(all(el, (e) => e.type === 'h2').some((h) => text(h.props.children) === '里程碑'));
   assert.ok(!out.includes('p1') && !out.includes('p2'));
@@ -165,19 +166,21 @@ test('client: 点人物/印象/她自己 → fetchCatalogRef 一次并显示 kin
   assert.ok(text(el).includes('正在读…'));
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   let d = detail();
-  for (const s of ['类型：人物（person）', 'personId：p1', 'lastTs：' + when('2026-12-14T08:00:00.000Z'), '关联印象', '印象正文一', '引用：e1']) assert.ok(d.includes(s), s);
+  for (const s of ['类型：人物', '人物：老周', '最近出现：' + when('2026-12-14T08:00:00.000Z'), '关联印象', '印象正文一', '出处：来自她 · QQ · ' + when('2026-12-15T00:00:00Z')]) assert.ok(d.includes(s), s);
   assert.ok(!d.includes('2026-12-14T08:00:00.000Z'), '详情时间也自然中文');
+  assert.ok(!d.includes('personId') && !d.includes('lastTs') && !d.includes('p1') && !d.includes('（person）') && !d.includes('e1'), '详情不露英文字段名/原始 ID');
   assert.ok(!d.includes('印象正文二') && !d.includes('陈述正文'));
   click('perch-cat-item perch-cat-impression', 0);
   assert.equal(urls.filter((x) => x.startsWith(CR + '?')).length, 2);
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   d = detail();
-  for (const s of ['类型：印象（impression）', 'body：印象正文一', 'subject：p1', 'ts：' + when('2026-12-15T00:00:00.000Z'), 'refs：e1', 'status：stated']) assert.ok(d.includes(s), s);
+  for (const s of ['类型：印象', '内容：印象正文一', '关于：老周', '时间：' + when('2026-12-15T00:00:00.000Z'), '出处：来自她 · QQ · ' + when('2026-12-15T00:00:00Z'), '状态：原话']) assert.ok(d.includes(s), s);
+  assert.ok(!d.includes('subject') && !d.includes('stated') && !d.includes('p1') && !d.includes('e1'), '详情中文字段名/可读出处');
   click('perch-cat-item perch-cat-milestones', 0);
   assert.equal(urls.filter((x) => x.startsWith(CR + '?')).length, 3);
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   d = detail();
-  for (const s of ['类型：里程碑（milestone）', 'body：节点正文', 'ts：2026年12月14日']) assert.ok(d.includes(s), s);
+  for (const s of ['类型：里程碑', '内容：节点正文', '时间：2026年12月14日']) assert.ok(d.includes(s), s);
   const urls2 = [];
   L.sandbox.fetch = async (url) => { urls2.push(url); if (url.startsWith(CR + '?')) return resJ(refOf(u(url).searchParams.get('ref'))); if (url === C) return resJ(CAT); return resJ({ ok: false }); };
   const a = await r.api.fetchCatalogRef('老周');
@@ -237,7 +240,7 @@ test('client: 空目录三区提示；失败态与空分开；ref 打不开且�
   pendingRef[1](refOf('im1')); await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   pendingRef[0](refOf('p1')); await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   out = text(find(el, (e) => e.props && e.props.className === 'perch-cat-detail'));
-  assert.ok(out.includes('类型：印象（impression）') && !out.includes('类型：人物（person）'));
+  assert.ok(out.includes('类型：印象') && !out.includes('类型：人物'));
 });
 test('static: scoped CSS, plain text, no html sink/links/document.body, no forbidden wording', () => {
   const L = loadClient(); const { css } = renderer(L.captured, L.sandbox);
