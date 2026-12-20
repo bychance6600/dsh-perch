@@ -342,6 +342,24 @@ test('V18：系统记录的其他 JSON 与坏别名载荷不裸露，退回可�
   for (const bad of ['{', '}', 'extractor_version', 'payload', '"kind"', 'p-secret', 'belief', '42']) assert.ok(!out.includes(bad), '不露内部载荷：' + bad);
 });
 
+test('NOTES 加固：合法 JSON 标量的系统记录也兜底；proposed 缺字段走兜底；普通对话的 JSON 标量仍原样', async () => {
+  const sys = { kind: 'system', person_id: null };
+  const rows = [
+    aliasEv('s1', 'derived', '42', sys),
+    aliasEv('s2', 'derived', 'true', sys),
+    aliasEv('s3', 'derived', '"text"', sys),
+    aliasEv('s4', 'derived', 'null', sys),
+    aliasEv('s5', 'entity-alias-proposed', JSON.stringify({ alias: '   ' }), sys),
+    aliasEv('s6', 'utterance', '42', { kind: 'her', person_id: null }),
+  ];
+  const bodies = Object.fromEntries(rows.map((r) => [r.body.id, r.body]));
+  const { out, logs } = await showToday(rows.map((r) => r.item), bodies);
+  for (const i of [0, 1, 2, 3]) assert.ok(logs[i].includes('系统做了一件事'), '合法 JSON 标量不裸露 #' + i + ': ' + logs[i]);
+  assert.ok(logs[4].includes('收到一个别名提议'), 'proposed 缺字段走兜底：' + logs[4]);
+  assert.ok(logs[5].includes('42'), '普通对话原样保留');
+  for (const bad of ['"text"', 'true', 'null']) assert.ok(!logs.slice(0, 4).some((s) => s.includes(bad)), '不露标量 JSON：' + bad);
+});
+
 test('static: no html sink/links, CSS stays under .perch-app', () => {
   const { code, captured, sandbox } = loadClient(); const { css } = renderer(captured, sandbox);
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body']) assert.ok(!code.includes(bad), bad);

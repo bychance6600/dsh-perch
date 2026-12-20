@@ -112,7 +112,8 @@ export function createWakeRuntime(deps = {}) {
         if (!ev) return { ok: false, action: 'error', why: 'timeout-event' };
         // 先同步清掉在飞状态再写：await 期间迟到的 whenIdle 回调不再给同一个 claim 写 ok；写失败则恢复，下一 tick 再试。
         inFlight = null;
-        try { await d.append(ev); } catch { if (!inFlight) inFlight = old; return { ok: false, action: 'error', why: 'append-timeout' }; }
+        try { await d.append(ev); } catch { if (!disposed && !inFlight) inFlight = old; return { ok: false, action: 'error', why: 'append-timeout' }; }
+        if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
         timeouts.push(claimId);
       }
       if (inFlight) return done({ ok: true, action: 'skip', why: 'in-flight' });
@@ -144,10 +145,10 @@ export function createWakeRuntime(deps = {}) {
 
       // 4) 领取落账（wake-opportunity）；写失败不发 followup。
       try { await d.append(claim.event); } catch { return done({ ok: false, action: 'error', why: 'append-claim' }); }
+      if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
 
       // 5) 取世界 + 逛一屏结算（缺省无素材：不采、不扣、不阻断）。采集失败/抛错不扣次。
       let world = null;
-      if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
       if (isFn(d.collectWorld)) { try { world = await d.collectWorld({ claimId, date, minute, nowMs: now }); } catch { world = null; } }
       let roam = null;
       if (isObj(world) && isFn(d.worldState) && isFn(d.saveWorldState)) {
@@ -163,7 +164,16 @@ export function createWakeRuntime(deps = {}) {
       // 6) 取世界后、followup 前复查：现读时钟、agent.status 与最新账本（owner 真人 utterance < ownerActiveWindowMin → 不叫）。
       const checkedAt = nowOf();
       const checkNow = Number.isFinite(checkedAt) ? checkedAt : now;
-      const latest = (await readEventsSafe()) || events;
+      const latest = await readEventsSafe();
+      if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
+      if (!latest) {
+        // 复查读不到最新账本：不能拿领取前的旧事件冒充复查结果（期间主人可能已发言）→ 不叫醒，按 abandoned 落账
+        const ev = wakeOutcomeEvent({ claimId, outcome: 'abandoned', ts: checkNow });
+        if (!ev) return done({ ok: false, action: 'error', why: 'abandoned-event' });
+        if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
+        try { await d.append(ev); } catch { return done({ ok: false, action: 'error', why: 'append-abandoned' }); }
+        return done({ ok: true, action: 'abandoned', why: 'events-unavailable', claimId, roam });
+      }
       // S4 BLOCK 修复：取世界后重新取 agent（可能已掉线/切换）；取不到或接口不全按 busy 处理 → 走 abandoned，不向过期 agent 发 followup。
       let agentNow = null;
       try { agentNow = d.agent(); } catch { agentNow = null; }
@@ -177,6 +187,7 @@ export function createWakeRuntime(deps = {}) {
         const why = (re && re.why) || 'recheck';
         const ev = wakeOutcomeEvent({ claimId, outcome: 'abandoned', ts: checkNow });
         if (!ev) return done({ ok: false, action: 'error', why: 'abandoned-event' });
+        if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
         try { await d.append(ev); } catch { return done({ ok: false, action: 'error', why: 'append-abandoned' }); }
         return done({ ok: true, action: 'abandoned', why, claimId, roam });
       }
@@ -184,6 +195,7 @@ export function createWakeRuntime(deps = {}) {
       // 7) 选本轮上下文（缺省空候选 → 仍写合法 wake-context-selected；不造话题、不写 intention-created）。
       let ctxIn = {};
       if (isFn(d.context)) { try { const got = await d.context({ claimId, date, events: latest, world, nowMs: now }); if (isObj(got)) ctxIn = got; } catch { ctxIn = {}; } }
+      if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
       let sel;
       try {
         sel = selectContextForClaim({
@@ -192,11 +204,14 @@ export function createWakeRuntime(deps = {}) {
         });
       } catch { sel = null; }
       if (!sel || sel.ok !== true || !sel.event) return done({ ok: false, action: 'error', why: 'select-context', claimId, roam });
+      if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
       try { await d.append(sel.event); } catch { return done({ ok: false, action: 'error', why: 'append-context', claimId, roam }); }
+      if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
 
       // 8) 她自己的回合内容：固定前缀 + 可选事实处境（催词由 buildOwnTurnContent 拒 → 不发）。
       let situation;
       if (isFn(d.situation)) { try { const s = await d.situation({ claimId, date, selected: sel.selected, world, nowMs: now }); if (typeof s === 'string') situation = s; } catch { situation = undefined; } }
+      if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
       const contentRes = buildOwnTurnContent(situation === undefined ? {} : { context: situation });
       if (!contentRes || contentRes.ok !== true || typeof contentRes.content !== 'string') return done({ ok: false, action: 'error', why: (contentRes && contentRes.reason) || 'bad-content', claimId, roam });
       if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });

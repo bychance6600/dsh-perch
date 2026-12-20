@@ -7,7 +7,7 @@
  *   { ok:false, degraded:true, reasons:[...], policy }，不给 bytes；调用方据此只跑词面层。永不抛。
  * - 这里只负责「资产在不在、完不完整」；把资产变成 embed（rerankL1 / search 的 embed 注入）不在本模块范围内。
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { ASSET_POLICY, manifestProblems, verifyAsset } from './vecasset.js';
 
@@ -70,7 +70,12 @@ export function loadVectorAsset(root) {
     const assetPath = path.join(base, file);
     let bytes;
     try {
-      bytes = readFileSync(assetPath);
+      // 只做字符串检查挡不住符号链接：资产真实路径必须仍落在真实根目录内的那个文件名上（逃出 → 降级，不读外部字节）
+      const realBase = realpathSync(base);
+      let realAsset;
+      try { realAsset = realpathSync(assetPath); } catch (cause) { return fail([`资产文件 ${file} 读取失败：${reasonOf(cause)}`]); }
+      if (realAsset !== path.join(realBase, file)) return fail(['manifest.file 指向根目录之外（符号链接逃逸）']);
+      bytes = readFileSync(realAsset);
     } catch (cause) {
       return fail([`资产文件 ${file} 读取失败：${reasonOf(cause)}`]);
     }

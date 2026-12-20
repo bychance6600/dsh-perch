@@ -30,7 +30,11 @@ function pidAlive(pid) {
 
 function readLock(fsi, lockFile) {
   let raw;
-  try { raw = fsi.readFileSync(lockFile, 'utf8'); } catch { return { gone: true }; }
+  try { raw = fsi.readFileSync(lockFile, 'utf8'); } catch (cause) {
+    // 只有 ENOENT 才是「刚被释放」；其它读错误（权限 / IO）不可当作锁不在，交给循环按忙等待到期
+    if (cause?.code === 'ENOENT') return { gone: true };
+    return { raw: null, lock: null, unreadable: true };
+  }
   try {
     const j = JSON.parse(raw);
     if (j !== null && typeof j === 'object' && !Array.isArray(j) && typeof j.pid === 'number' && Number.isFinite(j.ts) && isStr(j.token)) return { raw, lock: j };
@@ -49,8 +53,14 @@ function tryCreate(fsi, lockFile, payload) {
   try {
     fsi.writeSync(fd, JSON.stringify(payload));
     fsi.fsyncSync(fd);
-  } finally {
+  } catch (cause) {
+    // 建了锁却写不进内容：关掉并删掉自己刚建的空/半截锁，不给下一个竞争者留一次无谓的陈旧回收
     try { fsi.closeSync(fd); } catch { /* 忽略 */ }
+    fd = undefined;
+    try { fsi.unlinkSync(lockFile); } catch { /* 忽略 */ }
+    throw cause;
+  } finally {
+    if (fd !== undefined) try { fsi.closeSync(fd); } catch { /* 忽略 */ }
   }
   return 'ok';
 }
@@ -59,23 +69,35 @@ function acquire(fsi, lockFile, o, deadline, token) {
   for (;;) {
     const made = tryCreate(fsi, lockFile, { pid: o.pid, ts: o.now(), token });
     if (made === 'ok') return true;
+    let retryNow = false;
     if (made === 'exists') {
       const got = readLock(fsi, lockFile);
-      if (got.gone) continue;
-      if (!got.lock || o.now() - got.lock.ts > o.staleMs || o.isPidAlive(got.lock.pid) === false) {
-        let again = null;
-        try { again = fsi.readFileSync(lockFile, 'utf8'); } catch { continue; }
-        if (again !== got.raw) continue; // 只清与刚读到内容一致的旧锁
-        try { fsi.unlinkSync(lockFile); } catch { /* 忽略 */ }
-        continue;
+      if (got.gone) retryNow = true;
+      else if (!got.unreadable) {
+        let stale = false;
+        if (!got.lock) {
+          // 坏内容：可能是别人刚建锁、内容还没写完。只有文件本身够老才回收（见下方 core-261 加固）
+          try { const st = fsi.statSync(lockFile); stale = o.now() - st.mtimeMs > o.staleMs; } catch (cause) { if (cause?.code === 'ENOENT') retryNow = true; }
+        } else {
+          stale = o.now() - got.lock.ts > o.staleMs || o.isPidAlive(got.lock.pid) === false;
+        }
+        if (stale) {
+          let again = null;
+          try { again = fsi.readFileSync(lockFile, 'utf8'); } catch (cause) { if (cause?.code === 'ENOENT') retryNow = true; }
+          if (again !== null && again === got.raw) { // 只清与刚读到内容一致的旧锁
+            try { fsi.unlinkSync(lockFile); } catch { /* 忽略 */ }
+            retryNow = true;
+          } else if (again !== null) retryNow = true; // 内容换了：重新读，不删
+        }
       }
     }
+    // 任何分支（含陈旧回收 / gone / 读失败）都不得绕过等待期限
     if (o.now() >= deadline) {
       const err = new Error('账本追加等待文件锁超时');
       err.code = 'ELOCKTIMEOUT';
       throw err;
     }
-    o.sleep(o.pollMs);
+    if (!retryNow) o.sleep(o.pollMs);
   }
 }
 

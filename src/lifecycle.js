@@ -42,7 +42,10 @@ function pidAlive(pid) {
 /** 陈旧锁回收：持锁 pid 不是活进程（且不是自己）或锁文件够老 → 删锁重试。 */
 function lockIsStale(lockFile) {
   let st;
-  try { st = fs.statSync(lockFile); } catch { return true; }
+  try { st = fs.statSync(lockFile); } catch (cause) {
+    // ENOENT = 刚被释放（不是陈旧）；其它错误也不该盲删锁
+    return false;
+  }
   if (Date.now() - st.mtimeMs > LOCK_STALE_MS) return true;
   try {
     const holder = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
@@ -51,21 +54,25 @@ function lockIsStale(lockFile) {
   return false;
 }
 
-/** 跨进程互斥：`open(..., 'wx')` 建锁；同步等待（临界区是毫秒级同步 fs）。拿不到锁抛 ELOCKTIMEOUT。 */
+/** 跨进程互斥：`open(..., 'wx')` 建锁；同步等待（临界区是毫秒级同步 fs）。拿不到锁抛 ELOCKTIMEOUT。返回本次锁的 token。 */
 function acquireLock(lockFile) {
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
   const deadline = Date.now() + LOCK_WAIT_MS;
+  const token = randomUUID();
   for (;;) {
     try {
       const fd = fs.openSync(lockFile, 'wx');
-      try { fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() })); } catch { /* 锁内容只是线索，写不进不影响互斥 */ }
+      try { fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now(), token })); } catch { /* 锁内容只是线索，写不进不影响互斥 */ }
       try { fs.closeSync(fd); } catch { /* 忽略 */ }
-      return;
+      return token;
     } catch (cause) {
       // EEXIST：锁在别人手里。Windows 上锁文件刚被释放时 open 还可能瞬时 EPERM/EBUSY（删除挂起），同样按「再等一会儿」处理。
       const busy = cause && (cause.code === 'EPERM' || cause.code === 'EBUSY' || cause.code === 'EACCES');
       if (!cause || (cause.code !== 'EEXIST' && !busy)) throw cause;
-      if (cause.code === 'EEXIST' && lockIsStale(lockFile)) { try { fs.rmSync(lockFile, { force: true }); } catch { /* 别人先删了 */ } continue; }
+      if (cause.code === 'EEXIST' && lockIsStale(lockFile)) {
+        try { fs.rmSync(lockFile, { force: true }); } catch { /* 别人先删了 / 删不动：按等待期限处理 */ }
+      }
+      // 无论删没删成，都不得绕过等待期限（锁持续删不掉时以 ELOCKTIMEOUT 退出，不占死启动线程）
       if (Date.now() >= deadline) {
         const err = new Error('运行标记的互斥锁等待超时');
         err.code = 'ELOCKTIMEOUT';
@@ -76,10 +83,18 @@ function acquireLock(lockFile) {
   }
 }
 
+/** 只删自己 token 的锁：绝不按路径无条件删（防删除已经换主的新锁）。 */
+function releaseLock(lockFile, token) {
+  try {
+    const holder = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    if (holder && holder.token === token) fs.rmSync(lockFile, { force: true });
+  } catch { /* 锁已不在 / 读不懂：不删 */ }
+}
+
 function withMarkerLock(file, fn) {
   const lockFile = `${file}.lock`;
-  acquireLock(lockFile);
-  try { return fn(); } finally { try { fs.rmSync(lockFile, { force: true }); } catch { /* 释放失败只留下会被判陈旧的锁 */ } }
+  const token = acquireLock(lockFile);
+  try { return fn(); } finally { releaseLock(lockFile, token); }
 }
 
 /** 当前标记是不是 expect 那一次启动写下的：三项（instanceId / pid / startedAt）全等才算。 */

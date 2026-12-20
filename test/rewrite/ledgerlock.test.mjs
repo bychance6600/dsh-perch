@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -137,9 +137,38 @@ test('锁原语：wx 建锁 {pid,ts,token}；活锁忙不改它；坏锁/超时�
     JSON.stringify({ pid: process.pid, ts: Date.now() - 10 * 60 * 1000, token: 'old' }),
   ]) {
     writeFileSync(lockFile, stale, 'utf8');
+    // 坏内容可能只是别的进程刚建锁、内容还没写完：只有文件本身够老才当陈旧锁回收
+    const old = new Date(Date.now() - 10 * 60 * 1000);
+    utimesSync(lockFile, old, old);
     assert.equal(withLedgerAppendLock(file, () => 'reclaimed'), 'reclaimed');
     assert.equal(existsSync(lockFile), false);
   }
+  // 刚写下、内容还没写完的锁不能被当坏锁删掉（否则两个进程同时进临界区）
+  writeFileSync(lockFile, '{broken', 'utf8');
+  assert.throws(() => withLedgerAppendLock(file, () => 'never', { timeoutMs: 30, pollMs: 5 }), (error) => error.code === 'ELOCKTIMEOUT');
+  assert.equal(readFileSync(lockFile, 'utf8'), '{broken');
+  rmSync(lockFile);
+  // 读锁持续非 ENOENT 失败（权限 / IO）：按忙等待到期，不空转
+  let clock = 1000, sleeps = 0;
+  const angryFs = {
+    openSync() { const e = new Error('busy'); e.code = 'EEXIST'; throw e; },
+    readFileSync() { const e = new Error('denied'); e.code = 'EACCES'; throw e; },
+    unlinkSync() { throw new Error('must not unlink'); },
+  };
+  assert.throws(() => withLedgerAppendLock(file, () => 'never', { timeoutMs: 50, pollMs: 10, now: () => { clock += 10; return clock; }, sleep: () => { sleeps += 1; }, fsImpl: angryFs }), (error) => error.code === 'ELOCKTIMEOUT');
+  assert.ok(sleeps > 0, '读失败走等待，不空转');
+  // tryCreate 写/fsync 抛错：自己刚建的空锁要清掉，不留给下一个竞争者回收
+  let unlinked = false, closed = false;
+  const badWriteFs = {
+    openSync() { return 7; },
+    writeSync() { throw new Error('ENOSPC'); },
+    fsyncSync() {},
+    closeSync() { closed = true; },
+    unlinkSync() { unlinked = true; },
+  };
+  assert.throws(() => withLedgerAppendLock(file, () => 'never', { timeoutMs: 50, pollMs: 10, fsImpl: badWriteFs }), /ENOSPC/);
+  assert.equal(closed, true, '先关 fd');
+  assert.equal(unlinked, true, '再删自己刚建的锁');
 
   writeFileSync(lockFile, JSON.stringify({ pid: process.pid, ts: Date.now(), token: 'dead' }), 'utf8');
   assert.equal(withLedgerAppendLock(file, () => 'dead-ok', { isPidAlive: () => false }), 'dead-ok');

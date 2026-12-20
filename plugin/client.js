@@ -276,6 +276,7 @@ window.__ModuleLoader__.load({
       if (/^wake-context-selected\s/.test(raw)) return '为这次开口翻了翻记得的事';
       for (const [re, fn] of RD_LEGACY) if (re.test(raw)) return fn(raw);
       if (/^\s*[\[{]/.test(raw)) return '系统做了一件事'; // 解析不了（如被截断）的 JSON 残片也不直接摆给用户
+      try { JSON.parse(raw); return '系统做了一件事'; } catch { /* 不是 JSON：继续按普通文本判 */ } // 合法 JSON 标量（42 / true / "x" / null）同样不直接摆
       if (/^[a-z][a-z0-9_-]*(?::|#)/.test(raw)) return '系统做了一件事';
       return raw;
     }
@@ -717,12 +718,13 @@ window.__ModuleLoader__.load({
     function displayName(personId, aliases, people, fallback) {
       const names = []; try { if (aliases && typeof aliases === 'object') for (const k of Object.keys(aliases)) if (k.trim() !== '' && aliases[k] === personId) names.push(k); } catch { /* keep */ }
       if (names.length > 0) return names.join('/');
+      // 节点自己带回的最近名（fallback）比挂载时缓存的目录名新：先取它，缓存目录只作兜底
+      if (typeof fallback === 'string' && fallback.trim() !== '') return fallback;
       try {
         if (Array.isArray(people)) {
           for (const p of people) if (p && p.personId === personId && typeof p.name === 'string' && p.name.trim() !== '') return p.name;
         } else if (people && typeof people === 'object' && typeof people[personId] === 'string' && people[personId].trim() !== '') return people[personId];
       } catch { /* keep */ }
-      if (typeof fallback === 'string' && fallback.trim() !== '') return fallback;
       return '未命名人物';
     }
     function entLabel(personId, aliases, people) {

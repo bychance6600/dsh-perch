@@ -766,7 +766,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
 }
 
 /** A11（refs 贯通）：上下文 refs 快照。按她的会话记「流经她上下文、已落账的事件 id」：
- *  perch_recall 的命中条目（可引用的）、写类工具返回的 eventId、读/看/听返回的 seenId、留话返回的 intentId。
+ *  perch_recall 的命中条目（可引用的）、写类工具返回的 eventId、读/看/听返回的 seenId（不含留话自己的 intentId）。
  *  只是上下文的派生快照（有界、可丢、不落盘、丢了不影响账本），不是第二份真相；outputCheck 仍逐条核对账本存在性。
  *  键 = 宿主给的 agent 会话（exec.agent.id，缺则 exec.agent.session.id）。宿主没给 agent（直调/旧单测）→ undefined，维持 core-235 口径；
  *  给了 agent → 数组（可能为空）：本次外发一律走 outboundflow→outputCheck，上下文里没有可引用的出处就按 outputCheck 加「（我不确定）」。 */
@@ -805,9 +805,9 @@ function rememberContextRefs(name, result, exec, refsMemo) {
       if (typeof result.eventId === 'string' && result.eventId !== '') add.push(result.eventId);
     } else if (name === 'perch_read' || name === 'perch_watch' || name === 'perch_hear') {
       if (typeof result.seenId === 'string' && result.seenId !== '') add.push(result.seenId);
-    } else if (name === 'perch_say') {
-      if (typeof result.intentId === 'string' && result.intentId !== '') add.push(result.intentId);
     }
+    // 注意：perch_say 留话返回的 intentId 不回填进上下文——否则一条「（我不确定）」的留话会给自己颁发引用，
+    // 下一句凭它通过 outputCheck 不再加不确定前缀（自举效应）。只能引用别人/别处已落账的材料。
     if (add.length === 0) return;
     const prev = Array.isArray(refsMemo.get(key)) ? refsMemo.get(key) : [];
     const next = prev.slice();

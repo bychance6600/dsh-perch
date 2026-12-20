@@ -97,7 +97,7 @@ test('A11-上下文来源：perch_recall 命中（可引用）进入上下文 �
   assert.equal(m.calls.length, 4, '四次发送，无重复');
 });
 
-test('A11-写入回填：perch_remember 的 eventId / perch_say 留话的 intentId 进入上下文；不同会话互不串', async (t) => {
+test('A11-写入回填：perch_remember 的 eventId 进入上下文；不同会话互不串', async (t) => {
   const { dir, ledgerFile, indexFile } = tmp(t, 'write');
   const m = mount({ ledgerFile, indexFile, workspaceRoot: dir, conversation: { kind: 'owner', id: null } });
   const A = { id: 'her-a' }, B = { id: 'her-b' };
@@ -113,7 +113,7 @@ test('A11-写入回填：perch_remember 的 eventId / perch_say 留话的 intent
   assert.equal((await m.tool('perch_remember').execute({ text: '记一笔', kind: 'self', refs: [wrote.eventId] }, herExec('w2', S))).ok, true);
   assert.equal((await m.tool('perch_say').execute({ to: 'owner', text: '会话里的下一句' }, herExec('ss1', S))).outcome, 'delivered');
   assert.equal(m.calls[2].text, '会话里的下一句');
-  // 没有 session 的另一会话不受影响
+  // 没有 session 的另一会话不受影响（留话自己的 intentId 不回填上下文见下一条用例）
   assert.equal((await m.tool('perch_say').execute({ to: 'owner', text: '陌生会话' }, herExec('sx1', { id: 'her-x' }))).outcome, 'delivered');
   assert.equal(m.calls[3].text, P + '陌生会话');
 });
@@ -132,8 +132,9 @@ test('A11-显式 args.refs：有效 refs 原样、空/缺失/无效加前缀、�
   // 显式空 refs → 前缀
   assert.equal((await call({ text: '空引用的话', refs: [] }, 'a3')).outcome, 'delivered');
   assert.equal(m.calls[2].text, P + '空引用的话');
-  // 坏类型 → bad-args，不发送、不标 done
-  for (const [i, bad] of ['ev-ref', [1], [null], {}, 7].entries()) {
+  // 坏类型 → bad-args，不发送、不标 done（含稀疏数组：空槽不是字符串，every 会跳过它）
+  const sparse = []; sparse.length = 1;
+  for (const [i, bad] of ['ev-ref', [1], [null], {}, 7, sparse].entries()) {
     assert.equal((await call({ text: '坏引用参数' + i, refs: bad }, 'bad' + i)).why, 'bad-args');
   }
   assert.equal(m.calls.length, 3, '坏 refs 一次都没发');
@@ -187,6 +188,21 @@ test('A11-留话（无 activeConversation）也走 outputCheck：空上下文前
   assert.ok(!JSON.stringify(readEvents(ledgerFile)).includes(PHONE) && !JSON.stringify(r4).includes(PHONE));
   const sup = readEvents(ledgerFile).find((e) => e.id === 'l4:outgate');
   assert.equal(sup.type, 'speech-suppressed'); assert.equal(sup.body, '（已隐去）');
+});
+
+test('NOTES 加固：留话（不确定前缀）自己的 intentId 不回填上下文——第二条无新依据的留话仍加不确定前缀；有 recall 依据才原样', async (t) => {
+  const { dir, ledgerFile, indexFile } = tmp(t, 'selfboot');
+  seed(ledgerFile, 'ev-owner-fact2', '主人上周说过绣球的事');
+  const m = mount({ ledgerFile, indexFile, workspaceRoot: dir, conversation: { kind: 'owner', id: null }, activeConversation: null });
+  const r1 = await m.tool('perch_say').execute({ to: 'owner', text: '第一条没依据' }, herExec('u1'));
+  assert.equal(r1.queued, true);
+  assert.equal(readEvents(ledgerFile).find((e) => e.id === 'u1:intent').body, P + '第一条没依据');
+  const r2 = await m.tool('perch_say').execute({ to: 'owner', text: '第二条也没依据' }, herExec('u2'));
+  assert.equal(r2.queued, true);
+  assert.equal(readEvents(ledgerFile).find((e) => e.id === 'u2:intent').body, P + '第二条也没依据', '不能拿上一条不确定留话给自己背书');
+  await m.tool('perch_recall').execute({ query: '绣球' }, herExec('q1'));
+  await m.tool('perch_say').execute({ to: 'owner', text: '第三条有依据' }, herExec('u3'));
+  assert.equal(readEvents(ledgerFile).find((e) => e.id === 'u3:intent').body, '第三条有依据');
 });
 
 test('A11-直调 perchSay：args.refs > deps.refs > deps.contextRefs；三者都 undefined 维持旧口径（不检）', async (t) => {

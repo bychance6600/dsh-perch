@@ -541,3 +541,34 @@ test('verifyLedger 抛错：report.ledger=null 并记 warn（不吐异常消息/
   assert.ok(logLines(root).some((l) => l.event === 'start.ready'), '治理走完 start.ready');
   assert.equal(stopGovernance(s), true);
 });
+
+test('NOTES 加固：verifyLedger 绑定 verifyChain 实际校验过的末条哈希——同长换尾（校验之后、读尾之前）→ tail null', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'perch-gov-anchor-bind-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ledgerFile = join(root, 'events.jsonl'), anchorFile = join(root, 'anchor.json');
+  const ledger = openLedger({ file: ledgerFile });
+  ledger.append(sample()); ledger.append(sample());
+  const chain = ledger.verifyChain();
+  assert.equal(chain.verifiedTail.seq, 2);
+  assert.equal(chain.verifiedTail.root_hash, ledger.tail().self_hash);
+  assert.deepEqual(Object.keys(chain).sort(), ['entries', 'ok', 'problems'], 'verifyChain 对外返回形状不变（绑定信息不可枚举）');
+  const clean = verifyLedger({ ledgerFile, anchorFile });
+  assert.deepEqual(clean.tail, { seq: 2, root_hash: chain.verifiedTail.root_hash });
+
+  const altFile = join(root, 'alt.jsonl');
+  const alt = openLedger({ file: altFile });
+  alt.append(sample());
+  alt.append({ ...sample(), body: '合成的同长替换（校验后换掉整份账本）' });
+  assert.equal(alt.tail().seq, 2);
+  assert.notEqual(alt.tail().self_hash, chain.verifiedTail.root_hash);
+  let fired = false;
+  const raced = verifyLedger({ ledgerFile, anchorFile, afterChain: () => { fired = true; writeFileSync(ledgerFile, readFileSync(altFile, 'utf8')); } });
+  assert.equal(fired, true, '竞态确实发生在链校验完成后、checkAnchor 读尾之前');
+  assert.equal(raced.chain.ok, true, '换上的也是条数相同的合法链');
+  assert.equal(raced.entries, 2);
+  assert.equal(raced.tail, null, '条数相同不等于同一尾：末条哈希不是本次校验过的那条 → 不给绑定尾（调用方据此拒刷锚点）');
+  // 之后重新校验才把新尾当绑定尾
+  const fresh = verifyLedger({ ledgerFile, anchorFile });
+  assert.equal(fresh.ok, true);
+  assert.deepEqual(fresh.tail, { seq: 2, root_hash: alt.tail().self_hash });
+});

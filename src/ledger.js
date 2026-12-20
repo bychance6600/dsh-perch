@@ -196,7 +196,10 @@ export function openLedger({ file, lockOptions } = {}) {
     } finally {
       closeSync(fd);
     }
-    return { ok: problems.length === 0, entries, problems };
+    const report = { ok: problems.length === 0, entries, problems };
+    // 不可枚举：不改 verifyChain 的对外返回形状（既有 deepEqual 断言），只供 anchor.verifyLedger 绑定「本次校验过的末条哈希」
+    Object.defineProperty(report, 'verifiedTail', { value: entries > 0 && prevSelf !== null ? { seq: prevSeq, root_hash: prevSelf } : null, enumerable: false });
+    return report;
   }
 
   return Object.freeze({ file, append, tail, verifyChain });

@@ -200,7 +200,9 @@ export async function perchSay(args, deps) {
     let refs;
     try {
       if (argRefs !== undefined) {
-        if (!Array.isArray(argRefs) || !argRefs.every((r) => typeof r === 'string')) return BAD();
+        if (!Array.isArray(argRefs)) return BAD();
+        // 逐下标检查（every 会跳过稀疏数组的空槽，refs: [,] 必须同样拒）
+        for (let i = 0; i < argRefs.length; i++) if (typeof argRefs[i] !== 'string') return BAD();
         refs = argRefs.slice();
       } else if (deps.refs !== undefined) refs = deps.refs;
       else refs = deps.contextRefs;

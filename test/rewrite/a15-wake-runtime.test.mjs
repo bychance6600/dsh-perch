@@ -470,3 +470,79 @@ test('A15 并发/顺序边界：tick 重入 in-progress；stop 后不写 ok 不�
     rt.stop();
   }
 });
+
+test('NOTES 加固：复查读不到最新账本 → abandoned 不发 followup；取世界期间 agent 掉线 → abandoned', async (t) => {
+  // (a) 复查读失败：不能回退到领取前的旧事件继续叫醒
+  {
+    let calls = 0;
+    const h = harness(t, { readEvents: () => { calls += 1; if (calls === 2) throw new Error('EIO'); return readEvents(h.file); } });
+    const r = await h.rt.tick();
+    assert.equal(r.action, 'abandoned'); assert.equal(r.why, 'events-unavailable');
+    assert.equal(h.agent.calls.length, 0, '不向 agent 发 followup'); assert.equal(h.created.length, 0);
+    const outs = h.ofType('wake-outcome');
+    assert.equal(outs.length, 1); assert.deepEqual(outs[0].tags, ['outcome:abandoned']);
+    h.okAll(); h.rt.stop();
+  }
+  // (b) 取世界期间 agent 掉线/切换：重新取 agentNow 缺失 → 按 busy 走 abandoned
+  {
+    const h = harness(t);
+    let current = h.agent;
+    const h2 = harness(t, { agent: () => current, collectWorld: async () => { current = null; return null; } }, h.agent);
+    const r = await h2.rt.tick();
+    assert.equal(r.action, 'abandoned'); assert.equal(h2.agent.calls.length, 0);
+    assert.equal(h2.created.length, 0);
+    const outs = h2.ofType('wake-outcome');
+    assert.equal(outs.length, 1); assert.deepEqual(outs[0].tags, ['outcome:abandoned']);
+    h2.rt.stop(); h.rt.stop();
+  }
+});
+
+test('NOTES 加固：stop() 发生在异步阶段 → 迟到的 append 不再写账、不发 followup、in-flight 不复活', async (t) => {
+  // stop 发生在复查读账本挂起期间：随后不写 context、不发 followup
+  {
+    let calls = 0; const gate = deferred(); let snapshot = null;
+    const h = harness(t, { readEvents: async () => { calls += 1; if (calls === 2) { snapshot = readEvents(h.file); await gate.promise; return snapshot; } return readEvents(h.file); } });
+    const p = h.rt.tick();
+    await flush();
+    assert.equal(calls, 2, '已挂起在复查读账本');
+    h.rt.stop();
+    gate.resolve();
+    const r = await p;
+    assert.equal(r.action, 'skip'); assert.equal(r.why, 'disposed');
+    assert.equal(h.agent.calls.length, 0);
+    assert.equal(h.ofType('wake-opportunity').length, 1);
+    assert.equal(h.ofType('wake-context-selected').length, 0, 'stop 后不写 context');
+    assert.equal(h.ofType('wake-outcome').length, 0, 'stop 后不写 outcome');
+    assert.equal(h.rt.inFlight(), null);
+  }
+  // stop 发生在上下文挂起期间：不写 wake-context-selected
+  {
+    const gate = deferred();
+    const h = harness(t, { context: async () => { await gate.promise; return {}; } });
+    const p = h.rt.tick();
+    await flush();
+    h.rt.stop();
+    gate.resolve();
+    const r = await p;
+    assert.equal(r.why, 'disposed');
+    assert.equal(h.ofType('wake-context-selected').length, 0);
+    assert.equal(h.agent.calls.length, 0);
+  }
+  // 超时 append 挂起期间 stop 且写失败：in-flight 不得复活
+  {
+    const dir = tmpDir(t), file = join(dir, 'events.jsonl'), ledger = openLedger({ file });
+    const agent = fakeAgent(), gate = deferred(); let now = at(SLOT0), gated = false;
+    const rt = createWakeRuntime({ now: () => now, readEvents: () => readEvents(file), append: async (e) => { if (e.type === 'wake-outcome' && e.tags[0] === 'outcome:timeout') { gated = true; await gate.promise; throw new Error('EIO'); } return ledger.append(e); },
+      instanceId: INST, tzOffsetMin: TZ, policy: POL, agent: () => agent, createUserMessage: (i) => ({ id: 'm', role: 'user', ...i }) });
+    let r = await rt.tick(); assert.equal(r.action, 'followup');
+    now = at(SLOT0) + 300001;
+    const pending = rt.tick();
+    await flush();
+    assert.equal(gated, true);
+    rt.stop();
+    gate.resolve();
+    r = await pending;
+    assert.equal(r.ok, false); assert.equal(r.why, 'append-timeout');
+    assert.equal(rt.inFlight(), null, 'stop 之后 append 失败不得把 in-flight 放回来');
+  }
+});

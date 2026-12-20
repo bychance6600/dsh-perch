@@ -141,13 +141,15 @@ export function checkAnchor({ anchorFile, ledgerFile } = {}) {
  * `tail`（core-242 加固）：本次校验通过、且能绑定到同一账本尾时的 `{ seq, root_hash }`，供 writeAnchor({ expected })
  * 使用；任何一项对不上（校验有问题 / 末尾不完整 / 校验期间账本又变了导致条数与尾巴不符）→ null，调用方不得刷新锚点。
  */
-export function verifyLedger({ ledgerFile, anchorFile } = {}) {
+export function verifyLedger({ ledgerFile, anchorFile, afterChain } = {}) {
   let chain;
   try {
     chain = openLedger({ file: ledgerFile }).verifyChain();
   } catch (cause) {
     chain = { ok: false, entries: 0, problems: [{ seq: null, why: `账本读不出来：${whyOf(cause)}` }] };
   }
+  // 仅测试注入点：模拟链校验完成、checkAnchor 读账本之前的交错（生产调用不传）
+  if (typeof afterChain === 'function') { try { afterChain(); } catch { /* 注入回调自身的错不影响校验结论 */ } }
   const checked = checkAnchor({ anchorFile, ledgerFile });
   const seen = new Set();
   const problems = [];
@@ -160,9 +162,13 @@ export function verifyLedger({ ledgerFile, anchorFile } = {}) {
   }
   const ok = problems.length === 0;
   const tail = checked.tail;
-  const bound = ok && chain.ok === true && chain.entries > 0 && tail !== null && typeof tail === 'object'
+  // 绑定：checkAnchor 读到的尾必须与 verifyChain 本次实际校验过的末条同 seq 且同 self_hash（不能只比条数）
+  const verified = chain.verifiedTail && typeof chain.verifiedTail === 'object' ? chain.verifiedTail : null;
+  const bound = ok && chain.ok === true && chain.entries > 0 && verified !== null
+    && verified.seq === chain.entries && typeof verified.root_hash === 'string' && verified.root_hash !== ''
+    && tail !== null && typeof tail === 'object'
     && tail.exists !== false && tail.partial === false && Number.isInteger(tail.seq) && tail.seq === chain.entries
-    && typeof tail.self_hash === 'string' && tail.self_hash !== ''
+    && typeof tail.self_hash === 'string' && tail.self_hash !== '' && tail.self_hash === verified.root_hash
     ? { seq: tail.seq, root_hash: tail.self_hash } : null;
   return { ok, entries: chain.entries, problems, chain, anchor: checked.anchor, tail: bound };
 }

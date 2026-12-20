@@ -99,7 +99,7 @@ function renderText(period, visible) {
   if (Array.isArray(past.matches)) {
     for (const match of past.matches) {
       const quoted = quoteOf(visible, match);
-      if (quoted !== '') quotes.push(`  - 「${clip(quoted)}」（${dateOf(match.ts)}，${textOf(match.id)}）`);
+      if (quoted !== '') quotes.push(`  - 「${clip(quoted)}」（${clip(dateOf(match.ts))}，${clip(textOf(match.id))}）`);
     }
   }
   if (quotes.length > 0) {
