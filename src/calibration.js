@@ -148,11 +148,22 @@ export function judgeCalibration({ plan, runs, prefixPairs, supplemental = null 
       }
     }
     if (!hashOk && numOk) {
+      let hashAttributed = false;
       for (const r of rs) {
         const rate = r && r.sourceEvents === 0 ? 1 : (r && r.sourceEvents > 0 ? r.hashMatches / r.sourceEvents : 0);
         if (rate < criteria.hashMatchRate) {
+          hashAttributed = true;
           if (r.role === 'validate' && !validateFailedLedgers.includes(r.ledger)) validateFailedLedgers.push(r.ledger);
           if (r.role === 'calibrate' && !calibrateFailedLedgers.includes(r.ledger)) calibrateFailedLedgers.push(r.ledger);
+        }
+      }
+      // S4 BLOCK 修复：hash 按账本总和判定，若聚合未达阈值但没有任何单本被归因（例：边界/权重情形），
+      // 不能落到无归属的 criteria-failed——按角色把相关账本归到失败列表，保证迭代/停止动作正确。
+      if (!hashAttributed) {
+        for (const r of rs) {
+          if (!r || !isStr(r.ledger)) continue;
+          r.role === 'validate' && !validateFailedLedgers.includes(r.ledger) && validateFailedLedgers.push(r.ledger);
+          r.role === 'calibrate' && !calibrateFailedLedgers.includes(r.ledger) && calibrateFailedLedgers.push(r.ledger);
         }
       }
     }
