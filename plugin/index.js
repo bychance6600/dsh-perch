@@ -21,6 +21,7 @@ import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
 import { openLedger } from '../src/ledger.js';
 import { validateEvent } from '../src/event.js';
 import { createToolRuntime } from '../src/toolruntime.js';
+import { interruptedClaims } from '../src/schedulehost.js';
 import { ingestLookSeen } from '../src/lookintake.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
@@ -210,26 +211,32 @@ function qqConfig(config) {
   } catch { return null; }
 }
 
-/** core-235 G0（A10）：QQ 入站策略由哪来。真实真机 config 带 settingsRoot → 读 <root>/config.json 的 speech；
- * 无 settingsRoot 才看内存 config.settings.speech。读不到/坏 JSON/无 speech → null。只认显式落盘值：
- * 未落盘的 schema 默认（strangerPrivate:true）不当作授权，缺省仍按 inboundflow 安全默认（群 ignore/drop、陌生私聊 drop）。
- * 不回传 secret；不放宽 qqConfig 的连接开关。 */
+/** core-235 G0（A10，2026-12-20 裁决）：QQ 入站策略由哪来。真实真机 config 带 settingsRoot → 读 <root>/config.json 的 speech；
+ * 无 settingsRoot 才看内存 config.settings.speech。读不到/文件缺失/坏 JSON/读异常/settings 或 speech 结构坏 → null（安全默认 drop）。
+ * settings 有效时 strangerPrivate 按 settingsschema 归一化（复用 readSettings）：缺省/undefined/坏值 → 默认 true，显式 false 才 drop
+ * ——与设置页显示一致。其它字段（groupWhitelist/groupLevels/sisterIds）原样返回，映射不变。不回传 secret；不放宽 qqConfig。 */
 function settingsSpeechOf(c) {
   try {
     const root = c.settingsRoot;
+    let sp;
     if (typeof root === 'string' && root.trim() !== '') {
       const fsi = plainObj(c.fsImpl) ? c.fsImpl : null;
       const raw = fsi && typeof fsi.readFileSync === 'function' ? fsi.readFileSync(settingsFile(root), 'utf8') : readFileSync(settingsFile(root), 'utf8');
       const obj = JSON.parse(raw);
-      return plainObj(obj) && plainObj(obj.speech) ? obj.speech : null;
+      if (!plainObj(obj) || (obj.speech !== undefined && !plainObj(obj.speech))) return null;
+      sp = obj.speech ?? {};
+    } else {
+      if (!plainObj(c.settings) || (c.settings.speech !== undefined && !plainObj(c.settings.speech))) return null;
+      sp = c.settings.speech ?? {};
     }
-    return plainObj(c.settings) && plainObj(c.settings.speech) ? c.settings.speech : null;
+    const strangerPrivate = readSettings({ speech: { strangerPrivate: sp.strangerPrivate } }).settings.speech.strangerPrivate;
+    return { ...sp, strangerPrivate };
   } catch { return null; }
 }
 /** core-235 G0（A10）：settings.speech → createQqInboundHandler 的 deps 字段（纯读取、每次入站现算，保存设置后即生效）。
  * groupWhitelist 是唯一群准入名单：每个白名单群 → groupAccess[gid]={access,level}（quiet=只应 @ → mention-only；
  * balanced/lively → active；level 缺省/非法回落 balanced）；非白名单群即使 groupLevels 有值也不放行。
- * sisterIds → sisterIds；strangerPrivate 显式 true 才 allowStrangerPrivate=true。
+ * sisterIds → sisterIds；strangerPrivate 经 settingsSpeechOf 按 schema 归一（缺省 true、显式 false 才 drop）。
  * config 顶层显式同名字段（allowStrangerPrivate/sisterIds/groupAccess）优先于设置映射；allowedPersons/ownAccountIds/groupPolicy/ownerId
  * 无设置对应项，仍原样取 config 顶层（qq.ownerId 兜底）；占位 ownerId 仍是 other/drop 口径，不做真假 QQ 号校验或改写。 */
 export function qqInboundPolicy(config) {
@@ -309,6 +316,42 @@ export function createQqInboundHandler(config, qqState = null) {
     } catch { /* 入站记账任何异常都不进 WS 回调 */ }
     return null;
   };
+}
+
+/** core-235 G2（A4）：启动补写中断的 wake 领取（schedulehost.interruptedClaims）——挂载时从真实账本只读扫描本实例
+ * （config.ledgerFile + config.instanceId）的 wake-opportunity，没有 wake-outcome 的领取按日补写 outcome:interrupted。
+ * 已有 outcome 的不重写（重复 apply 幂等）；别的实例/日期不动；坏账本/写失败吞掉、不阻断挂载。返回补写条数。
+ * 宿主定时 60s tick、agent.followup 真调用与 wake 5 分钟计时仍挂 B7（本卡不启动定时器、不调宿主 followup）。 */
+export function recoverInterruptedWakes(config) {
+  let written = 0;
+  try {
+    const c = plainObj(config) ? config : {};
+    const file = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : null;
+    const instanceId = typeof c.instanceId === 'string' && c.instanceId !== '' ? c.instanceId : null;
+    if (file === null || instanceId === null) return 0;
+    const events = readEvents(file);
+    if (!Array.isArray(events) || events.length === 0) return 0;
+    const tag = `instance:${instanceId}`, dates = new Set();
+    for (const e of events) {
+      try {
+        if (plainObj(e) && e.type === 'wake-opportunity' && Array.isArray(e.tags) && e.tags.includes(tag)) {
+          for (const t of e.tags) if (typeof t === 'string' && t.startsWith('date:')) dates.add(t.slice(5));
+        }
+      } catch { /* 跳过坏项 */ }
+    }
+    if (dates.size === 0) return 0;
+    const ledger = openLedger({ file });
+    for (const date of dates) {
+      for (const { event } of interruptedClaims(events, { date, instanceId })) {
+        try {
+          if (!plainObj(event) || !validateEvent(event).ok) continue;
+          ledger.append(event);
+          written += 1;
+        } catch { /* 单条写失败不阻断其它 */ }
+      }
+    }
+  } catch { return written; }
+  return written;
 }
 
 /** 工具外发统一入口：perch_say 的 payload → qqclient envelope → delivery result。
@@ -410,8 +453,14 @@ function toolDeps(config, exec, qqState, lookMemo) {
     channel: c.channel ?? 'default',
     accountId: c.accountId ?? qqState?.accountId,
     activeConversation: c.activeConversation ?? null,
-    speech: {},
+    speech: plainObj(c.speech) ? c.speech : {},
     contact: null,
+    // core-235 G2（A4）：deliveryflow/speechgate 的可选内部输入直通（同 refs，工具 schema 不改）：调用方已持有会话信号时原样交给
+    // toolsay→planDelivery/proactiveVerdict；缺省 undefined 仍走原口径（群 bad-input、熟人 switch-off → deferred）。
+    // settings.speech→speechpolicy/群的按目标快照映射与真实会话态不在此硬造，挂 A4/B7。
+    groupInput: c.groupInput,
+    groupPolicy: c.groupPolicy,
+    policy: c.policy,
     stickerCatalog: Array.isArray(c.stickerCatalog) ? c.stickerCatalog : [],
     stickerLibrary: Array.isArray(c.stickerLibrary) ? c.stickerLibrary : undefined,
     stickerScope: typeof c.stickerScope === 'string' ? c.stickerScope : undefined,
@@ -889,6 +938,8 @@ function mount(ctx, config = {}) {
   try { server = ctx && ctx.webServer; } catch { return; }
   if (!server || typeof server.register !== 'function') return;
   const effect = (fn, name) => { try { if (typeof ctx.effect === 'function') return ctx.effect(fn, name); return fn(); } catch { return undefined; } };
+  // core-235 G2（A4）：启动补写上次中断的 wake 领取（账本只追加；坏账本/读不到时静默跳过）。
+  try { recoverInterruptedWakes(config); } catch { /* 恢复失败不阻断挂载 */ }
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
   registerTimePrompt(ctx, config);

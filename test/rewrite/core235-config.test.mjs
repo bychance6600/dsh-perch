@@ -33,7 +33,7 @@ test('① 缺省：无 settings 来源 / settingsRoot 空目录不放大权限�
   assert.deepEqual(all(a).map((e) => [e.id, e.source.kind]), [[`in:qq:${SELF}:o-ok`, 'owner']]);
   const b = mk(t, { settingsRoot: tmp(t) }); // 目录里没有 config.json（设置页从没保存过）
   on(b, raw({ user_id: OTHER, message_id: 'p-drop2' })); on(b, raw({ message_type: 'group', group_id: G, user_id: OTHER, message_id: 'g-drop2' }));
-  assert.equal(existsSync(b.ledgerFile), false, 'settingsRoot 无落盘 speech：schema 默认 true 不当授权，仍 drop');
+  assert.equal(existsSync(b.ledgerFile), false, 'settingsRoot 无 config.json（读不到）→ 安全默认 drop');
 });
 
 test('② 设置→策略形状：白名单→groupAccess（quiet 只应 @=mention-only；balanced/lively=active）；level 缺省/非法回落 balanced；sisterIds/strangerPrivate 映射；顶层显式优先', () => {
@@ -51,7 +51,7 @@ test('② 设置→策略形状：白名单→groupAccess（quiet 只应 @=menti
   assert.equal(q.allowStrangerPrivate, false); assert.deepEqual(q.sisterIds, [OWNER]); assert.deepEqual(q.groupAccess, { [G2]: 'mention-only' });
   assert.deepEqual(q.allowedPersons, [SIS]); assert.deepEqual(q.ownAccountIds, [SELF2]); assert.deepEqual(q.groupPolicy, { access: 'ignore' });
   const r = qqInboundPolicy({ settings: { speech: { groupWhitelist: [G] } } });
-  assert.equal(r.allowStrangerPrivate, false, 'speech 缺 strangerPrivate 字段 → 不放大');
+  assert.equal(r.allowStrangerPrivate, true, 'speech 缺 strangerPrivate 字段 → 按 settingsschema 默认 true（2026-12-20 裁决）');
   assert.deepEqual(r.groupAccess, { [G]: { access: 'active', level: 'balanced' } });
 });
 
