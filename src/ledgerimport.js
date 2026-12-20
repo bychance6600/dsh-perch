@@ -179,7 +179,7 @@ export function planLegacyImport(input) {
     const gate = evaluateMigrationGate({ records, data: { sourceEvents, migratedEvents: totals.migrated, hashMatches, hashTotal: sourceEvents }, access: { privacyViolations, provenanceErrors },
       retrieval: pick('retrieval'), selfRelation: pick('selfRelation'), continuity: pick('continuity') });
     const affectedIds = [...new Set([...(Array.isArray(gate.affectedIds) ? gate.affectedIds : []), ...keptBad.map((b) => `line:${b.line}`), ...violationIds])];
-    const summary = { migrated: totals.migrated, rejected: totals.rejected, tombstoned: totals.tombstoned, pendingHuman: totals.pendingHuman, byCategory: gate.categories, failedCategories: gate.failedCategories, affectedIds,
+    const summary = { migrated: totals.migrated, rejected: totals.rejected, tombstoned: totals.tombstoned, pendingHuman: totals.pendingHuman, hashMatches, byCategory: gate.categories, failedCategories: gate.failedCategories, affectedIds,
       sourceEventsTotal, sourceEvents, waived: waived.map(({ line, why }) => ({ line, why })), waivedCount: waived.length, waivedIgnored, waivedPreview: waived.map(({ line, preview }) => ({ line, preview })),
       lossy: { migratedWithLoss: pairs.filter(({ old: o }) => convLossyOf(o).length > 0).length, byDimension: pairs.flatMap(({ old: o }) => convLossyOf(o)).reduce((acc, d) => { acc[d] = (acc[d] ?? 0) + 1; return acc; }, {}) },
       references: { total: references.total, eventRefs, missingEventRefs: missingEventRefs.length, external: { ...external }, externalTotal } };
