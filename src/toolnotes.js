@@ -156,9 +156,12 @@ export function perchRemember(args, deps) {
       const ctx = contextOf(d);
       if (refs.length > 0 && !checkRefs(ctx, refs)) return fail('bad-refs', REF_MSG);
       if (!isCreate) {
-        // 与 willState 的更新口径一致：按 items 顺序找第一个被 refs 指到的条目；必须同类、未到终态。
-        const target = willState(ctx.visible).items.find((item) => refs.includes(item.id));
-        if (target === undefined) return fail('bad-refs', REF_MSG);
+        // will 更新只允许指向「恰好一条」同类、未到终态的 will 条目：refs 里若夹带跨类/已终止/多条 will 目标一律拒（S4 BLOCK 修复）。
+        const willItems = willState(ctx.visible).items;
+        const targeted = refs.map((id) => willItems.find((item) => item.id === id)).filter((x) => x !== undefined);
+        if (targeted.length === 0) return fail('bad-refs', REF_MSG);
+        if (targeted.length !== 1) return bad();
+        const target = targeted[0];
         if (willKindOf(kind) !== target.kind || TERMINAL_STATUSES.includes(target.status)) return bad();
       }
       if (!memoryZoneAllows(d)) return memoryWriteDenied();
