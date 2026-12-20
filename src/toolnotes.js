@@ -10,6 +10,7 @@ import { isDiary, writeDiary, writeNote } from './capture.js'; import { maybeWri
 import { envelopeView } from './continuity.js';
 import { renderSelfStatements } from './render.js';
 import { visibleStatements } from './fade.js';
+import { ruleGates, revisionHistory } from './stance.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
 export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay']);
 export const RECALL_KIND_MAP = Object.freeze({
@@ -181,6 +182,51 @@ const itemKind = (e, kind) => {
   return form === 'type' ? e.type === val : Array.isArray(e.tags) && e.tags.includes(val);
 };
 
+const dateOfTs = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
+
+/** core-236：kind='revise' 的召回把改口记录渲染成「旧说法 → 新说法」（stance.revisionHistory）：
+ *  旧说法按 revise.refs 指回的自述原文取证，找不到原文如实写「旧说法找不到原文」；一次改口指多条旧说法 → 多行。
+ *  返回 Map(reviseId → 证词文本)；无记录/失败 → null（调用方回落原文）。 */
+function reviseTestimonyOf(visible) {
+  try {
+    const byId = new Map();
+    for (const e of visible) if (isObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);
+    const { entries } = revisionHistory(visible);
+    const rows = new Map();
+    for (const entry of entries) {
+      if (typeof entry.toId !== 'string' || typeof entry.toBody !== 'string') continue;
+      const from = typeof entry.fromBody === 'string' ? `「${entry.fromBody}」` : '旧说法找不到原文';
+      const ts = byId.get(entry.toId)?.ts;
+      const row = `- 你改过口：${from} → 「${entry.toBody}」（${dateOfTs(ts)}，${entry.toId}）`;
+      if (!rows.has(entry.toId)) rows.set(entry.toId, []);
+      rows.get(entry.toId).push(row);
+    }
+    const lines = new Map();
+    for (const [toId, list] of rows) lines.set(toId, list.join('\n'));
+    return lines;
+  } catch { return null; }
+}
+
+/** core-236：kind='refusal' 的召回按事件规则闸（stance.ruleGates）标注：她的拒绝后面没有被 revise 撤回 → 「还守着的拒绝」；
+ *  被撤回的 → 注明撤回它的 revise id（stance.revisionHistory 的连线）。非 her / 坏条目 → 不进 Map（回落原文）。 */
+function refusalTestimonyOf(visible) {
+  try {
+    const kept = new Set(ruleGates(visible).gates.map((g) => g.id));
+    const withdrawnBy = new Map();
+    for (const entry of revisionHistory(visible).entries) {
+      if (typeof entry.fromId === 'string' && !withdrawnBy.has(entry.fromId)) withdrawnBy.set(entry.fromId, entry.toId);
+    }
+    const lines = new Map();
+    for (const e of visible) {
+      if (!isObj(e) || typeof e.id !== 'string' || e.type !== 'refusal') continue;
+      const date = dateOfTs(e.ts);
+      if (kept.has(e.id)) lines.set(e.id, `- 你说过不：「${e.body}」（${date}，${e.id}）（还守着的拒绝）`);
+      else if (withdrawnBy.has(e.id)) lines.set(e.id, `- 你拒过：「${e.body}」（${date}，${e.id}）（后来撤回了：${withdrawnBy.get(e.id)}）`);
+    }
+    return lines;
+  } catch { return null; }
+}
+
 /** 证词行的固定尾巴：`（日期，id）` 后可能跟状态注记（render.lineOf）。去掉注记后从最后一个 `（` 起取 `日期，id`。 */
 const TESTIMONY_WHY_NOT_SURE = '（当时说没想清楚）';
 function testimonyIdOf(line) {
@@ -235,6 +281,8 @@ export function perchRecall(args, deps) {
     const byId = new Map();
     for (const e of visible) if (isObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);
     const testimony = kind === 'self' ? selfTestimonyOf(visible, a.query) : null;
+    const reviseLines = kind === 'revise' ? reviseTestimonyOf(visible) : null;
+    const refusalLines = kind === 'refusal' ? refusalTestimonyOf(visible) : null;
     const items = [];
     let budget = RECALL_MAX_CHARS;
     for (const hit of hits) {
@@ -261,6 +309,14 @@ export function perchRecall(args, deps) {
         if (testimony.hidden.has(id)) continue; // 被显式取代的旧陈述：本轮话题（query）没谈到它，按淡出门控不出
         const line = testimony.lines.get(id);
         if (line !== undefined) shown = line; // 她自己的证词行：带日期 + 状态注记；预算/截断/条目形状不变
+      }
+      if (reviseLines !== null) {
+        const line = reviseLines.get(id);
+        if (line !== undefined) shown = line; // 改口记录：旧说法 → 新说法（指回原文）
+      }
+      if (refusalLines !== null) {
+        const line = refusalLines.get(id);
+        if (line !== undefined) shown = line; // 拒绝：还守着 / 被哪次改口撤回
       }
       if (typeof shown === 'string' && shown.length > 0) {
         const textBody = shown.slice(0, budget);

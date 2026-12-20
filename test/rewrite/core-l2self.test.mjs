@@ -94,6 +94,52 @@ test('被显式取代的旧陈述：话题（query）谈到它才出，没谈到
   assert.deepEqual(other.items.map((i) => i.id), [fresh.id]);
 });
 
+test('kind=revise 的召回用 stance.revisionHistory 渲染「旧说法 → 新说法」；一次改口指多条旧说法出多行；普通召回仍原话', async (t) => {
+  const h = mountRecall(t);
+  const src = seen(h, '那天聊了承诺的事');
+  const a = writeNote({ file: h.file, kind: 'self', body: '承诺的事我一定当场答应', refs: [src.id], audience: PUBLIC, now: day('10') });
+  const b = writeNote({ file: h.file, kind: 'self', body: '承诺的事我先听听再答', refs: [src.id], audience: PUBLIC, now: day('10') });
+  const rev = writeNote({ file: h.file, kind: 'revise', body: '承诺不是随口应下就行', refs: [a.id, b.id], verdict: 'refined', audience: PUBLIC, now: day('12') });
+  const r = await h.call({ query: '承诺', kind: 'revise' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.items.map((i) => i.id), [rev.id]);
+  assert.equal(r.items[0].text, [
+    `- 你改过口：「承诺的事我一定当场答应」 → 「承诺不是随口应下就行」（2026-12-12，${rev.id}）`,
+    `- 你改过口：「承诺的事我先听听再答」 → 「承诺不是随口应下就行」（2026-12-12，${rev.id}）`,
+  ].join('\n'));
+  assert.deepEqual(Object.keys(r.items[0]).sort(), ['citable', 'id', 'text', 'truncated']);
+  // 指回的不是自述（找不到旧说法原文）→ 如实写「旧说法找不到原文」，不编
+  const raw = await h.call({ query: '随口应下' });
+  assert.equal(raw.items.find((i) => i.id === rev.id).text, '承诺不是随口应下就行');
+});
+
+test('指回找不到旧说法的改口：如实标「旧说法找不到原文」', async (t) => {
+  const h = mountRecall(t);
+  const src = seen(h, '那天的约定');
+  const j = writeNote({ file: h.file, kind: 'judgment', body: '约定要看场合', audience: PUBLIC, now: day('10') });
+  const rev = writeNote({ file: h.file, kind: 'revise', body: '约定要分人', refs: [j.id], verdict: 'refined', audience: PUBLIC, now: day('11') });
+  const r = await h.call({ query: '约定', kind: 'revise' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.items.map((i) => i.id), [rev.id]);
+  assert.equal(r.items[0].text, `- 你改过口：旧说法找不到原文 → 「约定要分人」（2026-12-11，${rev.id}）`);
+});
+
+test('kind=refusal 的召回按 stance.ruleGates 标注：还守着 / 被哪次改口撤回；普通召回仍原话', async (t) => {
+  const h = mountRecall(t);
+  const kept = writeNote({ file: h.file, kind: 'refusal', body: '不想被叫外号', audience: PUBLIC, now: day('10') });
+  const dropped = writeNote({ file: h.file, kind: 'refusal', body: '不想晚上出门', audience: PUBLIC, now: day('10') });
+  const rev = writeNote({ file: h.file, kind: 'revise', body: '晚上出门也可以，看跟谁', refs: [dropped.id], verdict: 'refined', audience: PUBLIC, now: day('12') });
+
+  const r = await h.call({ query: '不想', kind: 'refusal' });
+  assert.equal(r.ok, true);
+  const m = new Map(r.items.map((i) => [i.id, i]));
+  assert.deepEqual([...m.keys()].sort(), [kept.id, dropped.id].sort());
+  assert.equal(m.get(kept.id).text, `- 你说过不：「不想被叫外号」（2026-12-10，${kept.id}）（还守着的拒绝）`);
+  assert.equal(m.get(dropped.id).text, `- 你拒过：「不想晚上出门」（2026-12-10，${dropped.id}）（后来撤回了：${rev.id}）`);
+  const raw = await h.call({ query: '外号' });
+  assert.equal(raw.items.find((i) => i.id === kept.id).text, '不想被叫外号');
+});
+
 test('预算/截断沿用 recall 的 4000 字上限：证词行变长导致截断时 truncated 置位，总预算不超限', async (t) => {
   const h = mountRecall(t);
   const src = seen(h, '长话');
