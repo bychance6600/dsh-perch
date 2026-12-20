@@ -7,6 +7,7 @@ import { isPerchError } from './errors.js'; import { readEvents } from './snapsh
 import { filterAccessible } from './hostaccess.js';
 import { search, isPerceptionEvent } from './search.js';
 import { isDiary, writeDiary, writeNote } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
+import { envelopeView } from './continuity.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
 export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay']);
 export const RECALL_KIND_MAP = Object.freeze({
@@ -211,11 +212,16 @@ export function perchRecall(args, deps) {
         if (a.until !== undefined && day > a.until) continue;
       }
       const item = { id, truncated: false, citable: !isDiary(e) };
-      if (typeof e.body === 'string' && e.body.length > 0) {
-        const textBody = e.body.slice(0, budget);
+      // core-235 G3（B2 注入信封）：perch_recall 的结果是这条检索回注给她的真实通道。只对已授权可见的 visible 集合取信封
+      // （continuity.envelopeView → envelope.envelopeOf）：他人/世界/系统的历史指令降级为「历史摘录」，可见的后续更正打「已更正」；
+      // 她自己的指令/承诺不降级；坏或缺出处的旧条目回退原文。信封文本替代原文进入同一条目，预算/截断/条目形状不变、不新增字段。
+      const view = envelopeView(visible, { seq: e.seq });
+      const shown = view.ok === true && view.envelope !== null && typeof view.envelope.text === 'string' ? view.envelope.text : e.body;
+      if (typeof shown === 'string' && shown.length > 0) {
+        const textBody = shown.slice(0, budget);
         if (textBody.length > 0) item.text = textBody;
         budget -= textBody.length;
-        item.truncated = textBody.length < e.body.length;
+        item.truncated = textBody.length < shown.length;
       }
       if (Array.isArray(hit.ids) && hit.ids.length > 1) item.ids = [...hit.ids];
       items.push(item);
