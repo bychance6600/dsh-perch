@@ -15,6 +15,9 @@ import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
 import { createOneBotClient } from '../src/qqclient.js';
+import { ingestInbound } from '../src/inboundflow.js';
+import { openLedger } from '../src/ledger.js';
+import { validateEvent } from '../src/event.js';
 import { createToolRuntime } from '../src/toolruntime.js';
 import { ingestLookSeen } from '../src/lookintake.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
@@ -203,6 +206,64 @@ function qqConfig(config) {
     if (typeof wsUrl !== 'string' || wsUrl.trim() === '') return null;
     return qq;
   } catch { return null; }
+}
+
+/** core-234（A3）：QQ 入站只落账的 onEvent。事件原样交 inboundflow.ingestInbound（准入/notice/自回流全按既有口径），
+ * 只把返回的合法 events 经账本追加；落账前按事件 id（由 messageDedupeKey / noticeDedupeKey 派生）对照账本已有 id 保证幂等。
+ * 账本只追加，缓存以 tail().bytes / self_hash 判鲜，重启或别的实例写入后自动重读账本。
+ * 永不抛（异常全吞）、不触发模型、不回发、不添加昵称/群名片字段（source 等字段原样保留，交给 B8）。 */
+export function createQqInboundHandler(config, qqState = null) {
+  let cache = null;
+  const isRec = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const ledgerView = (file) => {
+    const tail = openLedger({ file }).tail();
+    if (tail.partial) throw new Error('ledger-partial');
+    if (cache !== null && cache.bytes === tail.bytes && cache.hash === tail.self_hash) return cache;
+    const events = readEvents(file), ids = new Set();
+    for (const ev of events) if (isRec(ev) && typeof ev.id === 'string') ids.add(ev.id);
+    cache = { bytes: tail.bytes, hash: tail.self_hash, ids, events };
+    return cache;
+  };
+  return function onQqInbound(event) {
+    try {
+      const c = isRec(config) ? config : {};
+      const q = isRec(c.qq) ? c.qq : {};
+      const file = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : null;
+      if (file === null || !isRec(event)) return null;
+      const state = isRec(qqState) ? qqState : {};
+      const before = ledgerView(file);
+      // 键里的账号以消息实际所属账号（adapter 的 self_id）为准，缺了才用配置账号：同一 messageId 两个账号仍是两条。
+      const rawAcc = event.accountId;
+      const accountId = typeof rawAcc === 'string' && rawAcc !== '' ? rawAcc
+        : (typeof rawAcc === 'number' && Number.isFinite(rawAcc) ? String(rawAcc) : (state.accountId ?? null));
+      const deps = {
+        channel: 'qq', accountId,
+        ownerId: c.ownerId ?? q.ownerId ?? null,
+        allowedPersons: c.allowedPersons, allowStrangerPrivate: c.allowStrangerPrivate,
+        sisterIds: c.sisterIds, ownAccountIds: c.ownAccountIds,
+        groupAccess: c.groupAccess, groupPolicy: c.groupPolicy,
+        events: before.events, now: () => new Date(),
+      };
+      const r = ingestInbound({ msg: event, deps });
+      const records = r && Array.isArray(r.events) ? r.events : [];
+      if (records.length === 0) return null;
+      const ledger = openLedger({ file });
+      let appended = false;
+      for (const rec of records) {
+        try {
+          if (!isRec(rec) || typeof rec.id !== 'string' || rec.id === '' || before.ids.has(rec.id)) continue;
+          if (!validateEvent(rec).ok) continue;
+          const written = ledger.append(rec);
+          before.ids.add(rec.id); before.events.push(written); appended = true;
+        } catch { /* 单条写失败不回滚、不外抛 */ }
+      }
+      if (appended) {
+        const after = ledger.tail();
+        cache = { bytes: after.bytes, hash: after.self_hash, ids: before.ids, events: before.events };
+      }
+    } catch { /* 入站记账任何异常都不进 WS 回调 */ }
+    return null;
+  };
 }
 
 /** 工具外发统一入口：perch_say 的 payload → qqclient envelope → delivery result。
@@ -804,8 +865,12 @@ function mount(ctx, config = {}) {
   try {
     const qq = qqConfig(config);
     if (qq) {
-      const client = createOneBotClient({ ...qq, expectedAccountId: qq.expectedAccountId ?? qq.accountId });
-      qqState = { client, accountId: qq.accountId ?? null };
+      const state = { client: null, accountId: qq.accountId ?? null };
+      // A3：只记账——onEvent 收 adapter event 交 inboundflow 入账本；不叫模型、不回发、不改 qqclient 连接/重连/状态语义。
+      const onEvent = createQqInboundHandler(config, state);
+      const client = createOneBotClient({ ...qq, expectedAccountId: qq.expectedAccountId ?? qq.accountId, onEvent });
+      state.client = client;
+      qqState = state;
       try { client.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ }
       effect(() => () => { try { client.stop(); } catch { /* 清理不抛 */ } }, 'perch: qq client');
     }
