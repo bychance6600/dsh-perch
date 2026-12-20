@@ -1,9 +1,8 @@
-// A13 · 注入/写闸契约组（injection / writeguard；continuity 余项挂账）：
+// A13 · 写闸契约组（writeguard；continuity 余项挂账）：
 // 1) 真接线：writeguard.writeVerdict 作为记忆区写闸接进真实 perch_* 写工具（owner 过、guest 拒、账本/形状不变）。
-// 2) 可执行契约对照（证明不替换/不硬接）：buildInjection 与真实 perch_recall 的六处口径差异——① ACL 白名单、② 预算、
-//    ③ 条目/块形状、④ 日记、⑤ 无命中输出形状、⑥ query 输入接受范围；writeguard 署理 grant 与 authority 读授权不是一张票。
-// 3) continuity 余项（缺三路检索器 / buildResident 数据源）只是静态挂账，不接运行路径；本文件的可执行断言只引用 ASK_BACK_TEXT
-//    确认 recall/buildInjection 的无命中都不吐反问，并不验证那三路检索器或常驻层数据源的接线条件。
+// 2) writeguard 署理 grant 与 authority 读授权不是一张票。
+// 3) continuity 余项（缺三路检索器 / buildResident 数据源）只是静态挂账，不接运行路径。
+// 旧注入装配 injection.buildInjection 已退役（由 perch_recall + continuity.envelopeView 取代），原契约对照测试随之移除。
 // 只走 apply 注册的工具 execute 与合成账本；不触模型、不联网、不写真实数据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,11 +12,8 @@ import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
 import { herSpeak, observe, writeDiary, writeNote } from '../../src/capture.js';
 import { readEvents } from '../../src/snapshot.js';
-import { buildInjection } from '../../src/injection.js';
 import { grantProxy, trustOf, writeVerdict, isProxyActive, modeFor, proxyAllows } from '../../src/writeguard.js';
 import { grantReview, effectiveScopes, activeReviewScopes } from '../../src/authority.js';
-import { TRUNCATION_MARK } from '../../src/injectbudget.js';
-import { ASK_BACK_TEXT } from '../../src/continuity.js';
 
 const FIXED = () => new Date('2026-12-20T10:00:00.000Z');
 const PUBLIC = { kind: 'public', id: null };
@@ -103,94 +99,6 @@ test('writeguard 记忆区闸对 owner 全通且不改账本形状：remember/re
   }
   assert.deepEqual(byId.get(diary.eventId).tags, ['diary']);
   assert.ok(byId.get(replay.eventId).tags.includes('replay'));
-});
-
-test('buildInjection 与真实 perch_recall 六处契约冲突（证明不能替换）：ACL 白名单、500 码点预算、env 块/4 键条目、日记口径、无命中形状、query 输入', async (t) => {
-  const h = mount(t);
-  const pub = herSpeak({ file: h.file, body: '契约口令 公开事件', audience: PUBLIC, now: FIXED });
-  const own = herSpeak({ file: h.file, body: '契约口令 主人事件', audience: OWNER_AUD, now: FIXED });
-  const grp = herSpeak({ file: h.file, body: '契约口令 群事件', audience: GROUP_AUD, now: FIXED });
-  const diary = writeDiary({ file: h.file, body: '契约口令 日记', now: FIXED });
-  const longBody = '鲸落深海' + '字'.repeat(1200);
-  const long = herSpeak({ file: h.file, body: longBody, audience: PUBLIC, now: FIXED });
-  const events = readEvents(h.file);
-  const reader = { viewer: 'owner', instanceId: 'dsh-perch' };
-
-  // ① ACL：真实 recall 在群会话里走 toolScopesForConversation 白名单（只见 group:g1）；buildInjection 只认 reader 默认范围 public/owner，看不到群事件。
-  h.config.conversation = GROUP_AUD;
-  const groupHits = await h.call('perch_recall', { query: '契约口令', limit: 20 });
-  assert.equal(groupHits.ok, true);
-  assert.deepEqual(groupHits.items.map((x) => x.id), [grp.id], '真实 recall：群会话只出群内事件（reader.viewer 仍是 owner）');
-  const inj = buildInjection({ reader, events, query: '契约口令', options: { now: Date.parse('2026-12-20T10:00:00.000Z') } });
-  assert.equal(inj.ok, true);
-  assert.ok(inj.text.includes(pub.body) && inj.text.includes(own.body), 'buildInjection：owner 默认可见 public/owner');
-  assert.equal(inj.text.includes(grp.body), false, 'buildInjection 的 filterVisible(reader+grants) 表达不了 allowedScopes 的 group 白名单');
-  assert.equal(inj.report.visibleCount, 3, 'visibleCount 不含 diary：pub/own/long');
-
-  // ② 预算：同一条 1204 字长文，真实 recall 原样（4000 字符整轮预算）；buildInjection 按 500 码点/条截断并带省略标记。
-  h.config.conversation = undefined;
-  const longRecall = await h.call('perch_recall', { query: '鲸落深海', limit: 5 });
-  assert.equal(longRecall.ok, true);
-  assert.deepEqual(longRecall.items.map((x) => x.id), [long.id]);
-  assert.equal(longRecall.items[0].text, longBody, '真实 recall：1204 字原样返回');
-  const injLong = buildInjection({ reader, events, query: '鲸落深海', options: { now: Date.parse('2026-12-20T10:00:00.000Z') } });
-  assert.equal(injLong.ok, true);
-  assert.ok(injLong.blocks[0].text.includes(TRUNCATION_MARK), 'buildInjection：按 injectbudget 500 码点/条截断');
-  assert.ok(Array.from(injLong.blocks[0].text).length <= 500);
-  assert.notEqual(longRecall.items[0].text, injLong.blocks[0].text);
-
-  // ③ 形状：recall 条目固定 4 键、id 为事件 id；buildInjection 的 blocks 只有 env:<i> 序号、不含事件 id。
-  assert.deepEqual(Object.keys(longRecall.items[0]).sort(), ['citable', 'id', 'text', 'truncated']);
-  assert.deepEqual(Object.keys(injLong.blocks[0]).sort(), ['cls', 'id', 'kind', 'text', 'tokens']);
-  assert.equal(injLong.blocks[0].id, 'env:0');
-
-  // ④ 日记：真实 recall kind='diary' 能召回且 citable:false；buildInjection 的 searchOptionsOf 不透传 includeDiary，传了也进不来。
-  const diaryRecall = await h.call('perch_recall', { query: '契约口令', kind: 'diary', limit: 5 });
-  assert.equal(diaryRecall.ok, true);
-  assert.deepEqual(diaryRecall.items.map((x) => x.id), [diary.id]);
-  assert.equal(diaryRecall.items[0].citable, false);
-  const injDiary = buildInjection({ reader, events, query: '契约口令', options: { now: Date.parse('2026-12-20T10:00:00.000Z'), search: { includeDiary: true } } });
-  assert.equal(injDiary.ok, true);
-  assert.equal(injDiary.text.includes(diary.body), false, 'includeDiary 不在白名单：日记进不了 buildInjection');
-
-  // ⑤ 无命中（双侧对照）：真实 recall 精确 { ok:true, items:[] }（core235-injection 锁定：不新增反问/信封字段）；
-  //    buildInjection 无命中同样是 ok:true、空 text、空 blocks，但外形是四键 { ok,text,blocks,report }（带 visibleCount/hitCount 等元数据），
-  //    不是 recall 的 { ok,items } 形状——两边都不吐 retrievalLadder 的 askBack 反问，也都不能直接互相替换。
-  const noneQuery = '银河大象没有任何重叠';
-  const none = await h.call('perch_recall', { query: noneQuery, limit: 5 });
-  assert.deepEqual(none, { ok: true, items: [] });
-  assert.equal(JSON.stringify(none).includes(ASK_BACK_TEXT), false);
-  const injNone = buildInjection({ reader, events, query: noneQuery, options: { now: Date.parse('2026-12-20T10:00:00.000Z') } });
-  assert.equal(injNone.ok, true);
-  assert.equal(injNone.text, '');
-  assert.deepEqual(injNone.blocks, []);
-  assert.equal(injNone.report.hitCount, 0);
-  assert.equal(injNone.report.envelopeCount, 0);
-  assert.deepEqual(Object.keys(injNone).sort(), ['blocks', 'ok', 'report', 'text'], 'buildInjection 无命中外形与 recall 的 { ok, items } 不同');
-  assert.equal(Object.hasOwn(injNone, 'items'), false);
-  assert.equal(JSON.stringify(injNone).includes(ASK_BACK_TEXT), false, 'buildInjection 无命中也不吐反问文本');
-
-  // ⑥ query 输入契约：真实 recall 要求非空字符串（空串 / 纯空白 → bad-args，连账本都不进）；buildInjection 只校验 typeof string，
-  //    空白 query 照收并当无命中返回 ok:true（四键外形）。两边对「坏 query」的接受范围不同，不能把 inj 的调用约定直接套到 recall。
-  for (const blank of ['', '   ']) {
-    const recallBlank = await h.call('perch_recall', { query: blank, limit: 5 });
-    assert.equal(recallBlank.ok, false, `recall 拒绝空白 query ${JSON.stringify(blank)}`);
-    assert.equal(recallBlank.why, 'bad-args');
-    const injBlank = buildInjection({ reader, events, query: blank, options: { now: Date.parse('2026-12-20T10:00:00.000Z') } });
-    assert.equal(injBlank.ok, true, `buildInjection 接受空白 query ${JSON.stringify(blank)}`);
-    assert.equal(injBlank.text, '');
-    assert.equal(injBlank.report.hitCount, 0);
-    assert.equal(Object.hasOwn(injBlank, 'items'), false);
-  }
-  // 非字符串 query（缺省 / null）：真实 recall → bad-args；buildInjection → bad-input（{ ok:false, reason:'bad-input', text/blocks/report:null }）。
-  const recallNoQuery = await h.call('perch_recall', { limit: 5 });
-  assert.equal(recallNoQuery.ok, false); assert.equal(recallNoQuery.why, 'bad-args');
-  for (const q of [undefined, null]) {
-    const injBad = buildInjection({ reader, events, query: q });
-    assert.equal(injBad.ok, false);
-    assert.equal(injBad.reason, 'bad-input');
-    assert.equal(injBad.text, null); assert.equal(injBad.blocks, null); assert.equal(injBad.report, null);
-  }
 });
 
 test('writeguard 署理 grant 与 authority 读授权不是一张票；账本 source.kind 词表与 writeguard source 词表不同构', (t) => {

@@ -13,7 +13,6 @@ import { readGraphDisplay } from '../../src/graphdisplay.js';
 import { reflectionMarker } from '../../src/reflect.js';
 import { search } from '../../src/search.js';
 import { perchRecall } from '../../src/toolnotes.js';
-import { buildInjection } from '../../src/injection.js';
 import { readToday } from '../../src/dayread.js';
 import { readBodies } from '../../src/readbodies.js';
 
@@ -166,16 +165,11 @@ test('search 默认排除 diary、includeDiary:true 保留；perchRecall 默认�
   assert.deepEqual(rDiary.items, [{ id: diary.id, text: '湖边日记 松果', truncated: false, citable: false }]);
 });
 
-test('injection 上下文不含 diary；readToday/readBodies 直读仍含 diary（owner 可见）', (t) => {
+test('readToday/readBodies 直读仍含 diary（owner 可见）', (t) => {
   const file = fresh(t);
   const say = herSpeak({ file, body: '湖边说', id: 'ev-say', now: NOW });
   const diary = writeDiary({ file, body: '湖边日记 松果', id: 'ev-diary', now: NOW });
   const events = readEvents(file);
-  const out = buildInjection({ reader: OWNER, events, query: '湖边', options: { now: '2026-12-16T05:00:00Z', search: { limit: 10 } } });
-  assert.equal(out.ok, true);
-  assert.ok(out.text.includes(say.body));
-  assert.ok(!out.text.includes('湖边日记') && !out.text.includes('松果'));
-  assert.equal(out.report.hitCount, 1);
 
   const today = readToday(events, OWNER, { date: DAY, timeZone: 'UTC' });
   assert.equal(today.ok, true);
