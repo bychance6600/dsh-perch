@@ -52,7 +52,7 @@ test('ui-033/022 内核渲染参数逐项断言：相机 pitch/rot 范围、配�
     "add(cv, 'pointerdown', onDown)"]) assert.ok(kernel.includes(s), '渲染/相机参数缺失：' + s);
   // 外围缩放控件与内核共用同一范围/倍率；复位回 pitch .3 / scale 1.16 / 零旋转
   assert.ok(kernel.includes('scale = Math.max(.55, Math.min(2.5, scale * (step > 0 ? 1.08 : 1 / 1.08)))'), '缩放控件共用滚轮范围 .55–2.5 与 1.08 倍率');
-  assert.ok(kernel.includes('ctl.reset = () => { rot = 0; pitch = .3; orbit = 0; scale = 1.16;'), '复位回初始相机');
+  assert.ok(kernel.includes('ctl.reset = () => { rot = 0; pitch = .3; orbit = 0; scale = 1.16;') && kernel.includes('pendingPitch = 0; spin = !(mq && mq.matches); paint(); wake(); }'), '复位回初始相机；reduced-motion 时复位保持静止');
   assert.ok(outer.includes("'aria-label': '放大'") && outer.includes("'aria-label': '缩小'"));
 });
 

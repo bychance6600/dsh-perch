@@ -171,6 +171,8 @@ test('ui-022 窄屏画布：稳定后 CSS/backing 比例（390 内容宽、dpr �
   const cssW = 390 * (1 - 2 * .055), cssH = 560;
   const N = boot({ rect: { left: 0, top: 0, width: cssW, height: cssH }, dpr: 3, reduced: true }); let el = await N.enterGraph();
   assert.equal(N.rafQ.size, 0, 'reduced-motion 初次进入静止'); assert.equal(btn(el, '继续旋转').props['aria-pressed'], 'true'); assert.ok(N.calls.arc > 0, '静止仍画首帧');
+  btn(el, '继续旋转').props.onClick(); el = N.render(); assert.equal(N.rafQ.size, 1, '用户主动继续旋转后开始排帧'); assert.ok(btn(el, '停止旋转'));
+  btn(el, '复位').props.onClick(); el = N.render(); assert.equal(btn(el, '继续旋转').props['aria-pressed'], 'true', 'reduced-motion 下复位后界面回到静止'); N.runFrames(2); assert.equal(N.rafQ.size, 0, '复位后内核 spin=false，不再排帧'); const still = N.calls.arc; N.runFrames(3); assert.equal(N.calls.arc, still, 'reduced-motion 复位后保持静止');
   assert.ok(Math.abs(cssW - 347.1) < 1e-9); assert.equal(N.canvas.width, Math.round(cssW * 2)); assert.equal(N.canvas.height, Math.round(cssH * 2)); assert.ok(Math.abs(N.canvas.width / N.canvas.height - cssW / cssH) < .002, 'backing 宽高比与 CSS 盒一致');
   assert.equal(N.sandbox.document.body, undefined);
   const H = boot({ rect: { left: 0, top: 0, width: 1600, height: 1200 }, dpr: 2, reduced: true }); await H.enterGraph();
@@ -178,4 +180,29 @@ test('ui-022 窄屏画布：稳定后 CSS/backing 比例（390 内容宽、dpr �
   const star = src.slice(src.indexOf('const STAR_CSS = `'), src.indexOf('`;', src.indexOf('const STAR_CSS = `')));
   for (const s of ['container:perchstar / inline-size', 'overflow:hidden', '.perch-app .star-stage .perch-star-canvas{position:absolute;inset:0;display:block;width:100%;height:100%', '@container perchstar (max-width:760px){', '@container perchstar (max-width:480px){', '.perch-app .star-nav{display:none}', '.perch-app .star-menu{display:inline-flex}', '.perch-app .star-actions .star-spin-btn{display:none}', '.perch-app .star-top{flex-basis:72px;height:72px;grid-template-columns:1fr auto;padding:0 5.5cqw}', '.perch-app .star-hint{top:74px;left:0;right:auto;transform:none;max-width:82%;white-space:normal', 'left:5.5cqw;right:5.5cqw']) assert.ok(star.includes(s), '窄屏规则缺失：' + s);
   assert.ok(!/(?:^|[;{])width:\s*(?:3[5-9]\d|[4-9]\d\d|\d{4,})px/.test(star), '星图外围无超过内容宽的固定像素宽（弹层用 min(…, %/cqw)）');
+});
+
+test('ui-022 层叠回归：详情浮层 z-index 高于列表/说明/控件，展开列表后详情及关闭按钮仍渲染', async () => {
+  const star = src.slice(src.indexOf('const STAR_CSS = `'), src.indexOf('`;', src.indexOf('const STAR_CSS = `')));
+  const zi = (cls) => Number(new RegExp('\\.perch-app \\.' + cls + '\\{[^}]*z-index:(\\d+)').exec(star)[1]);
+  const listZ = zi('star-list'), detailZ = zi('star-detail');
+  assert.ok(detailZ >= 12 && detailZ > listZ, '详情层级必须高于列表：detail=' + detailZ + ', list=' + listZ);
+  assert.ok(detailZ > zi('star-help') && detailZ > zi('star-actions'), '详情也要高于读图说明与控件');
+  const B = boot(); let el = await B.enterGraph(); btn(el, '结构化列表').props.onClick(); el = B.render(); assert.equal(byId(el, 'star-list').props.hidden, false);
+  find(byId(el, 'star-list'), (e) => e.type === 'button' && e.props.className === 'perch-graph-item perch-graph-memory').props.onClick({ currentTarget: { focus() {} } }); el = B.render(); el = await B.settle();
+  const layer = byCls(el, 'star-detail'), list = byId(el, 'star-list');
+  assert.ok(layer && text(layer).includes('关闭详情') && text(layer).includes('id：m1'), '展开列表时详情浮层与关闭按钮已渲染');
+  assert.equal(all(list, (e) => e.props && typeof e.props.className === 'string' && e.props.className.split(' ').includes('star-detail')).length, 0, '详情不是列表子级');
+  assert.equal(all(byCls(el, 'star-main'), (e) => e.props && typeof e.props.className === 'string' && e.props.className.split(' ').includes('star-detail')).length, 1, '详情与列表同处 .star-main 层叠上下文，由 z-index 决定在上');
+});
+
+test('ui-022 Canvas 降级：!starOk 自动展开结构化列表、提示类与样式对齐且列表可见', async () => {
+  const B = boot({ noCtx: true }); let el = await B.enterGraph(); el = B.render();
+  assert.equal(B.rafQ.size, 0); assert.equal(B.calls.arc || 0, 0);
+  const note = byCls(el, 'star-note'); assert.ok(note && note.props.className.split(' ').includes('perch-note')); assert.equal(text(note), '这个环境画不了星图，下面是列表');
+  assert.ok(byCls(el, 'star-stage').props.className.includes('perch-star-off'));
+  const list = byId(el, 'star-list'); assert.equal(list.props.hidden, false, '降级时结构化列表自动展开'); assert.ok(list.props.className.split(' ').includes('star-list-degrade'));
+  assert.equal(btn(el, '结构化列表'), null); assert.equal(btn(el, '收起列表'), null, '降级时列表常开，不显示会误导的开合按钮');
+  const out = text(list); for (const s of ['m1', 'personId：p1', 'ref：e1', 'm1 → m2', '出处（source）']) assert.ok(out.includes(s), s);
+  for (const s of ['.perch-app .star-stage.perch-star-off .star-note{position:static', '.perch-app .star-stage.perch-star-off .star-hint,.perch-app .star-stage.perch-star-off .star-key{display:none}', '.perch-app .star-list-degrade{position:static', 'flex:1 1 0%;min-height:0;margin:10px 0 8px']) assert.ok(src.includes(s), '降级可见性规则缺失：' + s);
 });
