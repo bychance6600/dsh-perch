@@ -57,6 +57,9 @@ import { PerchError, isPerchError } from '../src/errors.js';
 import { L2_REST_SECTIONS } from '../src/l2restpresent.js';
 import { L2_WIRE_SECTIONS } from '../src/l2wirepresent.js';
 import { filterVisible } from '../src/visibility.js';
+import { queryPeriodFromConfig } from '../src/queryperiod.js';
+export { runQueryPeriod, queryPeriodFromConfig } from '../src/queryperiod.js';
+export { loadVectorAsset } from '../src/vectorasset.js';
 import { AFFECT_TYPES } from '../src/affect.js';
 
 // core-229：挂载期 bootstrap 要用 workspaceRegistry/sessionController，必须声明依赖让 cordis 等到服务就绪再 apply
@@ -1573,7 +1576,19 @@ function mount(ctx, config = {}) {
           name,
           description: def.description,
           parameters: def.parameters,
-          output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+          output: {
+            schema: { type: 'object', additionalProperties: true },
+            render: (args, value) => {
+              const blocks = [{ type: 'text', text: JSON.stringify(value) }];
+              if (name === 'perch_recall' && value && value.ok === true) {
+                try {
+                  const qp = queryPeriodFromConfig(config, args && typeof args === 'object' ? args.query : undefined);
+                  if (qp && qp.ok === true && typeof qp.text === 'string' && qp.text !== '') blocks.push({ type: 'text', text: qp.text });
+                } catch { /* 查询期附注失败不影响召回结果本身 */ }
+              }
+              return blocks;
+            },
+          },
           execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState, lookMemo),
         }));
       } catch { /* 单个注册失败不挡其它 */ }
