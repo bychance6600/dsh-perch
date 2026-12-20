@@ -289,10 +289,10 @@ test('ui-035 三句文案精确替换（提示/读图说明/脚注），旧文�
   for (const old of ['没有原文', '每个微光点对应一条账本事件', '形成星尘密度']) assert.ok(!src.includes(old), '旧文案移除：' + old);
 });
 
-test('ui-035 冻结内核哈希仍等于基线（布局 6404 字符 / 渲染 11476 字符；渲染块从 const cv 到 cleanup）', () => {
+test('ui-035 累计记忆布局与冻结渲染基线（布局 7254 字符 / 渲染 11476 字符；渲染块从 const cv 到 cleanup）', () => {
   const sha = (x) => createHash('sha256').update(x).digest('hex');
   const l0 = src.indexOf("    const BG = '#071727'"), l1 = src.indexOf('    function starDayNum(s) {', l0);
   const r0 = src.indexOf('        const cv = cvRef.current, g = view.data;'), r1 = src.indexOf('\n      }, [view.data]);', r0);
-  assert.equal(src.slice(l0, l1).length, 6404); assert.equal(sha(src.slice(l0, l1)), 'ef53046a72281da100dcf354b5d271263bf84ad4a2736f59b106cf65fef6214f');
+  assert.equal(src.slice(l0, l1).length, 7254); assert.equal(sha(src.slice(l0, l1)), 'b259d5730ab0be389087c8fc50d191867fd93d84f4791f6a3e7f3609d74f7564');
   assert.equal(src.slice(r0, r1).length, 11476); assert.equal(sha(src.slice(r0, r1)), '277b097eb2ac34bb6dd2e9d39c0890c9b1995ae53a4c216bb688bafe272c6748');
 });

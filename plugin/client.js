@@ -879,15 +879,20 @@ window.__ModuleLoader__.load({
         const item = { id: n.id, kind: n.kind, ts: n.ts, type: n.type, node: n };
         nodes.push(item); map.set(n.id, item);
       }
-      let seed = 0x91e10da5;
-      const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+      function dustRandom() {
+        let seed = 0x91e10da5;
+        return () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+      }
+      const rand = dustRandom(), fieldRand = dustRandom();
       const noise = () => rand() + rand() + rand() + rand() - 2;
       const rng = (id) => { let a = hash(id); return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
-      const rg = g && g.range && typeof g.range === 'object' ? g.range : null, t0 = rg && typeof rg.start === 'string' ? Date.parse(rg.start) : NaN, t1 = rg && typeof rg.end === 'string' ? Date.parse(rg.end) : NaN, span = t1 - t0;
-      const progressOf = (ts) => { const t = typeof ts === 'string' ? Date.parse(ts) : NaN; if (Number.isFinite(span) && span > 0 && Number.isFinite(t)) return Math.max(0, Math.min(1, (t - t0) / span)); if (!Number.isFinite(t)) return .5; const d = new Date(t); return Math.max(0, Math.min(1, (d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600 + d.getUTCMilliseconds() / 3600000) / 24)); };
+      // range is just the requested day. Rank the cumulative visible sample, including ties.
       const mem = nodes.filter((n) => n.kind === 'memory');
-      for (const m of mem) {
-        const progress = progressOf(m.ts), nr = rng(m.id), nz = () => nr() + nr() + nr() + nr() - 2, maxRadius = .32 + progress * 1.16, core = nr() < .34;
+      const time = (m) => Date.parse(m.ts) || 0;
+      mem.sort((a, b) => time(a) - time(b) || (a.id < b.id ? -1 : 1));
+      const progressOf = (i, count) => (i + .5) / count;
+      function place(m, progress, nr) {
+        const nz = () => nr() + nr() + nr() + nr() - 2, maxRadius = .32 + progress * 1.16, core = nr() < .34;
         const radius = core ? Math.sqrt(nr()) * .5 : Math.pow(nr(), 1.08) * maxRadius;
         const onArm = nr() < .62, arm = Math.floor(nr() * 2);
         const angle = onArm ? arm * Math.PI - radius * 1.95 + nz() * (.1 + radius * .045) : nr() * Math.PI * 2;
@@ -895,13 +900,21 @@ window.__ModuleLoader__.load({
         m.x = Math.cos(angle) * radius + nz() * jitter; m.y = Math.sin(angle) * radius * .76 + nz() * jitter * .75;
         m.z = nz() * (.14 + radius * .08) + Math.sin(angle * 1.3 + radius) * .07 * radius;
       }
+      mem.forEach((m, i) => place(m, progressOf(i, mem.length), rng(m.id)));
       for (const n of nodes) {
         if (n.kind === 'memory') continue;
-        const h = hash(n.id), u = (k) => ((h >>> ((k * 5) % 27)) & 31) / 32;
-        const onArm = u(0) < .62, arm = u(1) < .5 ? 0 : 1, radius = .3 + u(2) * 1.02;
-        const angle = onArm ? arm * Math.PI - radius * 1.95 + (u(3) * 2 - 1) * (.1 + radius * .045) : u(4) * Math.PI * 2;
-        n.x = Math.cos(angle) * radius + (u(5) * 2 - 1) * .06; n.y = Math.sin(angle) * radius * .76 + (u(6) * 2 - 1) * .06;
-        n.z = (u(7) * 2 - 1) * (.14 + radius * .08) + Math.sin(angle * 1.3 + radius) * .07 * radius;
+        const nr = rng(n.id), nz = () => nr() + nr() + nr() + nr() - 2;
+        if (n.kind === 'person') {
+          // The display slice carries no membership links. Use a soft central distribution.
+          const spread = .035 + Math.pow(nr(), 2) * .47;
+          n.x = nz() * spread; n.y = nz() * spread * .76; n.z = nz() * spread * .55;
+        } else {
+          const anchor = n.kind === 'milestone' && Array.isArray(n.node.refs) && n.node.refs.map((id) => map.get(id)).find((m) => m && m.kind === 'memory');
+          if (anchor) {
+            const a = nr() * Math.PI * 2;
+            n.x = anchor.x + .066 * Math.cos(a); n.y = anchor.y + .066 * Math.sin(a); n.z = anchor.z;
+          } else place(n, nr(), nr);
+        }
       }
       const chooseDustColor = () => { const n = rand(); return n < .48 ? dustPalette[0] : n < .70 ? dustPalette[1] : n < .87 ? dustPalette[2] : n < .94 ? dustPalette[3] : dustPalette[4]; };
       function sampleBody() { const core = rand() < .34, r = core ? Math.sqrt(rand()) * .4 : .1 + Math.sqrt(rand()) * 1.16, arm = rand() < .82, which = Math.floor(rand() * 2), a = arm ? which * Math.PI - r * 1.95 + noise() * (.1 + .065 * r) : rand() * Math.PI * 2, thickness = .13 + .2 * Math.exp(-r * .72), warp = Math.sin(a * 1.15 + r * 1.4) * .085 * r + Math.cos(a * 1.7 - r) * .04, spread = arm ? .055 + .03 * r : .21; return { x: Math.cos(a) * r + noise() * spread, y: Math.sin(a) * r * .76 + warp + noise() * spread, z: noise() * thickness + Math.sin(a * 1.3 + r) * .07 * r }; }
@@ -909,10 +922,23 @@ window.__ModuleLoader__.load({
       for (let i = 0; i < 7600; i += 1) { const u = rand() * 2 - 1, a = rand() * Math.PI * 2, r = .22 + Math.pow(rand(), .78) * 2.85, s = Math.sqrt(1 - u * u); dust.push({ x: Math.cos(a) * s * r, y: Math.sin(a) * s * r * .8, z: u * r * .62, size: .22 + rand() * .48, alpha: .16 + rand() * .27, color: chooseDustColor(), glint: rand() > .994, decor: true, background: true }); }
       for (let i = 0; i < 8500; i += 1) dust.push({ ...sampleBody(), size: .14 + Math.pow(rand(), 4) * .62, alpha: .09 + rand() * .19, color: chooseDustColor(), glint: rand() > .997, decor: true, nebula: true });
       for (let i = 0; i < 1400; i += 1) { const a = rand() * Math.PI * 2, r = Math.sqrt(rand()) * .4; dust.push({ x: Math.cos(a) * r, y: Math.sin(a) * r * .82, z: noise() * .2, size: .16 + Math.pow(rand(), 3) * .75, alpha: .14 + rand() * .22, color: chooseDustColor(), glint: rand() > .97, decor: true, nebula: true }); }
-      const per = Math.max(1, Math.min(48, Math.floor(14000 / Math.max(1, nodes.filter((n) => n.kind !== 'milestone').length))));
-      for (const n of nodes) {
-        if (n.kind === 'milestone') continue;
-        for (let i = 0; i < per; i += 1) { const sp = .04 + Math.pow(rand(), 1.5) * .2; dust.push({ x: n.x + noise() * sp, y: n.y + noise() * sp * .78, z: n.z + noise() * sp, size: .16 + Math.pow(rand(), 4) * 1.05, alpha: .18 + Math.pow(rand(), 1.25) * .48, color: chooseDustColor(), decor: true, sparkle: true, glint: rand() > .997 }); }
+      // Bounded decorative samples follow the same spiral as the original full-ledger preview.
+      // Never add these particles to the hit map, list or edges.
+      const total = g.stats && g.stats.byKind && g.stats.byKind.memory;
+      const count = mem.length ? Math.min(10000, Math.max(mem.length, Number.isSafeInteger(total) ? total : 0)) : 0;
+      const per = Math.max(1, Math.min(48, Math.floor(14000 / Math.max(1, count))));
+      // The preview paints the finer particles at 82% of the outer dust size.
+      const fineSize = () => (.16 + Math.pow(rand(), 4) * 1.05) * .82;
+      for (let i = 0; i < count; i += 1) {
+        const progress = progressOf(i, count), m = mem[Math.floor(progress * mem.length)];
+        const p = count === mem.length ? m : {};
+        if (p !== m) place(p, progress, fieldRand);
+        const color = eventColors[m.type] || dustPalette[hash(m.id) % dustPalette.length];
+        dust.push({ x: p.x, y: p.y, z: p.z, size: fineSize(), alpha: .2 + Math.pow(rand(), 1.25) * .48, color, decor: true, glint: rand() > .995 });
+        for (let j = 0; j < per; j += 1) {
+          const sp = .04 + Math.pow(rand(), 1.5) * .2;
+          dust.push({ x: p.x + noise() * sp, y: p.y + noise() * sp * .78, z: p.z + noise() * sp, size: fineSize(), alpha: .18 + Math.pow(rand(), 1.25) * .48, color: chooseDustColor(), decor: true, sparkle: true, glint: rand() > .997 });
+        }
       }
       const edges = [];
       for (const e of (Array.isArray(g.edges) ? g.edges : [])) {

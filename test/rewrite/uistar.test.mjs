@@ -216,3 +216,26 @@ test('reduced-motion 不自动转；visibilitychange 停帧/恢复；日期切�
   for (let i = 0; i < 3; i += 1) await tick(); el = B.render({ api: B.api });
   assert.ok(text(el).includes('m1'));
 });
+
+test('累计星图：同日历史记忆分布到外臂，人物融入中心，装饰有界且不参与命中', () => {
+  const c = {};
+  vm.runInNewContext(src.slice(src.indexOf('const BG ='), src.indexOf('function starDayNum(s)')) + ';globalThis.layout=starLayout;', c);
+  const nodes = Array.from({ length: 260 }, (_, i) => ({ id: 'm-' + i, kind: 'memory', ts: '2026-11-02T12:00:00Z' }));
+  for (let i = 0; i < 36; i++) nodes.push({ id: 'person:p-' + i, kind: 'person' });
+  const range = { start: '2026-12-15T00:00:00Z', end: '2026-12-16T00:00:00Z' };
+  const layout = (items, memory) => c.layout({ nodes: items, range, stats: { byKind: { memory } } });
+  const a = layout(nodes, 9743), b = layout(nodes.slice().reverse(), 1000000);
+  assert.equal(a.map.size, nodes.length);
+  assert.equal(a.edges.length, 0);
+  assert.equal(a.dust.length, 17500 + 9743 * 2);
+  assert.equal(b.dust.length, 17500 + 10000 * 2);
+  assert.ok(a.dust.every((d) => d.decor && !d.id));
+  const radius = (m) => Math.hypot(m.x, m.y / .76);
+  assert.ok(a.nodes.filter((m) => m.kind === 'memory' && radius(m) > .75).length > 12);
+  assert.ok(a.nodes.filter((m) => m.kind === 'person' && radius(m) < .3).length > 20);
+  for (const m of a.nodes) {
+    const n = b.map.get(m.id);
+    assert.deepEqual([n.x, n.y, n.z], [m.x, m.y, m.z]);
+  }
+  assert.equal(layout([], 9743).dust.length, 17500);
+});
