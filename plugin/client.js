@@ -235,7 +235,10 @@ window.__ModuleLoader__.load({
     }
     function TodayView(props) {
       const api = props.api || {};
-      const [date, setDate] = useState(() => ymd(new Date()));
+      const todayStr = useLight('date');
+      const [pinned, pin] = useState(null);
+      const date = pinned || todayStr;
+      const jump = delta => { const next = moveDay(date, delta); pin(next === todayStr ? null : next); };
       const [view, setView] = useState({ busy: true });
       const seq = useRef(0);
       useEffect(() => {
@@ -264,7 +267,6 @@ window.__ModuleLoader__.load({
       }, [date]);
       const t = view.today;
       const shownDate = (t && t.range && t.range.date) || date;
-      const todayStr = ymd(new Date());
       const dayWord = date === todayStr ? '今天' : '这一天';
       let content;
       if (view.busy) content = h('p', { className: 'perch-note rd-note' }, '正在翻' + dayWord + '的记录…');
@@ -296,13 +298,13 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'rd-toplink', onClick: props.onBack }, '返回首页'),
             h('button', { type: 'button', className: 'rd-toplink perch-map-btn', onClick: props.onMap }, '记忆图谱')),
           h('div', { className: 'eyeline calendar rd-calendar' },
-            h('button', { type: 'button', className: 'rd-cal-btn perch-day-prev', onClick: () => setDate((d) => moveDay(d, -1)) }, '前一天'),
+            h('button', { type: 'button', className: 'rd-cal-btn perch-day-prev', onClick: () => jump(-1) }, '前一天'),
             h('span', { className: 'perch-day-date rd-cal-date' }, rdCalDate(shownDate)),
-            h('button', { type: 'button', className: 'rd-cal-btn perch-day-next', onClick: () => setDate((d) => moveDay(d, 1)) }, '后一天')),
+            h('button', { type: 'button', className: 'rd-cal-btn perch-day-next', onClick: () => jump(1) }, '后一天')),
           h('h1', { className: 'perch-title rd-title' }, '今天'),
           t && t.coverage === 'partial' ? h('p', { className: 'notice rd-notice', role: 'status' }, '记录不完整，可能遗漏') : null,
           content,
-          shownDate !== todayStr ? h('button', { type: 'button', className: 'textlink rd-today-back', onClick: () => setDate(ymd(new Date())) }, '回到今天') : null));
+          pinned !== null ? h('button', { type: 'button', className: 'textlink rd-today-back', onClick: () => pin(null) }, '回到今天') : null));
     }
 
     const OV_ACTIONS = [['say', '说过'], ['see', '看见'], ['think', '想过'], ['do', '做过']];
@@ -2279,8 +2281,11 @@ function createPerchHome(React,asset) {
     function FirstShell(props) {
       const [open, setOpen] = useState(false);
       const cur = firstActive(props.page);
+      const scene = useLight('scene');
       const go = (key) => { setOpen(false); props.setPage(key); };
-      return h('div', { className: 'perch-app ph-first' },
+      return h('div', { className: 'perch-app ph-first', 'data-scene': scene,
+        'data-page': props.page === 'today' || props.page === 'map' ? props.page : 'book' },
+        atmosphere(props.page, scene),
         h('div', { className: 'pf-frame' },
           h('header', { className: 'pf-head' },
             h('img', { className: 'pf-logo', src: '/perch/assets?name=' + encodeURIComponent('wordmark.svg'), alt: 'perch' }),

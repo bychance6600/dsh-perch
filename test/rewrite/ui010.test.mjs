@@ -270,7 +270,9 @@ test('PerchHome 定时刷新 + 卸载清理；PerchApp 首页接入 entry 现查
   assert.ok(text(tree).includes('还没有会话'));
   assert.equal(A2.timers.intervals.length, 1);
   btn(tree, '今天').props.onClick(); tree = A2.render(); await tick(); tree = A2.render();
-  assert.deepEqual(A2.timers.cleared, [1], '离开首页即清理定时器');
+  assert.deepEqual(A2.timers.cleared, [], '首页切到今天复用单一计时器');
+  assert.equal(A2.timers.intervals.length, 1);
+  A2.unmount(); assert.deepEqual(A2.timers.cleared, [1]);
   assert.equal(find(tree, (e) => e.props && e.props.className === 'ph-frame'), null, '已进入今天页');
 });
 
