@@ -47,6 +47,13 @@ export function releaseAllLocks() { // 卸载释放：删自己持有的锁文�
   for (const s of reg.values()) { for (const w of s.waiters) w.aborted = true; s.waiters.length = 0; }
   reg.clear(); return true;
 }
+/** 这把锁文件当前是否正由本进程的 withLedgerLock 持有（供同步的 ledger.append 重入判定用；不参与排队、不改状态）。 */
+export function isFileLockHeld(lockFile) {
+  if (!isStr(lockFile)) return false;
+  const key = path.resolve(lockFile);
+  for (const ent of owned.values()) if (ent.lockFile === key) return true;
+  return false;
+}
 export async function withLedgerLock(lockFile, fn, options = {}) {
   let local = false; let got = null; let token = null; let key = null;
   try {

@@ -1,11 +1,15 @@
 /** 第 1 层 · 账本追加器：一条事件 = 一行，一次 append + 单次 fsync。只追加（AGENTS §5）：不改写、不截断、不重排；
  * seq/prev_hash 只从文件末条现读，不另存游标。哈希只经 event.js 的 canonicalize：body_hash = sha256(body)，
  * self_hash = sha256(canonicalize({...除 body/self_hash 外的全部字段, body_hash}))，墓碑沿用调用方给的 body_hash；
- * 末行不完整拒写（E_LEDGER_PARSE），修账本归 059/060。锚点/截尾/删改不在本卡。 */
+ * 末行不完整拒写（E_LEDGER_PARSE），修账本归 059/060。锚点/截尾/删改不在本卡。
+ * A6 跨进程锁：append 的「读末行 → 补 seq/prev_hash/两个哈希 → writeLine」整段在同步跨进程锁里（`${file}.lock`，
+ * 与 storelock.withLedgerLock 同一把；见 ledgerlock.js），同进程持有可重入；拿不到锁 / 锁 IO 错 → E_LEDGER_APPEND（可重试），
+ * 不新增错误码、不改事件格式与对外返回。 */
 import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, fsyncSync, openSync, readSync, writeSync } from 'node:fs';
 import { canonicalize, makeEvent, validateEvent } from './event.js';
-import { fail } from './errors.js';
+import { fail, isPerchError } from './errors.js';
+import { withLedgerAppendLock } from './ledgerlock.js';
 
 const NL = 0x0a;
 const TAIL_CHUNK = 8 * 1024; // tail 的读块：只从尾部往前扩，不读全量
@@ -73,9 +77,11 @@ function* iterateLines(fd) {
   if (rest.length > 0) yield { text: rest.toString('utf8'), complete: false };
 }
 
-/** 打开一个账本（同步 API，调用方自己保证 `file` 是绝对路径）。文件不存在就先当空账本。 */
-export function openLedger({ file } = {}) {
+/** 打开一个账本（同步 API，调用方自己保证 `file` 是绝对路径）。文件不存在就先当空账本。
+ *  `lockOptions` 可选：只给 append 的跨进程锁调参 / 测试注入（timeoutMs / pollMs / staleMs / now / isPidAlive…），默认全走默认值。 */
+export function openLedger({ file, lockOptions } = {}) {
   if (typeof file !== 'string' || file === '') fail('E_BAD_ARGUMENT', 'openLedger：file 必须是账本文件的路径');
+  const lockOpts = lockOptions !== null && typeof lockOptions === 'object' ? lockOptions : {};
 
   /** 末条：文件不存在 / 正常 / 末行不完整（partial，绝不改文件）。 */
   function tail() {
@@ -119,8 +125,19 @@ export function openLedger({ file } = {}) {
     }
   }
 
-  /** 追加一条：makeEvent 补默认值并校验（body 非字符串在算哈希前就拒）→ 补 seq/prev_hash/两个哈希 → 再校验 → 落盘。 */
+  /** 追加一条：先拿跨进程锁（同进程持有可重入）→ appendLocked → 放锁。锁超时 / 锁 IO 错 → E_LEDGER_APPEND（可重试）；
+   *  fn 里已有的 PerchError（E_BAD_ARGUMENT / E_LEDGER_PARSE / E_LEDGER_APPEND）原样往外抛。 */
   function append(input) {
+    try {
+      return withLedgerAppendLock(file, () => appendLocked(input), lockOpts);
+    } catch (cause) {
+      if (isPerchError(cause)) throw cause;
+      fail('E_LEDGER_APPEND', `账本写不进去：${file}`, { cause, context: { file } });
+    }
+  }
+
+  /** 锁内：makeEvent 补默认值并校验（body 非字符串在算哈希前就拒）→ 读末行补 seq/prev_hash/两个哈希 → 再校验 → 落盘。 */
+  function appendLocked(input) {
     const last = tail();
     if (last.partial) fail('E_LEDGER_PARSE', `账本末行不完整，先修账本再写：${file}`, { context: { file } });
     const draft = makeEvent(input);
