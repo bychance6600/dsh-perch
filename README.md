@@ -57,7 +57,7 @@
 3. 跟她说话。其余全在设置页：几点醒、刷不刷 B 站、要不要开 QQ 桥。
 
 ```bash
-node --test        # 3489 条：3486 过 / 1 环境红 / 2 skip
+node --test        # 3672 条：3665 过 / 1 环境红（Windows 符号链接 EPERM）/ 6 skip（其中 4 条要本机 ffmpeg，装好即 3669 过 / 2 skip）
 ```
 
 > 零依赖：`dependencies` / `peerDependencies` / `devDependencies` 都是 `{}`。抽视频帧要的 ffmpeg 是运行时资产（`bin/`），不进依赖、不进 git，缺了自动降级。
@@ -65,6 +65,8 @@ node --test        # 3489 条：3486 过 / 1 环境红 / 2 skip
 喜欢就点个 ⭐，这是她长得下去的动力。
 
 ## 🧾 反向自证（检索分怎么复核）
+
+> 下面这些脚本在仓库的 `tools/` 里；v1.0.0 的 npm 包只带运行时（`plugin/`、`src/`、素材与文档），不带 `tools/`。
 
 1. 装好插件，跑 `tools/gen-real-subset.mjs <账本> <输出>` 生成 300 题候选。
 2. 跑 `tools/score-real-subset.mjs` 打分；跑 `tools/score-synthetic.mjs` 跑合成卷。
@@ -148,7 +150,7 @@ flowchart LR
 
 ## 📚 文档与链接
 
-深度内容全在 `docs/`：图纸（九层）、层验收对账、迁移手册、设计补充方案。发版变更看 `CHANGELOG.md`。
+深度内容在仓库的 `docs/`（不随 npm 包分发）：图纸（九层）、层验收对账、迁移手册、设计补充方案。发版变更看 `CHANGELOG.md`。
 
 ## 💬 反馈
 

@@ -10,19 +10,16 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "LICENSE",
-    "lib",
     "plugin",
-    "media",
+    "src",
     "cordis.patch.yml",
-    "README.md",
-    "AGENTS.md",
-    "CHANGELOG.md",
     "bin",
-    "packages",
-    "tools",
-    "install.ps1",
-    "NOTICE.md"
+    "media",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "NOTICE.md",
+    "LICENSE"
   ],
   "scripts": {
     "test": "node --test"

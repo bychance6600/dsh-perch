@@ -57,7 +57,7 @@ Opening the social layer (`social_open` / `social_close`) is a separate mechanis
 3. Talk to her. Everything else lives in the settings page: wake windows, browsing quotas, QQ bridge.
 
 ```bash
-node --test        # 3489 total: 3486 pass / 1 environment red / 2 skip
+node --test        # 3672 total: 3665 pass / 1 environment red (Windows symlink EPERM) / 6 skip (4 need local ffmpeg; with it: 3669 pass / 2 skip)
 ```
 
 > Zero dependencies: `dependencies` / `peerDependencies` / `devDependencies` are all `{}`. ffmpeg for video frames is a runtime asset (`bin/`), not a dependency, not in git; missing it degrades gracefully.
@@ -65,6 +65,8 @@ node --test        # 3489 total: 3486 pass / 1 environment red / 2 skip
 Star the repo — it is what keeps her growing.
 
 ## 🧾 Verify the numbers yourself
+
+> These scripts live in the repo's `tools/`; the v1.0.0 npm tarball ships only the runtime (`plugin/`, `src/`, assets and docs), not `tools/`.
 
 1. `tools/gen-real-subset.mjs <ledger> <out>` builds a 300-item candidate set.
 2. `tools/score-real-subset.mjs` scores it; `tools/score-synthetic.mjs` scores the synthetic set.
@@ -148,7 +150,7 @@ One plugin can raise more than one her: data is split per instance, ledgers are 
 
 ## 📚 Docs and links
 
-Everything deep lives in `docs/`: the nine-layer blueprint, layer acceptance ledgers, migration handbook, design supplements. Release changes in `CHANGELOG.md`.
+Everything deep lives in the repo's `docs/` (not shipped in the npm tarball): the nine-layer blueprint, layer acceptance ledgers, migration handbook, design supplements. Release changes in `CHANGELOG.md`.
 
 ## 💬 Feedback
 
