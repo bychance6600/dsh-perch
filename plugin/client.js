@@ -685,12 +685,21 @@ window.__ModuleLoader__.load({
     const ENT_FAIL = '实体目录读不出来，稍后再试';
     const ENT_OPEN_FAIL = '这条记录打不开';
     const KIND_LABEL = { person: '人物', alias: '别名', impression: '印象', statement: '陈述', boundary: '边界', milestone: '里程碑' };
-    function displayName(personId, aliases) {
+    // core-233（B8）：显示名口径——别名表（entity-alias-confirmed）优先，其次读取侧派生的最近名字，
+    // 都没有才「未命名人物」。people 可以是目录里 [{personId, name}] 数组，或 personId → name 映射；fallback 仅作最后的名字兜底。
+    function displayName(personId, aliases, people, fallback) {
       const names = []; try { if (aliases && typeof aliases === 'object') for (const k of Object.keys(aliases)) if (k.trim() !== '' && aliases[k] === personId) names.push(k); } catch { /* keep */ }
-      return names.length > 0 ? names.join('/') : '未命名人物';
+      if (names.length > 0) return names.join('/');
+      try {
+        if (Array.isArray(people)) {
+          for (const p of people) if (p && p.personId === personId && typeof p.name === 'string' && p.name.trim() !== '') return p.name;
+        } else if (people && typeof people === 'object' && typeof people[personId] === 'string' && people[personId].trim() !== '') return people[personId];
+      } catch { /* keep */ }
+      if (typeof fallback === 'string' && fallback.trim() !== '') return fallback;
+      return '未命名人物';
     }
-    function entLabel(personId, aliases) {
-      return displayName(personId, aliases);
+    function entLabel(personId, aliases, people) {
+      return displayName(personId, aliases, people);
     }
     function catRefs(refs, sources) {
       const ids = Array.isArray(refs) ? refs.filter((id) => typeof id === 'string' && id !== '') : [];
@@ -718,11 +727,12 @@ window.__ModuleLoader__.load({
       else if (detail.fail) body = h('p', { className: 'perch-note perch-error', role: 'alert' }, ENT_OPEN_FAIL);
       else {
         const d = detail.data || {}, entry = d.entry && typeof d.entry === 'object' ? d.entry : {}, kind = typeof d.kind === 'string' ? d.kind : '';
+        const catPeople = cat && Array.isArray(cat.people) ? cat.people : [];
         const fields = [];
         for (const k of ['personId', 'lastTs', 'alias', 'canonical', 'subject', 'body', 'ts']) {
           let v = entry[k];
           if ((k === 'lastTs' || k === 'ts') && typeof v === 'string') { const w = rdWhen(v); if (w === '') continue; v = w; }
-          if ((k === 'personId' || k === 'canonical' || k === 'subject') && typeof v === 'string') v = displayName(v, aliases);
+          if ((k === 'personId' || k === 'canonical' || k === 'subject') && typeof v === 'string') v = displayName(v, aliases, catPeople, (k === 'personId' && kind === 'person') ? entry.name : undefined);
           const f = catField(k, v); if (f) fields.push(f);
         }
         if (typeof entry.status === 'string' && entry.status !== '') fields.push(h('p', { className: 'perch-cat-field', key: 'f-status' }, '状态：' + (CAT_STATUS[entry.status] || entry.status)));
@@ -733,7 +743,7 @@ window.__ModuleLoader__.load({
           if (!imp || imp.subject !== entry.personId || typeof imp.id !== 'string') continue;
           const rl = catRefs(imp.refs, sources);
           const when = rdWhen(imp.ts);
-          related.push(h('li', { className: 'perch-cat-row', key: 'rel-' + imp.id }, h('span', { className: 'perch-cat-name' }, entLabel(imp.subject, aliases)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null, h('span', { className: 'perch-cat-body' }, typeof imp.body === 'string' ? imp.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null));
+          related.push(h('li', { className: 'perch-cat-row', key: 'rel-' + imp.id }, h('span', { className: 'perch-cat-name' }, entLabel(imp.subject, aliases, catPeople)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null, h('span', { className: 'perch-cat-body' }, typeof imp.body === 'string' ? imp.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null));
         }
         const label = KIND_LABEL[kind] || '记录';
         body = h('div', null, h('p', { className: 'perch-cat-kind' }, '类型：' + label), fields,
@@ -799,13 +809,13 @@ window.__ModuleLoader__.load({
         for (const p of people) {
           if (!p || typeof p.personId !== 'string' || p.personId === '') continue;
           const when = rdWhen(p.lastTs);
-          personRows.push(h('li', { key: 'p-' + p.personId, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-person', onClick: () => open(p.personId) }, h('span', { className: 'perch-cat-name' }, entLabel(p.personId, aliases)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null)));
+          personRows.push(h('li', { key: 'p-' + p.personId, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-person', onClick: () => open(p.personId) }, h('span', { className: 'perch-cat-name' }, entLabel(p.personId, aliases, people)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null)));
         }
         for (const im of impressions) {
           if (!im || typeof im.id !== 'string' || im.id === '') continue;
           const rl = catRefs(im.refs, sources);
           const when = rdWhen(im.ts);
-          impressionRows.push(h('li', { key: 'i-' + im.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-impression', onClick: () => open(im.id) }, h('span', { className: 'perch-cat-name' }, entLabel(im.subject, aliases)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null, h('span', { className: 'perch-cat-body' }, typeof im.body === 'string' ? im.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
+          impressionRows.push(h('li', { key: 'i-' + im.id, className: 'perch-cat-row' }, h('button', { type: 'button', className: 'perch-cat-item perch-cat-impression', onClick: () => open(im.id) }, h('span', { className: 'perch-cat-name' }, entLabel(im.subject, aliases, people)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null, h('span', { className: 'perch-cat-body' }, typeof im.body === 'string' ? im.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null)));
         }
         const group = (key, title, list) => {
           const rows = [];
@@ -846,15 +856,19 @@ window.__ModuleLoader__.load({
       if (n.kind === 'person') return ['personId', 'lastTs'];
       return Object.keys(n);
     }
-    function graphFields(n, keys) {
+    // core-233（B8）：人物节点/详情里 personId、subject 的值走统一显示名（别名表 > 最近名字 > 未命名人物）；不改字段名与版式。
+    function graphFields(n, keys, aliases, people) {
       const out = [];
       for (const k of (keys || graphNodeKeys(n))) {
-        const s = graphVal(n ? n[k] : undefined);
+        let v = n ? n[k] : undefined;
+        if (n && k === 'personId' && typeof v === 'string') v = displayName(v, aliases, people, n.name);
+        else if (n && k === 'subject' && typeof v === 'string') v = displayName(v, aliases, people);
+        const s = graphVal(v);
         if (s !== null) out.push(h('span', { className: 'perch-graph-field', key: 'f-' + k }, k + '：' + s));
       }
       return out;
     }
-    function graphDetail(detail, onClose) {
+    function graphDetail(detail, onClose, aliases, people) {
       if (!detail) return null;
       const n = detail.node || {};
       let body;
@@ -868,7 +882,7 @@ window.__ModuleLoader__.load({
           b.truncated === true ? h('p', { className: 'perch-note' }, '仅显示部分原文') : null);
       } else body = null;
       return h('section', { className: 'perch-graph-detail' },
-        graphFields(n, graphNodeKeys(n)), body,
+        graphFields(n, graphNodeKeys(n), aliases, people), body,
         h('button', { type: 'button', className: 'perch-btn perch-graph-close', onClick: onClose }, '关闭详情'));
     }
     const BG = '#071727', dustPalette = ['#f6f3eb', '#c2e5dc', '#f3dbb3', '#d4d0e4', '#e9bfbe'], starPalette = ['#fff1d8', '#e4f1ec', '#d8e5f6', '#e6dcf5', '#f0dce3', '#d0e9e2', '#f0dfb6', '#cedce5'];
@@ -1139,7 +1153,7 @@ window.__ModuleLoader__.load({
       }, [view.data]);
       return null;
     }
-    function StarPeek({ peek, links, api, deny, keep, leave }) {
+    function StarPeek({ peek, links, api, deny, keep, leave, aliases, people }) {
       const n = peek.node, memory = n.kind === 'memory';
       const [read, setRead] = useState(null);
       useEffect(() => {
@@ -1163,7 +1177,7 @@ window.__ModuleLoader__.load({
       if (memory) body = !read ? '正在读…' : (typeof b?.body === 'string' ? b.body : '暂无可读原文');
       if (n.kind === 'person') {
         const count = Array.isArray(links) ? links.filter((l) => l && l.to === n.id).length : 0;
-        body = [n.name || n.displayName, count ? '图中关联 ' + count + ' 条记忆' : '图中暂无关联记忆'].filter(Boolean).join(' · ');
+        body = [displayName(n.personId, aliases, people, n.name), count ? '图中关联 ' + count + ' 条记忆' : '图中暂无关联记忆'].filter(Boolean).join(' · ');
       }
       return h('aside', { className: 'star-peek', role: 'tooltip', style: peek.style, onPointerEnter: keep, onPointerLeave: leave },
         h('div', { className: 'star-peek-title' }, title),
@@ -1188,6 +1202,17 @@ window.__ModuleLoader__.load({
       const [paused, setPaused] = useState(false);
       const [nav, setNav] = useState(false);
       const [peek, setPeek] = useState(null);
+      // core-233（B8）：星图的人物显示名也要先看别名表（entity-alias-confirmed）与目录最近名字；只读目录，取不到不挡星图。
+      const [personDir, setPersonDir] = useState({ aliases: {}, people: [] });
+      useEffect(() => {
+        let alive = true;
+        (async () => {
+          let r; try { r = await api.fetchCatalog(); } catch { r = null; }
+          if (!alive || !r || r.ok !== true) return;
+          setPersonDir({ aliases: r.aliases && typeof r.aliases === 'object' ? r.aliases : {}, people: Array.isArray(r.people) ? r.people : [] });
+        })();
+        return () => { alive = false; };
+      }, []);
       const hover = useRef({}), mouse = useRef(false);
       function clearPeekTimers() {
         const t = hover.current;
@@ -1353,7 +1378,7 @@ window.__ModuleLoader__.load({
           const rows = [];
           for (const n of nodes) if (n && n.kind === kind && typeof n.id === 'string' && n.id !== '') {
             rows.push(h('li', { key: kind + '-' + n.id, className: 'perch-graph-row' },
-              h('button', { type: 'button', className: 'perch-graph-item perch-graph-' + kind, onClick: (e) => openNode(n, e && e.currentTarget) }, graphFields(n, graphNodeKeys(n)))));
+              h('button', { type: 'button', className: 'perch-graph-item perch-graph-' + kind, onClick: (e) => openNode(n, e && e.currentTarget) }, graphFields(n, graphNodeKeys(n), personDir.aliases, personDir.people))));
           }
           return rows.length === 0 ? null : h('section', { key: kind, className: 'perch-graph-sec perch-graph-sec-' + kind },
             h('h2', { className: 'perch-graph-h' }, GR_KIND[kind]), h('ul', { className: 'perch-graph-list' }, rows));
@@ -1387,7 +1412,7 @@ window.__ModuleLoader__.load({
             onPointerUp: (e) => { syncSpin(); hoverStar(e); } }),
           starOk ? null : h('p', { className: 'perch-note star-note' }, '这个环境画不了星图，下面是列表'),
           h(StarKernel, { cvRef, data: g, setStarOk, ctl: ctlRef.current, onOpen: (node) => { if (!mouse.current) openNode(node); }, hold: spinHold.current }),
-          peek && !detail && !list && !help && starOk ? h(StarPeek, { key: peek.node.id, peek, links: g.personLinks, api, keep: () => { clearPeekTimers(); hover.current.node = peek.node; }, leave: dismissPeek,
+          peek && !detail && !list && !help && starOk ? h(StarPeek, { key: peek.node.id, peek, links: g.personLinks, api, aliases: personDir.aliases, people: personDir.people, keep: () => { clearPeekTimers(); hover.current.node = peek.node; }, leave: dismissPeek,
             deny: () => { dismissPeek(); seq.current += 1; dseq.current += 1; setDetail(null); setView({ busy: false, denied: true }); } }) : null,
           h('div', { className: 'star-hint' }, '悬停看详情和连线，触屏轻点查看'),
           starOk ? h('div', { className: 'star-actions' },
@@ -1405,7 +1430,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'star-detail-head' },
               h('h2', { className: 'star-detail-title' }, '详情'),
               h('button', { type: 'button', className: 'star-detail-x', 'aria-label': '关闭详情', ref: xRef, onClick: closeDetail }, '×')),
-            h('div', { className: 'star-detail-scroll' }, graphDetail(detail, closeDetail))) : null)
+            h('div', { className: 'star-detail-scroll' }, graphDetail(detail, closeDetail, personDir.aliases, personDir.people))) : null)
         : h('div', { className: 'star-waitbox' }, stageNote, view.fail && !view.busy ? h('button', { type: 'button', className: 'star-btn star-retry', onClick: () => setTick((x) => x + 1) }, '再试一次') : null));
       const timeline = h('section', { className: 'star-time', 'aria-label': '成长时间轴' },
         h('div', { className: 'star-when' },

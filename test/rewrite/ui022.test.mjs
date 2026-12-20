@@ -146,13 +146,13 @@ test('ui-022 结构化列表回退：默认收起可展开；节点/人物/实�
   const B = boot(); let el = await B.enterGraph(); const list = () => byId(el, 'star-list'); assert.equal(list().props.hidden, true); assert.equal(all(list(), (e) => e.type === 'button').length, 7, '4 memory + 1 person + 1 entity + 1 milestone');
   btn(el, '结构化列表').props.onClick(); el = B.render(); assert.equal(btn(el, '收起列表').props['aria-expanded'], 'true'); assert.equal(list().props.hidden, false);
   const out = text(list());
-  for (const s of ['只显示了部分节点，下面是稳定的展示选集', '总节点7', '总边3', '记忆4', '人物1', '实体1', '改口1', '矛盾1', '出处1', '连 线'.replace(' ', ''), 'm1 → m2', '出处（source）', 'm2 → m3', '改口（revision）', 'm3 → m4', '矛盾（contradiction）', 'id：m1', 'id：m2', 'id：m3', 'id：m4', 'personId：p1', 'ref：e1', 'body：印象正文', 'label：第一次反思']) assert.ok(out.includes(s), '列表缺少：' + s);
+  for (const s of ['只显示了部分节点，下面是稳定的展示选集', '总节点7', '总边3', '记忆4', '人物1', '实体1', '改口1', '矛盾1', '出处1', '连 线'.replace(' ', ''), 'm1 → m2', '出处（source）', 'm2 → m3', '改口（revision）', 'm3 → m4', '矛盾（contradiction）', 'id：m1', 'id：m2', 'id：m3', 'id：m4', 'personId：未命名人物', 'ref：e1', 'body：印象正文', 'label：第一次反思']) assert.ok(out.includes(s), '列表缺少：' + s);
   const opener = { focus() { opener.focused = (opener.focused || 0) + 1; } };
   find(list(), (e) => e.type === 'button' && e.props.className === 'perch-graph-item perch-graph-memory').props.onClick({ currentTarget: opener }); el = B.render(); el = await B.settle();
   let d = text(find(el, (e) => e.props && e.props.className === 'perch-graph-detail')); for (const s of ['详情', 'id：m1', '正文-m1', '事实']) assert.ok(d.includes(s), s); assert.ok(B.urls.includes('/perch/api/bodies?ids=m1'));
   btn(el, '关闭详情').props.onClick(); el = B.render(); assert.equal(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'), null); assert.equal(opener.focused, 1, '关闭详情焦点回列表项'); assert.equal(btn(el, '收起列表').props['aria-expanded'], 'true', '关闭详情保留列表开合状态');
   const n = B.urls.filter((u) => u.startsWith('/perch/api/bodies?')).length; find(list(), (e) => e.type === 'button' && e.props.className === 'perch-graph-item perch-graph-person').props.onClick(); el = B.render(); d = text(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'));
-  assert.ok(d.includes('personId：p1') && d.includes('lastTs：' + todayStr)); assert.equal(B.urls.filter((u) => u.startsWith('/perch/api/bodies?')).length, n, '人物详情不取正文');
+  assert.ok(d.includes('personId：未命名人物') && d.includes('lastTs：' + todayStr)); assert.equal(B.urls.filter((u) => u.startsWith('/perch/api/bodies?')).length, n, '人物详情不取正文');
 });
 
 test('ui-022 点选准确性：悬停命中与鼠标点选 m2/m3 各自命中正确节点，空白处不误开详情', async () => {
@@ -203,7 +203,7 @@ test('ui-022 Canvas 降级：!starOk 自动展开结构化列表、提示类与�
   assert.ok(byCls(el, 'star-stage').props.className.includes('perch-star-off'));
   const list = byId(el, 'star-list'); assert.equal(list.props.hidden, false, '降级时结构化列表自动展开'); assert.ok(list.props.className.split(' ').includes('star-list-degrade'));
   assert.equal(btn(el, '结构化列表'), null); assert.equal(btn(el, '收起列表'), null, '降级时列表常开，不显示会误导的开合按钮');
-  const out = text(list); for (const s of ['m1', 'personId：p1', 'ref：e1', 'm1 → m2', '出处（source）']) assert.ok(out.includes(s), s);
+  const out = text(list); for (const s of ['m1', 'personId：未命名人物', 'ref：e1', 'm1 → m2', '出处（source）']) assert.ok(out.includes(s), s);
   for (const s of ['.perch-app .star-stage.perch-star-off .star-note{position:static', '.perch-app .star-stage.perch-star-off .star-hint,.perch-app .star-stage.perch-star-off .star-key{display:none}', '.perch-app .star-list-degrade{position:static', 'flex:1 1 0%;min-height:0;margin:10px 0 8px']) assert.ok(src.includes(s), '降级可见性规则缺失：' + s);
 });
 

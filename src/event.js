@@ -142,7 +142,15 @@ function fieldProblem(field, value) {
     case 'boolean':
       return typeof value === 'boolean' ? null : '必须是 boolean';
     case 'object':
-      if (field.name === 'source') return partyProblem(value, SOURCE_KINDS, 'person_id');
+      if (field.name === 'source') {
+        const party = partyProblem(value, SOURCE_KINDS, 'person_id');
+        if (party !== null) return party;
+        // core-233（B8）：source 可带 sender 的显示名 nickname / card（都可选；出现时必须是字符串）。
+        for (const name of ['nickname', 'card']) {
+          if (Object.prototype.hasOwnProperty.call(value, name) && typeof value[name] !== 'string') return `${name} 只能是字符串`;
+        }
+        return null;
+      }
       if (field.name === 'audience') return partyProblem(value, AUDIENCE_KINDS, 'id');
       return isPlainObject(value) ? null : '必须是对象';
     case 'array':

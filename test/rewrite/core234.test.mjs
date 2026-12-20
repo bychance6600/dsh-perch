@@ -28,7 +28,7 @@ function mk(t, extra = {}) {
 const all = (file) => readEvents(file);
 const chainOk = (file) => openLedger({ file }).verifyChain();
 
-test('① message 入站：owner 私聊 / 群内他人 / 白名单私聊 → 合法 utterance；昵称群名片不落账；缺省不接陌生人与群', (t) => {
+test('① message 入站：owner 私聊 / 群内他人 / 白名单私聊 → 合法 utterance；昵称/群名片随 source 落账（B8 core-233）；缺省不接陌生人与群', (t) => {
   {
     const m = mk(t);
     m.onEvent(evOf(rawMsg({ sender: { nickname: '合成昵称甲', card: '合成名片甲' } })));
@@ -40,10 +40,10 @@ test('① message 入站：owner 私聊 / 群内他人 / 白名单私聊 → 合
     assert.equal(e.body, '合成消息'); assert.equal(e.ts, ISO); assert.equal(e.recorded_at, ISO); assert.equal(e.fidelity, 'original');
     assert.deepEqual(e.refs, []); assert.equal(e.taint, 'untrusted'); assert.deepEqual(e.taint_refs, [`${id}:inbound`]);
     assert.equal(e.inferred, false);
-    assert.deepEqual(e.source, { kind: 'owner', person_id: OWNER });
+    assert.deepEqual(e.source, { kind: 'owner', person_id: OWNER, nickname: '合成昵称甲', card: '合成名片甲' });
     assert.deepEqual(e.audience, { kind: 'person', id: OWNER });
     for (const tag of ['inbound', 'channel:qq', `account:${SELF}`, 'msg:m1']) assert.ok(e.tags.includes(tag), tag);
-    assert.equal(/合成昵称|合成名片|nickname|displayName|"card"/.test(JSON.stringify(e)), false, '不落昵称/群名片');
+    assert.equal('nickname' in e || 'card' in e, false, '名字只在 source 里，不进事件顶层');
     const ch = chainOk(m.ledgerFile); assert.equal(ch.ok, true); assert.equal(ch.entries, 1);
   }
   {
@@ -53,10 +53,9 @@ test('① message 入站：owner 私聊 / 群内他人 / 白名单私聊 → 合
     let evs = all(m.ledgerFile);
     assert.equal(evs.length, 1);
     assert.equal(evs[0].id, `in:qq:${SELF}:g-record`);
-    assert.deepEqual(evs[0].source, { kind: 'other', person_id: OTHER });
+    assert.deepEqual(evs[0].source, { kind: 'other', person_id: OTHER, nickname: '合成昵称乙', card: '合成名片乙' });
     assert.deepEqual(evs[0].audience, { kind: 'group', id: GROUP });
     assert.equal(evs[0].taint, 'untrusted');
-    assert.equal(/合成昵称乙|合成名片乙|nickname|"card"/.test(JSON.stringify(evs[0])), false);
     // @ 自己 → inboundflow 判 wake：仍只落账（不叫模型、不回发）
     m.onEvent(evOf(rawMsg({ ...base, message_id: 'g-at', message: [AT(SELF), T(' 在吗')] })));
     evs = all(m.ledgerFile);

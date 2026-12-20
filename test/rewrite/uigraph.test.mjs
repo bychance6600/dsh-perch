@@ -138,7 +138,7 @@ test('client: 星图入口, fetchGraph URL(date/tz), stats/list/edges/truncated,
   assert.match(u(gUrls[0]).searchParams.get('date'), /^\d{4}-\d{2}-\d{2}$/); assert.ok(u(gUrls[0]).searchParams.get('tz'));
   assert.equal(urls.filter((x) => x.startsWith('/perch/api/bodies?')).length, 0);
   const out = text(el);
-  for (const s of ['星图', '总节点335', '总边7', '记忆300', '人物20', '实体15', '改口2', '矛盾3', '出处2', '只显示了部分节点，下面是稳定的展示选集', 'm1', 'm2', '2026-12-15T01:00:00.000Z', 'utterance', 'say', 'personId：p1', '2026-12-15T03:00:00.000Z', 'ref：im1', 'body：印象正文', 'refs：m1', 'person:p1 → m1', '改口（revision）', 'm1 → m2', '出处（source）', 'm2 → m1', '矛盾（contradiction）']) assert.ok(out.includes(s), s);
+  for (const s of ['星图', '总节点335', '总边7', '记忆300', '人物20', '实体15', '改口2', '矛盾3', '出处2', '只显示了部分节点，下面是稳定的展示选集', 'm1', 'm2', '2026-12-15T01:00:00.000Z', 'utterance', 'say', 'personId：未命名人物', '2026-12-15T03:00:00.000Z', 'ref：im1', 'body：印象正文', 'refs：m1', 'person:p1 → m1', '改口（revision）', 'm1 → m2', '出处（source）', 'm2 → m1', '矛盾（contradiction）']) assert.ok(out.includes(s), s);
   assert.equal(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'), null);
   btn(find(el, (e) => e.props && e.props.className === 'star-nav'), '记忆图谱').props.onClick(); el = r.render({ api: r.api });
   assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), MAP_LABELS);
@@ -157,13 +157,13 @@ test('client: memory 详情 fetchBodies([id]) 并渲染正文/转述/部分原�
   el = clickNode('person');
   d = text(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'));
   assert.equal(bodies().length, 1);
-  for (const s of ['personId：p1', 'lastTs：2026-12-15T03:00:00.000Z']) assert.ok(d.includes(s), s);
-  assert.equal(d.split('personId：p1').length - 1, 1);
+  for (const s of ['personId：未命名人物', 'lastTs：2026-12-15T03:00:00.000Z']) assert.ok(d.includes(s), s);
+  assert.equal(d.split('personId：未命名人物').length - 1, 1);
   assert.ok(!d.includes('正文一'));
   el = clickNode('entity');
   d = text(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'));
   assert.equal(bodies().length, 1);
-  for (const s of ['ref：im1', 'body：印象正文', 'subject：p1', 'refs：m1', 'status：stated']) assert.ok(d.includes(s), s);
+  for (const s of ['ref：im1', 'body：印象正文', 'subject：未命名人物', 'refs：m1', 'status：stated']) assert.ok(d.includes(s), s);
   btn(el, '关闭详情').props.onClick(); el = r.render({ api: r.api });
   assert.equal(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'), null);
   const L2 = loadClient(); const r2 = renderer(L2.captured, L2.sandbox); const urls2 = [];

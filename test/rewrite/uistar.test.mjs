@@ -153,7 +153,7 @@ test('canvas 冒烟: 星图页绘制、rAF 2 帧、列表回退在下方、悬�
   let el = await B.enterGraph();
   assert.ok(B.calls.arc > 7600 && B.calls.fillRect > 0 && B.calls.clearRect > 0, JSON.stringify({ arc: B.calls.arc, fillRect: B.calls.fillRect }));
   assert.equal(B.canvas.width, 800); assert.equal(B.canvas.height, 520); assert.equal(B.canvas.style.width, undefined, '不写内联 style.width');
-  assert.ok(text(el).includes('m1') && text(el).includes('personId：p1') && text(el).includes('只显示了部分节点'));
+  assert.ok(text(el).includes('m1') && text(el).includes('personId：未命名人物') && text(el).includes('只显示了部分节点'));
   assert.ok(B.rafQ.size === 1, '自动旋转已排帧');
   const before = B.calls.arc; B.runFrames(2); assert.ok(B.rafQ.size === 1, '2 帧后继续自动旋转'); assert.ok(B.calls.arc > before, '每帧重绘');
   const spots = findHoverSpots(B, 6);
@@ -192,7 +192,7 @@ test('降级: getContext 返回 null 不抛、提示文案出现、列表仍在'
   let el = await B.enterGraph(); el = B.render({ api: B.api });
   const out = text(el);
   assert.ok(out.includes('这个环境画不了星图，下面是列表') && find(el, (e) => e.props && typeof e.props.className === 'string' && e.props.className.includes('perch-star-off')), '降级提示与收紧容器');
-  for (const s of ['m1', 'personId：p1', 'ref：im1', 'm2 → m3', '连线']) assert.ok(out.includes(s), s);
+  for (const s of ['m1', 'personId：未命名人物', 'ref：im1', 'm2 → m3', '连线']) assert.ok(out.includes(s), s);
   assert.equal(B.rafQ.size, 0, '无 2d 上下文时不排帧');
   assert.equal(B.calls.arc || 0, 0);
   assert.ok(find(el, (e) => e.type === 'canvas' && e.props.className.includes('perch-star-canvas-off')));

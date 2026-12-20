@@ -93,10 +93,19 @@ export function buildUtteranceEvent(input) {
     const tagList = ['inbound', `channel:${channel}`, `account:${acc}`];
     if (messageId !== null) tagList.push(`msg:${messageId}`);
     if (Array.isArray(tags)) for (const t of tags) if (typeof t === 'string' && t !== '' && !tagList.includes(t)) tagList.push(t);
+    // core-233（B8）：别的说话人随事件带显示名——sender.name（OneBot nickname 归一后的名字）与 sender.card；
+    // 空/缺不写该键；自己回流（her）不带。只进 source，不动其它字段/ACL/路由。
+    const source = kind === 'her' ? { kind: 'her', person_id: null } : { kind, person_id: senderId };
+    if (kind !== 'her') {
+      const sender = rd(msg, 'sender');
+      const nickname = rd(sender, 'name'), card = rd(sender, 'card');
+      if (nonEmpty(nickname)) source.nickname = nickname;
+      if (nonEmpty(card)) source.card = card;
+    }
     const ev = makeEvent({
       id, turn_id: 'inbound', type: 'utterance', action: 'say', ts, recorded_at: ts, body, body_hash: body === '' ? sha256('') : null,
       refs: [], tags: tagList, fidelity: 'original', audience: audienceOf(scText), taint: 'untrusted', taint_refs: [`${id}:inbound`], inferred: false,
-      source: kind === 'her' ? { kind: 'her', person_id: null } : { kind, person_id: senderId },
+      source,
     });
     return validateEvent(ev).ok ? ev : null;
   } catch { return null; }

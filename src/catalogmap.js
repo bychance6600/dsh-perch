@@ -45,6 +45,40 @@ function filterResult(events, reader, options) {
     return isArray(out) ? { ok: true, events: out } : { ok: false, events: [] };
   } catch { return { ok: false, events: [] }; }
 }
+/**
+ * 最近名字派生（core-233 B8）：{ ok, names }；names 是 personId → 显示名（无原型对象，只有取到名字的人才在）。
+ * 扫全部事件（不限群、含私聊；只看 source：非 her、person_id 非空串）：nickname 取最后见到的非空 source.nickname，
+ * card 取最后见到的非空 source.card，两者各自保留；显示名 = 最后非空 card 优先，否则最后非空 nickname。
+ * 旧事件没这两个字段不产生名字；按事件流顺序取「最近一次见到」（不改入参、永不抛、不碰 fs、不读时钟）。
+ */
+export function personNames(events) {
+  const fail = { ok: false, names: null };
+  try {
+    if (!Array.isArray(events)) return fail;
+    const map = new Map();
+    for (let i = 0; i < events.length; i += 1) {
+      let ev; try { ev = events[i]; } catch { continue; }
+      if (!isPlainObject(ev)) continue;
+      const src = readProp(ev, 'source');
+      if (!isPlainObject(src) || readProp(src, 'kind') === 'her') continue;
+      const pid = readProp(src, 'person_id');
+      if (!nonEmptyString(pid)) continue;
+      const nickname = readProp(src, 'nickname'), card = readProp(src, 'card');
+      const hasNick = nonEmptyString(nickname), hasCard = nonEmptyString(card);
+      if (!hasNick && !hasCard) continue;
+      const cur = map.get(pid) || { nickname: null, card: null };
+      if (hasNick) cur.nickname = nickname;
+      if (hasCard) cur.card = card;
+      map.set(pid, cur);
+    }
+    const names = Object.create(null);
+    for (const [pid, cur] of map) {
+      const name = cur.card !== null ? cur.card : cur.nickname;
+      if (nonEmptyString(name)) names[pid] = name;
+    }
+    return { ok: true, names };
+  } catch { return fail; }
+}
 /** 非空字符串 id 列表（保序，排除 diary——core-199）——sanitizeItem 只认数组。 */
 function idList(visible) {
   const out = [];
@@ -75,11 +109,18 @@ export function readCatalog(events, reader, options = {}) {
     if (!isArray(rawPeople) || !isArray(rawImp) || !isPlainObject(rawAli) || !isPlainObject(rawSelf)) return failCatalog();
     const statements = readProp(rawSelf, 'statements'); const boundaries = readProp(rawSelf, 'boundaries'); const milestones = readProp(rawSelf, 'milestones');
     if (!isArray(statements) || !isArray(boundaries) || !isArray(milestones)) return failCatalog();
+    // core-233（B8）：最近名字从「已过 ACL 的事件」派生（不在目录外另取名字）；旧事件没名字的人不带 name 字段。
+    const recent = personNames(f.events);
+    const recentNames = recent.ok ? recent.names : null;
     const people = [];
     forEachSafe(rawPeople, (p) => {
       if (!isPlainObject(p)) return;
       const personId = readProp(p, 'personId'); if (typeof personId !== 'string') return;
-      const lastTs = readProp(p, 'lastTs'); people.push({ personId, lastTs: lastTs === undefined ? null : lastTs });
+      const lastTs = readProp(p, 'lastTs');
+      const entry = { personId, lastTs: lastTs === undefined ? null : lastTs };
+      const name = recentNames === null ? undefined : recentNames[personId];
+      if (typeof name === 'string' && name !== '') Object.defineProperty(entry, 'name', { value: name, enumerable: true, writable: true, configurable: true });
+      people.push(entry);
     });
     const aliases = {};
     let keys = []; try { keys = Object.keys(rawAli); } catch { keys = []; }
@@ -172,6 +213,9 @@ export function readGraphSlice(events, reader, options = {}, includePeople = fal
       slice.push(ev); msList.push(ms);
     });
     const sliceIds = idList(slice);
+    // core-233（B8）：人物最近名字从整份可见账本取（不随所选日期变）；仍只在已经过滤 + 切片的 slice 上出人物节点。
+    const recent = personNames(f.events);
+    const recentNames = recent.ok ? recent.names : null;
     let view; try { view = graphView(slice); } catch { return failSlice(); }
     if (!isPlainObject(view)) return failSlice();
     const nodes = []; const nodeIds = new Set();
@@ -202,7 +246,10 @@ export function readGraphSlice(events, reader, options = {}, includePeople = fal
       if (!isPlainObject(p)) return;
       const pid = readProp(p, 'personId'); if (!nonEmptyString(pid)) return;
       const lastTs = readProp(p, 'lastTs');
-      addNode('person:' + pid, { id: 'person:' + pid, personId: pid, kind: 'person', lastTs: lastTs === undefined ? null : lastTs });
+      const node = { id: 'person:' + pid, personId: pid, kind: 'person', lastTs: lastTs === undefined ? null : lastTs };
+      const name = recentNames === null ? undefined : recentNames[pid];
+      if (typeof name === 'string' && name !== '') node.name = name;
+      addNode('person:' + pid, node);
     });
     forEachSafe(readProp(view, 'impressions'), (item) => {
       const clean = sanitizeItem(item, sliceIds); if (clean === null) return;

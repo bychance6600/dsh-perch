@@ -55,7 +55,7 @@ test('② 设置→策略形状：白名单→groupAccess（quiet 只应 @=menti
   assert.deepEqual(r.groupAccess, { [G]: { access: 'active', level: 'balanced' } });
 });
 
-test('③ settingsRoot 真落盘 → handler：白名单群 record/wake 都落账、非白名单群与关闭的陌生私聊 drop；保存后同 handler 立即生效；不落昵称/群名片', (t) => {
+test('③ settingsRoot 真落盘 → handler：白名单群 record/wake 都落账、非白名单群与关闭的陌生私聊 drop；保存后同 handler 立即生效；入站的昵称/群名片随 source 落账（B8 core-233）', (t) => {
   const m = mk(t, { settingsRoot: tmp(t) });
   const saved = writeSettingsStore({ root: m.cfg.settingsRoot, patch: { 'speech.groupWhitelist': [G, G2], 'speech.groupLevels': { [G]: 'lively', [G2]: 'quiet' }, 'speech.strangerPrivate': false, 'speech.sisterIds': [SIS] } });
   assert.equal(saved.ok, true);
@@ -69,7 +69,7 @@ test('③ settingsRoot 真落盘 → handler：白名单群 record/wake 都落�
   assert.deepEqual(evs.map((e) => [e.id, e.audience.kind, e.source.kind]), [
     [`in:qq:${SELF}:g-record`, 'group', 'other'], [`in:qq:${SELF}:g-at`, 'group', 'other'], [`in:qq:${SELF}:g2-quiet`, 'group', 'other'],
   ]);
-  assert.equal(/合成昵称|合成名片|nickname|"card"/.test(JSON.stringify(evs)), false, '不写昵称/群名片');
+  for (const e of evs) assert.deepEqual([e.source.nickname, e.source.card], ['合成昵称', '合成名片'], '入站名字随 source 落账，只在 source 里');
   assert.equal(writeSettingsStore({ root: m.cfg.settingsRoot, patch: { 'speech.strangerPrivate': true, 'speech.groupWhitelist': [] } }).ok, true);
   on(m, raw({ user_id: OTHER, message_id: 'p-open' }));
   on(m, raw({ ...base, message_id: 'g-after-clear' }));
