@@ -39,6 +39,7 @@ import { buildIdentityDoc } from '../src/capabilities.js';
 import { formatTimeLine } from '../src/timenow.js';
 import { herRootOf, herActiveBinding, ensureHerHome } from '../src/herhome.js';
 import { affectPresentation, presentLine } from '../src/affectpresent.js';
+import { replyFrame, HONEST_PREFIXES, LOW_CONFIDENCE_MAX, UNOPENED_HINT } from '../src/perceptionhonesty.js';
 
 // core-229：挂载期 bootstrap 要用 workspaceRegistry/sessionController，必须声明依赖让 cordis 等到服务就绪再 apply
 // （真机 rc.4 实测：不写进 inject 时 apply 瞬间 ctx.get 两者皆 undefined，ensureHerHome 以 no-workspace-registry 静默降级）。
@@ -106,6 +107,40 @@ export function registerTimePrompt(ctx, config = {}) {
     return sp.context({
       name: TIME_CONTEXT_NAME, order: TIME_CONTEXT_ORDER,
       text: (context) => (isPerchSessionContext(context, config) ? (formatTimeLine({ timeZone }) ?? '') : ''),
+      interpolate: false, required: true,
+    });
+  } catch { return null; }
+}
+
+/** wire-perc（A14）：感知诚实只说「怎么措辞」——三级证据的措辞前缀与「没打开不算看过」。
+ *  走 dynamic context（ctx.systemPrompt.context，消息侧每步可刷新的 runtime context 快照），与 perch:time 同一形态；
+ *  不进缓存 system 前缀、不进 recall 条目、不改 recall 四键形状、不写账本。数据级证据门/看过分档/感知记录因缺输入源未接（见 test/rewrite/core-perc.test.mjs 文末边界）。 */
+export const PERCEPTION_CONTEXT_NAME = 'perch:perception';
+export const PERCEPTION_CONTEXT_ORDER = 9100;
+/** 措辞文本全部取自 perceptionhonesty 的导出（低置信那例直接取 replyFrame 的输出），不在插件里另写一套前缀。 */
+export function perceptionPromptText() {
+  try {
+    const low = replyFrame({ level: 'recognized', confidence: LOW_CONFIDENCE_MAX / 2 });
+    if (!low || low.ok !== true || typeof low.prefix !== 'string') return '';
+    return [
+      '说到看过、听过或认出来的东西时，措辞分开些：',
+      `- 素材里直接看见、听见的：${HONEST_PREFIXES['in-material']}……`,
+      `- 系统识别或转写出来的：${HONEST_PREFIXES.recognized}……；把握低的时候写成：${low.prefix}……`,
+      `- 自己根据内容猜的：${HONEST_PREFIXES.inferred}……`,
+      `- 没打开的、或者只有分享卡片的，不算看过，只用「${UNOPENED_HINT}」。`,
+    ].join('\n');
+  } catch { return ''; }
+}
+/** 仅她对会话求值；宿主缺 dynamic context 服务 / 注册抛错 → null，不回退到缓存 section、不崩。 */
+export function registerPerceptionPrompt(ctx, config = {}) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.context !== 'function') return null;
+    const text = perceptionPromptText();
+    if (text === '') return null;
+    return sp.context({
+      name: PERCEPTION_CONTEXT_NAME, order: PERCEPTION_CONTEXT_ORDER,
+      text: (context) => (isPerchSessionContext(context, config) ? text : ''),
       interpolate: false, required: true,
     });
   } catch { return null; }
@@ -995,6 +1030,7 @@ function mount(ctx, config = {}) {
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
   registerTimePrompt(ctx, config);
+  registerPerceptionPrompt(ctx, config);
   registerAffectPrompt(ctx, config);
   // core-228 挂载期 bootstrap：自动确保「她的家」工作区 +「跟她说话」会话 + rooms 绑定；失败降级不阻断。agent/created 若在绑定落盘前触发，先存着，收尾后补 restrict。
   const pendingAgents = []; let bootstrapped = false;
