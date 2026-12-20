@@ -1,7 +1,9 @@
-// A13 · 注入/写闸契约组（injection / writeguard / continuity 余项）：
+// A13 · 注入/写闸契约组（injection / writeguard；continuity 余项挂账）：
 // 1) 真接线：writeguard.writeVerdict 作为记忆区写闸接进真实 perch_* 写工具（owner 过、guest 拒、账本/形状不变）。
-// 2) 契约对照（证明不替换/不硬接）：buildInjection 与真实 perch_recall 的 ACL/预算/形状/日记口径差异；
-//    writeguard 署理 grant 与 authority 读授权不是一张票；continuity 余项缺三路检索器/buildResident 数据源。
+// 2) 可执行契约对照（证明不替换/不硬接）：buildInjection 与真实 perch_recall 的六处口径差异——① ACL 白名单、② 预算、
+//    ③ 条目/块形状、④ 日记、⑤ 无命中输出形状、⑥ query 输入接受范围；writeguard 署理 grant 与 authority 读授权不是一张票。
+// 3) continuity 余项（缺三路检索器 / buildResident 数据源）只是静态挂账，不接运行路径；本文件的可执行断言只引用 ASK_BACK_TEXT
+//    确认 recall/buildInjection 的无命中都不吐反问，并不验证那三路检索器或常驻层数据源的接线条件。
 // 只走 apply 注册的工具 execute 与合成账本；不触模型、不联网、不写真实数据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,7 +60,8 @@ test('writeguard 记忆区闸接进真实写工具：guest 四条写入口全部
   assert.deepEqual(await h.call('perch_remember', { text: '新判断', kind: 'judgment', refs: [base.id], stance: 'hold' }), DENIED);
   assert.deepEqual(await h.call('perch_reflect', { text: '回头想想', refs: [revise.id] }), DENIED);
   assert.deepEqual(await h.call('perch_replay', { text: '又想起', refs: [base.id] }), DENIED);
-  assert.deepEqual(await h.call('perch_diary', { text: '日记正文', date: '2026-12-20' }), DENIED);
+  // core-241 加固：不传固定 date（工具执行时钟是真实时钟；固定未来日期会在时钟落后的环境先撞未来日期校验，测不到写闸）。省略 date 由工具用当下时间。
+  assert.deepEqual(await h.call('perch_diary', { text: '日记正文' }), DENIED);
 
   assert.equal(readFileSync(h.file, 'utf8'), beforeBytes, 'guest 被拒后账本逐字节不变');
   assert.equal(readEvents(h.file).length, beforeCount);
@@ -82,8 +85,12 @@ test('writeguard 记忆区闸对 owner 全通且不改账本形状：remember/re
   assert.equal(reflected.ok, true); assert.equal(reflected.written, true, '重料在：反思本会写，写闸放行');
   const replay = await h.call('perch_replay', { text: '又想起', refs: [base.id] });
   assert.equal(replay.ok, true); assert.equal(replay.written, true);
-  const diary = await h.call('perch_diary', { text: '日记正文', date: '2026-12-20' });
+  // 省略 date：走工具自己的真实时钟写当天日记（不再依赖固定日期不晚于运行环境的 UTC 今天）。
+  const diary = await h.call('perch_diary', { text: '日记正文' });
   assert.equal(diary.ok, true); assert.equal(diary.written, true);
+  const diaryEvent = readEvents(h.file).find((e) => e.id === diary.eventId);
+  assert.ok(diaryEvent, '日记确实落账');
+  assert.equal(diaryEvent.ts.slice(0, 10), new Date().toISOString().slice(0, 10), '日记日期取写入当下的 UTC 日期');
 
   const events = readEvents(h.file);
   const byId = new Map(events.map((e) => [e.id, e]));
@@ -98,7 +105,7 @@ test('writeguard 记忆区闸对 owner 全通且不改账本形状：remember/re
   assert.ok(byId.get(replay.eventId).tags.includes('replay'));
 });
 
-test('buildInjection 与真实 perch_recall 契约冲突（证明不能替换）：ACL 白名单、500 码点预算、env 块/4 键条目、日记口径', async (t) => {
+test('buildInjection 与真实 perch_recall 六处契约冲突（证明不能替换）：ACL 白名单、500 码点预算、env 块/4 键条目、日记口径、无命中形状、query 输入', async (t) => {
   const h = mount(t);
   const pub = herSpeak({ file: h.file, body: '契约口令 公开事件', audience: PUBLIC, now: FIXED });
   const own = herSpeak({ file: h.file, body: '契约口令 主人事件', audience: OWNER_AUD, now: FIXED });
@@ -146,10 +153,44 @@ test('buildInjection 与真实 perch_recall 契约冲突（证明不能替换）
   assert.equal(injDiary.ok, true);
   assert.equal(injDiary.text.includes(diary.body), false, 'includeDiary 不在白名单：日记进不了 buildInjection');
 
-  // ⑤ 无命中：真实 recall 仍 { ok:true, items:[] }（core235-injection 锁定：不新增反问/信封字段）；不能接 retrievalLadder 的 askBack 输出。
-  const none = await h.call('perch_recall', { query: '银河大象没有任何重叠', limit: 5 });
+  // ⑤ 无命中（双侧对照）：真实 recall 精确 { ok:true, items:[] }（core235-injection 锁定：不新增反问/信封字段）；
+  //    buildInjection 无命中同样是 ok:true、空 text、空 blocks，但外形是四键 { ok,text,blocks,report }（带 visibleCount/hitCount 等元数据），
+  //    不是 recall 的 { ok,items } 形状——两边都不吐 retrievalLadder 的 askBack 反问，也都不能直接互相替换。
+  const noneQuery = '银河大象没有任何重叠';
+  const none = await h.call('perch_recall', { query: noneQuery, limit: 5 });
   assert.deepEqual(none, { ok: true, items: [] });
   assert.equal(JSON.stringify(none).includes(ASK_BACK_TEXT), false);
+  const injNone = buildInjection({ reader, events, query: noneQuery, options: { now: Date.parse('2026-12-20T10:00:00.000Z') } });
+  assert.equal(injNone.ok, true);
+  assert.equal(injNone.text, '');
+  assert.deepEqual(injNone.blocks, []);
+  assert.equal(injNone.report.hitCount, 0);
+  assert.equal(injNone.report.envelopeCount, 0);
+  assert.deepEqual(Object.keys(injNone).sort(), ['blocks', 'ok', 'report', 'text'], 'buildInjection 无命中外形与 recall 的 { ok, items } 不同');
+  assert.equal(Object.hasOwn(injNone, 'items'), false);
+  assert.equal(JSON.stringify(injNone).includes(ASK_BACK_TEXT), false, 'buildInjection 无命中也不吐反问文本');
+
+  // ⑥ query 输入契约：真实 recall 要求非空字符串（空串 / 纯空白 → bad-args，连账本都不进）；buildInjection 只校验 typeof string，
+  //    空白 query 照收并当无命中返回 ok:true（四键外形）。两边对「坏 query」的接受范围不同，不能把 inj 的调用约定直接套到 recall。
+  for (const blank of ['', '   ']) {
+    const recallBlank = await h.call('perch_recall', { query: blank, limit: 5 });
+    assert.equal(recallBlank.ok, false, `recall 拒绝空白 query ${JSON.stringify(blank)}`);
+    assert.equal(recallBlank.why, 'bad-args');
+    const injBlank = buildInjection({ reader, events, query: blank, options: { now: Date.parse('2026-12-20T10:00:00.000Z') } });
+    assert.equal(injBlank.ok, true, `buildInjection 接受空白 query ${JSON.stringify(blank)}`);
+    assert.equal(injBlank.text, '');
+    assert.equal(injBlank.report.hitCount, 0);
+    assert.equal(Object.hasOwn(injBlank, 'items'), false);
+  }
+  // 非字符串 query（缺省 / null）：真实 recall → bad-args；buildInjection → bad-input（{ ok:false, reason:'bad-input', text/blocks/report:null }）。
+  const recallNoQuery = await h.call('perch_recall', { limit: 5 });
+  assert.equal(recallNoQuery.ok, false); assert.equal(recallNoQuery.why, 'bad-args');
+  for (const q of [undefined, null]) {
+    const injBad = buildInjection({ reader, events, query: q });
+    assert.equal(injBad.ok, false);
+    assert.equal(injBad.reason, 'bad-input');
+    assert.equal(injBad.text, null); assert.equal(injBad.blocks, null); assert.equal(injBad.report, null);
+  }
 });
 
 test('writeguard 署理 grant 与 authority 读授权不是一张票；账本 source.kind 词表与 writeguard source 词表不同构', (t) => {

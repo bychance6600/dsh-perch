@@ -111,7 +111,8 @@ export function statementFade(events) {
     }
     return { active, faded, problems };
   } catch (cause) {
-    return { active: [], faded: [], problems: [{ seq: undefined, why: `陈述淡出计算失败：${reasonOf(cause)}` }] };
+    // core-244 加固：自报计算失败带结构化标识（failed:true + stage），调用方按字段判定，不再依赖 why 的中文文案。
+    return { active: [], faded: [], problems: [{ seq: undefined, why: `陈述淡出计算失败：${reasonOf(cause)}`, failed: true, stage: 'fade' }] };
   }
 }
 
@@ -150,7 +151,8 @@ export function visibleStatements(events, options = {}) {
     }
     return { visible, hidden, problems };
   } catch (cause) {
-    return { visible: [], hidden: [], problems: [{ seq: undefined, why: `陈述可见性计算失败：${reasonOf(cause)}` }] };
+    // core-244 加固：同 statementFade，失败问题带 failed:true / stage:'visibility' 的结构化标识。
+    return { visible: [], hidden: [], problems: [{ seq: undefined, why: `陈述可见性计算失败：${reasonOf(cause)}`, failed: true, stage: 'visibility' }] };
   }
 }
 

@@ -67,14 +67,26 @@ function lineOf(statement) {
   return line;
 }
 
+/** fade / visibleStatements 自报的计算失败（problems 里带结构化 failed:true，core-244）。 */
+function reportedFailure(problems) {
+  return Array.isArray(problems) && problems.some((p) => p !== null && typeof p === 'object' && p.failed === true);
+}
+
 /**
  * 话题门控所需的两堆 id：`{ superseded, visible }`；S 为空表示无需门控（返回 { superseded, visible:null }）。
- * 坏输入 / 计算失败 → null（无门控，原样渲染）；永不抛。
+ * 坏输入 → null（无门控，原样渲染）；fade / visibleStatements 自报计算失败（failed:true）→ `{ failed:true, problems }`，
+ * 由 renderSelfCore 记进 rendered.problems 并整路不出（渲染侧自报失败不能当成「没有被取代的旧陈述」照常渲染）；永不抛。
  */
 function collectGate(events, topic) {
   let superseded;
+  let fade;
   try {
-    const fade = statementFade(events);
+    fade = statementFade(events);
+  } catch { return null; }
+  if (reportedFailure(fade && fade.problems)) {
+    return { failed: true, problems: fade.problems.filter((p) => p !== null && typeof p === 'object' && p.failed === true) };
+  }
+  try {
     const faded = fade !== null && typeof fade === 'object' ? fade.faded : null;
     if (!Array.isArray(faded)) return null;
     superseded = new Set();
@@ -90,6 +102,9 @@ function collectGate(events, topic) {
   if (superseded.size === 0) return { superseded, visible: null };
   try {
     const vis = visibleStatements(events, { topic });
+    if (reportedFailure(vis && vis.problems)) {
+      return { failed: true, problems: vis.problems.filter((p) => p !== null && typeof p === 'object' && p.failed === true) };
+    }
     const list = vis !== null && typeof vis === 'object' ? vis.visible : null;
     if (!Array.isArray(list)) return null;
     const visible = new Set();
@@ -124,6 +139,13 @@ function renderSelfCore(events, options = {}) {
   const withdrawals = collectWithdrawals(events);
   const gate = collectGate(events, topic);
   const withdrawn = [];
+  // core-244：淡出/门控计算自报失败（failed:true）→ 不当成「没有要隐藏的旧陈述」照常渲染，而是带失败标识整路不出。
+  // cold 保持 false（这不是「没说过多少自己的话」），text/lines/entries 为空；调用方（selfTestimonyOf）见 failed:true 即 fail-closed。
+  if (gate !== null && gate.failed === true) {
+    problems.push(...gate.problems);
+    for (const statement of base.statements) if (isWithdrawn(statement, withdrawals)) withdrawn.push(statement.id);
+    return { text: '', lines: [], entries: [], cold: false, withdrawn, problems };
+  }
   const candidates = [];
   for (const statement of base.statements) {
     if (isWithdrawn(statement, withdrawals)) { withdrawn.push(statement.id); continue; }

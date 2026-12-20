@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 第 2 层 · L2 余下心智模块的只读呈现适配层（core-240 · wire/l2rest）。
  * - 只读派生：不改入参、不写账本、不读时钟、不触模型、不出分；坏输入一律 ''。
  * - 词表适配（lead 裁决，不改 writeNote 的 STANCES、不改 material/absorb 常量）：
@@ -8,7 +8,7 @@
  * - 每个 present* 只吃已经按可信 reader 过滤过的 visible 事件；没有真实数据就回 ''，不造数据。
  */
 import { classifyClaim, narrativeDiversity } from './claims.js';
-import { absorptionState, canBeAbsorbed } from './absorb.js';
+import { absorptionState, canBeAbsorbed, ADOPT_TAG } from './absorb.js';
 import { materialStatus, judgmentProblems, MATERIAL_STATUSES } from './material.js';
 import { activeKnowledge } from './knowledge.js';
 import { narrativeReviewState, reviewChecklist } from './narrative.js';
@@ -77,17 +77,28 @@ export function adaptedAbsorptionState(events, materialId) {
 
 const LINE_MAX = 100;
 const dateOf = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
-const clip = (text, max = LINE_MAX) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+/** 单行化 + 截断：外部正文里的 \r / \n / \r\n 折成一个空格，免得正文自带换行/Markdown 标题把「- 「…」」列表结构拆开（也是提示注入的多行面）。 */
+const clip = (text, max = LINE_MAX) => {
+  const flat = text.replace(/\r\n|\r|\n/g, ' ');
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
 
-/** 引用一条事件的正文：优先走既有注入信封（他人/世界的指令降级为历史摘录、被取代加「已更正」）；坏输入回落原文。 */
+/**
+ * 引用一条事件的正文：一律经既有注入信封（他人/世界的指令降级为历史摘录、被取代加「已更正」）。
+ * core-243 加固：不再回落 event.body。信封抛错 / 非成功 / 空正文 / 事件没有可用的数字 seq → 一律 ''（坏输入一律 ''），
+ * 调用方跳过该条；这样拿不到信封的外部指令永远不会以未降级的原文进入提示词。
+ */
 function quoteOf(visible, event) {
   try {
-    if (typeof event.seq === 'number') {
-      const view = envelopeView(visible, { seq: event.seq });
-      if (view && view.ok === true && view.envelope && typeof view.envelope.text === 'string' && view.envelope.text !== '') return view.envelope.text;
-    }
-  } catch { /* 回落下文 */ }
-  return typeof event.body === 'string' ? event.body : '';
+    if (!isPlainObject(event)) return '';
+    const seq = event.seq;
+    if (typeof seq !== 'number' || !Number.isFinite(seq)) return '';
+    const view = envelopeView(visible, { seq });
+    if (!view || view.ok !== true) return '';
+    const env = view.envelope;
+    if (!isPlainObject(env) || typeof env.text !== 'string' || env.text === '') return '';
+    return env.text;
+  } catch { return ''; }
 }
 
 function firstBySeq(visible) {
@@ -110,7 +121,9 @@ export function presentKnowledge(visible) {
     const lines = [];
     for (const fact of facts.slice(-KNOWLEDGE_MAX_ITEMS).reverse()) {
       const event = byId.get(fact.id);
-      const text = event ? quoteOf(visible, event) : (typeof fact.body === 'string' ? fact.body : '');
+      // 找不到可见事件 / 拿不到信封 → 跳过；不回落到 fact.body（那会绕过同一套信封降级）。
+      if (!event) continue;
+      const text = quoteOf(visible, event);
       if (text === '') continue;
       lines.push(`- 「${clip(text)}」（${dateOf(fact.ts)}）`);
     }
@@ -181,25 +194,46 @@ export function presentMaterial(visible) {
 const ABSORB_MAX_CANDIDATES = 12;
 const ABSORB_MAX_ITEMS = 4;
 
-/** absorb（词表适配后）→ 「我认下的别人的话」：外部材料被后面的 her judgment（stance:adopt→adopted）采纳才出。 */
+/**
+ * absorb（词表适配后）→ 「曾经采纳过的别人的话」。
+ * 语义（core-243 加固）：这一节是**历史采纳记录**，不是「她当前还认可」。底层 absorb.absorptionState 的既有契约
+ * 只认最早的 adopted 证据（by），后续同一材料的 withdraw / reject 不会改变它的 absorbed 判定——本适配层不改底层契约，
+ * 所以标题与行文如实写「曾经采纳 / 采纳的记录」，后续改判由 presentMaterial（「我对别人话的判断」）按时间列出。
+ * 候选取法（core-243 另修）：只把「被 her 的 stance:adopted judgment 用 refs 指到的外部材料」当候选，
+ * 尾部未采纳的外部观测/系统通知不占候选名额，不会把更早被采纳的材料挤出 ABSORB_MAX_CANDIDATES。
+ */
 export function presentAbsorbed(visible) {
   try {
     if (!Array.isArray(visible)) return '';
     const adapted = adaptStanceEvents(visible);
+    const adoptedRefs = new Set();
+    for (const event of adapted) {
+      if (!isPlainObject(event) || event.type !== 'judgment') continue;
+      const source = event.source;
+      if (!(source && typeof source === 'object' && source.kind === 'her')) continue;
+      const tags = event.tags;
+      if (!Array.isArray(tags) || !tags.includes(ADOPT_TAG)) continue;
+      const refs = event.refs;
+      if (!Array.isArray(refs)) continue;
+      for (const ref of refs) if (typeof ref === 'string' && ref !== '') adoptedRefs.add(ref);
+    }
+    if (adoptedRefs.size === 0) return '';
     const lines = [];
     const seen = new Set();
-    for (let i = visible.length - 1; i >= 0 && lines.length < ABSORB_MAX_ITEMS && seen.size < ABSORB_MAX_CANDIDATES; i -= 1) {
+    let probes = 0;
+    for (let i = visible.length - 1; i >= 0 && lines.length < ABSORB_MAX_ITEMS && probes < ABSORB_MAX_CANDIDATES; i -= 1) {
       const event = visible[i];
-      if (!canBeAbsorbed(event) || seen.has(event.id)) continue;
+      if (!canBeAbsorbed(event) || seen.has(event.id) || !adoptedRefs.has(event.id)) continue;
       seen.add(event.id);
-      const state = absorptionState(adapted, event.id);
+      probes += 1;
+      const state = absorptionState(adapted, event.id); // 仍由底层 absorb 判「是否曾按规则被采纳、by 是谁」
       if (!state || state.status !== 'absorbed' || typeof state.by !== 'string') continue;
       const text = quoteOf(visible, event);
       if (text === '') continue;
       lines.push(`- 「${clip(text)}」（${dateOf(event.ts)}；采纳的记录：${state.by}）`);
     }
     if (lines.length === 0) return '';
-    return ['## 我认下的别人的话', ...lines].join('\n');
+    return ['## 曾经采纳过的别人的话（历史记录）', ...lines].join('\n');
   } catch { return ''; }
 }
 

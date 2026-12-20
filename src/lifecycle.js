@@ -4,39 +4,152 @@
  * 标记落在 `<root>/logs/running.json`（跟日志同一个目录，不建第二处）。
  * 「上次没好好结束」只看这个文件在不在——检测永远不抛、不删文件，
  * 因为读不了自己的标记不该拦住启动；删它的责任在 markRunning / markCleanExit。
+ *
+ * 实例身份（core-242 加固）：标记带 `instanceId`（默认随机 UUID）。同一进程同一毫秒里先后挂载的两个实例
+ * pid 与 startedAt 可以完全相同，只有 instanceId 能区分它们。
+ * 归属校验与删除原子化：markRunning 的替换写与 markCleanExit({ expect }) 的「读 → 比对 → 删」都在
+ * 同一个跨进程互斥区间（`running.json.lock`，O_EXCL 建锁、陈旧锁可回收）里完成，旧实例不会删掉接管者的标记。
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 import { ERROR_CODES, fail } from './errors.js';
+
+/** 临界区只有几次同步 fs 调用；锁文件超过这个时长没有更新，视为持锁进程已经死掉。 */
+const LOCK_STALE_MS = 10_000;
+const LOCK_WAIT_MS = 5_000;
+const LOCK_RETRY_MS = 10;
 
 function markerFile(root) {
   return path.join(root, 'logs', 'running.json');
 }
 
-/** 启动：写下 `{ pid, startedAt }`。写失败抛 E_IO（调用方可决定要不要因此不启动）。 */
-export function markRunning({ root, now = () => new Date(), pid = process.pid } = {}) {
+function sleepSync(ms) {
+  try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* 没有 Atomics 就不睡，退化成忙等 */ }
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (cause) {
+    return !!(cause && cause.code === 'EPERM');
+  }
+}
+
+/** 陈旧锁回收：持锁 pid 不是活进程（且不是自己）或锁文件够老 → 删锁重试。 */
+function lockIsStale(lockFile) {
+  let st;
+  try { st = fs.statSync(lockFile); } catch { return true; }
+  if (Date.now() - st.mtimeMs > LOCK_STALE_MS) return true;
+  try {
+    const holder = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    if (holder && Number.isInteger(holder.pid) && holder.pid !== process.pid && !pidAlive(holder.pid)) return true;
+  } catch { /* 锁内容读不懂：只靠 mtime 超时判陈旧 */ }
+  return false;
+}
+
+/** 跨进程互斥：`open(..., 'wx')` 建锁；同步等待（临界区是毫秒级同步 fs）。拿不到锁抛 ELOCKTIMEOUT。 */
+function acquireLock(lockFile) {
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      const fd = fs.openSync(lockFile, 'wx');
+      try { fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() })); } catch { /* 锁内容只是线索，写不进不影响互斥 */ }
+      try { fs.closeSync(fd); } catch { /* 忽略 */ }
+      return;
+    } catch (cause) {
+      // EEXIST：锁在别人手里。Windows 上锁文件刚被释放时 open 还可能瞬时 EPERM/EBUSY（删除挂起），同样按「再等一会儿」处理。
+      const busy = cause && (cause.code === 'EPERM' || cause.code === 'EBUSY' || cause.code === 'EACCES');
+      if (!cause || (cause.code !== 'EEXIST' && !busy)) throw cause;
+      if (cause.code === 'EEXIST' && lockIsStale(lockFile)) { try { fs.rmSync(lockFile, { force: true }); } catch { /* 别人先删了 */ } continue; }
+      if (Date.now() >= deadline) {
+        const err = new Error('运行标记的互斥锁等待超时');
+        err.code = 'ELOCKTIMEOUT';
+        throw err;
+      }
+      sleepSync(LOCK_RETRY_MS);
+    }
+  }
+}
+
+function withMarkerLock(file, fn) {
+  const lockFile = `${file}.lock`;
+  acquireLock(lockFile);
+  try { return fn(); } finally { try { fs.rmSync(lockFile, { force: true }); } catch { /* 释放失败只留下会被判陈旧的锁 */ } }
+}
+
+/** 当前标记是不是 expect 那一次启动写下的：三项（instanceId / pid / startedAt）全等才算。 */
+function sameInstance(current, expect) {
+  if (current === null || typeof current !== 'object' || Array.isArray(current)) return false;
+  if (expect === null || typeof expect !== 'object') return false;
+  if (typeof expect.instanceId !== 'string' || expect.instanceId === '') return false;
+  return current.instanceId === expect.instanceId && current.pid === expect.pid && current.startedAt === expect.startedAt;
+}
+
+/** 启动：写下 `{ pid, startedAt, instanceId }`。写失败抛 E_IO（调用方可决定要不要因此不启动）。
+ *  instanceId 默认随机 UUID；给了就必须是非空字符串（测试可注入固定值构造同毫秒碰撞）。 */
+export function markRunning({ root, now = () => new Date(), pid = process.pid, instanceId = randomUUID() } = {}) {
   const file = markerFile(root);
   const startedAt = now().toISOString();
+  if (typeof instanceId !== 'string' || instanceId === '') fail('E_BAD_ARGUMENT', 'markRunning：instanceId 必须是非空字符串');
+  const marker = { pid, startedAt, instanceId };
+  const temp = `${file}.tmp-${process.pid}-${randomUUID()}`;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${JSON.stringify({ pid, startedAt })}\n`, 'utf8');
+    withMarkerLock(file, () => {
+      try {
+        fs.writeFileSync(temp, `${JSON.stringify(marker)}\n`, 'utf8');
+        fs.renameSync(temp, file); // 同目录原子替换：读方永远看不到半截标记
+      } catch (cause) {
+        try { fs.rmSync(temp, { force: true }); } catch { /* 临时文件没建 / 已改名 */ }
+        throw cause;
+      }
+    });
   } catch (cause) {
     fail('E_IO', `写不了进程标记：${file}`, { cause, context: { file } });
   }
-  return { pid, startedAt };
+  return marker;
 }
 
-/** 干净退出：把标记删掉。本来就不存在算成功，删失败抛 E_IO。 */
-export function markCleanExit({ root } = {}) {
+/**
+ * 干净退出：本实例的标记删掉。
+ * - 不给 `expect`：旧口径，直接 force 删除；删失败（含同名目录占位）抛 E_IO。
+ * - 给了 `expect`（本实例 markRunning 的返回值）：在同一把跨进程锁里重新读标记、核对 instanceId+pid+startedAt，
+ *   归属对得上才删。返回 true = 已删或本来就不存在（都算干净）；false = 标记存在但不属于本实例或读不懂（不删）。
+ *   锁/删失败抛 E_IO。
+ */
+export function markCleanExit({ root, expect } = {}) {
   const file = markerFile(root);
+  if (expect === undefined || expect === null) {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (cause) {
+      fail('E_IO', `删不掉进程标记：${file}`, { cause, context: { file } });
+    }
+    return true;
+  }
   try {
-    fs.rmSync(file, { force: true });
+    return withMarkerLock(file, () => {
+      let text;
+      try {
+        text = fs.readFileSync(file, 'utf8');
+      } catch (cause) {
+        if (cause && cause.code === 'ENOENT') return true; // 本来就不存在算成功
+        throw cause;
+      }
+      let current;
+      try { current = JSON.parse(text); } catch { return false; } // 读不懂归属，不删
+      if (!sameInstance(current, expect)) return false;
+      try { fs.rmSync(file, { force: true }); } catch (cause) { throw cause; }
+      return true;
+    });
   } catch (cause) {
     fail('E_IO', `删不掉进程标记：${file}`, { cause, context: { file } });
   }
-  return true;
 }
 
 /**

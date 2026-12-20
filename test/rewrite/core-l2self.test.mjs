@@ -9,6 +9,8 @@ import { apply } from '../../plugin/index.js';
 import { herSpeak, observe, writeNote } from '../../src/capture.js';
 import { renderSelfStatements, renderSelfTestimony } from '../../src/render.js';
 import { perchRecall, selfTestimonyOf } from '../../src/toolnotes.js';
+import { visibleStatements } from '../../src/fade.js';
+import { readEvents } from '../../src/snapshot.js';
 
 const PUBLIC = { kind: 'public', id: null };
 const off = () => {};
@@ -202,18 +204,61 @@ test('真实召回：事件 id/正文带括号逗号与状态注记字样时仍�
   assert.equal(raw.items.find((i) => i.id === weirdId).text, body);
 });
 
-// ── core-239 NOTE 2 加固：self 证词管线异常 fail-closed ──
-test('selfTestimonyOf 注入异常：render / visible / fade 自报失败 / 缺 entries 一律 null，不返回半截过滤状态', () => {
+// ── core-239 NOTE 2 加固（core-244 再加固：结构化失败标识）：self 证词管线异常 fail-closed ──
+test('selfTestimonyOf 注入异常：render / visible / fade 自报失败（结构化 failed:true）/ 缺 entries 一律 null，不返回半截过滤状态', () => {
   const events = [stmt(1, 'a', '那句还在')];
   const boom = () => { throw new Error('合成故障'); };
   assert.equal(selfTestimonyOf(events, '那句', { render: boom }), null);
   assert.equal(selfTestimonyOf(events, '那句', { visible: boom }), null);
-  assert.equal(selfTestimonyOf(events, '那句', { visible: () => ({ visible: [], hidden: [], problems: [{ why: '陈述可见性计算失败：合成' }] }) }), null);
-  assert.equal(selfTestimonyOf(events, '那句', { visible: () => ({ visible: [], hidden: [], problems: [{ why: '陈述淡出计算失败：合成' }] }) }), null);
+  // 自报失败按结构化标识 failed:true 判定：why 文案随便怎么写都认（不再依赖「陈述…计算失败」中文前缀）。
+  assert.equal(selfTestimonyOf(events, '那句', { visible: () => ({ visible: [], hidden: [], problems: [{ why: '任意措辞（可见性）', failed: true, stage: 'visibility' }] }) }), null);
+  assert.equal(selfTestimonyOf(events, '那句', { visible: () => ({ visible: [], hidden: [], problems: [{ why: '任意措辞（淡出）', failed: true, stage: 'fade' }] }) }), null);
+  // 旧口径里只靠文案前缀、没有 failed 标识的普通问题不触发整路失败；其余字段合法时照常返回状态。
+  const noted = selfTestimonyOf(events, '那句', { visible: () => ({ visible: [{ id: 'a' }], hidden: [], problems: [{ seq: 1, why: '普通提示：这条可以跳过' }] }) });
+  assert.ok(noted && noted.lines.get('a'), '非失败类 problems 不整路清空');
   assert.equal(selfTestimonyOf(events, '那句', { render: () => ({ lines: ['- 你说过：「那句还在」（2026-12-01，a）'] }) }), null);
   const ok = selfTestimonyOf(events, '那句');
   assert.ok(ok && ok.lines instanceof Map && ok.withdrawn instanceof Set && ok.hidden instanceof Set);
   assert.equal(ok.lines.get('a'), '- 你说过：「那句还在」（2026-12-01，a）');
+});
+
+test('core-244 加固：rendered.problems 自报失败（failed:true）→ selfTestimonyOf 为 null；普通渲染提示（如摘要句式拦截）不整路空', () => {
+  const events = [stmt(1, 'a', '那句还在')];
+  const goodRender = renderSelfTestimony(events);
+  const goodVis = visibleStatements(events, { topic: '那句' });
+  assert.ok(Array.isArray(goodRender.entries) && goodRender.entries.length === 1);
+  assert.ok(Array.isArray(goodRender.withdrawn) && Array.isArray(goodVis.hidden) && Array.isArray(goodVis.visible));
+  // 渲染侧自报失败：即便 entries/withdrawn 形状都合法，也整路 null；文案里完全不含旧的中文前缀。
+  for (const stage of ['fade', 'visibility']) {
+    const failedRender = { ...goodRender, problems: [...goodRender.problems, { why: '渲染自己报的失败（任意措辞）', failed: true, stage }] };
+    assert.equal(selfTestimonyOf(events, '那句', { render: () => failedRender, visible: () => goodVis }), null, `rendered.problems failed:true（${stage}）→ null`);
+  }
+  // 只有摘要句式拦截这类普通 problems（无 failed 标识）时仍正常返回同一份证词映射。
+  const noteOnly = { ...goodRender, problems: [...goodRender.problems, { seq: 1, why: '自我陈述命中摘要句式（你是……的人），只渲染证词不渲染摘要' }] };
+  const kept = selfTestimonyOf(events, '那句', { render: () => noteOnly, visible: () => goodVis });
+  assert.ok(kept && kept.lines.get('a') === goodRender.entries[0].line);
+  // 真实渲染器正常路径的 problems 均为空且没有 failed 标识。
+  assert.deepEqual(goodRender.problems, []);
+  assert.deepEqual(goodVis.problems, []);
+});
+
+test('core-244 加固：失败分支单独锁住——合法 entries 但缺 withdrawn / 合法 visible 但缺 hidden 都 fail-closed', () => {
+  const events = [stmt(1, 'a', '那句还在')];
+  const goodRender = renderSelfTestimony(events);
+  const goodVis = visibleStatements(events, { topic: '那句' });
+  assert.ok(Array.isArray(goodRender.entries) && goodRender.entries.length > 0, 'entries 确实合法且非空');
+  assert.equal(Object.hasOwn(goodRender, 'withdrawn'), true);
+  const noWithdrawn = { entries: goodRender.entries, problems: goodRender.problems };
+  assert.equal(Object.hasOwn(noWithdrawn, 'withdrawn'), false);
+  assert.equal(selfTestimonyOf(events, '那句', { render: () => noWithdrawn }), null, '合法 entries + 缺 withdrawn → null');
+  assert.ok(Array.isArray(goodVis.visible) && goodVis.visible.length > 0, 'visible 确实合法且非空');
+  assert.equal(Object.hasOwn(goodVis, 'hidden'), true);
+  const noHidden = { visible: goodVis.visible, problems: goodVis.problems };
+  assert.equal(Object.hasOwn(noHidden, 'hidden'), false);
+  assert.equal(selfTestimonyOf(events, '那句', { render: () => goodRender, visible: () => noHidden }), null, '合法 visible + 缺 hidden → null');
+  // 对照：两者都齐时同一份输入正常给出证词映射。
+  const ok = selfTestimonyOf(events, '那句', { render: () => goodRender, visible: () => goodVis });
+  assert.ok(ok && ok.lines.get('a') === goodRender.entries[0].line);
 });
 
 test('召回 fail-closed：证词渲染或淡出过滤抛错时 kind=self 返回空结果，已撤回/已淡出的自述不借原文重新出现', async (t) => {
@@ -237,12 +282,17 @@ test('召回 fail-closed：证词渲染或淡出过滤抛错时 kind=self 返回
   // 注入2：render 正常（带 withdrawn），但 visibleStatements 抛错 → hidden 算不出来 → 整路为空，faded 的 old 不借原话出现
   const r2 = await perchRecall({ query: '争执', kind: 'self' }, deps({ visible: () => { throw new Error('fade boom'); } }));
   assert.deepEqual(r2, { ok: true, items: [] });
-  // 注入3：fade 内部吞掉异常、只在 problems 里自报计算失败 → 同样视为失败，整路为空
-  const r3 = await perchRecall({ query: '争执', kind: 'self' }, deps({ visible: () => ({ visible: [], hidden: [], problems: [{ why: '陈述可见性计算失败：合成' }] }) }));
+  // 注入3：fade 内部吞掉异常、只在 problems 里自报计算失败（结构化 failed:true）→ 同样视为失败，整路为空
+  const r3 = await perchRecall({ query: '争执', kind: 'self' }, deps({ visible: () => ({ visible: [], hidden: [], problems: [{ why: '合成（任意措辞）', failed: true, stage: 'visibility' }] }) }));
   assert.deepEqual(r3, { ok: true, items: [] });
   // 注入4：renderer 只给旧形状（lines，无结构化 entries）→ 不回退文案反解析，整路为空
   const r4 = await perchRecall({ query: '争执', kind: 'self' }, deps({ render: renderSelfStatements }));
   assert.deepEqual(r4, { ok: true, items: [] });
+  // 注入5（core-244）：渲染侧形状合法但 problems 自报 failed:true → 整路为空（不把半截渲染当证词）
+  const baseRender = renderSelfTestimony(readEvents(h.file));
+  assert.ok(Array.isArray(baseRender.entries) && baseRender.entries.length > 0);
+  const r5 = await perchRecall({ query: '争执', kind: 'self' }, deps({ render: () => ({ ...baseRender, problems: [...baseRender.problems, { why: '渲染自报失败（合成，任意措辞）', failed: true, stage: 'fade' }] }) }));
+  assert.deepEqual(r5, { ok: true, items: [] });
   // 普通召回不受影响，仍能翻到原话（包括已撤回/已淡出的陈述）
   const raw = await h.call({ query: '争执' });
   assert.ok(raw.items.some((i) => i.id === gone.id) && raw.items.some((i) => i.id === old.id));

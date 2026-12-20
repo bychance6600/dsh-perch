@@ -52,16 +52,37 @@ export function readAnchor({ file } = {}) {
   return { exists: true, format, seq, root_hash: rootHash, created_at: createdAt };
 }
 
-/** 写锚点：空账本或账本末条坏了（partial / self_hash 不可用）都拒锚，且不碰已有锚点；临时文件 → fsync → rename 覆盖，失败抛 E_LEDGER_APPEND。 */
-export function writeAnchor({ file, ledgerFile, now = () => new Date(), format = ANCHOR_FORMAT } = {}) {
+/**
+ * 写锚点：空账本或账本末条坏了（partial / self_hash 不可用）都拒锚，且不碰已有锚点；临时文件 → fsync → rename 覆盖，失败抛 E_LEDGER_APPEND。
+ * `expected`（可选，core-242 加固）：刚校验通过的那对账本尾 `{ seq, root_hash }`。给了就要求当前账本尾与它逐项相同，
+ * 否则拒写（抛 E_LEDGER_APPEND，旧锚点不动）——校验之后账本被并发追加/改写时，绝不把没校验过的尾巴落成锚点。
+ * 落盘内容只取 expected 绑定过的 (seq, root_hash)，因此锚点文件里始终是校验过的那条尾；之后账本再增长只会让它显得稍旧（正常）。
+ */
+export function writeAnchor({ file, ledgerFile, now = () => new Date(), format = ANCHOR_FORMAT, expected = null } = {}) {
   if (!isFileArg(file)) fail('E_BAD_ARGUMENT', 'writeAnchor：file 必须是锚点文件的路径');
   if (!isFileArg(ledgerFile)) fail('E_BAD_ARGUMENT', 'writeAnchor：ledgerFile 必须是账本文件的路径');
   if (!Number.isInteger(format) || format < 1) fail('E_BAD_ARGUMENT', `writeAnchor：format 必须是 ≥1 的整数，收到 ${String(format)}`);
+  let expectSeq = null;
+  let expectHash = null;
+  if (expected !== null && expected !== undefined) {
+    if (!isPlainObject(expected) || !Number.isInteger(expected.seq) || expected.seq < 1
+      || typeof expected.root_hash !== 'string' || expected.root_hash === '') {
+      fail('E_BAD_ARGUMENT', 'writeAnchor：expected 必须是 { seq: ≥1 的整数, root_hash: 非空字符串 }');
+    }
+    expectSeq = expected.seq;
+    expectHash = expected.root_hash;
+  }
   const tail = openLedger({ file: ledgerFile }).tail();
   if (tail.seq === 0) fail('E_BAD_ARGUMENT', `账本还没有可锚的条目：${ledgerFile}`, { context: { ledgerFile } });
   // 末行半截 / 末条 self_hash 不可用 = 账本坏了：拿它落锚点会写出一份 readAnchor 自己都读不回来的旁证，还覆盖掉旧锚点。
   if (tail.partial || typeof tail.self_hash !== 'string' || tail.self_hash === '') {
     fail('E_LEDGER_PARSE', `账本末条不完整或末条 self_hash 不可用，先修账本再落锚点：${ledgerFile}`, { context: { ledgerFile } });
+  }
+  // 与已校验的快照绑定：账本尾在校验之后变过（追加 / 截尾 / 同长替换）就不写，宁可不刷新也不落一份没验过的锚。
+  if (expectSeq !== null && (tail.seq !== expectSeq || tail.self_hash !== expectHash)) {
+    fail('E_LEDGER_APPEND', `账本尾与已校验的快照不一致，拒绝刷新锚点：${ledgerFile}`, {
+      context: { ledgerFile, expectedSeq: expectSeq, actualSeq: tail.seq },
+    });
   }
   const anchor = { format, seq: tail.seq, root_hash: tail.self_hash, created_at: createdAtOf(now) };
   const text = `${JSON.stringify(anchor)}\n`;
@@ -115,7 +136,11 @@ export function checkAnchor({ anchorFile, ledgerFile } = {}) {
   return { ok: problems.length === 0, problems, anchor, tail };
 }
 
-/** 链校验 + 锚点校验一次做完，问题合并去重（同一 seq 同一 why 只留一条）。**永不抛**。 */
+/**
+ * 链校验 + 锚点校验一次做完，问题合并去重（同一 seq 同一 why 只留一条）。**永不抛**。
+ * `tail`（core-242 加固）：本次校验通过、且能绑定到同一账本尾时的 `{ seq, root_hash }`，供 writeAnchor({ expected })
+ * 使用；任何一项对不上（校验有问题 / 末尾不完整 / 校验期间账本又变了导致条数与尾巴不符）→ null，调用方不得刷新锚点。
+ */
 export function verifyLedger({ ledgerFile, anchorFile } = {}) {
   let chain;
   try {
@@ -133,5 +158,11 @@ export function verifyLedger({ ledgerFile, anchorFile } = {}) {
     seen.add(key);
     problems.push(entry);
   }
-  return { ok: problems.length === 0, entries: chain.entries, problems, chain, anchor: checked.anchor };
+  const ok = problems.length === 0;
+  const tail = checked.tail;
+  const bound = ok && chain.ok === true && chain.entries > 0 && tail !== null && typeof tail === 'object'
+    && tail.exists !== false && tail.partial === false && Number.isInteger(tail.seq) && tail.seq === chain.entries
+    && typeof tail.self_hash === 'string' && tail.self_hash !== ''
+    ? { seq: tail.seq, root_hash: tail.self_hash } : null;
+  return { ok, entries: chain.entries, problems, chain, anchor: checked.anchor, tail: bound };
 }

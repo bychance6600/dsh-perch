@@ -239,10 +239,13 @@ function refusalTestimonyOf(visible) {
   } catch { return null; }
 }
 
-/** fade 内部把异常收成 problems 里一条「…计算失败」（永不抛）；这里把它也当失败，不能当成「没有淡出」。 */
-function fadeComputationFailed(problems) {
-  return Array.isArray(problems) && problems.some((p) => isObj(p) && typeof p.why === 'string'
-    && (p.why.startsWith('陈述淡出计算失败') || p.why.startsWith('陈述可见性计算失败')));
+/**
+ * core-244 加固：自述管线（render / fade / visibleStatements）内部把异常收成 problems 里一条带结构化标识
+ * `failed: true` 的记录（fade.js 的 catch 分支；stage 标出 fade / visibility）。只按这个字段判定，
+ * 不再看 why 的中文文案——诊断措辞怎么改都不影响 fail-closed；普通问题（摘要句式拦截、单条坏事件）没有 failed，不算整路失败。
+ */
+function selfStatementComputationFailed(problems) {
+  return Array.isArray(problems) && problems.some((p) => isObj(p) && p.failed === true);
 }
 
 /** core-239：`perch_recall` 的 kind='self' 走自我陈述渲染契约（render.renderSelfTestimony → fade.visibleStatements）：
@@ -258,6 +261,8 @@ export function selfTestimonyOf(visible, query, impl = null) {
     // 行级不封顶：证词先全量渲染，最终回注长度仍由 recall 自己的 4000 字预算裁剪（预算只有一处，不双重截断）。
     const rendered = render(visible, { budgetChars: Number.MAX_SAFE_INTEGER, topic: query });
     if (rendered === null || typeof rendered !== 'object') return null;
+    // 渲染侧自报计算失败（problems 里带 failed:true）：整路 fail-closed，不能把半截渲染结果当证词。
+    if (selfStatementComputationFailed(rendered.problems)) return null;
     if (!Array.isArray(rendered.entries) || !Array.isArray(rendered.withdrawn)) return null;
     const lines = new Map();
     for (const entry of rendered.entries) {
@@ -269,7 +274,7 @@ export function selfTestimonyOf(visible, query, impl = null) {
     const withdrawn = new Set(rendered.withdrawn.filter((id) => typeof id === 'string'));
     const vis = visibility(visible, { topic: query });
     if (vis === null || typeof vis !== 'object' || !Array.isArray(vis.hidden) || !Array.isArray(vis.visible)) return null;
-    if (fadeComputationFailed(vis.problems)) return null;
+    if (selfStatementComputationFailed(vis.problems)) return null;
     const hidden = new Set(vis.hidden.filter((id) => typeof id === 'string'));
     return { lines, withdrawn, hidden };
   } catch { return null; }

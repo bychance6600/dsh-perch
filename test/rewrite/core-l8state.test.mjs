@@ -395,3 +395,60 @@ test('派生笔记/成本/节省顺序写盘失败：writeAtomic 返回 false �
   assert.ok(readLines(rotationEventsFile(root)).some((x) => x.kind === 'rotation-completed'));
   assert.equal(readLines(rotationEventsFile(root)).some((x) => x.kind === 'rotation'), true);
 });
+
+// ── core-244 NOTE 加固：成本账本与节省顺序两个写入点分别注入失败，独立断言（共用 warning 名也能区分） ──
+const costFixture = () => [{ model: 'fixture-model', inputTokens: 10, outputTokens: 5, cacheHitTokens: 2, cost: 0.01, purpose: 'chat' }];
+const splitDirOf = (root) => join(root, 'derived', 'room-split');
+/** 选择性失败的写盘注入：命中的目标返回 false 不落盘，其余照真实写盘（不写盘会假绿）。 */
+const selectiveIo = (attempts, failName) => ({
+  writeAtomic(file, text) {
+    attempts.push(String(file));
+    if (String(file).endsWith(failName)) return false;
+    mkdirSync(dirname(String(file)), { recursive: true });
+    writeFileSync(String(file), String(text), 'utf8');
+    return true;
+  },
+});
+
+test('写失败独立注入 A：只让 costs.jsonl 写失败 → 仍记 split-costs-failed，同块下一句 cost-order.json 照常落盘', async (t) => {
+  const root = rootOf(t); await seedOld(root, 'old-cost-a', 1);
+  const attempts = [];
+  const rotation = {
+    // 按目标文件选择性失败：costs.jsonl 返回 false，其余（含 cost-order.json）照常写盘成功。
+    io: selectiveIo(attempts, 'costs.jsonl'),
+    costs: costFixture(),
+  };
+  const ctx = beginRoomRotation({ root, rows: createRoomStore({ root }).table(), scope: HER_SCOPE, fromSessionId: 'old-cost-a', toSessionId: 'new-cost-a', epoch: 2, rotation });
+  assert.equal(ctx.ok, true);
+  const fin = finishRoomRotation(ctx, { ok: true });
+  assert.equal(fin.ok, true); assert.equal(fin.success, true, '派生产物写失败不改变换房成功结果');
+  assert.equal(ctx.warnings.filter((w) => w === 'split-costs-failed').length, 1, `只有 costs 这一处失败，warning 仍出现：${JSON.stringify(ctx.warnings)}`);
+  assert.equal(ctx.warnings.includes('split-notes-failed'), false, '未注入的派生笔记写入点没有报错');
+  const split = splitDirOf(root);
+  assert.equal(existsSync(join(split, 'costs.jsonl')), false, '被注入失败的 costs.jsonl 没有落盘');
+  assert.equal(existsSync(join(split, 'cost-order.json')), true, 'cost-order.json 不受前一句失败影响，照常写盘');
+  assert.deepEqual(readJson(join(split, 'cost-order.json')), { order: ['cache', 'fanout-converge', 'output-limit', 'rotation'] });
+  assert.ok(attempts.some((f) => f.endsWith('costs.jsonl')), 'costs.jsonl 写入点确实被调用');
+  assert.ok(attempts.some((f) => f.endsWith('cost-order.json')), 'cost-order.json 写入点也真的被调用（不是被短路跳过）');
+});
+
+test('写失败独立注入 B：只让 cost-order.json 写失败 → costs.jsonl 照常完整落盘，仍记 split-costs-failed', async (t) => {
+  const root = rootOf(t); await seedOld(root, 'old-cost-b', 1);
+  const attempts = [];
+  const rotation = {
+    io: selectiveIo(attempts, 'cost-order.json'),
+    costs: costFixture(),
+  };
+  const ctx = beginRoomRotation({ root, rows: createRoomStore({ root }).table(), scope: HER_SCOPE, fromSessionId: 'old-cost-b', toSessionId: 'new-cost-b', epoch: 2, rotation });
+  assert.equal(ctx.ok, true);
+  const fin = finishRoomRotation(ctx, { ok: true });
+  assert.equal(fin.ok, true); assert.equal(fin.success, true);
+  assert.equal(ctx.warnings.filter((w) => w === 'split-costs-failed').length, 1, `只有节省顺序这一处失败，warning 仍出现：${JSON.stringify(ctx.warnings)}`);
+  assert.equal(ctx.warnings.includes('split-notes-failed'), false);
+  const split = splitDirOf(root);
+  assert.equal(existsSync(join(split, 'cost-order.json')), false, '被注入失败的 cost-order.json 没有落盘');
+  assert.equal(existsSync(join(split, 'costs.jsonl')), true, 'costs.jsonl 在前一句已成功落盘');
+  assert.deepEqual(readLines(join(split, 'costs.jsonl')), [{ kind: 'cost', model: 'fixture-model', inputTokens: 10, outputTokens: 5, cacheHitTokens: 2, cost: 0.01, purpose: 'chat' }], '落盘的成本记录完整、未被后面的失败影响');
+  assert.ok(attempts.some((f) => f.endsWith('costs.jsonl')), 'costs.jsonl 写入点确实被调用');
+  assert.ok(attempts.some((f) => f.endsWith('cost-order.json')), 'cost-order.json 写入点确实被调用并返回失败');
+});

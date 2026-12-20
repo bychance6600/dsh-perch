@@ -190,9 +190,9 @@ test('affect 缓存只驻留证词子集：大账本（1200 条普通事件 + 1 
   assert.equal(affectEventsCacheStats().events, 2);
 });
 
-test('affect 缓存多实例硬上限：20 个不同账本跨实例组装后条数 ≤ 上限（LRU 淘汰），dispose 清掉本实例条目', (t) => {
+test('affect 缓存多实例硬上限：20 个不同账本跨实例组装后条数封顶 8（独立锁死，不引用被测常量放宽），dispose 清掉本实例条目', (t) => {
   clearAffectEventsCache();
-  assert.ok(AFFECT_EVENTS_CACHE_MAX > 0 && AFFECT_EVENTS_CACHE_MAX <= 16);
+  assert.equal(AFFECT_EVENTS_CACHE_MAX, 8, '硬上限锁死 8（不随实现放宽）');
   // 20 个独立挂载实例各自带一个账本；未 dispose 时缓存也不得超过硬上限
   const mounted = [];
   for (let i = 0; i < 20; i += 1) {
@@ -205,8 +205,9 @@ test('affect 缓存多实例硬上限：20 个不同账本跨实例组装后条�
     mounted.push(h);
   }
   const stats = affectEventsCacheStats();
-  assert.equal(stats.size, AFFECT_EVENTS_CACHE_MAX, '条数封顶，不随实例线性增长');
-  assert.equal(stats.events, AFFECT_EVENTS_CACHE_MAX, '每个条目只含 1 条证词子集');
+  assert.equal(stats.max, 8, 'stats 自报上限也是 8');
+  assert.equal(stats.size, 8, '条数封顶 8，不随实例线性增长');
+  assert.equal(stats.events, 8, '每个条目只含 1 条证词子集');
   // dispose：只清本实例账本对应条目，不动其他实例
   const dispose = (h) => { for (const fn of h.cleanups) { try { fn(); } catch { /* 清理不抛 */ } } };
   dispose(mounted[19]);
@@ -214,7 +215,48 @@ test('affect 缓存多实例硬上限：20 个不同账本跨实例组装后条�
   dispose(mounted[18]);
   assert.equal(affectEventsCacheStats().size, AFFECT_EVENTS_CACHE_MAX - 2, '再 dispose 一个，继续按账本精确清理');
   dispose(mounted[0]);
-  assert.equal(affectEventsCacheStats().size, AFFECT_EVENTS_CACHE_MAX - 2, '已被 LRU 淘汰的旧实例 dispose 是 no-op，不误删其他条目');
+  assert.equal(affectEventsCacheStats().size, 6, '已被 LRU 淘汰的旧实例 dispose 是 no-op，不误删其他条目');
+});
+
+test('affect 缓存是 LRU 不是 FIFO：填满 8 后命中提升最旧条目的使用顺序，再写第 9 个账本淘汰的是次旧条目而不是刚命中过的', (t) => {
+  clearAffectEventsCache();
+  const mounted = [];
+  const add = (i) => {
+    const h = mount(t, { instanceId: `inst-lru-${i}` }, {
+      setup(root) { const file = join(root, 'events.jsonl'); writeAffectLedger(file, { id: `aff-lru-${i}`, body: `第${i}个账本的证词` }); return { ledgerFile: file }; },
+    });
+    const sec = h.seen.sections.find((s) => s.name === AFFECT_SECTION_NAME);
+    assert.ok(sec);
+    mounted.push({ h, sec });
+    return mounted[mounted.length - 1];
+  };
+  const dispose = ({ h }) => { for (const fn of h.cleanups) { try { fn(); } catch { /* 清理不抛 */ } } };
+  // 写入顺序 0,1,2,3,4,5,6,7 → 缓存满 8，最旧是 0（次旧是 1）。
+  for (let i = 0; i < 8; i += 1) {
+    const m = add(i);
+    assert.ok(textOf(m.sec).includes(`第${i}个账本的证词`));
+  }
+  assert.equal(affectEventsCacheStats().size, 8);
+  // 淘汰前再次命中 0 的账本：0 被移到最近使用端。若实现是 FIFO（命中不调整顺序），下面第 9 个账本会淘汰 0。
+  assert.ok(textOf(mounted[0].sec).includes('第0个账本的证词'), '命中旧账本（尾巴未变，走缓存）');
+  assert.ok(textOf(mounted[0].sec).includes('第0个账本的证词'));
+  assert.equal(affectEventsCacheStats().size, 8, '命中不增加条数');
+  // 第 9 个账本入缓存 → 超上限淘汰最久未用：此时应是 1（次旧），不是被刚提升过的 0。
+  const ninth = add(8);
+  assert.ok(textOf(ninth.sec).includes('第8个账本的证词'));
+  assert.equal(affectEventsCacheStats().size, 8, '写入第 9 个后仍封顶 8');
+  assert.equal(affectEventsCacheStats().max, 8);
+  // 外部可观测证据：按账本精确清理。1 已被淘汰 → dispose 是 no-op（size 不变）；0 因命中提升仍在 → dispose 后 size 减 1。
+  dispose(mounted[1]);
+  assert.equal(affectEventsCacheStats().size, 8, 'FIFO 会淘汰 0 而留下 1；这里 1 先被淘汰，dispose(1) 无变化');
+  dispose(mounted[0]);
+  assert.equal(affectEventsCacheStats().size, 7, '0 被命中提升过，仍在缓存里，dispose(0) 精确清掉它');
+  dispose(ninth);
+  assert.equal(affectEventsCacheStats().size, 6, '刚写入的第 9 个账本条目也在缓存里，dispose 精确清掉');
+  // 收尾：清空全局缓存，避免给同文件后续用例留状态。
+  dispose(mounted[7]);
+  clearAffectEventsCache();
+  assert.equal(affectEventsCacheStats().size, 0);
 });
 
 test('affect 负向：已配置 ledgerFile 但 reader 缺失/未认证 → 空串降级（section 仍注册、不吐任何证词）；同一账本有 reader 时正常出', (t) => {

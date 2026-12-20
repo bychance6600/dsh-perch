@@ -1140,10 +1140,18 @@ function readConfigForSelfCheck(root, config) {
  * - logpolicy：仅只读校验入参并把 policy 与实际口径一起如实写进启动日志；policy 默认值（10MB/5 份/30 天/encrypt）与 log.js 冲突且无加密实现，
  *   所以不驱动写路径。
  * - anchor：启动时 verifyLedger；仅校验通过且账本非空才 writeAnchor 刷新 <账本所在目录>/anchor.json；发现问题只告警，不修账本、不覆盖旧锚点。
+ *   core-242 加固：writeAnchor 绑定 verifyLedger 刚验过的尾（expected={seq, root_hash}）；校验后账本被并发改写则拒写并告警。
+ *   校验抛错、刷新失败都是 warn（只告警不阻断启动，不把异常消息/路径写进日志）。
  * - perceiveexec：describeFfmpegAsset 把 ffmpeg 运行资产来源的人话说明写进启动日志（只查文件，不 spawn、不吐绝对路径）。
  * 治理失败一律吞掉、永不抛、永不拦启动。返回句柄供 stopGovernance 清理。
+ * `deps` 仅供测试注入 { verifyLedger, writeAnchor, markRunning, now }（缺省全部走真实实现）。
  */
-export function startGovernance(config = {}) {
+export function startGovernance(config = {}, deps = null) {
+  const D = deps !== null && typeof deps === 'object' ? deps : {};
+  const verify = typeof D.verifyLedger === 'function' ? D.verifyLedger : verifyLedger;
+  const anchorWrite = typeof D.writeAnchor === 'function' ? D.writeAnchor : writeAnchor;
+  const runMark = typeof D.markRunning === 'function' ? D.markRunning : markRunning;
+  const clockNow = typeof D.now === 'function' ? D.now : null;
   const state = { root: null, report: null };
   try {
     const c = plainObj(config) ? config : {};
@@ -1182,24 +1190,46 @@ export function startGovernance(config = {}) {
       else logger.warn('start.log-policy', { msg, ctx });
     } catch { report.logPolicy = null; }
     // 4) 账本锚点：启动校验 + 校验通过才刷新锚点；发现截尾/回滚/替换只告警，绝不自动修账本或覆盖旧锚点。
+    //    加固（core-242）：刷新锚点必须绑定刚校验过的那对 (seq, root_hash)；校验后账本尾对不上就拒写并 warn。
     try {
       const ledgerFile = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : null;
       if (ledgerFile !== null) {
         const anchorFile = typeof c.anchorFile === 'string' && c.anchorFile !== '' ? c.anchorFile : path.join(path.dirname(ledgerFile), 'anchor.json');
-        const verified = verifyLedger({ ledgerFile, anchorFile });
+        const verified = verify({ ledgerFile, anchorFile });
+        const entries = verified && typeof verified === 'object' ? verified.entries : null;
+        const verifiedOk = !!(verified && typeof verified === 'object' && verified.ok === true);
+        const problems = verified && typeof verified === 'object' && Array.isArray(verified.problems) ? verified.problems : [];
         let refreshed = false;
-        if (verified.ok === true && verified.entries > 0) {
-          try { writeAnchor({ file: anchorFile, ledgerFile }); refreshed = true; } catch { refreshed = false; }
+        let boundTail = null;
+        if (verifiedOk && verified.entries > 0) {
+          const t = verified.tail;
+          if (t !== null && typeof t === 'object' && Number.isInteger(t.seq) && t.seq > 0 && typeof t.root_hash === 'string' && t.root_hash !== '') {
+            boundTail = { seq: t.seq, root_hash: t.root_hash };
+          }
         }
-        report.ledger = { ok: verified.ok === true, entries: verified.entries, problems: verified.problems, refreshed };
-        if (verified.ok !== true) {
-          const problems = verified.problems.map((p) => `${p.code ?? p.seq ?? ''}:${p.why}`).join(' | ');
-          logger.warn('start.ledger-anchor', { msg: '账本链/锚点校验发现问题（不修账本、不覆盖旧锚点）', ctx: { ok: false, entries: verified.entries, problems } });
+        if (boundTail !== null) {
+          try { anchorWrite({ file: anchorFile, ledgerFile, expected: boundTail }); refreshed = true; } catch { refreshed = false; }
+        }
+        report.ledger = { ok: verifiedOk, entries, problems, refreshed };
+        if (!verifiedOk) {
+          const shown = problems.map((p) => `${p.code ?? p.seq ?? ''}:${p.why ?? ''}`).join(' | ');
+          logger.warn('start.ledger-anchor', { msg: '账本链/锚点校验发现问题（不修账本、不覆盖旧锚点）', ctx: { ok: false, entries, problems: shown } });
+        } else if (verified.entries > 0 && boundTail === null) {
+          // 校验通过却拿不到可以绑定的已校验尾（例如校验期间账本被追加）：不拿未绑定的尾巴落锚点。
+          logger.warn('start.ledger-anchor', { msg: '账本链校验通过但未取得已校验的尾快照，本次不刷新锚点（旧锚点未动）', ctx: { ok: false, entries, reason: 'unbound-tail' } });
         } else if (verified.entries > 0) {
-          logger.info('start.ledger-anchor', { msg: refreshed ? '账本链与锚点校验通过，锚点已刷新' : '账本链与锚点校验通过，锚点刷新失败', ctx: { ok: refreshed, entries: verified.entries } });
+          if (refreshed) {
+            logger.info('start.ledger-anchor', { msg: '账本链与锚点校验通过，锚点已刷新', ctx: { ok: true, entries, seq: boundTail.seq } });
+          } else {
+            logger.warn('start.ledger-anchor', { msg: '账本链与锚点校验通过，但锚点刷新失败（旧锚点未动，启动继续）', ctx: { ok: false, entries, reason: 'anchor-refresh-failed' } });
+          }
         }
       }
-    } catch { report.ledger = null; }
+    } catch {
+      report.ledger = null;
+      // 校验过程本身抛错（正常 verifyLedger 永不抛；注入/意外异常）：只告警，不把异常消息或任何路径写进日志。
+      try { logger.warn('start.ledger-anchor', { msg: '账本链/锚点校验异常（不修账本、不覆盖旧锚点，启动继续）', ctx: { ok: false, reason: 'verify-failed' } }); } catch { /* 告警失败也不拦启动 */ }
+    }
     // 5) 运行资产人话说明（perceiveexec.describeFfmpegAsset；只查文件不 spawn，不吐绝对路径）。
     try {
       const ff = resolveFfmpeg({ env: c.env ?? process.env, platform: process.platform, arch: process.arch, appDir: c.appDir ?? '.' });
@@ -1209,26 +1239,26 @@ export function startGovernance(config = {}) {
     } catch { report.assets = null; }
     // 6) 写当前进程标记。写失败不拦启动（下一次检测按无标记处理）。
     try {
-      report.marker = markRunning({ root });
+      const markerArgs = { root };
+      if (clockNow !== null) markerArgs.now = clockNow;
+      report.marker = runMark(markerArgs);
       logger.info('start.ready', { msg: '运行治理已就绪', ctx: { pid: report.marker.pid } });
     } catch { report.marker = null; }
   } catch { /* 治理永不拦启动 */ }
   return state;
 }
 
-/** 卸载/干净退出：只删本次启动写下的 <root>/logs/running.json（pid+startedAt 对得上才删）。别的实例覆盖了标记就不动它；
- *  标记本来不存在也算成功；失败吞掉，不改变已有清理流程的返回值。 */
+/** 卸载/干净退出：只删本次启动写下的 <root>/logs/running.json（instanceId+pid+startedAt 全对上才删）。
+ *  core-242 加固：归属校验与删除都在 lifecycle.markCleanExit({ root, expect: mine }) 的同一互斥区间内完成，
+ *  不再「接线层先读、再让 lifecycle 删」分两步，旧实例不会删掉校验之后才接管的新实例标记。
+ *  别的实例覆盖了标记就不动它（返回 false）；标记本来不存在也算成功；失败吞掉，不改变已有清理流程的返回值。 */
 export function stopGovernance(state) {
   try {
     const root = state && typeof state.root === 'string' ? state.root : '';
     if (root === '') return true;
     const mine = state.report && state.report.marker ? state.report.marker : null;
     if (mine === null) return true; // 本次没写下标记，不该删别人的
-    let current;
-    try { current = JSON.parse(readFileSync(path.join(root, 'logs', 'running.json'), 'utf8')); } catch { return true; }
-    if (!current || typeof current !== 'object' || current.pid !== mine.pid || current.startedAt !== mine.startedAt) return false;
-    markCleanExit({ root });
-    return true;
+    return markCleanExit({ root, expect: mine });
   } catch { return false; }
 }
 
