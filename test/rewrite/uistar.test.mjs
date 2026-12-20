@@ -240,7 +240,7 @@ test('累计星图：同日历史记忆分布到外臂，人物融入中心，�
   assert.equal(layout([], 9743).dust.length, 17500);
 });
 
-test('无引用边也能悬停看人物关联，移开收线，悬停不读取正文', async () => {
+test('无引用边也能悬停看人物关联，移开收线，单独绘制连线不读取正文', async () => {
   const mem = Array.from({ length: 12 }, (_, i) => ({ kind: 'memory', id: 'm' + i }));
   const person = { kind: 'person', id: 'person:p1', personId: 'p1' };
   const data = graph({ nodes: [...mem, person], edges: [], personLinks: [
@@ -265,4 +265,33 @@ test('无引用边也能悬停看人物关联，移开收线，悬停不读取�
   }
   hover(person.id, 6); hover('m1', 1); hover('m11', 1);
   assert.ok(!urls.some((url) => url.includes('/bodies?')));
+});
+
+test('鼠标稍停显示可读详情，经过不查正文，移开和 Esc 收起，轻点仍供触屏使用', async () => {
+  const B = boot({ reduced: true }), urls = [], timers = new Set();
+  B.sandbox.setTimeout = (fn) => { timers.add(fn); return fn; };
+  B.sandbox.clearTimeout = (fn) => timers.delete(fn);
+  B.sandbox.fetch = fakeFetch(urls, { graph: graph({ nodes: [{ kind: 'memory', id: 'm1', type: 'heard' }], edges: [] }) });
+  let el = await B.enterGraph();
+  const draw = () => { el = B.render({ api: B.api }); };
+  const flush = () => { for (const fn of [...timers]) { timers.delete(fn); fn(); } draw(); };
+  const cv = () => find(el, (e) => e.type === 'canvas').props;
+  const peek = () => find(el, (e) => e.props?.className === 'star-peek');
+  const [spot] = findHoverSpots(B, 1);
+  const e = { pointerType: 'mouse', currentTarget: B.canvas, pointerId: 1, button: 0, clientX: spot.x, clientY: spot.y };
+  function move() { B.canvas.fire('pointermove', e); cv().onPointerMove(e); }
+  move(); cv().onPointerLeave(); flush();
+  assert.ok(!peek() && !urls.some((u) => u.includes('/bodies?')));
+  move(); flush(); await tick(); draw();
+  assert.match(text(peek()), /听到的话.*正文-m1/);
+  cv().onPointerLeave(); peek().props.onPointerEnter(); flush(); assert.ok(peek());
+  peek().props.onPointerLeave(); draw(); assert.ok(!peek());
+  move(); flush(); B.fire('keydown', { key: 'Escape' }); draw(); assert.ok(!peek());
+  for (const pointerType of ['mouse', 'touch']) {
+    const input = { ...e, pointerType };
+    B.canvas.fire('pointerdown', input); cv().onPointerDown(input);
+    B.canvas.fire('pointerup', input); cv().onPointerUp(input); draw();
+    assert.equal(!!find(el, (v) => v.props?.className === 'star-detail'), pointerType === 'touch');
+  }
+  assert.equal(timers.size, 0);
 });

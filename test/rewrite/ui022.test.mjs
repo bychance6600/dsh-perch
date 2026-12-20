@@ -99,7 +99,7 @@ test('ui-022 外围 DOM：专用 star-page 外壳/顶栏导航/标题统计/提�
   assert.deepEqual(nav.map((b) => [text(b), b.props['aria-current'] || null]), [['首页', null], ['今天', null], ['记忆图谱', null], ['星图', 'page']]);
   assert.equal(text(find(el, (e) => e.type === 'h1')), '星图');
   assert.equal(text(byCls(el, 'star-stats')), '事件 4人物 1实体 1');
-  assert.equal(text(byCls(el, 'star-hint')), '点开记忆星，可查看有权限阅读的原文');
+  assert.equal(text(byCls(el, 'star-hint')), '悬停看详情和连线，触屏轻点查看');
   assert.equal(text(byCls(el, 'star-key')), '记忆人物实体'); assert.equal(all(el, (e) => e.type === 'i' && /star-dot/.test(e.props.className)).length, 3);
   for (const t of ['读图说明', '停止旋转', '复位', '回放成长']) assert.ok(btn(el, t), t);
   assert.equal(btn(el, '读图说明').props['aria-expanded'], 'false'); assert.equal(btn(el, '读图说明').props['aria-controls'], 'star-help');

@@ -19,6 +19,10 @@ window.__ModuleLoader__.load({
 .perch-app .star-time{flex:0 0 auto;min-width:0;border-top:1px solid #30454d;padding:17px 0 0} .perch-app .star-when{display:flex;align-items:center;gap:20px;min-height:30px;color:#edce9b;font-size:15px;flex-wrap:wrap} .perch-app .star-when-count{color:#edce9b} .perch-app .star-milestone{margin-left:auto;color:#f1d69f} .perch-app .star-scrub{display:grid;grid-template-columns:130px minmax(0,1fr);align-items:center;gap:24px;margin-top:13px} .perch-app .star-play{appearance:none;border:0;border-radius:28px;background:#bde7dd;color:#102d34;font:inherit;font-size:15px;line-height:1.4;padding:13px 23px;cursor:pointer;white-space:nowrap} .perch-app .star-play:hover{background:#d9f4ec} .perch-app .star-play:focus-visible{outline:2px solid #ffe1af;outline-offset:3px} .perch-app .star-rangebox{min-width:0} .perch-app .star-rangebox input{display:block;width:100%;height:22px;margin:0;cursor:pointer;accent-color:#f0d09b} .perch-app .star-ends{display:flex;justify-content:space-between;gap:8px;color:#aabfc1;font-size:13px;margin-top:3px}
 .perch-app .star-foot{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0 2px;color:#738b92;font-size:11px;line-height:1.6} .perch-app .star-foot-note{min-width:0} .perch-app .star-list-btn{appearance:none;flex:none;border:1px solid #2c4650;border-radius:22px;background:#0a1c2bcc;color:#c6ded9;font:inherit;font-size:12px;line-height:1.4;padding:6px 14px;cursor:pointer;white-space:nowrap} .perch-app .star-list-btn:hover{border-color:#6d9995;color:#fff4df} .perch-app .star-list-btn:focus-visible{outline:2px solid #ffe1af;outline-offset:3px}
 .perch-app .star-list{position:absolute;z-index:8;left:4.4cqw;right:4.4cqw;top:clamp(130px,18%,180px);bottom:clamp(140px,24%,200px);overflow:auto;overscroll-behavior:contain;background:#0a1c2bee;border:1px solid #35515a;border-radius:16px;padding:12px 18px;box-shadow:0 18px 45px #0007} .perch-app .star-list .perch-graph-h{margin:4px 0 6px;color:#edce9b;font-size:16px} .perch-app .star-list .perch-graph-item{border-color:#ffffff1f;color:#f2e8d6} .perch-app .star-list .perch-graph-edge{border-left-color:#edce9b;background:#ffffff08;color:#d5e3dc} .perch-app .star-list .perch-graph-edge-kind{color:#edce9b} .perch-app .star-stage.perch-star-off{flex:0 0 auto;min-height:0;height:auto;overflow:visible} .perch-app .star-stage.perch-star-off .star-head{position:static;max-width:none;padding-top:6px} .perch-app .star-stage.perch-star-off .star-head h1{font-size:30px;margin-bottom:2px} .perch-app .star-stage.perch-star-off .star-note{position:static;top:auto;left:auto;right:auto;text-align:left;margin:8px 0 0;padding:0} .perch-app .star-stage.perch-star-off .star-hint,.perch-app .star-stage.perch-star-off .star-key{display:none} .perch-app .star-list-degrade{position:static;left:auto;right:auto;top:auto;bottom:auto;flex:1 1 0%;min-height:0;margin:10px 0 8px;box-shadow:none}
+.perch-app .star-peek{position:absolute;z-index:7;box-sizing:border-box;width:min(298px,calc(50% - 22px));max-height:43%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#55747b transparent;padding:15px 18px 16px;border:1px solid #527173;border-radius:14px;background:#0b2233f7;color:#e9eee8;box-shadow:0 10px 40px #020c1680;overflow-wrap:anywhere;font-size:14px;line-height:1.65}
+.perch-app .star-peek-title{color:#f3dbb3;font-size:15px;font-weight:600;letter-spacing:.04em}
+.perch-app .star-peek time,.perch-app .star-peek small{display:block;color:#a5c6c7;font-size:12px}
+.perch-app .star-peek p{margin:9px 0 0;white-space:pre-wrap;color:#edf1eb;font-size:14px;line-height:1.7}
 .perch-app .star-detail{position:absolute;z-index:12;left:50%;top:50%;transform:translate(-50%,-50%);width:min(390px,86%);display:flex;flex-direction:column;max-height:82%;overflow:hidden;border:1px solid #4b6261;border-radius:18px;background:#0b2030f2;padding:20px 22px;box-shadow:0 20px 60px #0008;color:#d5e3dc} .perch-app .star-detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:0 0 auto;margin:0 0 12px} .perch-app .star-detail-title{font-family:var(--star-serif);font-weight:500;font-size:24px;letter-spacing:.08em;line-height:1.4;color:#f2e8d6;margin:0;min-width:0} .perch-app .star-detail-scroll{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;min-height:0;padding-right:2px;scrollbar-gutter:stable} .perch-app .star-detail-x{appearance:none;flex:0 0 auto;width:32px;height:32px;padding:0;border:1px solid #4b6261;border-radius:50%;background:#0b2030;color:#f2e8d6;font:inherit;font-size:20px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer} .perch-app .star-detail-x:hover{border-color:#6d9995;color:#fff4df} .perch-app .star-detail-x:focus-visible{outline:2px solid #ffe1af;outline-offset:2px} .perch-app .star-detail .perch-graph-detail{margin:0;padding:0;border:0;background:none;border-radius:0} .perch-app .star-detail .perch-graph-field{display:block;color:#bfd0cc;font-size:13px;line-height:1.75;overflow-wrap:anywhere} .perch-app .star-detail .perch-graph-body{color:#f4ead9;font-size:15px;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap} .perch-app .star-detail .perch-rel-label{color:#edce9b;font-size:12px;margin:10px 0 2px} .perch-app .star-detail .perch-note{color:#bfd0cc;font-size:12px;margin:8px 0 0} .perch-app .star-detail .perch-graph-close{appearance:none;margin-top:16px;border:1px solid #4b6261;border-radius:22px;background:transparent;color:#c6ded9;font:inherit;font-size:13px;padding:7px 14px;cursor:pointer} .perch-app .star-detail .perch-graph-close:hover{border-color:#6d9995;color:#fff4df}
 @container perchstar (max-width:980px){
 .perch-app .star-hint{left:0;top:100px;transform:none;max-width:82%;white-space:normal;text-align:left;line-height:1.45;font-size:11px;padding:7px 14px}
@@ -830,7 +834,7 @@ window.__ModuleLoader__.load({
     const GR_OPEN_FAIL = '这条记录打不开';
     const GR_KIND = { memory: '记忆', person: '人物', entity: '实体', milestone: KIND_LABEL.milestone };
     const GR_EDGE = { revision: '改口', contradiction: '矛盾', source: '出处' };
-    const GR_HELP = '亮星代表记忆、人物或实体。点开亮星可查看详情。把鼠标移到记忆星上，可查看相关连线。拖动旋转，用加减按钮或滚轮缩放。背景星尘仅作装饰。';
+    const GR_HELP = '亮星代表记忆、人物或实体。鼠标悬停可查看详情和相关连线，移开收起。触屏轻点查看详情。拖动旋转，用加减按钮或滚轮缩放。背景星尘仅作装饰。';
     function graphVal(v) {
       if (v === undefined || v === null) return '—';
       if (Array.isArray(v)) return v.filter((x) => typeof x === 'string').join(', ') || '—';
@@ -998,6 +1002,7 @@ window.__ModuleLoader__.load({
           ctl.zoom = (step) => { scale = Math.max(.55, Math.min(2.5, scale * (step > 0 ? 1.08 : 1 / 1.08))); paint(); };
           ctl.reset = () => { rot = 0; pitch = .3; orbit = 0; scale = 1.16; rotV = 0; pitchV = 0; pendingRot = 0; pendingPitch = 0; paint(); wake(); };
           ctl.resize = () => resize();
+          ctl.hoverNode = () => hot && !drag ? data.map.get(hot)?.node : null;
           if (props.hold === true) Promise.resolve().then(() => { try { ctl.stop(); } catch (err) { /* ignore */ } });
         }
         const cv = cvRef.current, g = view.data;
@@ -1134,6 +1139,38 @@ window.__ModuleLoader__.load({
       }, [view.data]);
       return null;
     }
+    function StarPeek({ peek, links, api, deny, keep, leave }) {
+      const n = peek.node, memory = n.kind === 'memory';
+      const [read, setRead] = useState(null);
+      useEffect(() => {
+        if (!memory) return undefined;
+        let live = true;
+        (async () => {
+          let result;
+          try { result = await api.fetchBodies([n.id]); } catch { result = null; }
+          if (!live) return;
+          if (deniedOf(result)) { deny(); return; }
+          const item = result?.ok && result.byId && Object.hasOwn(result.byId, n.id) ? result.byId[n.id] : null;
+          setRead({ item });
+        })();
+        return () => { live = false; };
+      }, [n]);
+      const b = read?.item;
+      const type = { utterance: '发言', heard: '听到的话', revise: '改口', reflect: '反思', meta: '记录', voice: '语音', narration: '叙述', openq: '待解问题', ask: '提问', answer: '回答' };
+      const title = memory ? [GR_KIND.memory, Object.hasOwn(type, n.type) ? type[n.type] : '', EP[b?.epistemic]].filter(Boolean).join(' · ') : GR_KIND[n.kind];
+      const stamp = rdWhen(n.ts || n.lastTs || n.at);
+      let body = n.body || n.label;
+      if (memory) body = !read ? '正在读…' : (typeof b?.body === 'string' ? b.body : '暂无可读原文');
+      if (n.kind === 'person') {
+        const count = Array.isArray(links) ? links.filter((l) => l && l.to === n.id).length : 0;
+        body = [n.name || n.displayName, count ? '图中关联 ' + count + ' 条记忆' : '图中暂无关联记忆'].filter(Boolean).join(' · ');
+      }
+      return h('aside', { className: 'star-peek', role: 'tooltip', style: peek.style, onPointerEnter: keep, onPointerLeave: leave },
+        h('div', { className: 'star-peek-title' }, title),
+        stamp ? h('time', null, stamp) : null,
+        typeof body === 'string' && body ? h('p', null, body) : null,
+        b?.truncated === true ? h('small', null, '仅显示部分原文') : null);
+    }
     function GraphView(props) {
       const api = props.api || {};
       const tz = localTz();
@@ -1150,6 +1187,57 @@ window.__ModuleLoader__.load({
       const [playing, setPlaying] = useState(false);
       const [paused, setPaused] = useState(false);
       const [nav, setNav] = useState(false);
+      const [peek, setPeek] = useState(null);
+      const hover = useRef({}), mouse = useRef(false);
+      function clearPeekTimers() {
+        const t = hover.current;
+        if (t.show != null) clearTimeout(t.show);
+        if (t.hide != null) clearTimeout(t.hide);
+        t.show = t.hide = null;
+      }
+      function dismissPeek() {
+        clearPeekTimers();
+        hover.current = {};
+        setPeek(null);
+      }
+      function leavePeek() {
+        const t = hover.current;
+        if (!t.node || t.hide != null) return;
+        if (t.show != null) {
+          clearPeekTimers();
+          if (!peek) { dismissPeek(); return; }
+          t.node = peek.node;
+        }
+        t.hide = setTimeout(dismissPeek, 160);
+      }
+      function hoverStar(e) {
+        if (!e || e.pointerType !== 'mouse' || e.buttons || detail || help || list || !starOk) return;
+        const n = ctlRef.current.hoverNode?.();
+        if (!n) { leavePeek(); return; }
+        const t = hover.current;
+        if (t.node === n) {
+          if (t.hide != null) clearPeekTimers();
+          return;
+        }
+        clearPeekTimers();
+        const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+        const space = Math.min(320, r.width / 2);
+        const rightward = x < space || (x > r.width / 2 && r.width - x >= space);
+        const style = { [rightward ? 'left' : 'right']: (rightward ? x : r.width - x) + 14,
+          [y < r.height / 2 ? 'top' : 'bottom']: Math.min(y, r.height - y) + 10 };
+        t.node = n;
+        t.show = setTimeout(() => { t.show = null; setPeek({ node: n, style }); }, 135);
+      }
+      useEffect(() => {
+        dismissPeek();
+        return clearPeekTimers;
+      }, [date, tick, list, help, view.data]);
+      useEffect(() => {
+        if (!peek || typeof document === 'undefined' || !document.addEventListener) return undefined;
+        const esc = (e) => { if (e.key === 'Escape') dismissPeek(); };
+        document.addEventListener('keydown', esc);
+        return () => document.removeEventListener('keydown', esc);
+      }, [!!peek]);
       const start = moveDay(today, -43);
       const off = (d) => { const a = starDayNum(start), b = starDayNum(d); return Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, Math.min(43, Math.round((b - a) / 86400000))) : 43; };
       useEffect(() => {
@@ -1207,6 +1295,7 @@ window.__ModuleLoader__.load({
         return undefined;
       }, [!!detail]);
       function openNode(n, from) {
+        dismissPeek();
         focusFrom.current = from || cvRef.current || null;
         const mine = dseq.current + 1; dseq.current = mine;
         if (n.kind !== 'memory') { setDetail({ node: n }); return; }
@@ -1292,10 +1381,15 @@ window.__ModuleLoader__.load({
         h('div', { className: 'star-head' }, h('h1', null, '星图'), ready ? h('div', { className: 'star-stats' },
           h('span', null, '事件 ' + fmtN(bk.memory)), h('span', null, '人物 ' + fmtN(bk.person)), h('span', null, '实体 ' + fmtN(bk.entity))) : null),
         ready ? h(React.Fragment, null,
-          h('canvas', { className: 'perch-star-canvas' + (starOk ? '' : ' perch-star-canvas-off'), ref: cvRef, tabIndex: 0, 'aria-label': '星图：拖动旋转，滚轮缩放，节点可点开详情', onPointerUp: syncSpin }),
+          h('canvas', { className: 'perch-star-canvas' + (starOk ? '' : ' perch-star-canvas-off'), ref: cvRef, tabIndex: 0, 'aria-label': '星图：悬停查看详情和连线，触屏轻点查看，拖动旋转，滚轮缩放',
+            onPointerMove: hoverStar, onPointerLeave: leavePeek, onPointerCancel: dismissPeek, onWheel: dismissPeek,
+            onPointerDown: (e) => { mouse.current = e.pointerType === 'mouse'; dismissPeek(); },
+            onPointerUp: (e) => { syncSpin(); hoverStar(e); } }),
           starOk ? null : h('p', { className: 'perch-note star-note' }, '这个环境画不了星图，下面是列表'),
-          h(StarKernel, { cvRef, data: g, setStarOk, ctl: ctlRef.current, onOpen: openNode, hold: spinHold.current }),
-          h('div', { className: 'star-hint' }, '点开记忆星，可查看有权限阅读的原文'),
+          h(StarKernel, { cvRef, data: g, setStarOk, ctl: ctlRef.current, onOpen: (node) => { if (!mouse.current) openNode(node); }, hold: spinHold.current }),
+          peek && !detail && !list && !help && starOk ? h(StarPeek, { key: peek.node.id, peek, links: g.personLinks, api, keep: () => { clearPeekTimers(); hover.current.node = peek.node; }, leave: dismissPeek,
+            deny: () => { dismissPeek(); seq.current += 1; dseq.current += 1; setDetail(null); setView({ busy: false, denied: true }); } }) : null,
+          h('div', { className: 'star-hint' }, '悬停看详情和连线，触屏轻点查看'),
           starOk ? h('div', { className: 'star-actions' },
             h('button', { type: 'button', className: 'star-btn star-help-btn', 'aria-expanded': help ? 'true' : 'false', 'aria-controls': 'star-help', onClick: () => setHelp((v) => !v) }, '读图说明'),
             h('button', { type: 'button', className: 'star-btn star-spin-btn', 'aria-pressed': spinning ? 'false' : 'true', onClick: toggleSpin }, spinning ? '停止旋转' : '继续旋转'),

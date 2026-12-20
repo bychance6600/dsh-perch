@@ -283,8 +283,8 @@ test('ui-035/ui-036 长详情：独立固定标题行（标题+×）与只滚正
 
 test('ui-035 三句文案精确替换（提示/读图说明/脚注），旧文案不再出现', async () => {
   const B = boot(); const el = await B.enterGraph();
-  assert.equal(text(byCls(el, 'star-hint')), '点开记忆星，可查看有权限阅读的原文');
-  assert.equal(text(byId(el, 'star-help')), '亮星代表记忆、人物或实体。点开亮星可查看详情。把鼠标移到记忆星上，可查看相关连线。拖动旋转，用加减按钮或滚轮缩放。背景星尘仅作装饰。');
+  assert.equal(text(byCls(el, 'star-hint')), '悬停看详情和连线，触屏轻点查看');
+  assert.equal(text(byId(el, 'star-help')), '亮星代表记忆、人物或实体。鼠标悬停可查看详情和相关连线，移开收起。触屏轻点查看详情。拖动旋转，用加减按钮或滚轮缩放。背景星尘仅作装饰。');
   assert.equal(text(byCls(el, 'star-foot-note')), '星图最多展示 300 个可读节点。上方统计涵盖截至所选日期的全部可见记录。');
   for (const old of ['没有原文', '每个微光点对应一条账本事件', '形成星尘密度']) assert.ok(!src.includes(old), '旧文案移除：' + old);
 });
