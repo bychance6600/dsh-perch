@@ -148,10 +148,10 @@ test('MapView 点击：四行分别到总览/关系/记忆状态/实体，进入
     assert.equal(byClass(el, hook).length, 1);
   }
   byClass(el, 'perch-map-graph')[0].props.onClick(); el = B.render(); await B.settle(); el = B.render();
-  const g = byClass(el, 'perch-app'); assert.equal(g.length, 1); assert.equal(g[0].props.className, 'perch-app', '进入星图走原 GraphView 分支');
+  const g = byClass(el, 'perch-app'); assert.equal(g.length, 1); assert.equal(g[0].props.className, 'perch-app star-page', '进入星图走专用 star-page 外围壳');
   assert.equal(byClass(el, 'pm-page').length, 0); assert.equal(byClass(el, 'pm-cta').length, 0);
-  assert.ok(btn(el, '返回图谱入口'), '星图本体仍在');
-  btn(el, '返回图谱入口').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  assert.ok(btn(byClass(el, 'star-nav')[0], '记忆图谱'), '星图外围仍可回图谱入口');
+  btn(byClass(el, 'star-nav')[0], '记忆图谱').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.equal(byClass(el, 'pm-page').length, 1); assert.equal(byClass(el, 'perch-map-graph').length, 1);
   assert.equal(text(find(el, (e) => e.type === 'h1')), '记忆图谱');
   btn(byClass(el, 'pf-nav')[0], '首页').props.onClick(); el = B.render(); await B.settle(); el = B.render();
@@ -232,7 +232,7 @@ test('CSS：MAP_CSS 追加同一 style；feather 宽屏右置/渐变遮罩/#0817
   assert.ok(rules > 120, '规则确实被扫描 ' + rules);
 });
 
-test('FirstShell 整合：记忆图谱 active、单一 ph-first 壳；星图本体不带壳且无 feather（源码/runtime 双证）；首页 ph-home 不回归', async () => {
+test('FirstShell 整合：记忆图谱 active、单一 ph-first 壳；星图走专用 star-page 壳、不挂环境光/无 feather（源码/runtime 双证）；首页 ph-home 不回归', async () => {
   const B = boot(mk()); let el = B.render(); await B.settle(); el = B.render();
   // 首页：仍是 PerchHome，无壳、无 feather
   assert.equal(byClass(el, 'perch-app')[0].props.className, 'perch-app ph-home');
@@ -244,18 +244,18 @@ test('FirstShell 整合：记忆图谱 active、单一 ph-first 壳；星图本�
   assert.equal(byClass(el, 'ph-home').length, 0);
   const nav = byClass(el, 'pf-nav')[0]; assert.deepEqual(all(nav, (e) => e.type === 'button').map((b) => [text(b), b.props['aria-current'] || null]), [['首页', null], ['今天', null], ['记忆图谱', 'page'], ['星图', null]]);
   assert.equal(all(el, (e) => e.type === 'img' && e.props.src === '/perch/assets?name=feather.webp' && e.props.alt === '').length, 1);
-  // 星图：GraphView 原样渲染，不带 FirstShell/pm-* / feather
+  // 星图：专用 star-page 外壳（不挂环境光/首批 ph-first 壳，不引 feather），内核不含壳
   byClass(el, 'perch-map-graph')[0].props.onClick(); el = B.render(); await B.settle(); el = B.render();
-  const g = byClass(el, 'perch-app'); assert.equal(g.length, 1); assert.ok(!hasCls(g[0], 'ph-first')); assert.equal(byClass(el, 'pf-head').length, 0); assert.equal(byClass(el, 'perch-inner').length, 0);
-  assert.equal(byClass(el, 'pm-page').length, 0); assert.equal(byClass(el, 'pm-cta').length, 0); assert.equal(byClass(el, 'pf-nav').length, 0);
+  const g = byClass(el, 'perch-app'); assert.equal(g.length, 1); assert.equal(g[0].props.className, 'perch-app star-page'); assert.ok(!hasCls(g[0], 'ph-first'));
+  assert.equal(g[0].props['data-scene'], undefined); assert.equal(g[0].props['data-page'], undefined); assert.equal(byClass(el, 'pf-head').length, 0); assert.equal(byClass(el, 'perch-inner').length, 0);
+  assert.equal(byClass(el, 'pl-air').length, 0); assert.equal(byClass(el, 'pm-page').length, 0); assert.equal(byClass(el, 'pm-cta').length, 0); assert.equal(byClass(el, 'pf-nav').length, 0);
   assert.equal(all(el, (e) => e.type === 'img' && /feather/.test(String(e.props.src))).length, 0, '星图页无 feather img');
-  // GraphView 源码未引入 feather/入口样式/壳（范围冻结）
-  const gs = client.indexOf('function GraphView(props) {'); const gv = client.slice(gs, client.indexOf('function setText(v)', gs));
-  assert.ok(gv.length > 5000, 'GraphView 切片有效 ' + gv.length);
-  assert.ok(!/feather/i.test(gv), 'GraphView 源码不含 feather');
-  assert.ok(!/MAP_CSS|ph-first|pf-head|perch-map-overview|pm-page|pm-cta/.test(gv), 'GraphView 源码不引用图谱入口/壳');
-  // 返回入口、再回首页：壳与首页均正常
-  btn(el, '返回图谱入口').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  const navStar = byClass(el, 'star-nav')[0]; assert.deepEqual(all(navStar, (e) => e.type === 'button').map((b) => [text(b), b.props['aria-current'] || null]), [['首页', null], ['今天', null], ['记忆图谱', null], ['星图', 'page']]);
+  const gs = client.indexOf('function StarKernel(props) {'); const kv = client.slice(gs, client.indexOf('\n    function GraphView(props) {', gs));
+  assert.ok(kv.length > 10000, '内核切片有效 ' + kv.length);
+  assert.ok(!/feather|MAP_CSS|ph-first|pf-head|perch-map-overview|pm-page|pm-cta|useLight|data-scene|pl-air|LightPicture|atmosphere\(/.test(kv), '内核不引用壳/环境光/入口');
+  // 返回入口（顶部导航）、再回首页：壳与首页均正常
+  btn(byClass(el, 'star-nav')[0], '记忆图谱').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.equal(byClass(el, 'pm-page').length, 1);
   btn(byClass(el, 'pf-nav')[0], '首页').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.equal(byClass(el, 'ph-home').length, 1); assert.equal(byClass(el, 'pf-head').length, 0);

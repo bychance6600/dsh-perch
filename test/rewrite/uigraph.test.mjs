@@ -140,7 +140,7 @@ test('client: 星图入口, fetchGraph URL(date/tz), stats/list/edges/truncated,
   const out = text(el);
   for (const s of ['星图', '总节点335', '总边7', '记忆300', '人物20', '实体15', '改口2', '矛盾3', '出处2', '只显示了部分节点，下面是稳定的展示选集', 'm1', 'm2', '2026-12-15T01:00:00.000Z', 'utterance', 'say', 'personId：p1', '2026-12-15T03:00:00.000Z', 'ref：im1', 'body：印象正文', 'refs：m1', 'person:p1 → m1', '改口（revision）', 'm1 → m2', '出处（source）', 'm2 → m1', '矛盾（contradiction）']) assert.ok(out.includes(s), s);
   assert.equal(find(el, (e) => e.props && e.props.className === 'perch-graph-detail'), null);
-  btn(el, '返回图谱入口').props.onClick(); el = r.render({ api: r.api });
+  btn(find(el, (e) => e.props && e.props.className === 'star-nav'), '记忆图谱').props.onClick(); el = r.render({ api: r.api });
   assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), MAP_LABELS);
 });
 test('client: memory 详情 fetchBodies([id]) 并渲染正文/转述/部分原文；person/entity 不调 fetchBodies；取不到不打 missing 数', async () => {
@@ -202,7 +202,8 @@ test('client: 前一天/后一天重取，日期请求带对应 date，序号守
   assert.equal(pend.length, 2); assert.equal(u(urls.filter((x) => x.startsWith(G + '?'))[1]).searchParams.get('date'), d2);
   const g2 = graph({ range: { date: d2, timeZone: 'UTC' }, nodes: [{ id: 'fresh-node', kind: 'memory', ts: 'T2', type: 'utterance', action: 'say' }], edges: [], stats: ZERO, truncated: false });
   pend[1](g2); await tick(); await tick(); el = r.render({ api: r.api });
-  assert.ok(text(el).includes('fresh-node') && text(el).includes(d2)); assert.ok(!text(el).includes('m1'));
+  const zh2 = d2.slice(0, 4) + '年' + Number(d2.slice(5, 7)) + '月' + Number(d2.slice(8, 10)) + '日';
+  assert.ok(text(el).includes('fresh-node') && text(el).includes(zh2)); assert.ok(!text(el).includes('m1'));
   pend[0](graph()); await tick(); await tick(); el = r.render({ api: r.api });
   const out = text(el);
   assert.ok(out.includes('fresh-node') && !out.includes('m1') && !out.includes('person:p1'));

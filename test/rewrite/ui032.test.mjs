@@ -313,7 +313,7 @@ test('壳约束：ui-034 [data-scene] 限定保留、可读性遮罩与两种降
   R.disposeStyle(); assert.equal(st.removed, true, '卸载移除唯一 style');
 });
 
-test('回归：首页/首批壳不出现后批控件，GraphView 未改且仍是原根、离开光订阅后释放时钟', async () => {
+test('回归：首页/首批壳不出现后批控件，星图走专用 star-page 外壳且不挂环境光、离开光订阅后释放时钟', async () => {
   const R = rig(); let el = await R.settle();
   assert.equal(root(el).props.className, 'perch-app ph-home'); assert.equal(root(el).props['data-scene'], 'day');
   assert.equal(byClass(el, 'pl-air').length, 0); assert.equal(byClass(el, 'pl-home').length, 0); assert.equal(byClass(el, 'pl-brand').length, 0); assert.equal(byClass(el, 'pl-mast').length, 0);
@@ -325,8 +325,8 @@ test('回归：首页/首批壳不出现后批控件，GraphView 未改且仍是
   assert.equal(byClass(el, 'pl-air').length, 1); assert.equal(byClass(el, 'pl-art')[0].props.src, '/perch/assets?name=day.webp');
   assert.equal(R.timers.list.length, 1, '首页→今天共享同一计时器');
   btn(el, '星图').props.onClick(); el = await R.settle();
-  assert.equal(root(el).props.className, 'perch-app', 'GraphView 本体根不变'); assert.equal(byClass(el, 'pl-air').length, 0); assert.equal(byClass(el, 'pl-mast').length, 0); assert.equal(byClass(el, 'pf-head').length, 0); assert.equal(root(el).props['data-scene'], undefined);
+  assert.equal(root(el).props.className, 'perch-app star-page', '星图专用外围壳'); assert.equal(byClass(el, 'pl-air').length, 0); assert.equal(byClass(el, 'pl-land').length, 0); assert.equal(byClass(el, 'pl-art').length, 0); assert.equal(byClass(el, 'pl-mast').length, 0); assert.equal(byClass(el, 'pf-head').length, 0); assert.equal(root(el).props['data-scene'], undefined); assert.equal(root(el).props['data-page'], undefined); assert.equal(root(el).props['data-light'], undefined);
   assert.deepEqual(R.timers.cleared, [1], '无光订阅页面释放共享时钟');
   assert.equal(R.docEv.get('visibilitychange').size, 0); assert.equal(R.winEv.get('pageshow').size, 0); assert.equal(R.winEv.get('focus').size, 0);
-  assert.ok(client.includes("if (page === 'graph') return h(GraphView, { api, onBack: () => setPage('map'), onHome: () => setPage('home') });"), '星图分支保持原样');
+  assert.ok(client.includes("if (page === 'graph') return h(GraphView, { api, setPage, onBack: () => setPage('map'), onHome: () => setPage('home') });"), '星图分支走专用外壳并保留内部路由回调');
 });
