@@ -10,6 +10,8 @@ import { readEvents } from './snapshot.js';
 import { filterVisible } from './visibility.js';
 import { filterAccessible, readerForRequest, toolScopesForConversation } from './hostaccess.js';
 import { nameSearch } from './namesearch.js';
+import { conflictFacts, retrievalTrace, claimStance } from './pastcheck.js';
+import { envelopeView } from './continuity.js';
 import { isPerchError } from './errors.js';
 
 const TEXT_MAX = 2000;
@@ -57,18 +59,58 @@ function visibleEventsOf(events, reader, options) {
   } catch { return []; }
 }
 
-/** 这一轮的文字块：只摆数字与原话（原话经注入信封），不成句评价、不给分。 */
-function renderText(period) {
+const dateOf = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
+const textOf = (value) => { try { return typeof value === 'string' ? value : String(value); } catch { return ''; } };
+
+/**
+ * 引用一条命中事件的正文：一律经既有注入信封（他人/世界的指令降级为历史摘录，被取代加「已更正」）。
+ * 拿不到信封 / 空正文 / 没有数字 seq → ''（调用方跳过该条），绝不回落到 event.body。
+ */
+function quoteOf(visible, match) {
+  try {
+    if (!match || typeof match !== 'object') return '';
+    const seq = match.seq;
+    if (typeof seq !== 'number' || !Number.isFinite(seq)) return '';
+    const view = envelopeView(visible, { seq });
+    if (!view || view.ok !== true) return '';
+    const env = view.envelope;
+    if (!env || typeof env !== 'object' || typeof env.text !== 'string' || env.text === '') return '';
+    return env.text;
+  } catch { return ''; }
+}
+
+/** 这一轮的文字块：只摆数字与原话（原话经注入信封），不成句评价、不给分、不判真伪。 */
+function renderText(period, visible) {
   const names = period.names;
-  const lines = [`## 这一轮翻到的东西（「${clip(period.term, 60)}」）`];
+  const past = period.past;
+  const trace = period.trace;
+  const term = clip(period.term, 60);
+  const lines = [`## 这一轮翻到的东西（「${term}」）`];
   if (names.mentions > 0) {
     const others = Math.max(0, names.distinctEntities - 1);
-    lines.push(`- 名字搜索：账本里提到「${clip(period.term, 60)}」的有 ${names.mentions} 条（这次列出 ${names.hits.length} 条）；这些命中里还出现过 ${others} 个别的名字。`);
+    lines.push(`- 名字搜索：账本里提到「${term}」的有 ${names.mentions} 条（这次列出 ${names.hits.length} 条）；这些命中里还出现过 ${others} 个别的名字。`);
   } else {
-    lines.push(`- 名字搜索：账本里按字面没有找到提到「${clip(period.term, 60)}」的事。`);
+    lines.push(`- 名字搜索：账本里按字面没有找到提到「${term}」的事。`);
   }
   if (typeof period.intent === 'string' && period.intent !== '') {
     lines.push(`- 搜之前记下的话：「${clip(period.intent)}」`);
+  }
+  const quotes = [];
+  if (Array.isArray(past.matches)) {
+    for (const match of past.matches) {
+      const quoted = quoteOf(visible, match);
+      if (quoted !== '') quotes.push(`  - 「${clip(quoted)}」（${dateOf(match.ts)}，${textOf(match.id)}）`);
+    }
+  }
+  if (quotes.length > 0) {
+    lines.push(`- 账本里和「${term}」字面对得上的原话（最新在前，这次摆出 ${quotes.length} 条）：`, ...quotes);
+  } else {
+    lines.push(`- 账本里这次没有摆出和「${term}」字面对得上的原话。`);
+  }
+  if (trace.empty) {
+    lines.push('- 这一轮按字面查过名字和原话两路，这次没有列出命中；字面没对上不等于没有这件事。');
+  } else {
+    lines.push('- 这一轮只按字面查了名字和原话两路，没有别的层。');
   }
   const text = lines.join('\n');
   return text.length > TEXT_MAX ? `${text.slice(0, TEXT_MAX - 1)}…` : text;
@@ -78,9 +120,13 @@ function renderText(period) {
  * 查询期只读汇总：`runQueryPeriod(events, reader, term, options)`。
  * - reader 非法 → `{ ok:false, why:'denied' }`（不给任何数据）；term 非字符串 / 空白 → `{ ok:false, why:'bad-term' }`；
  *   limit 非法 → `{ ok:false, why:'bad-args' }`；其余内部异常 → `{ ok:false, why:'internal' }`；永不抛。
- * - 成功 → `{ ok:true, term, names, intent, text }`：names 是 nameSearch 的原形状（hits/mentions/distinctEntities/intent/problems），
- *   text 是可直接注入提示词的只读块（空结果也写明这一轮查过）。
- * - options：`{ intent, limit, nameLimit, allowedScopes, grants, now }`。
+ * - 成功 → `{ ok:true, term, names, intent, past, trace, stance, text }`：
+ *   names 是 nameSearch 的原形状（hits/mentions/distinctEntities/intent/problems）；
+ *   past 是 conflictFacts 的原形状（matches[{seq,id,ts,body}] 原样、problems）；trace 是 retrievalTrace 冻结的检索痕迹
+ *   （query/term、两路命中的截断后清单、empty/abstained、layersUsed:['name','past']）；stance 是 claimStance 的词面口径
+ *   （options.claim 是字符串时给 {absolute,vague}，否则 null；只标词面，不判真伪、不改她的话）；
+ *   text 是可直接注入提示词的只读块（空结果也写明这一轮查过，原话一律经注入信封）。
+ * - options：`{ intent, claim, limit, nameLimit, pastLimit, allowedScopes, grants, now }`。
  */
 export function runQueryPeriod(events, reader, term, options = {}) {
   if (!validReader(reader)) return { ok: false, why: 'denied' };
@@ -88,10 +134,24 @@ export function runQueryPeriod(events, reader, term, options = {}) {
   const trimmed = term.trim();
   try {
     const visible = visibleEventsOf(events, reader, options);
-    const limit = opt(options, 'nameLimit', opt(options, 'limit', undefined));
-    const names = nameSearch(visible, trimmed, { limit, intent: opt(options, 'intent', undefined) });
-    const period = { ok: true, term: trimmed, names, intent: names.intent };
-    period.text = renderText(period);
+    const limit = opt(options, 'limit', undefined);
+    const names = nameSearch(visible, trimmed, { limit: opt(options, 'nameLimit', limit), intent: opt(options, 'intent', undefined) });
+    const past = conflictFacts(visible, trimmed, { limit: opt(options, 'pastLimit', limit) });
+    const claim = opt(options, 'claim', undefined);
+    const stance = typeof claim === 'string' ? claimStance(claim) : null;
+    const traceResults = [
+      ...names.hits.map((hit) => ({ layer: 'name', seq: hit.seq, id: hit.id, ts: hit.ts })),
+      ...past.matches.map((match) => ({ layer: 'past', seq: match.seq, id: match.id, ts: match.ts })),
+    ];
+    const trace = retrievalTrace(trimmed, {
+      results: traceResults,
+      abstained: traceResults.length === 0,
+      reason: null,
+      layersUsed: ['name', 'past'],
+      guesses: [],
+    });
+    const period = { ok: true, term: trimmed, names, intent: names.intent, past, trace, stance };
+    period.text = renderText(period, visible);
     return period;
   } catch (error) {
     if (isPerchError(error) && error.code === 'E_BAD_ARGUMENT') return { ok: false, why: 'bad-args' };
