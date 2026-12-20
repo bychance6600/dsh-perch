@@ -99,17 +99,17 @@ test('ui-022 外围 DOM：专用 star-page 外壳/顶栏导航/标题统计/提�
   assert.deepEqual(nav.map((b) => [text(b), b.props['aria-current'] || null]), [['首页', null], ['今天', null], ['记忆图谱', null], ['星图', 'page']]);
   assert.equal(text(find(el, (e) => e.type === 'h1')), '星图');
   assert.equal(text(byCls(el, 'star-stats')), '事件 4人物 1实体 1');
-  assert.equal(text(byCls(el, 'star-hint')), '记忆星只显示匿名编号与类型，没有原文');
+  assert.equal(text(byCls(el, 'star-hint')), '点开记忆星，可查看有权限阅读的原文');
   assert.equal(text(byCls(el, 'star-key')), '记忆人物实体'); assert.equal(all(el, (e) => e.type === 'i' && /star-dot/.test(e.props.className)).length, 3);
   for (const t of ['读图说明', '停止旋转', '复位', '回放成长']) assert.ok(btn(el, t), t);
   assert.equal(btn(el, '读图说明').props['aria-expanded'], 'false'); assert.equal(btn(el, '读图说明').props['aria-controls'], 'star-help');
-  assert.equal(byId(el, 'star-help').props.hidden, true); assert.ok(text(byId(el, 'star-help')).includes('每个微光点对应一条账本事件'));
+  assert.equal(byId(el, 'star-help').props.hidden, true); assert.ok(text(byId(el, 'star-help')).includes('亮星代表记忆、人物或实体'));
   assert.equal(byAria(el, '放大').props.children, '＋'); assert.equal(byAria(el, '缩小').props.children, '−');
   const range = find(el, (e) => e.type === 'input' && e.props.type === 'range'); assert.equal(range.props.min, 0); assert.equal(range.props.max, 43); assert.equal(range.props.value, 43); assert.equal(range.props['aria-label'], '查看日期');
   assert.equal(text(byCls(el, 'star-ends')), shortZh(startStr) + '今天 ' + shortZh(todayStr));
   assert.ok(text(byCls(el, 'star-when')).includes(zhDate(todayStr)) && text(byCls(el, 'star-when')).includes('4 条事件 · 1 个人物'));
   assert.ok(text(el).includes('✧ 第一次反思 · ' + shortZh(todayStr)), '里程碑只用授权节点 label/at');
-  assert.ok(text(byCls(el, 'star-foot')).includes('星图最多显示 300 个可读节点，其余事件按真实日期形成星尘密度。'));
+  assert.ok(text(byCls(el, 'star-foot')).includes('星图最多展示 300 个可读节点。上方统计涵盖截至所选日期的全部可见记录。'));
   assert.equal(btn(el, '结构化列表').props['aria-expanded'], 'false'); assert.equal(byId(el, 'star-list').props.hidden, true);
   const menu = find(el, (e) => e.type === 'button' && e.props.className === 'star-menu'); assert.equal(menu.props['aria-expanded'], 'false'); menu.props.onClick(); el = B.render();
   const menu2 = find(el, (e) => e.type === 'button' && e.props.className === 'star-menu'); assert.equal(menu2.props['aria-expanded'], 'true'); assert.ok(byCls(el, 'star-nav').props.className.includes('star-nav-open')); menu2.props.onClick(); el = B.render();
@@ -130,8 +130,9 @@ test('ui-022 读图说明开合 / 停止旋转暂停内核 / 继续旋转 / 缩�
   B.calls.sig = 0; byAria(el, '放大').props.onClick(); const plus1 = B.calls.sig; assert.notEqual(plus1, 0); assert.notEqual(plus1, baseSig, '放大改变投影');
   for (let i = 0; i < 40; i += 1) byAria(el, '放大').props.onClick(); B.calls.sig = 0; byAria(el, '放大').props.onClick(); const maxSig = B.calls.sig; B.calls.sig = 0; byAria(el, '放大').props.onClick(); assert.equal(B.calls.sig, maxSig, '放大上限 2.5：继续点不再改变画面');
   for (let i = 0; i < 80; i += 1) byAria(el, '缩小').props.onClick(); B.calls.sig = 0; byAria(el, '缩小').props.onClick(); const minSig = B.calls.sig; B.calls.sig = 0; byAria(el, '缩小').props.onClick(); assert.equal(B.calls.sig, minSig, '缩放下限 .55：继续点不再改变画面');
-  B.calls.sig = 0; btn(el, '复位').props.onClick(); el = B.render(); assert.ok(Math.abs(B.calls.sig - baseSig) < 1e-6, '复位回初始相机与缩放（画面签名回到首帧）');
-  assert.equal(B.rafQ.size, 1, '复位恢复自动旋转'); assert.equal(btn(el, '停止旋转').props['aria-pressed'], 'false');
+  B.calls.sig = 0; btn(el, '复位').props.onClick(); el = B.render(); assert.equal(B.calls.sig, 0, '复位本身不重绘（不清视角/缩放）');
+  byAria(el, '缩小').props.onClick(); assert.ok(Math.abs(B.calls.sig - minSig) < 1e-6, '复位后视角/缩放保持复位前');
+  assert.equal(B.rafQ.size, 0, '复位不改手动停止状态（仍静止）'); assert.equal(btn(el, '继续旋转').props['aria-pressed'], 'true');
 });
 
 test('ui-022 成长时间轴：滑杆按授权 date 重取、回放成长/暂停回放、900ms 步进与清理', async () => {
@@ -139,7 +140,7 @@ test('ui-022 成长时间轴：滑杆按授权 date 重取、回放成长/暂停
   range().props.onChange({ target: { value: '0' } }); el = B.render(); el = await B.settle(); assert.equal(lastGraphDate(B), startStr, '滑到左端请求 start date'); assert.equal(range().props.value, 0); assert.ok(text(byCls(el, 'star-when')).includes(zhDate(startStr)));
   btn(el, '回放成长').props.onClick(); el = B.render(); el = await B.settle(); assert.equal(text(btn(byCls(el, 'star-time'), '暂停回放')), '暂停回放'); assert.equal(B.timers.size, 1); const [tid, t] = [...B.timers.entries()][0]; assert.equal(t.ms, 900); assert.equal(lastGraphDate(B), startStr);
   t.fn(); el = B.render(); el = await B.settle(); assert.equal(lastGraphDate(B), moveDay(startStr, 1), '回放按日推进时间切片'); assert.equal(range().props.value, 1); assert.equal(B.timers.size, 1, '推进时定时器保持一个');
-  btn(el, '暂停回放').props.onClick(); el = B.render(); assert.equal(btn(el, '回放成长').props.children, '回放成长'); assert.equal(B.timers.size, 0); assert.ok(B.cleared.includes(tid), '暂停清理 interval'); assert.equal(lastGraphDate(B), moveDay(startStr, 1), '暂停后不再推进');
+  btn(el, '暂停回放').props.onClick(); el = B.render(); assert.equal(btn(el, '继续回放').props.children, '继续回放'); assert.equal(B.timers.size, 0); assert.ok(B.cleared.includes(tid), '暂停清理 interval'); assert.equal(lastGraphDate(B), moveDay(startStr, 1), '暂停后不再推进');
 });
 
 test('ui-022 结构化列表回退：默认收起可展开；节点/人物/实体/关系/出处/统计完整；列表打开详情、关闭后焦点回列表项', async () => {
@@ -172,7 +173,7 @@ test('ui-022 窄屏画布：稳定后 CSS/backing 比例（390 内容宽、dpr �
   const N = boot({ rect: { left: 0, top: 0, width: cssW, height: cssH }, dpr: 3, reduced: true }); let el = await N.enterGraph();
   assert.equal(N.rafQ.size, 0, 'reduced-motion 初次进入静止'); assert.equal(btn(el, '继续旋转').props['aria-pressed'], 'true'); assert.ok(N.calls.arc > 0, '静止仍画首帧');
   btn(el, '继续旋转').props.onClick(); el = N.render(); assert.equal(N.rafQ.size, 1, '用户主动继续旋转后开始排帧'); assert.ok(btn(el, '停止旋转'));
-  btn(el, '复位').props.onClick(); el = N.render(); assert.equal(btn(el, '继续旋转').props['aria-pressed'], 'true', 'reduced-motion 下复位后界面回到静止'); N.runFrames(2); assert.equal(N.rafQ.size, 0, '复位后内核 spin=false，不再排帧'); const still = N.calls.arc; N.runFrames(3); assert.equal(N.calls.arc, still, 'reduced-motion 复位后保持静止');
+  btn(el, '复位').props.onClick(); el = N.render(); assert.equal(btn(el, '停止旋转').props['aria-pressed'], 'false', '复位不改旋转开关（仍在旋转）'); N.runFrames(1); assert.equal(N.rafQ.size, 1, '复位后继续旋转仍排帧');
   assert.ok(Math.abs(cssW - 347.1) < 1e-9); assert.equal(N.canvas.width, Math.round(cssW * 2)); assert.equal(N.canvas.height, Math.round(cssH * 2)); assert.ok(Math.abs(N.canvas.width / N.canvas.height - cssW / cssH) < .002, 'backing 宽高比与 CSS 盒一致');
   assert.equal(N.sandbox.document.body, undefined);
   const H = boot({ rect: { left: 0, top: 0, width: 1600, height: 1200 }, dpr: 2, reduced: true }); await H.enterGraph();

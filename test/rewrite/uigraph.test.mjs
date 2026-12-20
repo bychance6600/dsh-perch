@@ -186,7 +186,7 @@ test('client: 空态/失败态分开；失败可重试；truncated 才提示', a
   btn(el, '再试一次').props.onClick(); el = r.render({ api: r.api });
   assert.equal(urls.filter((x) => x.startsWith(G + '?')).length, 2);
 });
-test('client: 前一天/后一天重取，日期请求带对应 date，序号守卫丢弃旧响应', async () => {
+test('client: 滑杆切日重取，日期请求带对应 date，序号守卫丢弃旧响应', async () => {
   const L = loadClient(); const r = renderer(L.captured, L.sandbox); const pend = [], urls = [];
   L.sandbox.fetch = (url) => {
     urls.push(url);
@@ -197,8 +197,9 @@ test('client: 前一天/后一天重取，日期请求带对应 date，序号守
   let el = r.render({ api: r.api }); await tick(); el = r.render({ api: r.api });
   btn(el, '记忆图谱').props.onClick(); el = r.render({ api: r.api }); byClassBtn(el, 'perch-map-graph').props.onClick(); el = r.render({ api: r.api });
   assert.equal(pend.length, 1);
-  const d1 = u(urls.find((x) => x.startsWith(G + '?'))).searchParams.get('date'), d2 = addDay(d1, 1);
-  btn(el, '后一天').props.onClick(); el = r.render({ api: r.api });
+  const d1 = u(urls.find((x) => x.startsWith(G + '?'))).searchParams.get('date'), d2 = addDay(d1, -1);
+  const range = () => find(el, (e) => e.type === 'input' && e.props.type === 'range');
+  range().props.onChange({ target: { value: '42' } }); el = r.render({ api: r.api });
   assert.equal(pend.length, 2); assert.equal(u(urls.filter((x) => x.startsWith(G + '?'))[1]).searchParams.get('date'), d2);
   const g2 = graph({ range: { date: d2, timeZone: 'UTC' }, nodes: [{ id: 'fresh-node', kind: 'memory', ts: 'T2', type: 'utterance', action: 'say' }], edges: [], stats: ZERO, truncated: false });
   pend[1](g2); await tick(); await tick(); el = r.render({ api: r.api });
@@ -207,7 +208,7 @@ test('client: 前一天/后一天重取，日期请求带对应 date，序号守
   pend[0](graph()); await tick(); await tick(); el = r.render({ api: r.api });
   const out = text(el);
   assert.ok(out.includes('fresh-node') && !out.includes('m1') && !out.includes('person:p1'));
-  btn(el, '前一天').props.onClick(); el = r.render({ api: r.api });
+  range().props.onChange({ target: { value: '43' } }); el = r.render({ api: r.api });
   assert.equal(pend.length, 3); assert.equal(u(urls.filter((x) => x.startsWith(G + '?'))[2]).searchParams.get('date'), d1);
 });
 test('static: 无 innerHTML/外链/document.body；禁词；CSS 根限定', () => {

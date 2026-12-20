@@ -209,7 +209,7 @@ test('reduced-motion 不自动转；visibilitychange 停帧/恢复；日期切�
   const before = B.calls.arc; B.runFrames(2); assert.equal(B.calls.arc, before, '隐藏中不再绘制'); assert.equal(B.rafQ.size, 0);
   B.doc.hidden = false; B.fire('visibilitychange', {}); assert.equal(B.rafQ.size, 1, '恢复可见重新排帧');
   assert.equal((B.docEv.visibilitychange || []).length, 1);
-  btn(el, '后一天').props.onClick(); el = B.render({ api: B.api }); el = B.render({ api: B.api });
+  find(el, (e) => e.type === 'input' && e.props.type === 'range').props.onChange({ target: { value: 42 } }); el = B.render({ api: B.api }); el = B.render({ api: B.api });
   assert.equal(B.rafQ.size, 0, '切日期（依赖变化）清理 rAF');
   assert.equal((B.docEv.visibilitychange || []).length, 0, '移除 visibilitychange');
   assert.equal((B.ev.pointerdown || []).length, 0, '移除 pointer 监听');

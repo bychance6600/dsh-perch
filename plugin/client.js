@@ -14,18 +14,18 @@ window.__ModuleLoader__.load({
 .perch-app .star-actions{position:absolute;right:0;top:24px;z-index:4;display:flex;gap:10px} .perch-app .star-btn{appearance:none;border:1px solid #2c4650;border-radius:30px;background:#0a1c2bcc;color:#c6ded9;font:inherit;font-size:15px;line-height:1.35;padding:11px 20px;cursor:pointer;transition:border-color .2s,color .2s,background-color .2s;white-space:nowrap} .perch-app .star-btn:hover{border-color:#6d9995;color:#fff4df;background:#10293a} .perch-app .star-btn:focus-visible{outline:2px solid #ffe1af;outline-offset:3px} .perch-app .star-btn[aria-pressed=true]{border-color:#bde7dd;color:#f2e8d6}
 .perch-app .star-help{position:absolute;right:0;bottom:122px;z-index:6;max-width:min(490px,70cqw);border:1px solid #35515a;border-radius:16px;background:#0b2030ed;padding:16px 18px;color:#d5e3dc;font-size:14px;line-height:1.7;box-shadow:0 18px 45px #0005} .perch-app .star-help[hidden],.perch-app .star-list[hidden]{display:none}
 .perch-app .star-key{position:absolute;left:0;bottom:26px;z-index:2;display:flex;gap:18px;color:#d5c7ad;font-size:13px;pointer-events:none} .perch-app .star-key span{display:flex;align-items:center;gap:7px} .perch-app .star-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#f3e8d5;box-shadow:0 0 9px #f3e8d5aa} .perch-app .star-dot.person{background:#bce6dd;box-shadow:0 0 9px #bce6ddaa} .perch-app .star-dot.entity{background:#d4c3e9;box-shadow:0 0 9px #d4c3e9aa}
-.perch-app .star-zoom{position:absolute;right:0;bottom:22px;z-index:3;display:flex;gap:8px} .perch-app .star-zoom .star-btn{width:42px;height:42px;padding:0;border-radius:50%;font-size:22px;line-height:1;display:inline-flex;align-items:center;justify-content:center}
+.perch-app .star-zoom{position:absolute;right:0;bottom:22px;z-index:3;display:flex;gap:8px} .perch-app .star-zoom .star-btn{width:42px;height:42px;padding:0;border-radius:50%;font-size:22px;line-height:1;display:inline-flex;align-items:center;justify-content:center} .perch-app .star-zoom .star-spin-icon{display:none} .perch-app .star-spin-icon svg{width:16px;height:16px;fill:currentColor;stroke:none}
 .perch-app .star-waitbox{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px} .perch-app .star-waitbox .perch-note{margin:0;color:#b6d7d1;font-size:15px} .perch-app .star-waitbox .perch-error{color:#FFDA9E}
 .perch-app .star-time{flex:0 0 auto;min-width:0;border-top:1px solid #30454d;padding:17px 0 0} .perch-app .star-when{display:flex;align-items:center;gap:20px;min-height:30px;color:#edce9b;font-size:15px;flex-wrap:wrap} .perch-app .star-when-count{color:#edce9b} .perch-app .star-milestone{margin-left:auto;color:#f1d69f} .perch-app .star-scrub{display:grid;grid-template-columns:130px minmax(0,1fr);align-items:center;gap:24px;margin-top:13px} .perch-app .star-play{appearance:none;border:0;border-radius:28px;background:#bde7dd;color:#102d34;font:inherit;font-size:15px;line-height:1.4;padding:13px 23px;cursor:pointer;white-space:nowrap} .perch-app .star-play:hover{background:#d9f4ec} .perch-app .star-play:focus-visible{outline:2px solid #ffe1af;outline-offset:3px} .perch-app .star-rangebox{min-width:0} .perch-app .star-rangebox input{display:block;width:100%;height:22px;margin:0;cursor:pointer;accent-color:#f0d09b} .perch-app .star-ends{display:flex;justify-content:space-between;gap:8px;color:#aabfc1;font-size:13px;margin-top:3px}
-.perch-app .star-foot{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0 2px;color:#738b92;font-size:11px;line-height:1.6} .perch-app .star-foot-note{min-width:0} .perch-app .star-list-btn{appearance:none;flex:none;border:1px solid #2c4650;border-radius:22px;background:#0a1c2bcc;color:#c6ded9;font:inherit;font-size:12px;line-height:1.4;padding:6px 14px;cursor:pointer;white-space:nowrap} .perch-app .star-list-btn:hover{border-color:#6d9995;color:#fff4df} .perch-app .star-list-btn:focus-visible{outline:2px solid #ffe1af;outline-offset:3px} .perch-app .star-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.perch-app .star-foot{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0 2px;color:#738b92;font-size:11px;line-height:1.6} .perch-app .star-foot-note{min-width:0} .perch-app .star-list-btn{appearance:none;flex:none;border:1px solid #2c4650;border-radius:22px;background:#0a1c2bcc;color:#c6ded9;font:inherit;font-size:12px;line-height:1.4;padding:6px 14px;cursor:pointer;white-space:nowrap} .perch-app .star-list-btn:hover{border-color:#6d9995;color:#fff4df} .perch-app .star-list-btn:focus-visible{outline:2px solid #ffe1af;outline-offset:3px}
 .perch-app .star-list{position:absolute;z-index:8;left:4.4cqw;right:4.4cqw;top:clamp(130px,18%,180px);bottom:clamp(140px,24%,200px);overflow:auto;overscroll-behavior:contain;background:#0a1c2bee;border:1px solid #35515a;border-radius:16px;padding:12px 18px;box-shadow:0 18px 45px #0007} .perch-app .star-list .perch-graph-h{margin:4px 0 6px;color:#edce9b;font-size:16px} .perch-app .star-list .perch-graph-item{border-color:#ffffff1f;color:#f2e8d6} .perch-app .star-list .perch-graph-edge{border-left-color:#edce9b;background:#ffffff08;color:#d5e3dc} .perch-app .star-list .perch-graph-edge-kind{color:#edce9b} .perch-app .star-stage.perch-star-off{flex:0 0 auto;min-height:0;height:auto;overflow:visible} .perch-app .star-stage.perch-star-off .star-head{position:static;max-width:none;padding-top:6px} .perch-app .star-stage.perch-star-off .star-head h1{font-size:30px;margin-bottom:2px} .perch-app .star-stage.perch-star-off .star-note{position:static;top:auto;left:auto;right:auto;text-align:left;margin:8px 0 0;padding:0} .perch-app .star-stage.perch-star-off .star-hint,.perch-app .star-stage.perch-star-off .star-key{display:none} .perch-app .star-list-degrade{position:static;left:auto;right:auto;top:auto;bottom:auto;flex:1 1 0%;min-height:0;margin:10px 0 8px;box-shadow:none}
-.perch-app .star-detail{position:absolute;z-index:12;left:50%;top:50%;transform:translate(-50%,-50%);width:min(390px,86%);max-height:82%;overflow:auto;border:1px solid #4b6261;border-radius:18px;background:#0b2030f2;padding:20px 22px;box-shadow:0 20px 60px #0008;color:#d5e3dc} .perch-app .star-detail .perch-graph-detail{margin:0;padding:0;border:0;background:none;border-radius:0} .perch-app .star-detail .perch-graph-h{font-family:var(--star-serif);font-weight:500;font-size:24px;letter-spacing:.08em;line-height:1.4;color:#f2e8d6;margin:0 0 12px} .perch-app .star-detail .perch-graph-field{display:block;color:#bfd0cc;font-size:13px;line-height:1.75;overflow-wrap:anywhere} .perch-app .star-detail .perch-graph-body{color:#f4ead9;font-size:15px;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap} .perch-app .star-detail .perch-rel-label{color:#edce9b;font-size:12px;margin:10px 0 2px} .perch-app .star-detail .perch-note{color:#bfd0cc;font-size:12px;margin:8px 0 0} .perch-app .star-detail .perch-graph-close{appearance:none;margin-top:16px;border:1px solid #4b6261;border-radius:22px;background:transparent;color:#c6ded9;font:inherit;font-size:13px;padding:7px 14px;cursor:pointer} .perch-app .star-detail .perch-graph-close:hover{border-color:#6d9995;color:#fff4df}
+.perch-app .star-detail{position:absolute;z-index:12;left:50%;top:50%;transform:translate(-50%,-50%);width:min(390px,86%);display:flex;flex-direction:column;max-height:82%;overflow:hidden;border:1px solid #4b6261;border-radius:18px;background:#0b2030f2;padding:20px 22px;box-shadow:0 20px 60px #0008;color:#d5e3dc} .perch-app .star-detail-scroll{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;min-height:0} .perch-app .star-detail-x{position:absolute;right:10px;top:10px;z-index:2;width:32px;height:32px;padding:0;border:1px solid #4b6261;border-radius:50%;background:#0b2030;color:#f2e8d6;font:inherit;font-size:20px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer} .perch-app .star-detail-x:hover{border-color:#6d9995;color:#fff4df} .perch-app .star-detail-x:focus-visible{outline:2px solid #ffe1af;outline-offset:2px} .perch-app .star-detail .perch-graph-detail{margin:0;padding:0;border:0;background:none;border-radius:0} .perch-app .star-detail .perch-graph-h{font-family:var(--star-serif);font-weight:500;font-size:24px;letter-spacing:.08em;line-height:1.4;color:#f2e8d6;margin:0 0 12px;padding-right:36px} .perch-app .star-detail .perch-graph-field{display:block;color:#bfd0cc;font-size:13px;line-height:1.75;overflow-wrap:anywhere} .perch-app .star-detail .perch-graph-body{color:#f4ead9;font-size:15px;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap} .perch-app .star-detail .perch-rel-label{color:#edce9b;font-size:12px;margin:10px 0 2px} .perch-app .star-detail .perch-note{color:#bfd0cc;font-size:12px;margin:8px 0 0} .perch-app .star-detail .perch-graph-close{appearance:none;margin-top:16px;border:1px solid #4b6261;border-radius:22px;background:transparent;color:#c6ded9;font:inherit;font-size:13px;padding:7px 14px;cursor:pointer} .perch-app .star-detail .perch-graph-close:hover{border-color:#6d9995;color:#fff4df}
 @container perchstar (max-width:980px){
 .perch-app .star-hint{left:0;top:100px;transform:none;max-width:82%;white-space:normal;text-align:left;line-height:1.45;font-size:11px;padding:7px 14px}
 }
 @container perchstar (max-width:760px){
 .perch-app .star-top{flex-basis:72px;height:72px;grid-template-columns:1fr auto;padding:0 5.5cqw} .perch-app .star-nav{display:none} .perch-app .star-nav.star-nav-open{display:flex;flex-direction:column;align-items:stretch;gap:0;position:absolute;left:5.5cqw;right:5.5cqw;top:66px;padding:6px 18px;background:#0c2135;border:1px solid #375365;border-radius:18px;box-shadow:0 18px 50px #030c1999;z-index:30} .perch-app .star-nav.star-nav-open button{height:46px;padding:0;text-align:left} .perch-app .star-nav.star-nav-open button[aria-current=page]:after{left:0;right:auto;bottom:6px;margin:0} .perch-app .star-menu{display:inline-flex} .perch-app .star-main{padding:0 5.5cqw}
-.perch-app .star-head{top:20px;max-width:60%} .perch-app .star-head h1{font-size:42px;margin-bottom:6px} .perch-app .star-stats{font-size:12px} .perch-app .star-stats span{margin-right:8px} .perch-app .star-actions{top:20px;gap:6px} .perch-app .star-actions .star-btn{padding:9px 12px;font-size:12px} .perch-app .star-actions .star-spin-btn{display:none} .perch-app .star-key{bottom:15px;gap:12px;font-size:11px} .perch-app .star-zoom{bottom:10px} .perch-app .star-zoom .star-btn{width:36px;height:36px;font-size:19px} .perch-app .star-help{right:0;bottom:110px;max-width:90cqw;font-size:13px;padding:14px 16px}
+.perch-app .star-head{top:20px;max-width:60%} .perch-app .star-head h1{font-size:42px;margin-bottom:6px} .perch-app .star-stats{font-size:12px} .perch-app .star-stats span{margin-right:8px} .perch-app .star-actions{top:20px;gap:6px} .perch-app .star-actions .star-btn{padding:9px 12px;font-size:12px} .perch-app .star-actions .star-spin-btn{display:none} .perch-app .star-key{bottom:15px;gap:12px;font-size:11px} .perch-app .star-zoom{bottom:10px} .perch-app .star-zoom .star-btn{width:36px;height:36px;font-size:19px} .perch-app .star-zoom .star-spin-icon{display:inline-flex} .perch-app .star-help{right:0;bottom:110px;max-width:90cqw;font-size:13px;padding:14px 16px}
 .perch-app .star-when{gap:9px;font-size:13px} .perch-app .star-scrub{grid-template-columns:104px minmax(0,1fr);gap:12px;margin-top:10px} .perch-app .star-play{padding:12px 13px;font-size:13px} .perch-app .star-ends{font-size:11px} .perch-app .star-foot{font-size:10px;padding-top:6px} .perch-app .star-list{left:5.5cqw;right:5.5cqw;top:clamp(130px,19%,170px);bottom:clamp(140px,24%,180px);padding:10px 12px}
 }
 @container perchstar (max-width:480px){
@@ -830,7 +830,7 @@ window.__ModuleLoader__.load({
     const GR_OPEN_FAIL = '这条记录打不开';
     const GR_KIND = { memory: '记忆', person: '人物', entity: '实体', milestone: KIND_LABEL.milestone };
     const GR_EDGE = { revision: '改口', contradiction: '矛盾', source: '出处' };
-    const GR_HELP = '每个微光点对应一条账本事件，日期决定它在星盘中的位置。较亮的记忆样本点用于查看匿名编号，人物点按首次出现日期进入星图。移到记忆点上可看它的引用关系，移开后线条收起。拖动旋转，滚轮缩放。';
+    const GR_HELP = '亮星代表记忆、人物或实体。点开亮星可查看详情。把鼠标移到记忆星上，可查看相关连线。拖动旋转，用加减按钮或滚轮缩放。背景星尘仅作装饰。';
     function graphVal(v) {
       if (v === undefined || v === null) return '—';
       if (Array.isArray(v)) return v.filter((x) => typeof x === 'string').join(', ') || '—';
@@ -925,9 +925,34 @@ window.__ModuleLoader__.load({
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
       return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : NaN;
     }
-    function starShort(s) {
-      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s));
-      return m ? Number(m[2]) + '月' + Number(m[3]) + '日' : String(s || '');
+    function starDayOf(s, tz) {
+      if (typeof s !== 'string') return null;
+      const v = s.trim(), plain = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+      if (plain) {
+        const d = new Date(Date.UTC(Number(plain[1]), Number(plain[2]) - 1, Number(plain[3])));
+        return d.getUTCFullYear() === Number(plain[1]) && d.getUTCMonth() === Number(plain[2]) - 1 && d.getUTCDate() === Number(plain[3]) ? v : null;
+      }
+      const t = Date.parse(v);
+      if (!Number.isFinite(t)) return null;
+      try {
+        const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz || undefined, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(t));
+        const get = (k) => ((parts.find((p) => p.type === k) || {}).value || '');
+        const y = get('year'), m = get('month'), d = get('day');
+        return y && m && d ? y + '-' + m + '-' + d : null;
+      } catch (err) { return ymd(new Date(t)); }
+    }
+    function starAt(s, tz) {
+      if (typeof s !== 'string') return null;
+      const v = s.trim(), day = starDayOf(v, tz);
+      if (!day) return null;
+      const t = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(v) ? day + 'T00:00:00Z' : v);
+      return { day, t: Number.isFinite(t) ? t : 0 };
+    }
+    function starShort(s, tz) {
+      const a = starAt(s, tz);
+      if (!a) return '';
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(a.day);
+      return m ? Number(m[2]) + '月' + Number(m[3]) + '日' : '';
     }
     function starReduced() {
       try { return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true; } catch (err) { return false; }
@@ -940,8 +965,9 @@ window.__ModuleLoader__.load({
           ctl.start = () => { spin = true; wake(); };
           ctl.spinning = () => spin;
           ctl.zoom = (step) => { scale = Math.max(.55, Math.min(2.5, scale * (step > 0 ? 1.08 : 1 / 1.08))); paint(); };
-          ctl.reset = () => { rot = 0; pitch = .3; orbit = 0; scale = 1.16; rotV = 0; pitchV = 0; pendingRot = 0; pendingPitch = 0; spin = !(mq && mq.matches); paint(); wake(); };
+          ctl.reset = () => { rotV = 0; pitchV = 0; pendingRot = 0; pendingPitch = 0; };
           ctl.resize = () => resize();
+          if (props.hold === true) Promise.resolve().then(() => { try { ctl.stop(); } catch (err) { /* ignore */ } });
         }
         const cv = cvRef.current, g = view.data;
         if (!cv || typeof cv.getContext !== 'function') { setStarOk(false); return undefined; }
@@ -1083,12 +1109,13 @@ window.__ModuleLoader__.load({
       const [tick, setTick] = useState(0);
       const [view, setView] = useState({ busy: true });
       const [detail, setDetail] = useState(null);
-      const seq = useRef(0), dseq = useRef(0), cvRef = useRef(null), ctlRef = useRef({}), focusFrom = useRef(null);
+      const seq = useRef(0), dseq = useRef(0), cvRef = useRef(null), ctlRef = useRef({}), focusFrom = useRef(null), spinHold = useRef(false), xRef = useRef(null);
       const [starOk, setStarOk] = useState(true);
       const [spinning, setSpinning] = useState(!starReduced());
       const [help, setHelp] = useState(false);
       const [list, setList] = useState(false);
       const [playing, setPlaying] = useState(false);
+      const [paused, setPaused] = useState(false);
       const [nav, setNav] = useState(false);
       const start = moveDay(today, -43);
       const off = (d) => { const a = starDayNum(start), b = starDayNum(d); return Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, Math.min(43, Math.round((b - a) / 86400000))) : 43; };
@@ -1102,17 +1129,17 @@ window.__ModuleLoader__.load({
           if (!alive || seq.current !== mine) return;
           if (deniedOf(r)) { setDetail(null); setView({ busy: false, denied: true }); return; }
           if (!r || r.ok !== true) { setView({ busy: false, fail: true }); return; }
-          setSpinning(!starReduced());
+          if (!spinHold.current) setSpinning(!starReduced());
           setView({ busy: false, data: r });
         })();
         return () => { alive = false; dseq.current += 1; };
       }, [date, tick]);
       useEffect(() => {
         if (!playing) return undefined;
-        const id = setInterval(() => setDate((d) => { const nx = moveDay(d, 1); return nx > today ? today : nx; }), 900);
+        const id = setInterval(() => setDate((d) => moveDay(start, Math.min(43, off(d) + 1))), 900);
         return () => clearInterval(id);
       }, [playing]);
-      useEffect(() => { if (playing && date >= today) setPlaying(false); }, [date, playing]);
+      useEffect(() => { if (playing && date >= today) { setPlaying(false); setPaused(false); } }, [date, playing]);
       useEffect(() => {
         const el = cvRef.current && cvRef.current.parentElement; if (!el || typeof ResizeObserver !== 'function') return undefined;
         const ro = new ResizeObserver(() => { try { if (ctlRef.current && typeof ctlRef.current.resize === 'function') ctlRef.current.resize(); } catch (err) { /* ignore */ } });
@@ -1129,11 +1156,23 @@ window.__ModuleLoader__.load({
         } catch (err) { return undefined; }
       }, []);
       useEffect(() => {
+        if (!detail) return undefined;
+        const el = xRef.current;
+        if (el && typeof el.focus === 'function') { try { el.focus(); } catch (err) { /* ignore */ } }
+        return undefined;
+      }, [!!detail]);
+      useEffect(() => {
         if (detail) return undefined;
         const f = focusFrom.current; focusFrom.current = null;
         if (f && typeof f.focus === 'function') { try { f.focus(); } catch (err) { /* ignore */ } }
         return undefined;
       }, [detail]);
+      useEffect(() => {
+        if (!detail) return undefined;
+        const onKey = (e) => { if (e && e.key === 'Escape') closeDetail(); };
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') { document.addEventListener('keydown', onKey); return () => document.removeEventListener('keydown', onKey); }
+        return undefined;
+      }, [!!detail]);
       function openNode(n, from) {
         focusFrom.current = from || cvRef.current || null;
         const mine = dseq.current + 1; dseq.current = mine;
@@ -1149,12 +1188,12 @@ window.__ModuleLoader__.load({
         })();
       }
       function closeDetail() { dseq.current += 1; setDetail(null); }
-      const toggleSpin = () => { const c = ctlRef.current; if (spinning) { if (c.stop) c.stop(); setSpinning(false); } else { if (c.start) c.start(); setSpinning(true); } };
-      const resetView = () => { const c = ctlRef.current; if (c.reset) c.reset(); setSpinning(!starReduced()); };
+      const toggleSpin = () => { const c = ctlRef.current; if (spinning) { if (c.stop) c.stop(); spinHold.current = true; setSpinning(false); } else { if (c.start) c.start(); spinHold.current = false; setSpinning(true); } };
+      const resetView = () => { const c = ctlRef.current; if (c.reset) c.reset(); };
       const zoomView = (step) => { const c = ctlRef.current; if (c.zoom) c.zoom(step); };
-      const syncSpin = () => { const c = ctlRef.current; if (c.spinning) setSpinning(!!c.spinning()); };
-      const pickDay = (v) => { setPlaying(false); setDate(moveDay(start, Math.max(0, Math.min(43, Number(v) || 0)))); };
-      const togglePlay = () => { if (playing) { setPlaying(false); return; } setDate(start); setPlaying(true); };
+      const syncSpin = () => { const c = ctlRef.current; if (c.spinning) { const s = !!c.spinning(); if (!s && spinning) spinHold.current = true; setSpinning(s); } };
+      const pickDay = (v) => { setPlaying(false); setPaused(false); setDate(moveDay(start, Math.max(0, Math.min(43, Number(v) || 0)))); };
+      const togglePlay = () => { if (playing) { setPlaying(false); setPaused(true); return; } if (paused) { setPaused(false); setPlaying(true); return; } setDate(start); setPlaying(true); };
       const g = view.data;
       const ready = !view.busy && !view.denied && !view.fail && !!g && Array.isArray(g.nodes) && g.nodes.length > 0;
       const nodes = ready ? g.nodes : [];
@@ -1165,8 +1204,15 @@ window.__ModuleLoader__.load({
       const fmtN = (v) => num(v).toLocaleString('zh-CN');
       let milestone = null;
       if (ready) {
-        const ms = nodes.filter((n) => n && n.kind === 'milestone' && typeof n.at === 'string' && String(n.at).slice(0, 10) <= String(shownDate)).sort((a, b) => String(b.at).localeCompare(String(a.at)));
-        if (ms.length > 0) milestone = ms[0];
+        const shownDay = starDayOf(String(shownDate), tz) || String(shownDate).slice(0, 10);
+        let best = null;
+        for (const n of nodes) {
+          if (!n || n.kind !== 'milestone') continue;
+          const a = starAt(n.at, tz);
+          if (!a || a.day > shownDay) continue;
+          if (!best || a.day > best.day || (a.day === best.day && a.t > best.t)) best = { n, day: a.day, t: a.t };
+        }
+        if (best) milestone = best.n;
       }
       let stageNote = null;
       if (view.busy) stageNote = h('p', { className: 'perch-note star-wait' }, '正在读…');
@@ -1215,8 +1261,8 @@ window.__ModuleLoader__.load({
         ready ? h(React.Fragment, null,
           h('canvas', { className: 'perch-star-canvas' + (starOk ? '' : ' perch-star-canvas-off'), ref: cvRef, tabIndex: 0, 'aria-label': '星图：拖动旋转，滚轮缩放，节点可点开详情', onPointerUp: syncSpin }),
           starOk ? null : h('p', { className: 'perch-note star-note' }, '这个环境画不了星图，下面是列表'),
-          h(StarKernel, { cvRef, data: g, setStarOk, ctl: ctlRef.current, onOpen: openNode }),
-          h('div', { className: 'star-hint' }, '记忆星只显示匿名编号与类型，没有原文'),
+          h(StarKernel, { cvRef, data: g, setStarOk, ctl: ctlRef.current, onOpen: openNode, hold: spinHold.current }),
+          h('div', { className: 'star-hint' }, '点开记忆星，可查看有权限阅读的原文'),
           starOk ? h('div', { className: 'star-actions' },
             h('button', { type: 'button', className: 'star-btn star-help-btn', 'aria-expanded': help ? 'true' : 'false', 'aria-controls': 'star-help', onClick: () => setHelp((v) => !v) }, '读图说明'),
             h('button', { type: 'button', className: 'star-btn star-spin-btn', 'aria-pressed': spinning ? 'false' : 'true', onClick: toggleSpin }, spinning ? '停止旋转' : '继续旋转'),
@@ -1224,25 +1270,27 @@ window.__ModuleLoader__.load({
           h('aside', { id: 'star-help', className: 'star-help', hidden: !help }, GR_HELP),
           h('div', { className: 'star-key', 'aria-label': '图例' }, key('', '记忆'), key(' person', '人物'), key(' entity', '实体')),
           starOk ? h('div', { className: 'star-zoom' },
+            h('button', { type: 'button', className: 'star-btn star-spin-icon', 'aria-label': spinning ? '停止旋转' : '继续旋转', 'aria-pressed': spinning ? 'false' : 'true', onClick: toggleSpin },
+              h('svg', { viewBox: '0 0 24 24', 'aria-hidden': true }, spinning ? h('path', { d: 'M7 5h3v14H7zM14 5h3v14h-3z' }) : h('path', { d: 'M8 5v14l11-7z' }))),
             h('button', { type: 'button', className: 'star-btn star-zoom-btn', 'aria-label': '放大', onClick: () => zoomView(1) }, '＋'),
             h('button', { type: 'button', className: 'star-btn star-zoom-btn', 'aria-label': '缩小', onClick: () => zoomView(-1) }, '−')) : null,
-          detail ? h('aside', { className: 'star-detail', role: 'dialog', 'aria-label': '节点详情' }, graphDetail(detail, closeDetail)) : null)
+          detail ? h('aside', { className: 'star-detail', role: 'dialog', 'aria-label': '节点详情', onKeyDown: (e) => { if (e && e.key === 'Escape') closeDetail(); } },
+            h('button', { type: 'button', className: 'star-detail-x', 'aria-label': '关闭详情', ref: xRef, onClick: closeDetail }, '×'),
+            h('div', { className: 'star-detail-scroll' }, graphDetail(detail, closeDetail))) : null)
         : h('div', { className: 'star-waitbox' }, stageNote, view.fail && !view.busy ? h('button', { type: 'button', className: 'star-btn star-retry', onClick: () => setTick((x) => x + 1) }, '再试一次') : null));
       const timeline = h('section', { className: 'star-time', 'aria-label': '成长时间轴' },
         h('div', { className: 'star-when' },
           h('span', { className: 'star-when-date' }, rdCalDate(shownDate)),
           h('span', { className: 'star-when-count' }, ready ? fmtN(bk.memory) + ' 条事件 · ' + fmtN(bk.person) + ' 个人物' : ''),
-          milestone ? h('span', { className: 'star-milestone' }, '✧ ' + (milestone.label || GR_KIND.milestone) + ' · ' + starShort(milestone.at)) : null),
+          milestone ? h('span', { className: 'star-milestone' }, '✧ ' + (milestone.label || GR_KIND.milestone) + ' · ' + starShort(milestone.at, tz)) : null),
         h('div', { className: 'star-scrub' },
-          h('button', { type: 'button', className: 'star-play', onClick: togglePlay }, playing ? '暂停回放' : '回放成长'),
+          h('button', { type: 'button', className: 'star-play', onClick: togglePlay }, playing ? '暂停回放' : paused ? '继续回放' : '回放成长'),
           h('div', { className: 'star-rangebox' },
-            h('input', { type: 'range', min: 0, max: 43, step: 1, value: off(date), 'aria-label': '查看日期', onChange: (e) => pickDay(e && e.target ? e.target.value : 0) }),
-            h('div', { className: 'star-ends' }, h('span', null, starShort(start)), h('span', null, '今天 ' + starShort(today)))),
-          h('button', { type: 'button', className: 'star-sr', onClick: () => { setPlaying(false); setDate((d) => moveDay(d, -1)); } }, '前一天'),
-          h('button', { type: 'button', className: 'star-sr', onClick: () => { setPlaying(false); setDate((d) => moveDay(d, 1)); } }, '后一天')));
+            h('input', { type: 'range', min: 0, max: 43, step: 1, value: off(date), 'aria-label': '查看日期', 'aria-valuetext': rdCalDate(shownDate), onChange: (e) => pickDay(e && e.target ? e.target.value : 0) }),
+            h('div', { className: 'star-ends' }, h('span', null, starShort(start)), h('span', null, '今天 ' + starShort(today))))));
       const listShown = list || !starOk;
       const foot = h('div', { className: 'star-foot' },
-        h('span', { className: 'star-foot-note' }, '星图最多显示 300 个可读节点，其余事件按真实日期形成星尘密度。'),
+        h('span', { className: 'star-foot-note' }, '星图最多展示 300 个可读节点。上方统计涵盖截至所选日期的全部可见记录。'),
         ready && starOk ? h('button', { type: 'button', className: 'star-list-btn', 'aria-expanded': listShown ? 'true' : 'false', 'aria-controls': 'star-list', onClick: () => setList((v) => !v) }, listShown ? '收起列表' : '结构化列表') : null);
       const listPanel = ready ? h('section', { id: 'star-list', className: 'star-list' + (starOk ? '' : ' star-list-degrade'), 'aria-label': '结构化列表', hidden: !listShown }, listMount) : null;
       const onHome = () => { setNav(false); if (typeof props.onHome === 'function') props.onHome(); };
