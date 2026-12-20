@@ -1,4 +1,4 @@
-# 🐦 dsh-perch — a DSH plugin where her memory and personhood live in a ledger, not in any model
+﻿# 🐦 dsh-perch — a DSH plugin where her memory and personhood live in a ledger, not in any model
 
 <p align="center">
   <img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="stars" />
@@ -57,8 +57,8 @@ Opening the social layer (`social_open` / `social_close`) is a separate mechanis
 3. Talk to her. Everything else lives in the settings page: wake windows, browsing quotas, QQ bridge.
 
 ```bash
-npm test           # default: rewrite suite only (test/rewrite/*.test.mjs): 1852 total / 1851 pass / 0 fail / 1 skip (on Windows the "cannot create symlink" sub-check skips itself; environments that can create symlinks: 1852 pass)
-node --test        # full auto-discovery, still includes the legacy 0.6.x tests kept in the repo: 3691 total / 3684 pass / 1 environment red (legacy qq-channel Windows symlink EPERM) / 6 skip (4 need local ffmpeg; with it: 3688 pass / 2 skip)
+npm test           # default: rewrite suite only (test/rewrite/*.test.mjs): 1860 total / 1859 pass / 0 fail / 1 skip (on Windows the "cannot create symlink" sub-check skips itself; environments that can create symlinks: 1860 pass)
+node --test        # full auto-discovery, still includes the legacy 0.6.x tests kept in the repo: 3699 total / 3692 pass / 1 environment red (legacy qq-channel Windows symlink EPERM) / 6 skip (4 need local ffmpeg; with it: 3696 pass / 2 skip)
 ```
 
 > Zero dependencies: `dependencies` / `peerDependencies` / `devDependencies` are all `{}`. ffmpeg for video frames is a runtime asset (`bin/`), not a dependency, not in git; missing it degrades gracefully.

@@ -113,7 +113,13 @@ if (headings.length && headings[0].title === '未发布') {
   if (bullets.length > 0) pass('changelog.unreleased', `CHANGELOG 顶层「未发布」有汇总：${bullets.length} 条，${body.trim().length} 字符`);
   else fail('changelog.unreleased', 'CHANGELOG 顶层「未发布」存在但没有条目');
 } else {
-  fail('changelog.unreleased', 'CHANGELOG 顶层不是「## 未发布」：发版前须有未发布汇总；发版收尾时再改成版本标题');
+  const h0v = (headings[0] && headings[0].title.match(/^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/) || [])[1];
+  const end0 = headings.length > 1 ? headings[1].start : changelog.length;
+  const body0 = headings.length ? changelog.slice(headings[0].contentStart, end0) : '';
+  const nb = body0.split(/\r?\n/).filter((l) => /^\s*[-*]\s+\S/.test(l)).length;
+  const bt = (readText('README.md').match(/badge\/release-v(\d+\.\d+\.\d+)/) || [])[1];
+  if (h0v && h0v === pkg.version && bt && pkg.version === bt && nb > 0) pass('changelog.unreleased', '已 bump 到目标版本：CHANGELOG 顶层为版本标题 ' + pkg.version + '，含 ' + nb + ' 条 → 允许');
+  else fail('changelog.unreleased', 'CHANGELOG 顶层既不是「## 未发布」也不是当前版本标题：发版前须有未发布汇总，bump 后须为版本标题且有条目');
 }
 const released = headings.map((h) => ({ ...h, ver: (h.title.match(/^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/) || [])[1] })).filter((h) => h.ver);
 if (released.length) {

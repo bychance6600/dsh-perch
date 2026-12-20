@@ -1,4 +1,4 @@
-# 🐦 dsh-perch —— 给 DSH 装一只从账本里长出来的她，记忆和人格不属于任何模型
+﻿# 🐦 dsh-perch —— 给 DSH 装一只从账本里长出来的她，记忆和人格不属于任何模型
 
 <p align="center">
   <img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="stars" />
@@ -57,8 +57,8 @@
 3. 跟她说话。其余全在设置页：几点醒、刷不刷 B 站、要不要开 QQ 桥。
 
 ```bash
-npm test           # 默认只跑 rewrite 套件（test/rewrite/*.test.mjs）：1852 条 / 1851 过 / 0 红 / 1 skip（Windows 无建软链权限，该子判据自动跳过；有建软链权限的环境为 1852 过）
-node --test        # 全量发现口径，仍含留在仓库里的 0.6.x 旧测试：3691 条 / 3684 过 / 1 环境红（旧 qq-channel 的 Windows 符号链接 EPERM）/ 6 skip（其中 4 条要本机 ffmpeg，装好即 3688 过 / 2 skip）
+npm test           # 默认只跑 rewrite 套件（test/rewrite/*.test.mjs）：1860 条 / 1859 过 / 0 红 / 1 skip（Windows 无建软链权限，该子判据自动跳过；有建软链权限的环境为 1860 过）
+node --test        # 全量发现口径，仍含留在仓库里的 0.6.x 旧测试：3699 条 / 3692 过 / 1 环境红（旧 qq-channel 的 Windows 符号链接 EPERM）/ 6 skip（其中 4 条要本机 ffmpeg，装好即 3696 过 / 2 skip）
 ```
 
 > 零依赖：`dependencies` / `peerDependencies` / `devDependencies` 都是 `{}`。抽视频帧要的 ffmpeg 是运行时资产（`bin/`），不进依赖、不进 git，缺了自动降级。
