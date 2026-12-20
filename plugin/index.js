@@ -392,7 +392,7 @@ export async function hostSend(qqState, config, payload) {
     }
     // core-235 G1：A1 放行后接出站链增量（跨人检测默认生效；payload 带了 refs 时走 outboundflow 全链）。失败关闭不发。
     let ledgerEvents = [];
-    try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = readEvents(c.ledgerFile); } catch { ledgerEvents = []; }
+    try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = readEvents(c.ledgerFile); } catch { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'outbound-pool-unavailable' }; }
     let nowMs = NaN; try { nowMs = typeof c.now === 'function' ? c.now() : Date.now(); } catch { nowMs = NaN; }
     const pool = outboundPoolOf(ledgerEvents, { now: nowMs, ownerId: c.ownerId });
     const adv = advanceOutgoing({ text: guarded.text, audienceKey: audienceKeyOf(aud, c.ownerId), pool, events: ledgerEvents, refs: payload.refs, target: targetOfAudience(aud, c.ownerId) });

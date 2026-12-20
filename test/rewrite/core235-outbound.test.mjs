@@ -354,3 +354,16 @@ test('范围守卫：依赖三字段仍空；outgate 规则未改（classifyOutp
   assert.ok(tsSrc.includes("from './outboundwire.js'") && tsSrc.includes("from './deliveryflow.js'") && tsSrc.includes('advanceOutgoing(') && tsSrc.includes('planDelivery('));
   assert.ok(idxSrc.includes("from '../src/outboundwire.js'") && idxSrc.includes('advanceOutgoing('));
 });
+
+test('S4 r2 BLOCK 回归：已配置 ledgerFile 但隐私对照账本读取异常时失败关闭不发送（未配置账本仍按空池）', async () => {
+  let sent = 0;
+  const state = { accountId: SELF, client: { async sendEnvelope() { sent += 1; return { ok: true, result: { status: 'sent' } }; } } };
+  const cfg = { ownerId: OWNER, get ledgerFile() { throw new Error('synthetic-read-failure'); } };
+  const r = await hostSend(state, cfg, { audience: { kind: 'person', id: OTHER_B }, text: SECRET_TEXT });
+  assert.equal(sent, 0, '隐私对照账本读取异常不得发送');
+  assert.equal(r.ok, false); assert.equal(r.why, 'outbound-pool-unavailable'); assert.ok(!JSON.stringify(r).includes(SECRET_TEXT));
+  let sent2 = 0;
+  const state2 = { accountId: SELF, client: { async sendEnvelope() { sent2 += 1; return { ok: true, result: { status: 'sent' } } } } };
+  const r2 = await hostSend(state2, { ownerId: OWNER }, { audience: { kind: 'person', id: OTHER_B }, text: SECRET_TEXT });
+  assert.equal(r2.status, 'sent'); assert.equal(sent2, 1, '未配置 ledgerFile 仍按空池正常发送');
+});
