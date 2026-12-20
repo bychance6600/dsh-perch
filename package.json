@@ -22,7 +22,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test"
+    "test": "node tools/test-rewrite.mjs"
   },
   "dsh": {
     "bundle": {

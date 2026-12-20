@@ -57,7 +57,8 @@
 3. 跟她说话。其余全在设置页：几点醒、刷不刷 B 站、要不要开 QQ 桥。
 
 ```bash
-node --test        # 3672 条：3665 过 / 1 环境红（Windows 符号链接 EPERM）/ 6 skip（其中 4 条要本机 ffmpeg，装好即 3669 过 / 2 skip）
+npm test           # 默认只跑 rewrite 套件（test/rewrite/*.test.mjs）：1852 条 / 1851 过 / 0 红 / 1 skip（Windows 无建软链权限，该子判据自动跳过；有建软链权限的环境为 1852 过）
+node --test        # 全量发现口径，仍含留在仓库里的 0.6.x 旧测试：3691 条 / 3684 过 / 1 环境红（旧 qq-channel 的 Windows 符号链接 EPERM）/ 6 skip（其中 4 条要本机 ffmpeg，装好即 3688 过 / 2 skip）
 ```
 
 > 零依赖：`dependencies` / `peerDependencies` / `devDependencies` 都是 `{}`。抽视频帧要的 ffmpeg 是运行时资产（`bin/`），不进依赖、不进 git，缺了自动降级。
