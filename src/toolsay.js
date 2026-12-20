@@ -187,14 +187,24 @@ function tokenFns(deps) {
 const quiet = async (fn) => { if (fn) { try { await fn(); } catch { /* token 钩子不毁已定结果 */ } } };
 export async function perchSay(args, deps) {
   try {
-    let text, to, target, argCh;
+    let text, to, target, argCh, argRefs;
     try {
       if (!args || typeof args !== 'object') return BAD();
-      text = args.text; to = args.to; target = args.target; argCh = args.channel;
+      text = args.text; to = args.to; target = args.target; argCh = args.channel; argRefs = args.refs;
     } catch { return BAD(); }
     if (!str(text) || text.length > 2000 || !SAY_TARGETS.includes(to)) return BAD();
     if (to !== 'owner' && !str(target)) return BAD();
     if (!deps || typeof deps !== 'object') return INT();
+    // A11：refs 贯通——她这次调用自己给的 args.refs > 调用方给的 deps.refs > 插件从上下文收集的 deps.contextRefs。
+    // 都没给（undefined）维持 core-235 口径：只走 crossAudience；给了（含空数组）就过 prepareOutbound→outputCheck（无有效 refs 加不确定前缀）。
+    let refs;
+    try {
+      if (argRefs !== undefined) {
+        if (!Array.isArray(argRefs) || !argRefs.every((r) => typeof r === 'string')) return BAD();
+        refs = argRefs.slice();
+      } else if (deps.refs !== undefined) refs = deps.refs;
+      else refs = deps.contextRefs;
+    } catch { return BAD(); }
     const { file, indexFile, toolUseId, send } = deps;
     if (!str(file) || !str(indexFile) || !str(toolUseId)) return INT();
     const ownerId = deps.ownerId ?? null;
@@ -229,7 +239,7 @@ export async function perchSay(args, deps) {
       let poolNowL = NaN; try { poolNowL = timeMs(deps); } catch { /* 池留空，后面原口径仍会报错 */ }
       const advL = advanceOutgoing({
         text: guarded.text, audienceKey: audienceKeyOf(aud, ownerId), pool: outboundPoolOf(leaveEvs, { now: poolNowL, ownerId }),
-        events: leaveEvs, refs: deps.refs, target: targetOfAudience(aud, ownerId),
+        events: leaveEvs, refs, target: targetOfAudience(aud, ownerId),
       });
       if (advL.ok !== true) { reportOutboundAudit(deps.onOutboundAudit, guarded.audit); return INT(); }
       const outgoing = advL.text;
@@ -263,7 +273,7 @@ export async function perchSay(args, deps) {
         // core-235 G1：A1 之后的出站链增量（跨人检测默认生效；调用方给了 refs 时走 outboundflow 全链）。失败关闭不发送不占 token。
         let poolNow = NaN; try { poolNow = timeMs(deps); } catch { /* 池留空，后面原口径仍会报错 */ }
         const wire = { key: audienceKeyOf(aud, ownerId), target: targetOfAudience(aud, ownerId), pool: outboundPoolOf(evs, { now: poolNow, ownerId }) };
-        const adv = advanceOutgoing({ text: guarded.text, audienceKey: wire.key, pool: wire.pool, events: evs, refs: deps.refs, target: wire.target });
+        const adv = advanceOutgoing({ text: guarded.text, audienceKey: wire.key, pool: wire.pool, events: evs, refs, target: wire.target });
         if (adv.ok !== true) { reportOutboundAudit(deps.onOutboundAudit, guarded.audit); return INT(); }
         const outgoing = adv.text;
         reportOutboundAudit(deps.onOutboundAudit, adv.text === guarded.text ? guarded.audit : { ...guarded.audit, sample: adv.text.slice(0, 40) });
@@ -292,12 +302,12 @@ export async function perchSay(args, deps) {
         if (aud.kind === 'group') {
           let gv;
           if (deps.groupInput !== null && typeof deps.groupInput === 'object' && !Array.isArray(deps.groupInput)) {
-            const plan = planDelivery({ channel: 'her-say-group', content: outgoing, target: wire.target, delivery: deps.groupInput, policy: deps.groupPolicy, events: evs, refs: deps.refs, audience: wire.key, pool: wire.pool, groupId: aud.id });
+            const plan = planDelivery({ channel: 'her-say-group', content: outgoing, target: wire.target, delivery: deps.groupInput, policy: deps.groupPolicy, events: evs, refs, audience: wire.key, pool: wire.pool, groupId: aud.id });
             gv = { allowed: plan.allowed === true, reason: plan.allowed === true ? null : plan.reason };
           } else gv = { allowed: false, reason: 'bad-input' };
           if (gv.allowed !== true) return await defer([String(gv.reason ?? 'deferred')]);
         } else if (aud.kind === 'owner') {
-          const plan = planDelivery({ channel: 'own-turn', content: outgoing, target: wire.target, sentThisRound, sinceLastOwnerMin: sp.sinceLastContactMin, hour, policy: deps.policy, events: evs, refs: deps.refs, audience: wire.key, pool: wire.pool });
+          const plan = planDelivery({ channel: 'own-turn', content: outgoing, target: wire.target, sentThisRound, sinceLastOwnerMin: sp.sinceLastContactMin, hour, policy: deps.policy, events: evs, refs, audience: wire.key, pool: wire.pool });
           if (plan.allowed !== true) return await defer([String(plan.reason ?? 'deferred')]);
         } else {
           const verdict = proactiveVerdict({ targetKind: 'acquaintance', sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);

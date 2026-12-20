@@ -687,7 +687,7 @@ function lookAudienceOf(c) {
   return { kind: 'owner', id: null };
 }
 
-function toolDeps(config, exec, qqState, lookMemo) {
+function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
   const c = config || {};
   const ws = c.workspaceRoot ?? '.';
   const fn = (key, fallback) => (typeof c[key] === 'function' ? c[key] : fallback);
@@ -742,25 +742,85 @@ function toolDeps(config, exec, qqState, lookMemo) {
     onOutboundAudit: typeof c.onOutboundAudit === 'function' ? c.onOutboundAudit : undefined,
     // core-235 G1：调用方可选给出输出校验 refs；缺省 undefined → 只走 A1+crossAudience（不改变无 refs 调用的原文）。
     refs: c.refs,
+    // A11：上下文 refs（见 contextRefsOf）——只在 args.refs / config.refs 都没给时由 perchSay 采用；宿主未给 exec.agent → undefined（旧口径）。
+    contextRefs: contextRefsOf(exec, refsMemo),
   };
 }
 
-async function runPerchTool(name, args, exec, config, qqState, lookMemo) {
+/** A11（refs 贯通）：上下文 refs 快照。按她的会话记「流经她上下文、已落账的事件 id」：
+ *  perch_recall 的命中条目（可引用的）、写类工具返回的 eventId、读/看/听返回的 seenId、留话返回的 intentId。
+ *  只是上下文的派生快照（有界、可丢、不落盘、丢了不影响账本），不是第二份真相；outputCheck 仍逐条核对账本存在性。
+ *  键 = 宿主给的 agent 会话（exec.agent.id，缺则 exec.agent.session.id）。宿主没给 agent（直调/旧单测）→ undefined，维持 core-235 口径；
+ *  给了 agent → 数组（可能为空）：本次外发一律走 outboundflow→outputCheck，上下文里没有可引用的出处就按 outputCheck 加「（我不确定）」。 */
+const CONTEXT_REFS_MAX = 50;
+const CONTEXT_REFS_SESSIONS_MAX = 16;
+function execSessionKey(exec) {
+  try {
+    const agent = exec && exec.agent;
+    if (!agent || typeof agent !== 'object') return null;
+    if (typeof agent.id === 'string' && agent.id.trim() !== '') return agent.id;
+    const sid = agent.session && typeof agent.session === 'object' ? agent.session.id : '';
+    return typeof sid === 'string' && sid.trim() !== '' ? sid : null;
+  } catch { return null; }
+}
+function contextRefsOf(exec, refsMemo) {
+  try {
+    const key = execSessionKey(exec);
+    if (key === null) return undefined;
+    const list = refsMemo instanceof Map ? refsMemo.get(key) : null;
+    return Array.isArray(list) ? list.slice() : [];
+  } catch { return undefined; }
+}
+function rememberContextRefs(name, result, exec, refsMemo) {
+  try {
+    if (!(refsMemo instanceof Map) || !result || typeof result !== 'object' || result.ok !== true) return;
+    const key = execSessionKey(exec);
+    if (key === null) return;
+    const add = [];
+    if (name === 'perch_recall' && Array.isArray(result.items)) {
+      for (const item of result.items) {
+        if (!item || typeof item !== 'object' || item.citable === false) continue;
+        if (typeof item.id === 'string' && item.id !== '') add.push(item.id);
+        if (Array.isArray(item.ids)) for (const id of item.ids) if (typeof id === 'string' && id !== '') add.push(id);
+      }
+    } else if (name === 'perch_remember' || name === 'perch_reflect' || name === 'perch_replay' || name === 'perch_diary') {
+      if (typeof result.eventId === 'string' && result.eventId !== '') add.push(result.eventId);
+    } else if (name === 'perch_read' || name === 'perch_watch' || name === 'perch_hear') {
+      if (typeof result.seenId === 'string' && result.seenId !== '') add.push(result.seenId);
+    } else if (name === 'perch_say') {
+      if (typeof result.intentId === 'string' && result.intentId !== '') add.push(result.intentId);
+    }
+    if (add.length === 0) return;
+    const prev = Array.isArray(refsMemo.get(key)) ? refsMemo.get(key) : [];
+    const next = prev.slice();
+    for (const id of add) {
+      const at = next.indexOf(id);
+      if (at !== -1) next.splice(at, 1);
+      next.push(id);
+    }
+    while (next.length > CONTEXT_REFS_MAX) next.shift();
+    refsMemo.delete(key); refsMemo.set(key, next); // LRU：最近用过的会话放最后
+    while (refsMemo.size > CONTEXT_REFS_SESSIONS_MAX) refsMemo.delete(refsMemo.keys().next().value);
+  } catch { /* 上下文快照失败不影响工具结果 */ }
+}
+
+async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo) {
   try {
     const callId = exec?.callId;
     if (typeof callId !== 'string' || callId.trim() === '') return { ok: false, why: 'internal', message: '现在不能这样做' };
-    const deps = toolDeps(config, exec, qqState, lookMemo);
+    const deps = toolDeps(config, exec, qqState, lookMemo, refsMemo);
+    let result;
     switch (name) {
-      case 'perch_remember': return await perchRemember(args, deps);
-      case 'perch_reflect': return await perchReflect(args, deps);
-      case 'perch_replay': return await perchReplay(args, deps);
-      case 'perch_recall': return await perchRecall(args, deps);
-      case 'perch_diary': return await perchDiary(args, deps);
-      case 'perch_say': return await perchSay(args, deps);
-      case 'perch_sticker': return await perchSticker(args, deps);
-      case 'perch_read': return await perchRead(args, deps);
-      case 'perch_watch': return await perchWatch(args, deps);
-      case 'perch_hear': return await perchHear(args, deps);
+      case 'perch_remember': result = await perchRemember(args, deps); break;
+      case 'perch_reflect': result = await perchReflect(args, deps); break;
+      case 'perch_replay': result = await perchReplay(args, deps); break;
+      case 'perch_recall': result = await perchRecall(args, deps); break;
+      case 'perch_diary': result = await perchDiary(args, deps); break;
+      case 'perch_say': result = await perchSay(args, deps); break;
+      case 'perch_sticker': result = await perchSticker(args, deps); break;
+      case 'perch_read': result = await perchRead(args, deps); break;
+      case 'perch_watch': result = await perchWatch(args, deps); break;
+      case 'perch_hear': result = await perchHear(args, deps); break;
       case 'perch_look': {
         const r = await perchLook(args, deps);
         if (lookMemo && r && typeof r === 'object') { if (r.state && typeof r.state === 'object') lookMemo.state = r.state; if (Array.isArray(r.seenIds)) lookMemo.seen = r.seenIds; }
@@ -768,10 +828,12 @@ async function runPerchTool(name, args, exec, config, qqState, lookMemo) {
           const c = config || {};
           if (c.lookIntake !== false && r && r.ok === true && Array.isArray(r.items)) ingestLookSeen({ items: r.items, source: r.source, what: r.what, deps, toolUseId: deps.toolUseId });
         } catch { /* 素材入账失败不破坏工具结果 */ }
-        return r;
+        result = r; break;
       }
       default: return { ok: false, why: 'internal', message: '这个工具还没接好' };
     }
+    rememberContextRefs(name, result, exec, refsMemo);
+    return result;
   } catch { return { ok: false, why: 'internal', message: TOOL_INTERNAL }; }
 }
 
@@ -1503,6 +1565,8 @@ function mount(ctx, config = {}) {
   runBootstrap();
   try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); } }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
+  // A11：上下文 refs 快照（她的会话里流过的账本事件 id）；随本实例清理，不落盘。
+  const refsMemo = new Map();
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };
   try {
@@ -1629,7 +1693,7 @@ function mount(ctx, config = {}) {
               return blocks;
             },
           },
-          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState, lookMemo),
+          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo),
         }));
       } catch { /* 单个注册失败不挡其它 */ }
     }
@@ -1654,6 +1718,6 @@ function mount(ctx, config = {}) {
         }));
       } catch { /* 宿主没有该事件时忽略 */ }
     }
-    return () => { for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
+    return () => { refsMemo.clear(); for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
   }, 'perch: tools');
 }

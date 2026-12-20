@@ -30,8 +30,8 @@ const SPEC = {
     since: STR, until: STR,
   }],
   perch_diary: ['写想写的日记（text/date）。', { text: STR, date: STR }],
-  perch_say: ['主动找谁说话；没在聊时对主人说（to=owner）就是留话（text/to/target/channel）。', {
-    text: STR, to: ENUM('owner', 'person', 'group'), target: STR, channel: STR,
+  perch_say: ['主动找谁说话；没在聊时对主人说（to=owner）就是留话（text/to/target/channel/refs）。refs 是说过的事的出处（账本里的事件 id）。', {
+    text: STR, to: ENUM('owner', 'person', 'group'), target: STR, channel: STR, refs: ARR,
   }],
   perch_read: ['读一段文字：网页、文件或原文（source_type/url/path/text/limit）。', {
     source_type: ENUM('url', 'path', 'text'), url: STR, path: STR, text: STR, limit: INT,
