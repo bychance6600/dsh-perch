@@ -1,0 +1,280 @@
+﻿/**
+ * 第 2 层 · L2 余下心智模块的只读呈现适配层（core-240 · wire/l2rest）。
+ * - 只读派生：不改入参、不写账本、不读时钟、不触模型、不出分；坏输入一律 ''。
+ * - 词表适配（lead 裁决，不改 writeNote 的 STANCES、不改 material/absorb 常量）：
+ *   writeNote 的 `stance:adopt` → `stance:adopted`；`stance:hold` / `stance:doubt` → `stance:held-with-doubt`；
+ *   `stance:reject` → `stance:rejected`；`stance:withdraw` → `stance:withdrawn`；pending 在 writeNote 侧没有来源，不硬造。
+ *   适配只作用在事件标签的拷贝视图上，账本原文与 material/absorb 常量都不动。
+ * - 每个 present* 只吃已经按可信 reader 过滤过的 visible 事件；没有真实数据就回 ''，不造数据。
+ */
+import { classifyClaim, narrativeDiversity } from './claims.js';
+import { absorptionState, canBeAbsorbed } from './absorb.js';
+import { materialStatus, judgmentProblems, MATERIAL_STATUSES } from './material.js';
+import { activeKnowledge } from './knowledge.js';
+import { narrativeReviewState, reviewChecklist } from './narrative.js';
+import { relationAudit } from './relation.js';
+import { envelopeView } from './continuity.js';
+
+const STANCE_PREFIX = 'stance:';
+/** writeNote 词表 → material/absorb 词表（单向适配；已是 material 词表的标签原样保留）。 */
+export const STANCE_ADAPTER = Object.freeze({
+  adopt: 'adopted',
+  hold: 'held-with-doubt',
+  doubt: 'held-with-doubt',
+  reject: 'rejected',
+  withdraw: 'withdrawn',
+});
+
+const isPlainObject = (value) => {
+  if (value === null || typeof value !== 'object') return false;
+  try { const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; } catch { return false; }
+};
+
+/** 单个事件的标签适配拷贝：只换 `stance:<只有 writeNote 词表才有的值>`；不改入参；读不动原样返回。 */
+export function adaptStanceEvent(event) {
+  try {
+    if (!isPlainObject(event)) return event;
+    const tags = event.tags;
+    if (!Array.isArray(tags)) return event;
+    let changed = false;
+    const mapped = [];
+    for (let i = 0; i < tags.length; i += 1) {
+      const tag = tags[i];
+      if (typeof tag === 'string' && tag.startsWith(STANCE_PREFIX)) {
+        const raw = tag.slice(STANCE_PREFIX.length);
+        const to = MATERIAL_STATUSES.includes(raw) ? raw : STANCE_ADAPTER[raw];
+        if (typeof to === 'string' && to !== raw) { mapped.push(STANCE_PREFIX + to); changed = true; continue; }
+      }
+      mapped.push(tag);
+    }
+    if (!changed) return event;
+    return { ...event, tags: mapped };
+  } catch { return event; }
+}
+
+/** 批量适配成新数组（元素没变则保持原引用）；非数组原样返回。 */
+export function adaptStanceEvents(events) {
+  try {
+    if (!Array.isArray(events)) return events;
+    return events.map((event) => adaptStanceEvent(event));
+  } catch { return events; }
+}
+
+/** material.materialStatus 的适配读法：writeNote 的 judgment 标签按 STANCE_ADAPTER 读成 material 词表状态。 */
+export function adaptedMaterialStatus(event) {
+  return materialStatus(adaptStanceEvent(event));
+}
+
+/** material.judgmentProblems 的适配读法：按适配后的标签校验 judgment。 */
+export function adaptedJudgmentProblems(event) {
+  return judgmentProblems(adaptStanceEvent(event));
+}
+
+/** absorb.absorptionState 的适配读法：先适配整账本标签，再按 absorb 原口径判吸收。 */
+export function adaptedAbsorptionState(events, materialId) {
+  return absorptionState(adaptStanceEvents(events), materialId);
+}
+
+const LINE_MAX = 100;
+const dateOf = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
+const clip = (text, max = LINE_MAX) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** 引用一条事件的正文：优先走既有注入信封（他人/世界的指令降级为历史摘录、被取代加「已更正」）；坏输入回落原文。 */
+function quoteOf(visible, event) {
+  try {
+    if (typeof event.seq === 'number') {
+      const view = envelopeView(visible, { seq: event.seq });
+      if (view && view.ok === true && view.envelope && typeof view.envelope.text === 'string' && view.envelope.text !== '') return view.envelope.text;
+    }
+  } catch { /* 回落下文 */ }
+  return typeof event.body === 'string' ? event.body : '';
+}
+
+function firstBySeq(visible) {
+  const byId = new Map();
+  for (const event of visible) {
+    if (isPlainObject(event) && typeof event.id === 'string' && !byId.has(event.id)) byId.set(event.id, event);
+  }
+  return byId;
+}
+
+const KNOWLEDGE_MAX_ITEMS = 5;
+
+/** knowledge.activeKnowledge → 「我知道的事」：只列没被 superseded 的事实，最新在前，有上限。 */
+export function presentKnowledge(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const facts = activeKnowledge(visible);
+    if (!Array.isArray(facts) || facts.length === 0) return '';
+    const byId = firstBySeq(visible);
+    const lines = [];
+    for (const fact of facts.slice(-KNOWLEDGE_MAX_ITEMS).reverse()) {
+      const event = byId.get(fact.id);
+      const text = event ? quoteOf(visible, event) : (typeof fact.body === 'string' ? fact.body : '');
+      if (text === '') continue;
+      lines.push(`- 「${clip(text)}」（${dateOf(fact.ts)}）`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 我知道的事', ...lines].join('\n');
+  } catch { return ''; }
+}
+
+const CLAIMS_MAX_ITEMS = 6;
+const CLAIM_KIND_LABEL = Object.freeze({
+  state: '字面上说的是当下的状态',
+  trait: '字面上说的是自己的性子',
+  narrative: '字面上说的是自己一贯如何',
+});
+
+/** claims.classifyClaim → 「别人话里的说法」：只按保守词面标类别，不判真伪；只读非 her 来源的可见事件。 */
+export function presentClaims(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const lines = [];
+    for (let i = visible.length - 1; i >= 0 && lines.length < CLAIMS_MAX_ITEMS; i -= 1) {
+      const event = visible[i];
+      if (!isPlainObject(event) || typeof event.body !== 'string' || event.body.trim() === '') continue;
+      const kindOfSource = event.source && typeof event.source === 'object' ? event.source.kind : undefined;
+      if (!['owner', 'other', 'world', 'system'].includes(kindOfSource)) continue;
+      const { kind } = classifyClaim(event.body);
+      if (kind === null || !Object.prototype.hasOwnProperty.call(CLAIM_KIND_LABEL, kind)) continue;
+      const text = quoteOf(visible, event);
+      if (text === '') continue;
+      lines.push(`- 「${clip(text)}」（${dateOf(event.ts)}；${CLAIM_KIND_LABEL[kind]}）`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 别人话里的说法', ...lines].join('\n');
+  } catch { return ''; }
+}
+
+const MATERIAL_MAX_ITEMS = 6;
+const MATERIAL_STATUS_LABEL = Object.freeze({
+  pending: '还没定',
+  adopted: '采纳了',
+  'held-with-doubt': '先存疑',
+  rejected: '没接受',
+  withdrawn: '收回了',
+});
+
+/** material（词表适配后）→ 「我对别人话的判断」：只列合规的 her judgment（带 refs + 恰一个合法 stance）。 */
+export function presentMaterial(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const lines = [];
+    for (let i = visible.length - 1; i >= 0 && lines.length < MATERIAL_MAX_ITEMS; i -= 1) {
+      const event = visible[i];
+      if (!isPlainObject(event) || event.type !== 'judgment') continue;
+      if (!(event.source && typeof event.source === 'object' && event.source.kind === 'her')) continue;
+      const adapted = adaptStanceEvent(event);
+      const status = materialStatus(adapted);
+      if (status === null) continue;
+      if (judgmentProblems(adapted).length > 0) continue;
+      const text = quoteOf(visible, event);
+      if (text === '') continue;
+      lines.push(`- 「${clip(text)}」（${dateOf(event.ts)}；${MATERIAL_STATUS_LABEL[status]}）`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 我对别人话的判断', ...lines].join('\n');
+  } catch { return ''; }
+}
+
+const ABSORB_MAX_CANDIDATES = 12;
+const ABSORB_MAX_ITEMS = 4;
+
+/** absorb（词表适配后）→ 「我认下的别人的话」：外部材料被后面的 her judgment（stance:adopt→adopted）采纳才出。 */
+export function presentAbsorbed(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const adapted = adaptStanceEvents(visible);
+    const lines = [];
+    const seen = new Set();
+    for (let i = visible.length - 1; i >= 0 && lines.length < ABSORB_MAX_ITEMS && seen.size < ABSORB_MAX_CANDIDATES; i -= 1) {
+      const event = visible[i];
+      if (!canBeAbsorbed(event) || seen.has(event.id)) continue;
+      seen.add(event.id);
+      const state = absorptionState(adapted, event.id);
+      if (!state || state.status !== 'absorbed' || typeof state.by !== 'string') continue;
+      const text = quoteOf(visible, event);
+      if (text === '') continue;
+      lines.push(`- 「${clip(text)}」（${dateOf(event.ts)}；采纳的记录：${state.by}）`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 我认下的别人的话', ...lines].join('\n');
+  } catch { return ''; }
+}
+
+const NARRATIVE_MAX_FLAGGED = 6;
+
+/** narrative.narrativeReviewState → 「回头看看说过的话」：只在到期（due）时出，附 reviewChecklist 与 claims.narrativeDiversity。 */
+export function presentNarrative(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const state = narrativeReviewState(visible);
+    if (!state || state.due !== true) return '';
+    const lines = [`攒了 ${state.total} 条自我陈述，还没有回头复审过。`];
+    if (Array.isArray(state.flagged) && state.flagged.length > 0) {
+      const byId = firstBySeq(visible);
+      lines.push('字面上像在讲自己的性子或一贯如何的：');
+      let shown = 0;
+      for (const id of state.flagged) {
+        if (shown >= NARRATIVE_MAX_FLAGGED) break;
+        const event = byId.get(id);
+        if (!event || typeof event.body !== 'string' || event.body === '') continue;
+        lines.push(`- 「${clip(event.body)}」（${dateOf(event.ts)}，${id}）`);
+        shown += 1;
+      }
+    }
+    const diversity = narrativeDiversity(visible);
+    const count = Array.isArray(diversity.descriptions) ? diversity.descriptions.length : 0;
+    if (count > 0) {
+      lines.push(diversity.single
+        ? `讲自己是什么样的人或一贯如何的说法有 ${count} 条，眼下只有这一种。`
+        : `讲自己是什么样的人或一贯如何的说法有 ${count} 条，不止一种。`);
+    }
+    lines.push('可以想想：');
+    for (const item of reviewChecklist()) lines.push(`- ${item}`);
+    return ['## 回头看看说过的话', ...lines].join('\n');
+  } catch { return ''; }
+}
+
+const RELATION_SIGNAL_LIMIT = 3;
+const RELATION_ITEM_LIMIT = 4;
+const RELATION_LABEL = Object.freeze({ scope: '范围', permit: '许可', survived: '扛过' });
+
+/** relation.relationAudit → 「关系里的三样和手上的东西」：只列账本里真实带着对应标签的信号 / 未收尾的承诺与问题。 */
+export function presentRelation(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const audit = relationAudit(visible);
+    if (!audit) return '';
+    const byId = firstBySeq(visible);
+    const lines = [];
+    for (const key of ['scope', 'permit', 'survived']) {
+      const list = Array.isArray(audit[key]) ? audit[key] : [];
+      for (const item of list.slice(-RELATION_SIGNAL_LIMIT).reverse()) {
+        if (!item || typeof item.value !== 'string' || item.value === '') continue;
+        const event = byId.get(item.id);
+        lines.push(`- ${RELATION_LABEL[key]}：${clip(item.value)}（${dateOf(event ? event.ts : undefined)}，${item.id}）`);
+      }
+    }
+    for (const [key, label] of [['promises', '答应过、还没收尾的'], ['questions', '问过、还没回音的']]) {
+      const list = Array.isArray(audit[key]) ? audit[key] : [];
+      for (const item of list.slice(-RELATION_ITEM_LIMIT).reverse()) {
+        if (!item || typeof item.body !== 'string' || item.body === '') continue;
+        lines.push(`- ${label}：「${clip(item.body)}」（${dateOf(item.ts)}，${item.id}）`);
+      }
+    }
+    if (lines.length === 0) return '';
+    return ['## 关系里的三样和手上的东西', ...lines].join('\n');
+  } catch { return ''; }
+}
+
+/** 真正接进运行时（plugin/index.js registerL2RestPrompt）的 dynamic context 清单：一节一模块，只读派生。 */
+export const L2_REST_SECTIONS = Object.freeze([
+  Object.freeze({ id: 'knowledge', name: 'perch:l2-knowledge', order: 120, present: presentKnowledge }),
+  Object.freeze({ id: 'claims', name: 'perch:l2-claims', order: 121, present: presentClaims }),
+  Object.freeze({ id: 'material', name: 'perch:l2-material', order: 122, present: presentMaterial }),
+  Object.freeze({ id: 'absorb', name: 'perch:l2-absorb', order: 123, present: presentAbsorbed }),
+  Object.freeze({ id: 'narrative', name: 'perch:l2-narrative', order: 124, present: presentNarrative }),
+  Object.freeze({ id: 'relation', name: 'perch:l2-relation', order: 125, present: presentRelation }),
+]);

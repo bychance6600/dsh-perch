@@ -49,6 +49,8 @@ import { verifyLedger, writeAnchor } from '../src/anchor.js';
 import { describeFfmpegAsset } from '../src/perceiveexec.js';
 import { resolveFfmpeg } from '../src/executor.js';
 import { PerchError } from '../src/errors.js';
+import { L2_REST_SECTIONS } from '../src/l2restpresent.js';
+import { filterVisible } from '../src/visibility.js';
 
 // core-229：挂载期 bootstrap 要用 workspaceRegistry/sessionController，必须声明依赖让 cordis 等到服务就绪再 apply
 // （真机 rc.4 实测：不写进 inject 时 apply 瞬间 ctx.get 两者皆 undefined，ensureHerHome 以 no-workspace-registry 静默降级）。
@@ -230,6 +232,49 @@ export function registerAffectPrompt(ctx, config = {}) {
       name: AFFECT_SECTION_NAME, order: AFFECT_SECTION_ORDER, interpolate: false,
       text: (context) => (isPerchSessionContext(context, config) ? presentAffectPrompt(config) : ''),
     });
+  } catch { return null; }
+}
+
+/** core-240 · L2 余下心智模块只读呈现（lead 裁决）：走宿主 dynamic context（ctx.systemPrompt.context），与 perch:time 同形；
+ *  一节一模块（见 L2_REST_SECTIONS）——knowledge / claims / material / absorb / narrative / relation。
+ *  只在配置了账本时提供；只对她的会话（isPerchSessionContext）；先 readerForRequest 取可信 reader 再 filterVisible（与 perch:affect 同口径）；
+ *  账本读法沿用 affectEventsOf 的尾巴判鲜缓存；任何失败回 ''；不改账本、不触模型、不新增路由/工具/事件。 */
+export function presentL2RestPrompt(sectionId, config = {}) {
+  try {
+    const c = plainObj(config) ? config : {};
+    if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return '';
+    const spec = L2_REST_SECTIONS.find((x) => x.id === sectionId);
+    if (!spec) return '';
+    const acc = readerForRequest(null, c);
+    if (!acc || !acc.reader) return '';
+    const events = affectEventsOf(c.ledgerFile);
+    if (!Array.isArray(events)) return '';
+    const visible = filterVisible(acc.reader, events, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now() });
+    if (!Array.isArray(visible)) return '';
+    const text = spec.present(visible);
+    return typeof text === 'string' ? text : '';
+  } catch { return ''; }
+}
+/** 无账本配置 → 不注册（既有 context 数量/断言不变）；宿主无 systemPrompt.context → 返回 null。返回合并 disposer。 */
+export function registerL2RestPrompt(ctx, config = {}) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.context !== 'function') return null;
+    let ledgerFile = null;
+    try { ledgerFile = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : ''; } catch { ledgerFile = ''; }
+    if (typeof ledgerFile !== 'string' || ledgerFile === '') return null;
+    const offs = [];
+    for (const spec of L2_REST_SECTIONS) {
+      try {
+        const off = sp.context({
+          name: spec.name, order: spec.order, interpolate: false,
+          text: (context) => (isPerchSessionContext(context, config) ? presentL2RestPrompt(spec.id, config) : ''),
+        });
+        if (typeof off === 'function') offs.push(off);
+      } catch { /* 单节注册失败不挡其它节与挂载 */ }
+    }
+    if (offs.length === 0) return null;
+    return () => { for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
   } catch { return null; }
 }
 
@@ -1157,6 +1202,7 @@ function mount(ctx, config = {}) {
   registerTimePrompt(ctx, config);
   registerPerceptionPrompt(ctx, config);
   registerAffectPrompt(ctx, config);
+  registerL2RestPrompt(ctx, config);
   // core-228 挂载期 bootstrap：自动确保「她的家」工作区 +「跟她说话」会话 + rooms 绑定；失败降级不阻断。agent/created 若在绑定落盘前触发，先存着，收尾后补 restrict。
   const pendingAgents = []; let bootstrapped = false;
   const BOOT_RETRY_DELAYS = [150, 400, 800, 1500, 3000];
