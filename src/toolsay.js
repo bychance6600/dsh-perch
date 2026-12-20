@@ -11,9 +11,52 @@ import { canContact } from './contactgate.js';
 import { scopeOf } from './acl.js';
 import { pickSticker, stickerUsable, stickerUseVerdict } from './stickers.js';
 import { roundVerdict, stickerHourlySent } from './deliverysemantics.js';
+import { classifyOutput, scrubEcho, outboundAudit } from './outgate.js';
 const F = Object.freeze;
 export const SAY_TARGETS = F(['owner', 'person', 'group']);
-export const SAY_TOOL_WHY = F(['bad-args', 'bad-refs', 'denied', 'internal', 'no-conversation', 'sticker-unsupported', 'unknown-sticker', 'hourly-limit', 'no-sticker']);
+export const SAY_TOOL_WHY = F(['bad-args', 'bad-refs', 'denied', 'internal', 'no-conversation', 'sticker-unsupported', 'unknown-sticker', 'hourly-limit', 'no-sticker', 'blocked-outgate']);
+const OUTGATE_BLOCKED_BODY = '（已隐去）';
+const blockedFallback = (original) => ({ blocked: true, action: 'block', reasons: ['internal-error'], text: '', audit: outboundAudit(original, { action: 'block', reasons: ['internal-error'], text: '' }), echo: null });
+/**
+ * A1：外发文本统一过输出侧隐私闸（纯函数；block 失败关闭、不回显原文、不改入参）。
+ * 顺序：classifyOutput（硬禁 block / 软规则与内部名降级）→ 非 block 走 scrubEcho（只认调用方传入的 fragments）→ outboundAudit(原文, 处理后 verdict)。
+ * options.fragments：调用方提供的提示词片段（数组；非数组/坏项由 scrubEcho 自己忽略）；options.used / options.budget 透传 scrubEcho。
+ * → { blocked, action, reasons, text(仅非 block 为 outgoing，block 恒 ''), audit:{kind,action,reasons,chars,sample}, echo:{stripped,used}|null }
+ */
+export function guardOutgoingText(text, options = {}) {
+  const original = typeof text === 'string' ? text : '';
+  try {
+    const v = classifyOutput(text);
+    const reasons = Array.isArray(v.reasons) ? v.reasons.filter((r) => typeof r === 'string') : [];
+    if (v.action === 'block') return { blocked: true, action: 'block', reasons, text: '', audit: outboundAudit(text, v), echo: null };
+    let outgoing = v.text;
+    if (typeof outgoing !== 'string') return blockedFallback(original);
+    let fragments; let used; let budget;
+    try {
+      const o = options !== null && (typeof options === 'object' || typeof options === 'function') ? options : {};
+      fragments = o.fragments; used = o.used; budget = o.budget;
+    } catch { return blockedFallback(original); }
+    const e = scrubEcho(outgoing, fragments, { used, budget });
+    if (!e || typeof e.text !== 'string') return blockedFallback(original);
+    outgoing = e.text;
+    const echo = { stripped: typeof e.stripped === 'number' ? e.stripped : 0, used: typeof e.used === 'number' ? e.used : 0 };
+    // 审计：chars 取原文长度；sample 取降级/回声打码后的 outgoing（outboundAudit 内部会复扫，异常/命中硬禁时 sample 为 ''）。
+    const audit = outboundAudit(original, { action: v.action, reasons: v.reasons, text: outgoing });
+    return { blocked: false, action: v.action, reasons, text: outgoing, audit, echo };
+  } catch {
+    let audit;
+    try { audit = outboundAudit(original, { action: 'block', reasons: ['internal-error'], text: '' }); } catch { audit = { kind: 'outgate', action: 'block', reasons: ['internal-error'], chars: original.length, sample: '' }; }
+    return { blocked: true, action: 'block', reasons: ['internal-error'], text: '', audit, echo: null };
+  }
+}
+/** 脱敏审计回调：可同步/异步；回调异常或坏 observer 不影响外发结果、不把异常抛进发送路径。 */
+export function reportOutboundAudit(observer, audit) {
+  try {
+    if (typeof observer !== 'function') return;
+    const r = observer(audit);
+    if (r && typeof r.catch === 'function') r.catch(() => {});
+  } catch { /* 审计钩子不阻塞外发 */ }
+}
 export const STICKER_HOURLY_MAX = 20; export const STICKER_WINDOW_MS = 3600000;
 export const DEDUPE_WINDOW_MS = 86400000;
 export const SPEECH_STAGES = F({ intent: ':intent', attempt: ':attempt', result: ':result' });
@@ -143,6 +186,8 @@ export async function perchSay(args, deps) {
     const fp = idemFingerprint(args);
     if (!fp) return BAD();
     const intentId = toolUseId + SPEECH_STAGES.intent;
+    // block 的脱敏审计事件独立 id（:outgate，不是 :intent）：账本重建幂等索引（idemEntriesFromLedger）不会把被硬禁的调用误当成 deferred done。
+    const outgateId = toolUseId + ':outgate';
     const done = (extra) => { if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', ...extra })) throw new Error('idem'); };
     const doneRes = (e) => e.queued === true ? { ok: true, queued: true, intentId: e.intentId ?? intentId } : { ok: true, outcome: e.outcome ?? 'delivery_unknown' };
     if (aud.kind === 'owner' && ac === null) {
@@ -151,8 +196,18 @@ export async function perchSay(args, deps) {
       const look = lookupIdem(indexFile, toolUseId, fp);
       if (look.state === 'conflict') return BAD();
       if (look.state === 'done') return doneRes(look.entry);
+      // A1：留话也先过输出侧隐私闸；block 不写 intent/不标 done，只留脱敏的 suppressed 审计记录。
+      const guarded = guardOutgoingText(text, { fragments: deps.promptFragments });
+      reportOutboundAudit(deps.onOutboundAudit, guarded.audit);
+      if (guarded.blocked) {
+        if (!leaveEvs.some((e) => e.id === outgateId && e.type === 'speech-suppressed' && Array.isArray(e.tags) && e.tags.includes('outgate'))) {
+          appendSpeech(deps, { id: outgateId, type: 'speech-suppressed', body: OUTGATE_BLOCKED_BODY, tags: ['outgate', ...guarded.reasons], audience: aud });
+        }
+        return { ok: false, why: 'blocked-outgate', reasons: guarded.reasons.slice() };
+      }
+      const outgoing = guarded.text;
       if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
-      if (!leaveEvs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: ['leave', 'to:owner', 'no-active-conversation'], audience: aud });
+      if (!leaveEvs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: outgoing, tags: ['leave', 'to:owner', 'no-active-conversation'], audience: aud });
       done({ queued: true, intentId });
       return { ok: true, queued: true, intentId };
     }
@@ -168,15 +223,25 @@ export async function perchSay(args, deps) {
           if (res) return { ok: true, outcome: readOutcome(res) };
           if (evs.some((e) => e.id === toolUseId + SPEECH_STAGES.attempt)) return { ok: true, outcome: 'delivery_unknown' };
         }
+        // A1：真正外发（含 token/contact/speech/group 抑制入账）之前统一过 outgate；block 不发、不占 token、不标 done。
+        const guarded = guardOutgoingText(text, { fragments: deps.promptFragments });
+        reportOutboundAudit(deps.onOutboundAudit, guarded.audit);
+        if (guarded.blocked) {
+          if (!evs.some((e) => e.id === outgateId && e.type === 'speech-suppressed' && Array.isArray(e.tags) && e.tags.includes('outgate'))) {
+            appendSpeech(deps, { id: outgateId, type: 'speech-suppressed', body: OUTGATE_BLOCKED_BODY, tags: ['outgate', ...guarded.reasons], audience: aud });
+          }
+          return { ok: false, why: 'blocked-outgate', reasons: guarded.reasons.slice() };
+        }
+        const outgoing = guarded.text;
         if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
         tk = tokenFns(deps);
         if (tk.acquire && (await tk.acquire()) === false) {
-          appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: text, tags: ['token'], audience: aud });
+          appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: outgoing, tags: ['token'], audience: aud });
           done({ outcome: 'deferred_by_policy' });
           return { ok: true, outcome: 'deferred_by_policy' };
         }
         const defer = async (tags) => {
-          appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: text, tags, audience: aud });
+          appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: outgoing, tags, audience: aud });
           done({ outcome: 'deferred_by_policy' });
           await quiet(tk.release);
           return { ok: true, outcome: 'deferred_by_policy' };
@@ -196,17 +261,17 @@ export async function perchSay(args, deps) {
           if (verdict.allowed !== true) return await defer([String(verdict.reason ?? 'deferred')]);
         }
         const nowMs = timeMs(deps);
-        const dup = evs.some((e) => e.type === 'speech-intent' && !(Array.isArray(e.tags) && e.tags.includes('sticker')) && e.id !== intentId && e.body === text && sameAud(e.audience, aud) && Date.parse(e.ts) >= nowMs - DEDUPE_WINDOW_MS && Date.parse(e.ts) <= nowMs);
+        const dup = evs.some((e) => e.type === 'speech-intent' && !(Array.isArray(e.tags) && e.tags.includes('sticker')) && e.id !== intentId && e.body === outgoing && sameAud(e.audience, aud) && Date.parse(e.ts) >= nowMs - DEDUPE_WINDOW_MS && Date.parse(e.ts) <= nowMs);
         if (dup) {
-          appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: text, tags: ['duplicate-24h'], audience: aud });
+          appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: outgoing, tags: ['duplicate-24h'], audience: aud });
           done({ outcome: 'deferred_by_policy' });
           await quiet(tk.release);
           return { ok: true, outcome: 'deferred_by_policy' };
         }
-        if (!evs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: text, tags: [], audience: aud });
-        appendSpeech(deps, { id: toolUseId + SPEECH_STAGES.attempt, type: 'delivery-attempt', body: text, tags: [], audience: aud });
+        if (!evs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: outgoing, tags: [], audience: aud });
+        appendSpeech(deps, { id: toolUseId + SPEECH_STAGES.attempt, type: 'delivery-attempt', body: outgoing, tags: [], audience: aud });
         let res;
-        try { res = await send({ channel, to: aud.kind, target: aud.kind === 'owner' ? null : aud.id, audience: aud, text }); } catch { res = { status: 'unknown' }; }
+        try { res = await send({ channel, to: aud.kind, target: aud.kind === 'owner' ? null : aud.id, audience: aud, text: outgoing }); } catch { res = { status: 'unknown' }; }
         const status = deliveryStatusOf(res);
         const outcome = speechOutcomeOfDelivery(status) ?? 'delivery_unknown';
         let retcode = null;

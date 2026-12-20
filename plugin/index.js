@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { ALLOWED_HOST_TOOLS, PERCH_TOOLS } from '../src/toolsurface.js';
 import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
-import { perchSay, perchSticker } from '../src/toolsay.js';
+import { perchSay, perchSticker, guardOutgoingText, reportOutboundAudit } from '../src/toolsay.js';
 import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
@@ -228,7 +228,18 @@ export async function hostSend(qqState, config, payload) {
     if (scope === null) return { ok: false, why: 'bad-target' };
     const text = payload && typeof payload === 'object' ? payload.text : undefined;
     if (typeof text !== 'string' || text.trim() === '') return { ok: false, why: 'empty' };
-    const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments: [{ type: 'text', data: { text } }] };
+    // A1：hostSend 是最后兜底——任何绕过 perch_say 的直连云 client 也先过成品闸：硬禁 block（不发）、软规则降级、提示词回声打码。
+    // 提示词片段只认调用方随 payload 带来的可选 promptFragments（兼容别名 echoFragments）；非数组/坏项由 scrubEcho 忽略。
+    let guarded;
+    try {
+      const fragments = payload.promptFragments !== undefined ? payload.promptFragments : payload.echoFragments;
+      guarded = guardOutgoingText(text, { fragments });
+    } catch {
+      guarded = { blocked: true, action: 'block', reasons: ['internal-error'], text: '', audit: { kind: 'outgate', action: 'block', reasons: ['internal-error'], chars: typeof text === 'string' ? text.length : 0, sample: '' } };
+    }
+    reportOutboundAudit(c.onOutboundAudit, guarded.audit);
+    if (guarded.blocked) return { ok: false, why: 'outgate-blocked', reasons: guarded.reasons.slice() };
+    const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments: [{ type: 'text', data: { text: guarded.text } }] };
     const r = await client.sendEnvelope(envelope);
     if (r && r.ok === true && r.result) return r.result;
     return { ok: false, why: r && typeof r.why === 'string' && r.why !== '' ? r.why : 'send-failed' };
@@ -298,6 +309,9 @@ function toolDeps(config, exec, qqState, lookMemo) {
     lookWindow: c.lookWindow,
     lookBlacklist: c.lookBlacklist,
     lookSeen: lookMemo ? lookMemo.seen : (Array.isArray(c.lookSeen) ? c.lookSeen : []),
+    // A1：调用方可选注入提示词片段与脱敏审计回调（perch_say 出站闸用；无则行为不变）。
+    promptFragments: c.promptFragments,
+    onOutboundAudit: typeof c.onOutboundAudit === 'function' ? c.onOutboundAudit : undefined,
   };
 }
 
