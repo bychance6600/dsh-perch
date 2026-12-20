@@ -10,8 +10,8 @@ import { applyLegacyImport } from '../../src/ledgerimport.js';
 import { acquireMigrationLock, releaseMigrationLock, lockInfo } from '../../src/migrationstate.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const child = fileURLToPath(new URL('../fixtures/migrationfault-child.mjs', import.meta.url));
-const verifier = fileURLToPath(new URL('../fixtures/migrationfault-verifier.mjs', import.meta.url));
+const child = fileURLToPath(new URL('../../tools/fixtures/migrationfault-child.mjs', import.meta.url));
+const verifier = fileURLToPath(new URL('../../tools/fixtures/migrationfault-verifier.mjs', import.meta.url));
 const legacyCli = fileURLToPath(new URL('../../tools/migrate-legacy.mjs', import.meta.url));
 const EVAL = { retrieval: { retrievalMeetsThreshold: true, keyEventCoverageMeets: true }, selfRelation: { selfEvidence: true, relationEvidence: true }, continuity: { pairedDiffs: [{ category: 'c', lowerBound: -0.02 }] } };
 const ev = (over = {}) => ({ id: 'ev_1', v: 1, ts: '2026-11-02T12:12:27.903Z', type: 'utterance', source: 'system', text: '原文', refs: [], ...over });
