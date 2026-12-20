@@ -141,17 +141,15 @@ test('③ deliveryflow toolDeps 直通（apply→perch_say）：config.groupInpu
 });
 
 // B7 挂账清单（评估结论，不硬造接口）：
-// - outboundchain.buildFollowup / followupTimeout 是纯编排，口径与 schedulehost/wake 兼容（buildFollowup 需调用方给 contextInput.ts，
-//   followupTimeout 严格 > 300000 才算超时），可原样复用；但真实调用方只能是宿主定时→agent.followup（B7），本卡没有真实调用方，
-//   不为“静态可达”而 import（outboundchain.deliverOutbound 主体按裁决也不接）。
-// - wake.js 的 perch-wake 组装/超时判定、schedulehost 的 planDay/tickWake/preFollowupRecheck/selectContextForClaim/settleWorldScreen、
-//   scheduler 的排期决策均随 B7 的 60s tick + 真实 followup 接入；本卡只接启动 interrupted 补写（上面 ②）与 toolDeps/ownturn（③）。
-test('④ B7 挂账边界：apply 不启动真实定时器、不直调宿主 followup；wake/outboundchain 未硬接；依赖三字段仍空', () => {
+// - 2026-12-20 不可达模块审计：旧出站编排 outboundchain（与 toolsay 重复）与旧叫醒消息构造 wake（由 ownturn 取代）已清理退役。
+// - schedulehost 的 planDay/tickWake/preFollowupRecheck/selectContextForClaim/settleWorldScreen、ownturn 的 own-turn 口径与
+//   scheduler 的排期决策仍随 B7 的 60s tick + 真实 followup 接入；本卡只接启动 interrupted 补写（上面 ②）与 toolDeps/ownturn（③）。
+test('④ B7 挂账边界：apply 不启动真实定时器、不直调宿主 followup；旧出站编排不进 plugin；依赖三字段仍空', () => {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   for (const k of ['dependencies', 'peerDependencies', 'devDependencies']) assert.deepEqual(pkg[k], {}, k);
   const idx = readFileSync(new URL('../../plugin/index.js', import.meta.url), 'utf8');
   assert.equal(/\bsetInterval\s*\(/.test(idx), false, '真实 60s tick 挂 B7');
   assert.equal(/\.followup\s*\(/.test(idx), false, '宿主 agent.followup 真调用挂 B7');
-  assert.equal(idx.includes("from '../src/wake.js'") || idx.includes("from '../src/outboundchain.js'"), false, 'wake/followup 组装无真实调用方前不硬接');
+  assert.equal(idx.includes('outboundchain'), false, '旧出站编排（已退役）不进 plugin');
   assert.ok(idx.includes('interruptedClaims(') && idx.includes('recoverInterruptedWakes('), 'schedulehost 启动补写已接');
 });

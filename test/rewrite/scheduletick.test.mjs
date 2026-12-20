@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { validateEvent } from '../../src/event.js';
 import { resolveSchedulePolicy, scheduleDay, shouldWake } from '../../src/scheduler.js';
 import { makeWakeEvent } from '../../src/ownturn.js';
-import { WAKE_TIMEOUT_MS, wakeTimeoutVerdict } from '../../src/wake.js';
 import { settleRoam, DAILY_ROAM_QUOTA_MAX } from '../../src/sourcepolicy.js';
 import * as H from '../../src/schedulehost.js';
 
@@ -134,7 +133,6 @@ test('preFollowupRecheck / interruptedClaims / timeout 后 busy 仍阻塞', () =
   assert.deepEqual(H.interruptedClaims(null, { date: DATE, instanceId: INST }), []);
   const timeout = H.timeoutWake({ claimId: claim.id, ts: T0 + 300000 });
   okEvent(timeout, 'wake-outcome'); assert.deepEqual(timeout.tags, ['outcome:timeout']);
-  assert.equal(wakeTimeoutVerdict(WAKE_TIMEOUT_MS).timedOut, true); assert.equal(wakeTimeoutVerdict(WAKE_TIMEOUT_MS - 1).timedOut, false);
   const t1 = H.tickWake(tick({ minute: PLAN[1], nowMs: T0 + 60 * 60000, events: [claim.event, timeout], signals: { busy: true } }));
   assert.equal(t1.action, 'skip'); assert.equal(t1.why, 'busy');
   assert.equal(H.tickWake(tick({ minute: PLAN[1], nowMs: T0 + 60 * 60000, events: [claim.event, timeout] })).action, 'claim');

@@ -1,10 +1,9 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
-import { validateEvent } from '../../src/event.js'; import { roomTableCheck } from '../../src/roomstate.js';
+import { roomTableCheck } from '../../src/roomstate.js';
 import { scopeOfAudience, planBind, planSwap, planInboxAppend, planInboxDrain, planLateAppend, planRecover, indexRows, createRoomStore } from '../../src/roomtx.js';
-import { buildFollowup, followupTimeout, canStartNextTurn, deliverOutbound, lateReceipt, outcomeOf } from '../../src/outboundchain.js';
 import { DIAG_ALLOWED_FIELDS, buildDiagnosticPack, previewDiagnosticPack, saveDiagnosticPack, issuePrefill, submitIssue } from '../../src/diagpack.js';
-const NOW = '2026-12-16T10:00:00.000Z', OLD = '2026-12-16T09:00:00.000Z', T0 = Date.parse(NOW), evOk = (es) => es.every((e) => validateEvent(e).ok);
+const NOW = '2026-12-16T10:00:00.000Z', OLD = '2026-12-16T09:00:00.000Z', T0 = Date.parse(NOW);
 const tmp = (t) => { const d = mkdtempSync(join(tmpdir(), 'rt198-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
 test('roomtx: 纯计划 bind/swap/inbox/lateAppend/recover', () => {
   assert.equal(scopeOfAudience({ kind: 'group', id: 'g' }), 'group:g'); assert.equal(scopeOfAudience({ kind: 'person', id: 'p' }), 'private:p'); assert.equal(scopeOfAudience({ kind: 'owner', id: null }), null);
@@ -36,35 +35,6 @@ test('roomtx store: 落盘/校验/损坏/锁串行', async (t) => {
   await Promise.all([store.appendInbox('group:g', 1), store.appendInbox('group:g', 2)]); assert.equal((await store.drainInbox('group:g')).entries.length, 2); assert.equal(JSON.parse(readFileSync(file, 'utf8')).rows.length, 2);
   writeFileSync(file, '{bad'); assert.deepEqual(await store.bind('group:x', 'sx', 1), { ok: false, why: 'io' }); assert.deepEqual(await store.drainInbox('group:g'), { ok: false, why: 'io' }); assert.deepEqual(store.table(), []);
   writeFileSync(file, JSON.stringify({ version: 1, rows: [{ scope: 'g', sessionId: 'x', state: 'provisioning', epoch: 1, updatedAt: OLD }], inbox: {} })); assert.equal((await store.recover()).recover[0].action, 'resume'); assert.deepEqual(store.index(), { g: 'x' });
-});
-test('outboundchain: followup/超时/busy', () => {
-  const claim = { id: 'wake-opportunity:2026-12-16:1:inst', ts: NOW }, f = buildFollowup({ claim, wakeInput: { situation: '窗外下雨' }, contextInput: { candidates: [] } });
-  assert.equal(f.ok, true); assert.equal(f.followup.source, 'perch-wake'); assert.equal(f.followup.timeoutMs, 300000); assert.equal(f.followup.claimId, claim.id); assert.ok(f.followup.message.content.includes('窗外下雨')); assert.equal(f.events.length, 1); assert.equal(f.events[0].type, 'wake-context-selected'); assert.ok(evOk(f.events));
-  const f2 = buildFollowup({ claim, wakeInput: {}, contextInput: { candidates: [{ kind: 'open-plan', ref: 'plan:1' }] } }); assert.ok(f2.events[0].tags.includes('candidate:open-plan:plan:1'));
-  assert.equal(followupTimeout({ claimId: claim.id, followupStartedAt: T0, now: T0 + 300000 }).timedOut, false); const to = followupTimeout({ claimId: claim.id, followupStartedAt: T0, now: T0 + 300001 }); assert.equal(to.timedOut, true); assert.equal(to.event.type, 'wake-outcome'); assert.ok(to.event.tags.includes('outcome:timeout')); assert.ok(validateEvent(to.event).ok);
-  assert.equal(followupTimeout({ claimId: claim.id, followupStartedAt: 'bad', now: T0 }).why, 'bad-args'); assert.equal(canStartNextTurn({ busy: true }), false); assert.equal(canStartNextTurn({ busy: false }), true);
-});
-test('outboundchain: deliverOutbound 全链', async () => {
-  const draft = (o = {}) => ({ text: '你好呀', audience: { kind: 'owner', id: null }, via: 'perch_say', turnId: 't1', toolUseId: 'tu1', ...o });
-  const deps = (o = {}) => ({ events: [], outboundInput: { text: '你好呀', target: { scene: 'private', peerId: 'owner' } }, send: async () => ({ status: 'sent', messageId: 'm1' }), ...o });
-  const r = await deliverOutbound({ draft: draft(), deps: deps(), now: NOW });
-  assert.equal(r.ok, true); assert.equal(r.outcome, 'delivered'); assert.equal(r.messageId, 'm1'); assert.deepEqual(r.events.map((e) => e.id), ['tu1:intent', 'tu1:attempt', 'tu1:result']);
-  assert.equal(r.events[2].body, 'outcome:delivered'); assert.equal(r.events[1].body, r.events[0].body); assert.ok(r.events[1].body.includes('你好呀')); assert.ok(evOk(r.events));
-  const calls = [], appended = [], s2 = await deliverOutbound({ draft: draft({ toolUseId: 'tu2' }), deps: deps({ send: async (e) => { calls.push(e); return { status: 'failed', error: 'x', retcode: -1 }; }, append: (e) => appended.push(e) }), now: NOW });
-  assert.equal(s2.outcome, 'blocked_by_platform'); assert.ok(s2.events[2].tags.includes('retcode:-1')); assert.equal(calls.length, 1); assert.equal(appended.length, 3);
-  const resList = [[{ status: 'unknown' }, 'delivery_unknown'], [{ selfLoop: true, status: 'sent' }, 'delivery_unknown'], [undefined, 'delivery_unknown']];
-  for (const [i, [res, want]] of resList.entries()) { const x = await deliverOutbound({ draft: draft({ toolUseId: 'tu' + (10 + i) }), deps: deps({ send: async () => res }), now: NOW }); assert.equal(x.outcome, want); assert.equal(x.events[2].body, 'outcome:' + want); assert.ok(evOk(x.events)); }
-  const tr = [], rt = await deliverOutbound({ draft: draft({ toolUseId: 'tr1' }), deps: deps({ append: async (e) => tr.push(e.type), send: async () => { tr.push('send'); return { status: 'sent' }; } }), now: NOW }); assert.equal(rt.ok, true); assert.equal(rt.outcome, 'delivered'); assert.deepEqual(tr, ['speech-intent', 'delivery-attempt', 'send', 'delivery-result']);
-  const tr2 = [], thrown = await deliverOutbound({ draft: draft({ toolUseId: 'tuthrow' }), deps: deps({ append: async (e) => tr2.push(e.type), send: async () => { tr2.push('send'); throw new Error('boom'); } }), now: NOW }); assert.equal(thrown.ok, true); assert.equal(thrown.outcome, 'delivery_unknown'); assert.deepEqual(tr2, tr);
-  let scalled = 0; assert.deepEqual(await deliverOutbound({ draft: draft({ toolUseId: 'tf1' }), deps: deps({ append: async () => { throw new Error('disk'); }, send: async () => { scalled += 1; return { status: 'sent' }; } }), now: NOW }), { ok: false, why: 'io' }); assert.equal(scalled, 0);
-  const fr = await deliverOutbound({ draft: draft({ toolUseId: 'tf2' }), deps: deps({ append: async (e) => { if (e.type === 'delivery-result') throw new Error('disk'); }, send: async () => ({ status: 'failed', error: 'x' }) }), now: NOW }); assert.equal(fr.ok, false); assert.equal(fr.why, 'io'); assert.equal(fr.sent, true); assert.equal(fr.status, 'failed');
-  const rl = await deliverOutbound({ draft: draft(), deps: deps({ events: r.events }), now: NOW }); assert.equal(rl.outcome, 'silent'); assert.equal(rl.why, 'round-limit'); assert.deepEqual(rl.events, []);
-  const blocked = await deliverOutbound({ draft: draft({ text: '13800138000' }), deps: deps({ outboundInput: { text: '13800138000', target: { scene: 'private', peerId: 'owner' } } }), now: NOW }); assert.equal(blocked.outcome, 'blocked'); assert.equal(blocked.blockedBy, 'outgate'); assert.deepEqual(blocked.events, []);
-  const def = await deliverOutbound({ draft: draft(), deps: deps({ gates: { verdict: { allowed: false, reason: 'cooldown' } } }), now: NOW }); assert.equal(def.outcome, 'deferred_by_policy'); assert.deepEqual(def.events, []);
-  const sil = await deliverOutbound({ draft: draft(), deps: deps({ gates: { chosenSilence: true } }), now: NOW }); assert.equal(sil.outcome, 'chosen_silence'); assert.deepEqual(sil.events, []);
-  const no = await deliverOutbound({ draft: draft(), deps: deps({ send: undefined }), now: NOW }); assert.equal(no.ok, false); assert.equal(no.why, 'no-send');
-  assert.equal(outcomeOf('sent'), 'delivered'); assert.equal(outcomeOf('failed'), 'blocked_by_platform'); assert.equal(outcomeOf('unknown'), 'delivery_unknown');
-  const late = lateReceipt({ events: r.events, toolUseId: 'tu1', status: 'failed', ts: NOW }); assert.equal(late.ok, true); assert.equal(late.appended[0].type, 'delivery-corrected'); assert.ok(evOk(late.appended));
 });
 test('diagpack: 白名单/脱敏/截断/确认/issue', async () => {
   assert.ok(Object.isFrozen(DIAG_ALLOWED_FIELDS));
