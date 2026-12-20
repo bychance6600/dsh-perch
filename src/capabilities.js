@@ -6,6 +6,7 @@
  */
 import { assembleIdentity, DEFAULT_BRIEF, identityProblems } from './identity.js';
 import { fail } from './errors.js';
+import { contractPromptSection, rulePromptLeaks, rulesInventoryProblems } from './rules.js';
 
 export const CAPABILITIES = Object.freeze([
   '我手上有什么：能用的工具都列在这里，还有答应过、还悬着的事。',
@@ -46,16 +47,25 @@ export function capabilityList() {
  * brief === null 时用 DEFAULT_BRIEF。
  */
 export function buildIdentityDoc({ facts = [], brief = null, maxChars = 1600 } = {}) {
+  // rules 接线：契约层两条进提示词（只取 promptExposed），物理静默层一个字都不进来。
+  const inventory = rulesInventoryProblems();
+  if (inventory.length > 0) {
+    fail('E_BAD_ARGUMENT', '规则清单不完整，身份文档不装配', { context: { problems: inventory } });
+  }
   const base = assembleIdentity({
     facts,
     abilities: capabilityList(),
     brief: brief === null ? DEFAULT_BRIEF : brief,
     maxChars,
   });
-  const text = `${base}\n\n## 做事的方式\n${BREAK_ARMOR_RULES.map((item) => `- ${item}`).join('\n')}`;
+  const contract = contractPromptSection();
+  const text = `${base}${contract === '' ? '' : `\n\n${contract}`}\n\n## 做事的方式\n${BREAK_ARMOR_RULES.map((item) => `- ${item}`).join('\n')}`;
   const problems = identityProblems(text);
   if (problems.length > 0) {
     fail('E_BAD_ARGUMENT', '身份文档含不允许的内容', { context: { problems } });
+  }
+  if (rulePromptLeaks(text).length > 0) {
+    fail('E_BAD_ARGUMENT', '身份文档漏出了静默规则', { context: { problems: rulePromptLeaks(text) } });
   }
   return text;
 }

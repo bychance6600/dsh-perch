@@ -14,6 +14,8 @@ import { roundVerdict, stickerHourlySent } from './deliverysemantics.js';
 import { classifyOutput, scrubEcho, outboundAudit } from './outgate.js';
 import { advanceOutgoing, audienceKeyOf, outboundPoolOf, targetOfAudience } from './outboundwire.js';
 import { planDelivery } from './deliveryflow.js';
+import { scrubScaffold } from './scaffold.js';
+import { KNOWN_UNCERTAIN_PREFIX } from './outputcheck.js';
 const F = Object.freeze;
 export const SAY_TARGETS = F(['owner', 'person', 'group']);
 export const SAY_TOOL_WHY = F(['bad-args', 'bad-refs', 'denied', 'internal', 'no-conversation', 'sticker-unsupported', 'unknown-sticker', 'hourly-limit', 'no-sticker', 'blocked-outgate']);
@@ -33,6 +35,23 @@ export function guardOutgoingText(text, options = {}) {
     if (v.action === 'block') return { blocked: true, action: 'block', reasons, text: '', audit: outboundAudit(text, v), echo: null };
     let outgoing = v.text;
     if (typeof outgoing !== 'string') return blockedFallback(original);
+    // 第 3 层 scaffold 接线：外发前精确剥除脚手架（DSML 块 / 工具汇报口吻 / 括号旁白）。
+    // 只有 strip/block 才动文本：pass 保持 outgate 产出的原文，不引入无谓的归一化改写；纯脚手架整条不发、不留原文。
+    // outputcheck 的「（我不确定）」是上游给她的话加的合法前缀（toolsay→hostSend 会二次过闸），先摘下、剥完再放回，不当作旁白。
+    let uncertainPrefix = '';
+    let scaffoldBody = outgoing;
+    if (scaffoldBody.startsWith(KNOWN_UNCERTAIN_PREFIX)) { uncertainPrefix = KNOWN_UNCERTAIN_PREFIX; scaffoldBody = scaffoldBody.slice(uncertainPrefix.length); }
+    if (scaffoldBody !== '') {
+      const scaffold = scrubScaffold(scaffoldBody);
+      if (scaffold.action === 'block') {
+        const scr = [...reasons, 'scaffold'];
+        return { blocked: true, action: 'block', reasons: scr, text: '', audit: outboundAudit(original, { action: 'block', reasons: scr, text: '' }), echo: null };
+      }
+      if (scaffold.action === 'strip') {
+        if (typeof scaffold.text !== 'string' || scaffold.text.trim() === '') return blockedFallback(original);
+        outgoing = uncertainPrefix + scaffold.text;
+      }
+    }
     let fragments; let used; let budget;
     try {
       const o = options !== null && (typeof options === 'object' || typeof options === 'function') ? options : {};

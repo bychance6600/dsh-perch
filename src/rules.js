@@ -155,6 +155,33 @@ export function canBeHangingQuestion(text) {
   } catch { return false; }
 }
 
+/** 契约层两条规则的提示词短句（自然语句，不写成可背诵的禁令；不含物理静默条目）。 */
+export const CONTRACT_PROMPT_LINES = Object.freeze({
+  'no-numeric-relationship': '关系不记成分数，也不画进度。',
+  'external-not-overwrite-self': '外面听来的话，不会直接改掉我说过的自己；要认，得我自己开口，带着出处，能查，也能收回。',
+});
+
+/** 只取「进提示词」的规则（promptExposed）对应的短句，按 RULES 顺序；物理静默条目不在此；永不抛。 */
+export function contractPromptLines() {
+  try {
+    const lines = [];
+    for (const id of promptExposedRules()) {
+      const line = CONTRACT_PROMPT_LINES[id];
+      if (isString(line) && line !== '') lines.push(line);
+    }
+    return lines;
+  } catch { return []; }
+}
+
+/** 契约层的提示词节（有短句才有节）；永不抛。 */
+export function contractPromptSection() {
+  try {
+    const lines = contractPromptLines();
+    if (lines.length === 0) return '';
+    return ['## 做事的分寸', ...lines.map((line) => `- ${line}`)].join('\n');
+  } catch { return ''; }
+}
+
 /** 文本是否漏出物理静默条目的关键词；命中返回规则 id（去重保序）；非串 → []；永不抛。 */
 export function rulePromptLeaks(text) {
   const leaked = [];

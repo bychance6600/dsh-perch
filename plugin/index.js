@@ -38,6 +38,7 @@ import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
 import { buildIdentityDoc } from '../src/capabilities.js';
 import { formatTimeLine } from '../src/timenow.js';
 import { herRootOf, herActiveBinding, ensureHerHome } from '../src/herhome.js';
+import { affectPresentation, presentLine } from '../src/affectpresent.js';
 
 // core-229：挂载期 bootstrap 要用 workspaceRegistry/sessionController，必须声明依赖让 cordis 等到服务就绪再 apply
 // （真机 rc.4 实测：不写进 inject 时 apply 瞬间 ctx.get 两者皆 undefined，ensureHerHome 以 no-workspace-registry 静默降级）。
@@ -134,6 +135,41 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
         } catch { c = config; }
         return buildIdentityPrompt({ config: c, brief });
       }, interpolate: false,
+    });
+  } catch { return null; }
+}
+
+/** 补丁 4 · 情绪呈现接线：经可信 reader 过滤后只呈现她自己的证词与时间（不标签、不推算当前）。
+ *  无账本配置 / 无 reader / 呈现失败 → ''；有证词才返回节。 */
+export const AFFECT_SECTION_NAME = 'perch:affect';
+export const AFFECT_SECTION_ORDER = 110;
+export function presentAffectPrompt(config = {}) {
+  try {
+    const c = plainObj(config) ? config : {};
+    if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return '';
+    const acc = readerForRequest(null, c);
+    if (!acc || !acc.reader) return '';
+    const events = readEvents(c.ledgerFile);
+    const pres = affectPresentation(events, acc.reader, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now() });
+    if (!pres || pres.ok !== true) return '';
+    const lines = [];
+    for (const item of [...pres.then, ...pres.later, ...pres.regulation]) {
+      const line = presentLine(item);
+      if (line && line.ok === true && typeof line.text === 'string' && line.text !== '') lines.push(`- ${line.text}`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 我说过的心里话', ...lines].join('\n');
+  } catch { return ''; }
+}
+/** 仅当配置了账本才向宿主 systemPrompt 注册此节（无账本时保持既有 section 列表不变）。 */
+export function registerAffectPrompt(ctx, config = {}) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.section !== 'function') return null;
+    if (typeof config.ledgerFile !== 'string' || config.ledgerFile === '') return null;
+    return sp.section({
+      name: AFFECT_SECTION_NAME, order: AFFECT_SECTION_ORDER, interpolate: false,
+      text: (context) => (isPerchSessionContext(context, config) ? presentAffectPrompt(config) : ''),
     });
   } catch { return null; }
 }
@@ -944,6 +980,7 @@ function mount(ctx, config = {}) {
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
   registerTimePrompt(ctx, config);
+  registerAffectPrompt(ctx, config);
   // core-228 挂载期 bootstrap：自动确保「她的家」工作区 +「跟她说话」会话 + rooms 绑定；失败降级不阻断。agent/created 若在绑定落盘前触发，先存着，收尾后补 restrict。
   const pendingAgents = []; let bootstrapped = false;
   const BOOT_RETRY_DELAYS = [150, 400, 800, 1500, 3000];
