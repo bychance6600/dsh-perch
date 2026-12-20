@@ -3,7 +3,8 @@
  *
  * - 情绪 / 场景标签只认封闭词表（8 + 8），命名空间 `emotion:<值>` / `scene:<值>`；
  *   其它标签（promise / milestone / diary …）不归这里管。
- * - 内容哈希：NFKC → trim → 空白折叠为单空格 → 小写，再 sha256，带 `sha256:` 前缀。
+ * - 内容哈希 normalizedTextHash：NFKC → trim → 空白折叠为单空格 → 小写，再 sha256，带 `sha256:` 前缀。
+ *   与 materialunit.contentHash（素材短摘要：不规范化、取 sha256 前 16 位、无前缀、不抛）同名旧称不同义，已改名区分。
  * - 实体别名表：只从账本事件里的 entity-alias-confirmed / rejected 确定性拼出来，
  *   按 seq 升序，后写覆盖、rejected 删除；坏 body 进 problems 不抛。
  * - 纯函数：不读时钟、不碰 fs、不调模型、不改入参；同输入同输出。
@@ -62,12 +63,14 @@ export function indexTagProblems(tags) {
 }
 
 /**
- * 内容哈希：对规范化文本（NFKC → trim → 空白折叠为单空格 → 小写）求 sha256。
+ * 规范化文本的内容哈希（完整摘要）：对规范化文本（NFKC → trim → 空白折叠为单空格 → 小写）求 sha256。
  * 返回 `'sha256:' + 64 位小写十六进制`；body 非字符串 → E_BAD_ARGUMENT。
+ * 只用于 episode 去重等「文本内容寻址」，与 materialunit.contentHash 不同义：那个不规范化、对任意值原样取
+ * sha256 前 16 位、无前缀、永不抛，只服务于素材去重键（material.contentHash / dedupeKey）与短引用。
  */
-export function contentHash(body) {
+export function normalizedTextHash(body) {
   if (typeof body !== 'string') {
-    fail('E_BAD_ARGUMENT', `contentHash：body 必须是字符串，收到 ${typeof body}`);
+    fail('E_BAD_ARGUMENT', `normalizedTextHash：body 必须是字符串，收到 ${typeof body}`);
   }
   const normalized = body
     .normalize('NFKC')

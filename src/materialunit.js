@@ -48,7 +48,12 @@ export function canonicalUrl(url) {
   } catch { return null; }
 }
 
-/** sha256 hex 前 16 位；字符串原样，非串基本类型 String，对象 JSON.stringify（失败/undefined → ''）；永不抛。 */
+/**
+ * 素材短摘要：sha256 hex 前 16 位；字符串原样，非串基本类型 String，对象 JSON.stringify（失败/undefined → ''）；永不抛。
+ * 只用于素材去重与短引用（material.contentHash 字段、dedupeKey 的 `h:` key、textperceive 的 drillRef 尾段）；
+ * 不规范化、不抛错、无 `sha256:` 前缀、不是完整摘要。与 indexing.normalizedTextHash（NFKC+trim+折叠+小写后的
+ * 完整 sha256，带 `sha256:` 前缀，非字符串抛 E_BAD_ARGUMENT，只供 episode 文本去重）同名旧称不同义，已分开命名。
+ */
 export function contentHash(value) {
   let s = '';
   try {

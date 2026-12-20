@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
-  EMOTION_TAGS, SCENE_TAGS, indexTagProblems, contentHash, aliasTable, expandAliases,
+  EMOTION_TAGS, SCENE_TAGS, indexTagProblems, normalizedTextHash, aliasTable, expandAliases,
 } from '../../src/indexing.js';
 import { isPerchError } from '../../src/errors.js';
 
@@ -67,23 +67,23 @@ test('indexTagProblems：越界 / 空值 / 非字符串 / 非数组都报且不�
   }
 });
 
-test('contentHash：规范化后同哈希，格式 sha256:64hex，不同内容不同哈希', () => {
-  const a = contentHash('  今天  去公园\n散步  ');
-  const b = contentHash('今天 去公园 散步');
+test('normalizedTextHash：规范化后同哈希，格式 sha256:64hex，不同内容不同哈希', () => {
+  const a = normalizedTextHash('  今天  去公园\n散步  ');
+  const b = normalizedTextHash('今天 去公园 散步');
   assert.equal(a, b, '空白差异归一');
   assert.match(a, /^sha256:[0-9a-f]{64}$/);
-  assert.equal(contentHash('ＡＢＣ'), contentHash('abc'), 'NFKC 全角 + 小写');
-  assert.equal(contentHash('Hello\tWorld'), contentHash('hello world'));
-  assert.equal(contentHash('ａｂｃ　ｄｅｆ'), contentHash('ABC def'));
-  assert.equal(contentHash(''), contentHash('   '), '空串与纯空白同哈希');
-  assert.notEqual(contentHash('今天去公园'), contentHash('今天去公园了'));
-  assert.notEqual(contentHash('abc'), contentHash('abd'));
+  assert.equal(normalizedTextHash('ＡＢＣ'), normalizedTextHash('abc'), 'NFKC 全角 + 小写');
+  assert.equal(normalizedTextHash('Hello\tWorld'), normalizedTextHash('hello world'));
+  assert.equal(normalizedTextHash('ａｂｃ　ｄｅｆ'), normalizedTextHash('ABC def'));
+  assert.equal(normalizedTextHash(''), normalizedTextHash('   '), '空串与纯空白同哈希');
+  assert.notEqual(normalizedTextHash('今天去公园'), normalizedTextHash('今天去公园了'));
+  assert.notEqual(normalizedTextHash('abc'), normalizedTextHash('abd'));
 });
 
-test('contentHash：非字符串抛 E_BAD_ARGUMENT', () => {
+test('normalizedTextHash：非字符串抛 E_BAD_ARGUMENT', () => {
   for (const bad of [null, undefined, 123, {}, ['a'], true]) {
     assert.throws(
-      () => contentHash(bad),
+      () => normalizedTextHash(bad),
       (err) => isPerchError(err) && err.code === 'E_BAD_ARGUMENT',
     );
   }

@@ -1,11 +1,11 @@
 /**
  * 第 2 层 · 翻旧事 · episode 边界 + 内容去重 + 按 episode 聚合排序。
  * episodeMap：split 开新 episode，link 显式覆盖（两遍，前向 link 不被覆盖），坏 body 进 problems，永不抛。
- * dedupeHits：按 body 的 contentHash 去重，同哈希只留第一条；找不到事件 / 空 body 原样保留，永不抛。
+ * dedupeHits：按 body 的 normalizedTextHash（规范化正文的完整 sha256）去重，同哈希只留第一条；找不到事件 / 空 body 原样保留，永不抛。
  * aggregateByEpisode：按 bySeq 聚组（孤立 hit 自成 `#seq:<seq>` 组），组排序 = 最高分↓ → ts↓（坏时间最后）→ id↑；纯函数，不改入参。
  */
 import { fail } from './errors.js';
-import { contentHash } from './indexing.js';
+import { normalizedTextHash } from './indexing.js';
 
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object') return false;
@@ -69,7 +69,7 @@ export function episodeMap(events) {
   return { bySeq, problems };
 }
 
-/** 内容去重：新数组保持原顺序，同 contentHash 只留第一条；找不到事件 / 空 body 原样保留；永不抛。 */
+/** 内容去重：新数组保持原顺序，同 normalizedTextHash 只留第一条；找不到事件 / 空 body 原样保留；永不抛。 */
 export function dedupeHits(events, hits) {
   if (!Array.isArray(hits)) return [];
   const eventBySeq = new Map();
@@ -95,7 +95,7 @@ export function dedupeHits(events, hits) {
         out.push(hit);
         continue;
       }
-      const hash = contentHash(body);
+      const hash = normalizedTextHash(body);
       if (seen.has(hash)) continue;
       seen.add(hash);
       out.push(hit);
