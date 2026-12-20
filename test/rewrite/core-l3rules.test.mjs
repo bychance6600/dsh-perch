@@ -2,11 +2,12 @@
 // 只用合成文本与临时账本；不触模型、不连 QQ、不写真数据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   apply, hostSend, AFFECT_SECTION_NAME, presentAffectPrompt,
+  AFFECT_EVENTS_CACHE_MAX, affectEventsCacheStats, clearAffectEventsCache,
 } from '../../plugin/index.js';
 import { buildIdentityDoc } from '../../src/capabilities.js';
 import {
@@ -30,16 +31,17 @@ function mount(t, cfgExtra = {}, opts = {}) {
     inbox: {},
   }));
   const seen = { sections: [], routes: [], tools: [] };
+  const cleanups = []; // effect 返回的清理函数；dispose 用例手动执行它们
   const ctx = {
     webServer: { register(r) { seen.routes.push(r); return off; } },
     systemPrompt: { section(s) { seen.sections.push(s); return off; }, context() { return off; } },
     tools: { register(tool) { seen.tools.push(tool); return off; }, guard() { return off; } },
-    effect(fn) { return fn(); },
+    effect(fn) { const r = fn(); if (typeof r === 'function') cleanups.push(r); return r; },
     ...(opts.ctx || {}),
   };
   const config = { root, ...(typeof opts.setup === 'function' ? opts.setup(root) : {}), ...cfgExtra };
   apply(ctx, config);
-  return { root, seen, config, ctx };
+  return { root, seen, config, ctx, cleanups };
 }
 
 test('rules → 身份提示词：只有契约层两条进提示词，物理静默层一个字不进；走 apply 注册的 section', (t) => {
@@ -150,4 +152,95 @@ test('affectpresent → 提示词读呈现：先按 reader 过滤，只出她自
   // 无账本不注册（既有 identity-wiring 的 section 列表保持）
   const plain = mount(t, {});
   assert.equal(plain.seen.sections.some((s) => s.name === AFFECT_SECTION_NAME), false);
+});
+
+// ── core-237 NOTE 加固（wire/harden-237-239）：缓存收窄 + 容量/生命周期，及两条负向降级回归 ──
+/** 合成账本（测试临时目录）：noise 条她自己的普通话语 + 一条 her 情绪证词（+ 可选末尾一条他人证词）。 */
+function writeAffectLedger(file, { noise = 0, id = 'aff-1', body = '有点累', tailSource = 'her' } = {}) {
+  const base = { turn_id: 't1', refs: [], tags: [], ts: '2026-12-16T10:00:00.000Z', audience: { kind: 'public', id: null } };
+  const lines = [];
+  for (let i = 1; i <= noise; i += 1) {
+    lines.push(JSON.stringify({ ...base, seq: i, id: `noise-${i}`, type: 'utterance', body: `无关的流水账第${i}条`, source: { kind: 'her', person_id: null } }));
+  }
+  lines.push(JSON.stringify({ ...base, seq: noise + 1, id, type: 'affect-report', body, source: { kind: 'her', person_id: null }, self_hash: `tail-${id}` }));
+  if (tailSource === 'owner') {
+    lines.push(JSON.stringify({ ...base, seq: noise + 2, id: 'aff-owner-tail', type: 'affect-report', body: '这不是她的证词', source: { kind: 'owner', person_id: null }, self_hash: 'tail-owner' }));
+  }
+  writeFileSync(file, lines.join('\n') + '\n', 'utf8');
+}
+
+test('affect 缓存只驻留证词子集：大账本（1200 条普通事件 + 1 条 her 证词 + 1 条他人证词）只缓存 1 条派生所需证词', (t) => {
+  clearAffectEventsCache();
+  const root = mkdtempSync(join(tmpdir(), 'perch-affcache-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'events.jsonl');
+  writeAffectLedger(file, { noise: 1200, id: 'aff-big', body: '账本很长但我只留该留的', tailSource: 'owner' });
+  const out = presentAffectPrompt({ ledgerFile: file, instanceId: 'inst-big' });
+  assert.ok(out.includes('账本很长但我只留该留的'));
+  assert.equal(out.includes('这不是她的证词'), false, '他人来源的证词不进呈现');
+  const stats = affectEventsCacheStats();
+  assert.equal(stats.size, 1);
+  assert.equal(stats.events, 1, '缓存的是证词子集（1 条），不是 1202 条整本账');
+  // 同一账本再组装：命中尾巴判鲜，仍不增长；追加一条 her 证词后只重读并缓存新子集
+  assert.ok(presentAffectPrompt({ ledgerFile: file, instanceId: 'inst-big' }).includes('账本很长'));
+  assert.equal(affectEventsCacheStats().events, 1);
+  appendFileSync(file, JSON.stringify({ seq: 1203, id: 'aff-big-2', type: 'affect-report', ts: '2026-12-16T11:00:00.000Z', body: '追加后仍只留证词', refs: [], tags: [], audience: { kind: 'public', id: null }, source: { kind: 'her', person_id: null }, self_hash: 'tail-2' }) + '\n', 'utf8');
+  const out2 = presentAffectPrompt({ ledgerFile: file, instanceId: 'inst-big' });
+  assert.ok(out2.includes('追加后仍只留证词'));
+  assert.equal(affectEventsCacheStats().events, 2);
+});
+
+test('affect 缓存多实例硬上限：20 个不同账本跨实例组装后条数 ≤ 上限（LRU 淘汰），dispose 清掉本实例条目', (t) => {
+  clearAffectEventsCache();
+  assert.ok(AFFECT_EVENTS_CACHE_MAX > 0 && AFFECT_EVENTS_CACHE_MAX <= 16);
+  // 20 个独立挂载实例各自带一个账本；未 dispose 时缓存也不得超过硬上限
+  const mounted = [];
+  for (let i = 0; i < 20; i += 1) {
+    const h = mount(t, { instanceId: `inst-many-${i}` }, {
+      setup(root) { const file = join(root, 'events.jsonl'); writeAffectLedger(file, { id: `aff-many-${i}`, body: `第${i}个实例的证词` }); return { ledgerFile: file }; },
+    });
+    const sec = h.seen.sections.find((s) => s.name === AFFECT_SECTION_NAME);
+    assert.ok(sec);
+    assert.ok(textOf(sec).includes(`第${i}个实例的证词`), `实例 ${i} 能读到自己的证词`);
+    mounted.push(h);
+  }
+  const stats = affectEventsCacheStats();
+  assert.equal(stats.size, AFFECT_EVENTS_CACHE_MAX, '条数封顶，不随实例线性增长');
+  assert.equal(stats.events, AFFECT_EVENTS_CACHE_MAX, '每个条目只含 1 条证词子集');
+  // dispose：只清本实例账本对应条目，不动其他实例
+  const dispose = (h) => { for (const fn of h.cleanups) { try { fn(); } catch { /* 清理不抛 */ } } };
+  dispose(mounted[19]);
+  assert.equal(affectEventsCacheStats().size, AFFECT_EVENTS_CACHE_MAX - 1, 'dispose 清掉最近使用实例的账本条目');
+  dispose(mounted[18]);
+  assert.equal(affectEventsCacheStats().size, AFFECT_EVENTS_CACHE_MAX - 2, '再 dispose 一个，继续按账本精确清理');
+  dispose(mounted[0]);
+  assert.equal(affectEventsCacheStats().size, AFFECT_EVENTS_CACHE_MAX - 2, '已被 LRU 淘汰的旧实例 dispose 是 no-op，不误删其他条目');
+});
+
+test('affect 负向：已配置 ledgerFile 但 reader 缺失/未认证 → 空串降级（section 仍注册、不吐任何证词）；同一账本有 reader 时正常出', (t) => {
+  clearAffectEventsCache();
+  const { root, seen } = mount(t, { instanceId: 'inst-noauth', authenticated: false }, {
+    setup(root) { const file = join(root, 'events.jsonl'); writeAffectLedger(file, { id: 'aff-noauth', body: '这句不该被念出来' }); return { ledgerFile: file }; },
+  });
+  const sec = seen.sections.find((s) => s.name === AFFECT_SECTION_NAME);
+  assert.ok(sec, '配置了 ledgerFile 仍注册 perch:affect');
+  assert.equal(textOf(sec), '', 'reader 缺失（config.authenticated=false）→ 空串');
+  const file = join(root, 'events.jsonl');
+  assert.equal(presentAffectPrompt({ ledgerFile: file, hostContext: { authenticated: false } }), '', '坏 hostContext → reader 缺失 → 空串');
+  assert.ok(presentAffectPrompt({ ledgerFile: file, instanceId: 'inst-ok' }).includes('这句不该被念出来'), '同一账本换合法 reader 正常出证词');
+});
+
+test('affect 负向：账本尾部不完整（半行，无换行）→ 空串降级，即便缓存里已有该账本的完整旧视图；同账本完整时正常', (t) => {
+  clearAffectEventsCache();
+  const { root, seen } = mount(t, { instanceId: 'inst-partial' }, {
+    setup(root) { const file = join(root, 'events.jsonl'); writeAffectLedger(file, { id: 'aff-partial', body: '尾部完整时的证词' }); return { ledgerFile: file }; },
+  });
+  const file = join(root, 'events.jsonl');
+  const sec = seen.sections.find((s) => s.name === AFFECT_SECTION_NAME);
+  assert.ok(sec);
+  assert.ok(textOf(sec).includes('尾部完整时的证词'), '完整账本正常');
+  assert.equal(affectEventsCacheStats().size, 1, '已进缓存');
+  appendFileSync(file, '{"seq":2,"id":"half-written', 'utf8'); // 写到一半的末行：无换行、非法 JSON
+  assert.equal(textOf(sec), '', '账本尾部不完整 → 空串降级，不命中旧缓存');
+  assert.equal(presentAffectPrompt({ ledgerFile: file, instanceId: 'inst-partial' }), '');
 });

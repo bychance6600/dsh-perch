@@ -51,6 +51,7 @@ import { resolveFfmpeg } from '../src/executor.js';
 import { PerchError } from '../src/errors.js';
 import { L2_REST_SECTIONS } from '../src/l2restpresent.js';
 import { filterVisible } from '../src/visibility.js';
+import { AFFECT_TYPES } from '../src/affect.js';
 
 // core-229：挂载期 bootstrap 要用 workspaceRegistry/sessionController，必须声明依赖让 cordis 等到服务就绪再 apply
 // （真机 rc.4 实测：不写进 inject 时 apply 瞬间 ctx.get 两者皆 undefined，ensureHerHome 以 no-workspace-registry 静默降级）。
@@ -189,17 +190,72 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
  *  无账本配置 / 无 reader / 呈现失败 → ''；有证词才返回节。 */
 export const AFFECT_SECTION_NAME = 'perch:affect';
 export const AFFECT_SECTION_ORDER = 110;
+/** 证词缓存（core-237 加固）：只存派生所需的「她的情绪证词」子集，不驻留整本账；LRU 容量硬上限，写入后超限即淘汰；
+ *  mount 的 dispose 清理自己账本对应的条目；独立调用 presentAffectPrompt 也受同一上限约束。 */
+export const AFFECT_EVENTS_CACHE_MAX = 8;
 const affectEventsCache = new Map();
+/** 只留 affectView 会看的类型且来源是 her 的事件（保序）；非 her / 其他类型在原始路径里也被 affectView 静默忽略。 */
+function affectSubsetOf(events) {
+  const out = [];
+  if (!Array.isArray(events)) return out;
+  for (const e of events) {
+    try {
+      if (e !== null && typeof e === 'object' && AFFECT_TYPES.includes(e.type) && e.source !== null && typeof e.source === 'object' && e.source.kind === 'her') out.push(e);
+    } catch { /* 坏条目跳过 */ }
+  }
+  return out;
+}
+function affectCacheSet(file, entry) {
+  if (affectEventsCache.has(file)) affectEventsCache.delete(file);
+  affectEventsCache.set(file, entry);
+  while (affectEventsCache.size > AFFECT_EVENTS_CACHE_MAX) {
+    const oldest = affectEventsCache.keys().next().value;
+    affectEventsCache.delete(oldest);
+  }
+}
+/** 清理缓存：给 file → 只清该账本；不给 → 全清。 */
+export function clearAffectEventsCache(file) {
+  try {
+    if (typeof file === 'string' && file !== '') { affectEventsCache.delete(file); l2EventsCache.delete(file); }
+    else if (file === undefined) { affectEventsCache.clear(); l2EventsCache.clear(); }
+  } catch { /* 清理不抛 */ }
+}
+/** 只读观测（测试用）：当前缓存条数、上限、缓存的事件总条数（缓存的是证词子集而非整本账）。 */
+export function affectEventsCacheStats() {
+  let events = 0;
+  for (const v of affectEventsCache.values()) events += Array.isArray(v.events) ? v.events.length : 0;
+  return { size: affectEventsCache.size, max: AFFECT_EVENTS_CACHE_MAX, events };
+}
 /** 每轮 assemble 都要读证词：按账本尾巴（字节数 + self_hash）判鲜，不每次全量重读；读不动返回 null。 */
 function affectEventsOf(file) {
   try {
     const tail = openLedger({ file }).tail();
     if (tail.partial) return null;
     const hit = affectEventsCache.get(file);
-    if (hit && hit.bytes === tail.bytes && hit.hash === tail.self_hash) return hit.events;
+    if (hit && hit.bytes === tail.bytes && hit.hash === tail.self_hash) {
+      affectEventsCache.delete(file); affectEventsCache.set(file, hit); // 命中即移到最近使用端
+      return hit.events;
+    }
+    const events = affectSubsetOf(readEvents(file));
+    affectCacheSet(file, { bytes: tail.bytes, hash: tail.self_hash, events });
+    return events;
+  } catch { return null; }
+}
+/** core-243 x core-244 兼容：L2 余下呈现需读全量事件（非 her 的 see/heard 等），不能复用 affect 的 her 子集缓存。
+ * 尾巴（bytes+self_hash）判鲜，LRU 上限 4；与 affect 缓存同生命周期（clearAffectEventsCache/卸载清理一并删）。 */
+const l2EventsCache = new Map();
+const L2_EVENTS_CACHE_MAX = 4;
+function l2EventsOf(file) {
+  try {
+    const tail = openLedger({ file }).tail();
+    if (tail.partial) return null;
+    const hit = l2EventsCache.get(file);
+    if (hit && hit.bytes === tail.bytes && hit.hash === tail.self_hash) { l2EventsCache.delete(file); l2EventsCache.set(file, hit); return hit.events; }
     const events = readEvents(file);
-    if (affectEventsCache.size > 16) affectEventsCache.clear();
-    affectEventsCache.set(file, { bytes: tail.bytes, hash: tail.self_hash, events });
+    if (!Array.isArray(events)) return null;
+    l2EventsCache.delete(file);
+    l2EventsCache.set(file, { bytes: tail.bytes, hash: tail.self_hash, events });
+    while (l2EventsCache.size > L2_EVENTS_CACHE_MAX) l2EventsCache.delete(l2EventsCache.keys().next().value);
     return events;
   } catch { return null; }
 }
@@ -247,7 +303,7 @@ export function presentL2RestPrompt(sectionId, config = {}) {
     if (!spec) return '';
     const acc = readerForRequest(null, c);
     if (!acc || !acc.reader) return '';
-    const events = affectEventsOf(c.ledgerFile);
+    const events = l2EventsOf(c.ledgerFile);
     if (!Array.isArray(events)) return '';
     const visible = filterVisible(acc.reader, events, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now() });
     if (!Array.isArray(visible)) return '';
@@ -1207,6 +1263,8 @@ function mount(ctx, config = {}) {
   const pendingAgents = []; let bootstrapped = false;
   const BOOT_RETRY_DELAYS = [150, 400, 800, 1500, 3000];
   let bootTimer = null; let bootTries = 0; let bootDisposed = false;
+  // core-237 加固：本实例账本的证词缓存条目随挂载的清理一起清（复用既有 disposer，不新增 effect/不改清理计数）。
+  const affectCacheFile = (() => { try { return config && typeof config.ledgerFile === 'string' && config.ledgerFile !== '' ? config.ledgerFile : null; } catch { return null; } })();
   const settleBootstrap = (out) => {
     bootstrapped = true;
     for (const a of pendingAgents.splice(0)) restrictAgent(a, config);
@@ -1226,7 +1284,7 @@ function mount(ctx, config = {}) {
     }).catch(() => { bootstrapped = true; });
   };
   runBootstrap();
-  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
+  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); if (affectCacheFile !== null) clearAffectEventsCache(affectCacheFile); }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };

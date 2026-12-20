@@ -9,7 +9,7 @@ import { search, isPerceptionEvent } from './search.js';
 import { isDiary, writeDiary, writeNote } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
 import { envelopeView } from './continuity.js';
 import { writeVerdict } from './writeguard.js';
-import { renderSelfStatements } from './render.js';
+import { renderSelfTestimony } from './render.js';
 import { visibleStatements } from './fade.js';
 import { ruleGates, revisionHistory } from './stance.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
@@ -45,7 +45,8 @@ const readerOk = (r) => { try { return isObj(r) && (r.viewer === 'owner' || r.vi
 function depsOf(deps) {
   if (!isObj(deps)) return { err: fail('denied', '现在不能写') };
   let raw;
-  try { raw = { file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants, allowedScopes: deps.allowedScopes }; }
+  // selfTestimonyImpl 仅供测试注入 render/visible 实现，用来证明证词管线的 fail-closed（生产调用不传）。
+  try { raw = { file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants, allowedScopes: deps.allowedScopes, selfTestimonyImpl: deps.selfTestimonyImpl }; }
   catch { return { err: fail('internal', INTERNAL_MSG) }; }
   if (typeof raw.file !== 'string' || raw.file === '') return { err: fail('internal', INTERNAL_MSG) };
   if (!readerOk(raw.reader)) return { err: fail('denied', '现在不能写') };
@@ -53,7 +54,7 @@ function depsOf(deps) {
   if (typeof now !== 'function') return { err: fail('internal', INTERNAL_MSG) };
   const tu = raw.toolUseId;
   return {
-    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], allowedScopes: raw.allowedScopes, recallTaintRefs: raw.recallTaintRefs,
+    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], allowedScopes: raw.allowedScopes, recallTaintRefs: raw.recallTaintRefs, selfTestimonyImpl: raw.selfTestimonyImpl,
     id: typeof tu === 'string' && tu.trim() !== '' ? `${tu}:result` : undefined,
   };
 }
@@ -195,7 +196,7 @@ const itemKind = (e, kind) => {
 
 const dateOfTs = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
 
-/** core-236：kind='revise' 的召回把改口记录渲染成「旧说法 → 新说法」（stance.revisionHistory）：
+/** core-239：kind='revise' 的召回把改口记录渲染成「旧说法 → 新说法」（stance.revisionHistory）：
  *  旧说法按 revise.refs 指回的自述原文取证，找不到原文如实写「旧说法找不到原文」；一次改口指多条旧说法 → 多行。
  *  返回 Map(reviseId → 证词文本)；无记录/失败 → null（调用方回落原文）。 */
 function reviseTestimonyOf(visible) {
@@ -218,7 +219,7 @@ function reviseTestimonyOf(visible) {
   } catch { return null; }
 }
 
-/** core-236：kind='refusal' 的召回按事件规则闸（stance.ruleGates）标注：她的拒绝后面没有被 revise 撤回 → 「还守着的拒绝」；
+/** core-239：kind='refusal' 的召回按事件规则闸（stance.ruleGates）标注：她的拒绝后面没有被 revise 撤回 → 「还守着的拒绝」；
  *  被撤回的 → 注明撤回它的 revise id（stance.revisionHistory 的连线）。非 her / 坏条目 → 不进 Map（回落原文）。 */
 function refusalTestimonyOf(visible) {
   try {
@@ -238,36 +239,38 @@ function refusalTestimonyOf(visible) {
   } catch { return null; }
 }
 
-/** 证词行的固定尾巴：`（日期，id）` 后可能跟状态注记（render.lineOf）。去掉注记后从最后一个 `（` 起取 `日期，id`。 */
-const TESTIMONY_WHY_NOT_SURE = '（当时说没想清楚）';
-function testimonyIdOf(line) {
-  let core = line;
-  if (core.endsWith(TESTIMONY_WHY_NOT_SURE)) core = core.slice(0, -TESTIMONY_WHY_NOT_SURE.length);
-  else { const revised = /（后来我改了：[^）]*）$/.exec(core); if (revised !== null) core = core.slice(0, revised.index); }
-  const open = core.lastIndexOf('（');
-  if (open < 0 || !core.endsWith('）')) return null;
-  const inner = core.slice(open + 1, -1);
-  const comma = inner.indexOf('，');
-  return comma < 0 ? null : inner.slice(comma + 1);
+/** fade 内部把异常收成 problems 里一条「…计算失败」（永不抛）；这里把它也当失败，不能当成「没有淡出」。 */
+function fadeComputationFailed(problems) {
+  return Array.isArray(problems) && problems.some((p) => isObj(p) && typeof p.why === 'string'
+    && (p.why.startsWith('陈述淡出计算失败') || p.why.startsWith('陈述可见性计算失败')));
 }
 
-/** core-236：`perch_recall` 的 kind='self' 走自我陈述渲染契约（render.renderSelfStatements → fade.statementFade）：
+/** core-239：`perch_recall` 的 kind='self' 走自我陈述渲染契约（render.renderSelfTestimony → fade.visibleStatements）：
  *  命中的自述以带日期的证词行回注（含「当时说没想清楚」/「后来我改了」）；已撤回的不再作为自述证词返回；
- *  被显式取代的旧陈述只在 query（topic）与正文有共同 bigram 时出。渲染失败 → null（调用方原样回落原文）。 */
-function selfTestimonyOf(visible, query) {
+ *  被显式取代的旧陈述只在 query（topic）与正文有共同 bigram 时出。
+ *  id↔证词对应直接取 render 的结构化 entries（不从展示文案反解析，标点/id 里有括号逗号也不受影响）。
+ *  任一环异常或 fade 自报计算失败 → null；调用方对 kind='self' 必须整路不出（fail-closed），绝不回退原话。
+ *  impl 仅供测试注入 render / visible 实现；生产走默认的 renderSelfTestimony / visibleStatements。 */
+export function selfTestimonyOf(visible, query, impl = null) {
   try {
+    const render = impl && typeof impl.render === 'function' ? impl.render : renderSelfTestimony;
+    const visibility = impl && typeof impl.visible === 'function' ? impl.visible : visibleStatements;
     // 行级不封顶：证词先全量渲染，最终回注长度仍由 recall 自己的 4000 字预算裁剪（预算只有一处，不双重截断）。
-    const rendered = renderSelfStatements(visible, { budgetChars: Number.MAX_SAFE_INTEGER, topic: query });
-    if (rendered === null || typeof rendered !== 'object' || !Array.isArray(rendered.lines)) return null;
+    const rendered = render(visible, { budgetChars: Number.MAX_SAFE_INTEGER, topic: query });
+    if (rendered === null || typeof rendered !== 'object') return null;
+    if (!Array.isArray(rendered.entries) || !Array.isArray(rendered.withdrawn)) return null;
     const lines = new Map();
-    for (const line of rendered.lines) {
-      if (typeof line !== 'string') continue;
-      const id = testimonyIdOf(line);
-      if (typeof id === 'string' && id !== '' && !lines.has(id)) lines.set(id, line);
+    for (const entry of rendered.entries) {
+      if (entry === null || typeof entry !== 'object') continue;
+      const { id, line } = entry;
+      if (typeof id !== 'string' || id === '' || typeof line !== 'string') continue;
+      if (!lines.has(id)) lines.set(id, line);
     }
-    const withdrawn = new Set(Array.isArray(rendered.withdrawn) ? rendered.withdrawn.filter((id) => typeof id === 'string') : []);
-    const vis = visibleStatements(visible, { topic: query });
-    const hidden = new Set(Array.isArray(vis.hidden) ? vis.hidden.filter((id) => typeof id === 'string') : []);
+    const withdrawn = new Set(rendered.withdrawn.filter((id) => typeof id === 'string'));
+    const vis = visibility(visible, { topic: query });
+    if (vis === null || typeof vis !== 'object' || !Array.isArray(vis.hidden) || !Array.isArray(vis.visible)) return null;
+    if (fadeComputationFailed(vis.problems)) return null;
+    const hidden = new Set(vis.hidden.filter((id) => typeof id === 'string'));
     return { lines, withdrawn, hidden };
   } catch { return null; }
 }
@@ -291,7 +294,10 @@ export function perchRecall(args, deps) {
     const hits = Array.isArray(res.results) ? res.results : [];
     const byId = new Map();
     for (const e of visible) if (isObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);
-    const testimony = kind === 'self' ? selfTestimonyOf(visible, a.query) : null;
+    const testimony = kind === 'self' ? selfTestimonyOf(visible, a.query, d.selfTestimonyImpl) : null;
+    // fail-closed（core-239）：证词 / 撤回 / 淡出过滤任一环算不出来，kind='self' 整路不出；不回退原话，
+    // 否则已撤回或已淡出的自述会借原文路径重新冒出来。
+    if (kind === 'self' && testimony === null) return { ok: true, items: [] };
     const reviseLines = kind === 'revise' ? reviseTestimonyOf(visible) : null;
     const refusalLines = kind === 'refusal' ? refusalTestimonyOf(visible) : null;
     const items = [];

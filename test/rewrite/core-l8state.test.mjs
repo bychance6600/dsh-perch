@@ -9,8 +9,9 @@ import { apply } from '../../plugin/index.js';
 import { ensureHerWorkspace, ensureTalkSession, herActiveBinding, HER_SCOPE } from '../../src/herhome.js';
 import { createRoomStore } from '../../src/roomtx.js';
 import { buildRoomCarryover } from '../../src/roomcarry.js';
-import { rotationEventsFile } from '../../src/roomwire.js';
+import { rotationEventsFile, beginRoomRotation, finishRoomRotation, applyProfileCache } from '../../src/roomwire.js';
 import { HEAT_TAINT_NOTE, BUDGET } from '../../src/rotation.js';
+import { estimateTokens } from '../../src/injectbudget.js';
 
 const tmp = (t) => { const d = mkdtempSync(join(tmpdir(), 'l8state-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
 const rootOf = (t) => join(tmp(t), '.dsh-perch');
@@ -277,4 +278,120 @@ test('真实挂载的 config.ledgerFile 透传：换房从真实账本路径取�
   assert.equal(rec.assembledTokens, 8); // '从这里读到的原文' 8 个汉字 → 8 tokens（estimateTokens）
   const raws = readLines(join(root, 'derived', 'room-split', 'raw-turns.jsonl'));
   assert.equal(raws.length, 1); assert.equal(raws[0].turn_id, 'flat-turn'); assert.equal(raws[0].content, '从这里读到的原文'); assert.equal(raws[0].tombstone, false);
+});
+
+// ── core-238 NOTE 加固（wire/harden-237-239）──
+test('体温层排除 deleted.refs 墓碑：已删除的自述原文不进体温层/预算/bodyTurns，与 writeSplitViews 的墓碑语义一致', async (t) => {
+  const root = rootOf(t); await seedOld(root, 'old-del', 1);
+  const events = [
+    ev(1, { id: 'del-1', turn_id: 't1', body: '已经删掉的自述原文' }),
+    ev(2, { type: 'deleted', action: 'do', body: '', refs: ['del-1'], source: { kind: 'system', person_id: null } }),
+    ev(3, { id: 'keep-3', turn_id: 't3', body: '留下来的原文' }),
+  ];
+  writeLedger(root, events);
+  const ctx = beginRoomRotation({
+    root, rows: createRoomStore({ root }).table(), scope: HER_SCOPE, fromSessionId: 'old-del', toSessionId: 'new-del', epoch: 2,
+  });
+  assert.equal(ctx.ok, true);
+  assert.deepEqual(ctx.heat.lines.map((l) => l.id), ['keep-3'], '墓碑指向的 del-1 不进体温层');
+  assert.equal(ctx.heat.lines.some((l) => String(l.text).includes('已经删掉')), false);
+  assert.equal(ctx.heat.tokens, estimateTokens('留下来的原文'));
+  assert.equal(ctx.record.bodyTurns, 1);
+  assert.equal(ctx.record.l1Tokens, ctx.heat.tokens);
+  assert.equal(ctx.record.assembledTokens, ctx.record.l0Tokens + ctx.record.l1Tokens);
+});
+
+test('store.swap 失败（CAS 冲突）：写 rotation-failed、不写任何完成产物、滞回状态不落盘也不消耗 armed；之后成功换房才落盘', async (t) => {
+  const root = rootOf(t); await seedOld(root, 'old-cas', 1);
+  const roomsFile = join(root, 'rooms', 'rooms.json');
+  const original = readFileSync(roomsFile, 'utf8');
+  let tampered = false;
+  // 在 beginRoomRotation 读 ratio 时模拟另一写者改了绑定：随后 store.swap 以真实 CAS 冲突失败。
+  const rotation = {
+    get ratio() {
+      if (!tampered) {
+        tampered = true;
+        const j = JSON.parse(readFileSync(roomsFile, 'utf8'));
+        j.rows.find((r) => r.state === 'active').sessionId = 'intruder-session';
+        writeFileSync(roomsFile, JSON.stringify(j), 'utf8');
+      }
+      return 0.92;
+    },
+    boundary: { closing: true, questionAnswered: true, noPendingActions: true },
+  };
+  const failed = await swapOnce(root, rotation, 'fail');
+  assert.equal(failed.ok, false);
+  assert.equal(failed.why, 'cas-conflict');
+  assert.deepEqual(readLines(rotationEventsFile(root)).map((x) => x.kind), ['rotation-started', 'rotation-failed']);
+  assert.equal(existsSync(join(root, 'rooms', 'rotation-state.json')), false, '失败不落滞回状态、不消耗 armed');
+  assert.equal(existsSync(join(root, 'rooms', 'carryover', 'fail-new-1.json')), false);
+  assert.equal(existsSync(join(root, 'rooms', 'residents.json')), false);
+  assert.equal(existsSync(join(root, 'derived', 'room-split')), false);
+  assert.equal(existsSync(join(root, 'rooms', 'profile-cache.json')), false);
+  assert.equal(createRoomStore({ root }).table().some((r) => r.sessionId === 'fail-new-1'), false, '失败换房未落新绑定');
+
+  // 恢复原绑定后重试：0.50 在滞回带（0.40–0.70）里 hysteresisState 原样保留 previousArmed。
+  // 失败那次若消耗了 armed（写成 false），这里会落 {armed:false}；没消耗（仍是默认 true）则落 {armed:true}。
+  writeFileSync(roomsFile, original, 'utf8');
+  const retry = await swapOnce(root, { ratio: 0.5, boundary: { closing: true, questionAnswered: true, noPendingActions: true } }, 'ok');
+  assert.equal(retry.ok, true); assert.equal(retry.swapped, true);
+  const log = readLines(rotationEventsFile(root));
+  assert.equal(log.some((x) => x.kind === 'rotation-completed'), true);
+  assert.deepEqual(readJson(join(root, 'rooms', 'rotation-state.json')), { armed: true, ratio: 0.5 }, '失败那次不消耗 armed，成功换房后才落滞回状态');
+  assert.ok(existsSync(join(root, 'rooms', 'carryover', 'ok-new-1.json')));
+});
+
+test('画像压缩/回滚写盘失败：不谎报 applied/rolledBack，带 writeFailed 且缓存文件不改', async (t) => {
+  const root = rootOf(t);
+  mkdirSync(join(root, 'rooms'), { recursive: true });
+  const cacheFile = join(root, 'rooms', 'profile-cache.json');
+  writeFileSync(cacheFile, JSON.stringify({ active: { style: 'v2' }, history: [{ style: 'v1' }] }), 'utf8');
+  const failIo = { writeAtomic: () => false };
+  const compressed = applyProfileCache(root, { profileCompress: { record: goodRecord(), next: { style: 'v3' } }, io: failIo });
+  assert.equal(compressed.ok, false);
+  assert.equal(compressed.applied, false);
+  assert.equal(compressed.writeFailed, true);
+  assert.equal(compressed.reason, 'profile-cache-write-failed');
+  assert.deepEqual(readJson(cacheFile), { active: { style: 'v2' }, history: [{ style: 'v1' }] }, '写盘失败时缓存保持原样');
+  const rolled = applyProfileCache(root, { profileRollback: true, io: failIo });
+  assert.equal(rolled.ok, false);
+  assert.equal(rolled.rolledBack, false);
+  assert.equal(rolled.writeFailed, true);
+  assert.equal(rolled.reason, 'profile-cache-write-failed');
+  assert.deepEqual(readJson(cacheFile), { active: { style: 'v2' }, history: [{ style: 'v1' }] }, '回滚写失败时缓存保持原样');
+  // 正常写盘（不注入）仍照旧成功：压缩 applied:true，回滚 rolledBack:true
+  const okc = applyProfileCache(root, { profileCompress: { record: goodRecord(), next: { style: 'v3' } } });
+  assert.equal(okc.ok, true); assert.equal(okc.applied, true);
+  assert.deepEqual(readJson(cacheFile), { active: { style: 'v3' }, history: [{ style: 'v1' }, { style: 'v2' }] });
+  const okr = applyProfileCache(root, { profileRollback: true });
+  assert.equal(okr.ok, true); assert.equal(okr.rolledBack, true);
+  assert.deepEqual(readJson(cacheFile), { active: { style: 'v2' }, history: [{ style: 'v1' }] });
+});
+
+test('派生笔记/成本/节省顺序写盘失败：writeAtomic 返回 false 记入 ctx.warnings，不静默吞掉；换房本身仍成功', async (t) => {
+  const root = rootOf(t); await seedOld(root, 'old-w', 1);
+  const failIo = { writeAtomic: () => false };
+  const rotation = {
+    io: failIo,
+    derivedNotes: [{ derived_from: 'e1', extractor_version: 'v1', confidence: 0.7, kind: 'note', text: '合成的派生笔记' }],
+    costs: [{ model: 'fixture-model', inputTokens: 10, outputTokens: 5, cacheHitTokens: 2, cost: 0.01, purpose: 'chat' }],
+    profileCompress: { record: goodRecord(), next: { style: 'v9' } },
+  };
+  const ctx = beginRoomRotation({ root, rows: createRoomStore({ root }).table(), scope: HER_SCOPE, fromSessionId: 'old-w', toSessionId: 'new-w', epoch: 2, rotation });
+  assert.equal(ctx.ok, true);
+  const fin = finishRoomRotation(ctx, { ok: true });
+  assert.equal(fin.ok, true); assert.equal(fin.success, true, '派生产物写失败不改变换房成功结果');
+  for (const w of ['split-notes-failed', 'split-costs-failed', 'profile-cache-write-failed']) {
+    assert.ok(ctx.warnings.includes(w), `warnings 应含 ${w}，实际 ${JSON.stringify(ctx.warnings)}`);
+  }
+  const split = join(root, 'derived', 'room-split');
+  assert.equal(existsSync(join(split, 'derived-notes.jsonl')), false);
+  assert.equal(existsSync(join(split, 'costs.jsonl')), false);
+  assert.equal(existsSync(join(split, 'cost-order.json')), false);
+  assert.equal(existsSync(join(root, 'rooms', 'profile-cache.json')), false);
+  // 没有被注入的其余成功产物照常走真实写盘
+  assert.equal(existsSync(join(root, 'rooms', 'residents.json')), true);
+  assert.equal(existsSync(join(split, 'raw-turns.jsonl')), true);
+  assert.ok(readLines(rotationEventsFile(root)).some((x) => x.kind === 'rotation-completed'));
+  assert.equal(readLines(rotationEventsFile(root)).some((x) => x.kind === 'rotation'), true);
 });

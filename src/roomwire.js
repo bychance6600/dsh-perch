@@ -69,12 +69,35 @@ function speakerOf(src) {
     return isStr(src.person_id) ? `${src.kind}:${src.person_id}` : src.kind;
   } catch { return null; }
 }
-/** 体温层数据源：账本里她说过的话（source.kind==='her' 的 utterance 原文），只映射字段，不改写、不摘要。 */
+/** 墓碑：type==='deleted' 的事件 refs 指到的 id。与 writeSplitViews 的删除语义同源（core-238）。 */
+function deletedIdsOf(events) {
+  const deleted = new Set();
+  for (const e of events) {
+    try { if (isObj(e) && e.type === 'deleted' && Array.isArray(e.refs)) for (const r of e.refs) if (typeof r === 'string') deleted.add(r); } catch { /* 坏项跳过 */ }
+  }
+  return deleted;
+}
+
+/** 可注入写盘：rotation.io.writeAtomic(file, text) 仅供测试注入故障；缺省走本模块 writeAtomic。 */
+function writerOf(rotation) {
+  try {
+    if (isObj(rotation) && isObj(rotation.io) && typeof rotation.io.writeAtomic === 'function') {
+      const io = rotation.io;
+      return (file, text) => io.writeAtomic(file, text);
+    }
+  } catch { /* 坏注入走默认 */ }
+  return writeAtomic;
+}
+
+/** 体温层数据源：账本里她说过的话（source.kind==='her' 的 utterance 原文），只映射字段，不改写、不摘要。
+ *  已删除（deleted.refs 墓碑）的自述原文不进体温层、不进预算与 bodyTurns（core-238）。 */
 function heatTurnsOf(events) {
+  const deleted = deletedIdsOf(events);
   const out = [];
   for (const e of events) {
     try {
       if (!isObj(e) || !isObj(e.source) || e.source.kind !== 'her' || e.type !== 'utterance') continue;
+      if (typeof e.id === 'string' && deleted.has(e.id)) continue;
       out.push({
         id: typeof e.id === 'string' ? e.id : null,
         text: typeof e.body === 'string' ? e.body : '',
@@ -94,6 +117,7 @@ function heatTurnsOf(events) {
  *   events 已读账本事件 | ratio(0..1) | turns | failure:true | manual:'owner' | boundary:{closing,questionAnswered,noPendingActions}
  *   suggestion:{refs,reason}（她的建议换房） | maxHeatTurns(2..4) | heatTurns | l0Items | l0Limit | residentPool | earlierCount
  *   carry:{persons,blindJudged,compressRun} | derivedNotes | costs | profileCompress:{record,next} | profileRollback:true
+ *   io:{writeAtomic(file,text)} 仅供测试注入派生产物写盘故障（缺省走真实 writeAtomic）
  * 返回 ctx（ok:false 时 finishRoomRotation 为 no-op）；永不抛、不阻断换房。
  */
 export function beginRoomRotation(input) {
@@ -124,13 +148,14 @@ export function beginRoomRotation(input) {
     // rotation：滞回（上次 armed 落 rooms/rotation-state.json）+ 触发判定（只有给了实测 ratio 才判水位；恢复性换房不因判定被阻断）
     let ratioOk = false, ratio;
     try { ratio = rotation.ratio; ratioOk = isRatio(ratio); } catch { ratioOk = false; }
-    let hyst = null, action = null;
+    let hyst = null, action = null, pendingRotationState = null;
     if (ratioOk) {
       const stateFile = path.join(root, 'rooms', 'rotation-state.json');
       const prev = readJsonSafe(stateFile);
       const previousArmed = isObj(prev) && typeof prev.armed === 'boolean' ? prev.armed : true;
       hyst = hysteresisState({ ratio, previousArmed });
-      if (hyst.ok) writeAtomic(stateFile, JSON.stringify({ armed: hyst.armed, ratio }));
+      // 滞回状态先只算不写：store.swap 成功后才由 finishRoomRotation 落盘；失败不消耗 armed（core-238）。
+      if (hyst.ok) pendingRotationState = { file: stateFile, text: JSON.stringify({ armed: hyst.armed, ratio }) };
       let turns = 0;
       try { const t = rotation.turns; if (typeof t === 'number' && Number.isFinite(t) && t >= 0) turns = t; } catch { turns = 0; }
       action = rotationAction({
@@ -205,6 +230,7 @@ export function beginRoomRotation(input) {
 
     Object.assign(ctx, {
       ok: true, root, scope, fromSessionId: from, toSessionId: to, epoch, now, trigger, boundaryBasis, rotation, events, evaluation,
+      pendingRotationState,
       carryPlan, decision: { action, hysteresis: hyst, suggestion, failClosed, manual },
       heat: { ok: heat.ok === true, lines: heatLines, holes: heatHoles, skippedLate: heatSkippedLate, tokens: l1Tokens },
       l0: { ok: l0.ok === true, kept: l0.ok === true ? l0.kept.length : 0, dropped: l0.ok === true ? l0.dropped.length : 0, tokens: l0Tokens },
@@ -219,17 +245,21 @@ export function beginRoomRotation(input) {
   return ctx;
 }
 
-/** 压缩画像缓存（rooms/profile-cache.json，有损缓存不是人格事实）：只认 cache-compress；accepted 才替换 active，旧版进 history。 */
-function applyProfileCache(root, rotation) {
+/** 压缩画像缓存（rooms/profile-cache.json，有损缓存不是人格事实）：只认 cache-compress；accepted 才替换 active，旧版进 history。
+ *  写盘失败不谎报成功：applied / rolledBack 置 false，带 writeFailed:true；收尾按 writeFailed 记 warning（core-238）。 */
+export function applyProfileCache(root, rotation) {
   let compress, rollback;
   try { compress = rotation.profileCompress; rollback = rotation.profileRollback === true; } catch { return null; }
   if (compress === undefined && rollback !== true) return null;
+  const write = writerOf(rotation);
   const stateFile = path.join(root, 'rooms', 'profile-cache.json');
   const cur = readJsonSafe(stateFile);
   const state = isObj(cur) && Array.isArray(cur.history) && (cur.active === null || isObj(cur.active)) ? { active: cur.active, history: cur.history } : { active: null, history: [] };
   if (rollback === true) {
     const rb = rollbackProfile(state);
-    if (rb.ok === true && rb.rolledBack === true) writeAtomic(stateFile, JSON.stringify(rb.state));
+    if (rb.ok === true && rb.rolledBack === true && !write(stateFile, JSON.stringify(rb.state))) {
+      return { ok: false, rolledBack: false, writeFailed: true, reason: 'profile-cache-write-failed' };
+    }
     return { ok: rb.ok === true, rolledBack: rb.rolledBack === true, reason: rb.reason ?? null };
   }
   if (!isObj(compress)) return { ok: false, reason: 'bad-compress' };
@@ -239,16 +269,18 @@ function applyProfileCache(root, rotation) {
   if (made.ok !== true) return { ok: false, reason: made.reason };
   const verdict = compressVerdict(made.record);
   const applied = applyCompress(state, next, verdict);
-  if (applied.ok === true && applied.applied === true) writeAtomic(stateFile, JSON.stringify(applied.state));
-  return { ok: applied.ok === true, decision: verdict.decision, applied: applied.ok === true ? applied.applied === true : false, isCompress: isCompressEvent(made.record) };
+  const isCompress = isCompressEvent(made.record);
+  if (applied.ok === true && applied.applied === true && !write(stateFile, JSON.stringify(applied.state))) {
+    return { ok: false, decision: verdict.decision, applied: false, isCompress, writeFailed: true, reason: 'profile-cache-write-failed' };
+  }
+  return { ok: applied.ok === true, decision: verdict.decision, applied: applied.ok === true ? applied.applied === true : false, isCompress };
 }
 
 /** 账本拆层视图（<root>/derived/room-split/）：账本事件 → 账本外 raw-turn log（带 tombstone 语义）；可选派生笔记/成本账本。 */
 function writeSplitViews(root, ctx) {
   const dir = path.join(root, 'derived', 'room-split');
   const events = Array.isArray(ctx.events) ? ctx.events : [];
-  const deleted = new Set();
-  for (const e of events) { if (isObj(e) && e.type === 'deleted' && Array.isArray(e.refs)) for (const r of e.refs) if (typeof r === 'string') deleted.add(r); }
+  const deleted = deletedIdsOf(events);
   const lines = [];
   for (const e of events) {
     try {
@@ -270,19 +302,20 @@ function writeSplitViews(root, ctx) {
   if (!writeAtomic(path.join(dir, 'raw-turns.jsonl'), lines.map((r) => JSON.stringify(r)).join('\n') + (lines.length ? '\n' : ''))) ctx.warnings.push('split-raw-write-failed');
   let rotation; try { rotation = ctx.rotation; } catch { rotation = null; }
   if (isObj(rotation)) {
+    const write = writerOf(rotation);
     try {
       if (Array.isArray(rotation.derivedNotes)) {
         const notes = [];
         for (const n of rotation.derivedNotes) { const m = makeDerivedNote(n); if (m.ok === true) notes.push(m.note); }
-        writeAtomic(path.join(dir, 'derived-notes.jsonl'), notes.map((n) => JSON.stringify(n)).join('\n') + (notes.length ? '\n' : ''));
+        if (!write(path.join(dir, 'derived-notes.jsonl'), notes.map((n) => JSON.stringify(n)).join('\n') + (notes.length ? '\n' : ''))) ctx.warnings.push('split-notes-failed');
       }
     } catch { ctx.warnings.push('split-notes-failed'); }
     try {
       if (Array.isArray(rotation.costs)) {
         const entries = [];
         for (const c of rotation.costs) { const m = costEntry(c); if (m.ok === true) entries.push(m.entry); }
-        writeAtomic(path.join(dir, 'costs.jsonl'), entries.map((c) => JSON.stringify(c)).join('\n') + (entries.length ? '\n' : ''));
-        writeAtomic(path.join(dir, 'cost-order.json'), JSON.stringify({ order: savingOrder() }));
+        if (!write(path.join(dir, 'costs.jsonl'), entries.map((c) => JSON.stringify(c)).join('\n') + (entries.length ? '\n' : ''))) ctx.warnings.push('split-costs-failed');
+        if (!write(path.join(dir, 'cost-order.json'), JSON.stringify({ order: savingOrder() }))) ctx.warnings.push('split-costs-failed');
       }
     } catch { ctx.warnings.push('split-costs-failed'); }
   }
@@ -306,8 +339,15 @@ export function finishRoomRotation(ctx, outcome = {}) {
         else ctx.warnings.push('carryover-write-failed');
       }
       if (isObj(ctx.residents)) { if (!writeAtomic(path.join(root, 'rooms', 'residents.json'), JSON.stringify(ctx.residents))) ctx.warnings.push('residents-write-failed'); }
+      // 滞回状态只在换房真正成功后落盘（core-238）：swap 失败走下面的 failed 分支，不消耗 armed、不写此文件。
+      if (isObj(ctx.pendingRotationState)) {
+        if (!writeAtomic(ctx.pendingRotationState.file, ctx.pendingRotationState.text)) ctx.warnings.push('rotation-state-write-failed');
+      }
       writeSplitViews(root, ctx);
-      try { applyProfileCache(root, ctx.rotation); } catch { ctx.warnings.push('profile-cache-failed'); }
+      try {
+        const profile = applyProfileCache(root, ctx.rotation);
+        if (isObj(profile) && profile.writeFailed === true) ctx.warnings.push('profile-cache-write-failed');
+      } catch { ctx.warnings.push('profile-cache-failed'); }
     }
     const ev = rotationEvent({
       phase: success ? 'completed' : 'failed', trigger: ctx.trigger, boundaryBasis: ctx.boundaryBasis, snapshotRefs: refs,

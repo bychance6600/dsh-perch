@@ -103,8 +103,9 @@ function collectGate(events, topic) {
   } catch { return null; }
 }
 
-/** 返回 `{ text, lines, cold, withdrawn, problems }`；永不抛，唯一例外是 budgetChars 非法（E_BAD_ARGUMENT）。 */
-export function renderSelfStatements(events, options = {}) {
+/** 渲染核心：在既有 `{ text, lines, cold, withdrawn, problems }` 之外同时产出与 lines 同序的 `entries: [{ id, line }]`。
+ *  永不抛，唯一例外是 budgetChars 非法（E_BAD_ARGUMENT）。 */
+function renderSelfCore(events, options = {}) {
   let budgetChars = 200;
   let relevance = null;
   let topic = null;
@@ -136,7 +137,7 @@ export function renderSelfStatements(events, options = {}) {
     candidates.push(statement);
   }
 
-  if (candidates.length === 0) return { text: COLD_TEXT, lines: [], cold: true, withdrawn, problems };
+  if (candidates.length === 0) return { text: COLD_TEXT, lines: [], entries: [], cold: true, withdrawn, problems };
 
   let ordered = candidates;
   if (typeof relevance === 'function') {
@@ -156,13 +157,27 @@ export function renderSelfStatements(events, options = {}) {
   }
 
   const lines = [];
+  const entries = [];
   let used = 0;
   for (const statement of ordered) {
     const line = lineOf(statement);
     const cost = lines.length === 0 ? line.length : line.length + 1;
     if (used + cost > budgetChars) break;
     lines.push(line);
+    entries.push({ id: statement.id, line });
     used += cost;
   }
-  return { text: lines.join('\n'), lines, cold: false, withdrawn, problems };
+  return { text: lines.join('\n'), lines, entries, cold: false, withdrawn, problems };
+}
+
+/** 既有公开契约不变：`{ text, lines, cold, withdrawn, problems }` 五个字段（不往里面塞新键）。永不抛，budgetChars 非法除外。 */
+export function renderSelfStatements(events, options = {}) {
+  const full = renderSelfCore(events, options);
+  return { text: full.text, lines: full.lines, cold: full.cold, withdrawn: full.withdrawn, problems: full.problems };
+}
+
+/** core-239 结构化证词对应：`entries: [{ id, line }]` 与 lines 同序等长，id 直接来自 statement.id，不从展示文案反解析。
+ *  其余字段与 renderSelfStatements 同源同值；永不抛，budgetChars 非法除外。 */
+export function renderSelfTestimony(events, options = {}) {
+  return renderSelfCore(events, options);
 }

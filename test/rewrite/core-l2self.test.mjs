@@ -1,4 +1,4 @@
-// core-236（L2 心智/自我陈述接线）：perch_recall(kind='self') → render.renderSelfStatements + fade.visibleStatements。
+// core-239（L2 心智/自我陈述接线，wire/harden-237-239 加固回归）：perch_recall(kind='self') → render.renderSelfTestimony + fade.visibleStatements。
 // 走 plugin apply 注册的真实 perch_recall.execute（假 ctx + 临时账本 + capture 真写入的合成事件）；不触模型、不联网、不写真实数据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
 import { herSpeak, observe, writeNote } from '../../src/capture.js';
+import { renderSelfStatements, renderSelfTestimony } from '../../src/render.js';
+import { perchRecall, selfTestimonyOf } from '../../src/toolnotes.js';
 
 const PUBLIC = { kind: 'public', id: null };
 const off = () => {};
@@ -153,4 +155,95 @@ test('预算/截断沿用 recall 的 4000 字上限：证词行变长导致截�
   // 预算用尽后的命中条目不回注文本（recall 既有行为：budget 0 → item 无 text）；有文本的每条都是证词行开头（尾部可能被预算截断）
   assert.ok(r.items.length <= 6);
   for (const item of r.items) if (item.text !== undefined) assert.ok(item.text.startsWith('- 你说过：「长话事'), '有文本的条目以证词行开头');
+});
+
+// ── core-239 NOTE 1 加固：id↔证词改取 render 侧结构化对应，不再从展示文案反解析 ──
+const stmt = (seq, id, body, extra = {}) => ({
+  seq, id, ts: `2026-12-0${Math.min(seq, 9)}T09:00:00.000Z`, type: 'think',
+  source: { kind: 'her', person_id: null }, tags: ['self-statement'], refs: ['r1'], body, ...extra,
+});
+
+test('结构化证词对应：renderSelfTestimony 的 entries 与 lines 同序等长、id 直接来自事件；旧 renderSelfStatements 五键形状逐字不变', () => {
+  const weirdId = 'id（甲），乙）';
+  const events = [
+    stmt(1, weirdId, '我说话总带括号（当时说没想清楚）'),
+    stmt(2, 's-2', '我平时不太确定', { tags: ['self-statement', 'unsure'] }),
+    stmt(3, 's-3', '这句后来收回', {}),
+    { seq: 4, id: 'w-1', type: 'think', ts: '2026-12-04T09:00:00.000Z', source: { kind: 'her', person_id: null }, tags: ['withdraw'], refs: ['s-3'], body: '' },
+  ];
+  const full = renderSelfTestimony(events);
+  assert.deepEqual(full.entries.map((e) => e.id), [weirdId, 's-2']);
+  assert.deepEqual(full.entries.map((e) => e.line), full.lines);
+  assert.deepEqual(full.withdrawn, ['s-3']);
+  assert.ok(full.lines[0].includes(`，${weirdId}）`), '正文里的状态注记字样只是正文，不影响结构化 id');
+  const legacy = renderSelfStatements(events);
+  assert.deepEqual(Object.keys(legacy).sort(), ['cold', 'lines', 'problems', 'text', 'withdrawn']);
+  assert.equal(legacy.text, full.text);
+  assert.deepEqual(legacy.lines, full.lines);
+  assert.deepEqual(legacy.withdrawn, full.withdrawn);
+  assert.deepEqual(legacy.problems, full.problems);
+  // 兼容回归：旧返回形状里没有 entries，调用方若拿到旧形状必须 fail-closed，不得回退到文案反解析
+  assert.equal(selfTestimonyOf(events, '括号', { render: renderSelfStatements }), null);
+});
+
+test('真实召回：事件 id/正文带括号逗号与状态注记字样时仍按结构化 id 替换成对应证词行；普通召回原话不变', async (t) => {
+  const h = mountRecall(t);
+  const src = seen(h, '括号那天');
+  const weirdId = 'mine（甲），乙）';
+  const body = '我习惯把话说成「（后来我改了：不是真的）」（当时说没想清楚）';
+  const written = writeNote({ file: h.file, id: weirdId, kind: 'self', body, refs: [src.id], audience: PUBLIC, now: day('11') });
+  assert.equal(written.id, weirdId);
+  const r = await h.call({ query: '习惯', kind: 'self' });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.items.map((i) => i.id), [weirdId]);
+  assert.equal(r.items[0].text, `- 你说过：「${body}」（2026-12-11，${weirdId}）`);
+  assert.deepEqual(Object.keys(r.items[0]).sort(), ['citable', 'id', 'text', 'truncated']);
+  const raw = await h.call({ query: '习惯' });
+  assert.equal(raw.items.find((i) => i.id === weirdId).text, body);
+});
+
+// ── core-239 NOTE 2 加固：self 证词管线异常 fail-closed ──
+test('selfTestimonyOf 注入异常：render / visible / fade 自报失败 / 缺 entries 一律 null，不返回半截过滤状态', () => {
+  const events = [stmt(1, 'a', '那句还在')];
+  const boom = () => { throw new Error('合成故障'); };
+  assert.equal(selfTestimonyOf(events, '那句', { render: boom }), null);
+  assert.equal(selfTestimonyOf(events, '那句', { visible: boom }), null);
+  assert.equal(selfTestimonyOf(events, '那句', { visible: () => ({ visible: [], hidden: [], problems: [{ why: '陈述可见性计算失败：合成' }] }) }), null);
+  assert.equal(selfTestimonyOf(events, '那句', { visible: () => ({ visible: [], hidden: [], problems: [{ why: '陈述淡出计算失败：合成' }] }) }), null);
+  assert.equal(selfTestimonyOf(events, '那句', { render: () => ({ lines: ['- 你说过：「那句还在」（2026-12-01，a）'] }) }), null);
+  const ok = selfTestimonyOf(events, '那句');
+  assert.ok(ok && ok.lines instanceof Map && ok.withdrawn instanceof Set && ok.hidden instanceof Set);
+  assert.equal(ok.lines.get('a'), '- 你说过：「那句还在」（2026-12-01，a）');
+});
+
+test('召回 fail-closed：证词渲染或淡出过滤抛错时 kind=self 返回空结果，已撤回/已淡出的自述不借原文重新出现', async (t) => {
+  const h = mountRecall(t);
+  const src = seen(h, '争执那天');
+  const kept = writeNote({ file: h.file, kind: 'self', body: '争执时我先听完再开口', refs: [src.id], audience: PUBLIC, now: day('10') });
+  const gone = writeNote({ file: h.file, kind: 'self', body: '争执时我一向不爱解释', refs: [src.id], audience: PUBLIC, now: day('10') });
+  herSpeak({ file: h.file, body: '那句收回', refs: [gone.id], tags: ['withdraw'], audience: PUBLIC, now: day('11') });
+  const old = writeNote({ file: h.file, kind: 'self', body: '争执之后我一向先道歉', refs: [src.id], audience: PUBLIC, now: day('09') });
+  observe({ file: h.file, from: { kind: 'system', person_id: null }, body: '旧说法被新说法取代', refs: [old.id], tags: ['superseded'], audience: PUBLIC, now: day('12') });
+  const deps = (selfTestimonyImpl) => ({ file: h.file, reader: { viewer: 'owner', instanceId: 'inst-failclosed' }, selfTestimonyImpl });
+  // 正常路径：query '争执' 词面命中三条；已撤回的 gone 不进 self 证词，kept 正常出（old 被取代但话题命中，见既有用例）
+  const ok = await perchRecall({ query: '争执', kind: 'self' }, deps(undefined));
+  assert.equal(ok.ok, true);
+  assert.ok(ok.items.some((i) => i.id === kept.id));
+  assert.equal(ok.items.some((i) => i.id === gone.id), false, '已撤回的不在正常 self 结果里');
+  assert.ok(ok.items.every((i) => i.text.startsWith('- 你说过：')), '正常路径全部是证词行，不是原文');
+  // 注入1：render 抛错。未加固时 try/catch 回 null → 调用方跳过 withdrawn/hidden 过滤 → gone 的原文被重新吐出；现在整路为空
+  const r1 = await perchRecall({ query: '争执', kind: 'self' }, deps({ render: () => { throw new Error('render boom'); } }));
+  assert.deepEqual(r1, { ok: true, items: [] });
+  // 注入2：render 正常（带 withdrawn），但 visibleStatements 抛错 → hidden 算不出来 → 整路为空，faded 的 old 不借原话出现
+  const r2 = await perchRecall({ query: '争执', kind: 'self' }, deps({ visible: () => { throw new Error('fade boom'); } }));
+  assert.deepEqual(r2, { ok: true, items: [] });
+  // 注入3：fade 内部吞掉异常、只在 problems 里自报计算失败 → 同样视为失败，整路为空
+  const r3 = await perchRecall({ query: '争执', kind: 'self' }, deps({ visible: () => ({ visible: [], hidden: [], problems: [{ why: '陈述可见性计算失败：合成' }] }) }));
+  assert.deepEqual(r3, { ok: true, items: [] });
+  // 注入4：renderer 只给旧形状（lines，无结构化 entries）→ 不回退文案反解析，整路为空
+  const r4 = await perchRecall({ query: '争执', kind: 'self' }, deps({ render: renderSelfStatements }));
+  assert.deepEqual(r4, { ok: true, items: [] });
+  // 普通召回不受影响，仍能翻到原话（包括已撤回/已淡出的陈述）
+  const raw = await h.call({ query: '争执' });
+  assert.ok(raw.items.some((i) => i.id === gone.id) && raw.items.some((i) => i.id === old.id));
 });
