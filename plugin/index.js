@@ -16,13 +16,14 @@ import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
 import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
+import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
 import { openLedger } from '../src/ledger.js';
 import { validateEvent } from '../src/event.js';
 import { createToolRuntime } from '../src/toolruntime.js';
 import { ingestLookSeen } from '../src/lookintake.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
-import { readSettingsStore, writeSettingsStore } from '../src/settingsstore.js';
+import { readSettingsStore, writeSettingsStore, settingsFile } from '../src/settingsstore.js';
 import { readOwnerNotes, markNoteRead, listReadNoteIds, notesReadFile } from '../src/ownernotes.js';
 import { readOwnerDm, filtersForAudit } from '../src/ownerdm.js';
 import { appendOwnerReadAudit, readOwnerReadAudit, deleteOwnerReadAudit, viewRecordsFile } from '../src/readaudit.js';
@@ -208,6 +209,53 @@ function qqConfig(config) {
   } catch { return null; }
 }
 
+/** core-235 G0（A10）：QQ 入站策略由哪来。真实真机 config 带 settingsRoot → 读 <root>/config.json 的 speech；
+ * 无 settingsRoot 才看内存 config.settings.speech。读不到/坏 JSON/无 speech → null。只认显式落盘值：
+ * 未落盘的 schema 默认（strangerPrivate:true）不当作授权，缺省仍按 inboundflow 安全默认（群 ignore/drop、陌生私聊 drop）。
+ * 不回传 secret；不放宽 qqConfig 的连接开关。 */
+function settingsSpeechOf(c) {
+  try {
+    const root = c.settingsRoot;
+    if (typeof root === 'string' && root.trim() !== '') {
+      const fsi = plainObj(c.fsImpl) ? c.fsImpl : null;
+      const raw = fsi && typeof fsi.readFileSync === 'function' ? fsi.readFileSync(settingsFile(root), 'utf8') : readFileSync(settingsFile(root), 'utf8');
+      const obj = JSON.parse(raw);
+      return plainObj(obj) && plainObj(obj.speech) ? obj.speech : null;
+    }
+    return plainObj(c.settings) && plainObj(c.settings.speech) ? c.settings.speech : null;
+  } catch { return null; }
+}
+/** core-235 G0（A10）：settings.speech → createQqInboundHandler 的 deps 字段（纯读取、每次入站现算，保存设置后即生效）。
+ * groupWhitelist 是唯一群准入名单：每个白名单群 → groupAccess[gid]={access,level}（quiet=只应 @ → mention-only；
+ * balanced/lively → active；level 缺省/非法回落 balanced）；非白名单群即使 groupLevels 有值也不放行。
+ * sisterIds → sisterIds；strangerPrivate 显式 true 才 allowStrangerPrivate=true。
+ * config 顶层显式同名字段（allowStrangerPrivate/sisterIds/groupAccess）优先于设置映射；allowedPersons/ownAccountIds/groupPolicy/ownerId
+ * 无设置对应项，仍原样取 config 顶层（qq.ownerId 兜底）；占位 ownerId 仍是 other/drop 口径，不做真假 QQ 号校验或改写。 */
+export function qqInboundPolicy(config) {
+  let c = {};
+  try { c = plainObj(config) ? config : {}; } catch { c = {}; }
+  const sp = settingsSpeechOf(c);
+  let mapped = {};
+  if (sp) {
+    const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim() !== '') : []);
+    const levels = plainObj(sp.groupLevels) ? sp.groupLevels : {}, groupAccess = {};
+    for (const gid of list(sp.groupWhitelist)) {
+      if (['__proto__', 'constructor', 'prototype'].includes(gid)) continue;
+      const raw = Object.prototype.hasOwnProperty.call(levels, gid) ? levels[gid] : null;
+      const level = PARTICIPATION_LEVELS.includes(raw) ? raw : 'balanced';
+      groupAccess[gid] = { access: level === 'quiet' ? 'mention-only' : 'active', level };
+    }
+    mapped = { allowStrangerPrivate: sp.strangerPrivate === true, sisterIds: list(sp.sisterIds), groupAccess };
+  }
+  const pick = (k) => (c[k] !== undefined ? c[k] : mapped[k]);
+  return {
+    ownerId: c.ownerId ?? (plainObj(c.qq) ? c.qq.ownerId : undefined) ?? null,
+    allowedPersons: c.allowedPersons, allowStrangerPrivate: pick('allowStrangerPrivate'),
+    sisterIds: pick('sisterIds'), ownAccountIds: c.ownAccountIds,
+    groupAccess: pick('groupAccess'), groupPolicy: c.groupPolicy,
+  };
+}
+
 /** core-234（A3）：QQ 入站只落账的 onEvent。事件原样交 inboundflow.ingestInbound（准入/notice/自回流全按既有口径），
  * 只把返回的合法 events 经账本追加；落账前按事件 id（由 messageDedupeKey / noticeDedupeKey 派生）对照账本已有 id 保证幂等。
  * 账本只追加，缓存以 tail().bytes / self_hash 判鲜，重启或别的实例写入后自动重读账本。
@@ -227,7 +275,6 @@ export function createQqInboundHandler(config, qqState = null) {
   return function onQqInbound(event) {
     try {
       const c = isRec(config) ? config : {};
-      const q = isRec(c.qq) ? c.qq : {};
       const file = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : null;
       if (file === null || !isRec(event)) return null;
       const state = isRec(qqState) ? qqState : {};
@@ -238,10 +285,7 @@ export function createQqInboundHandler(config, qqState = null) {
         : (typeof rawAcc === 'number' && Number.isFinite(rawAcc) ? String(rawAcc) : (state.accountId ?? null));
       const deps = {
         channel: 'qq', accountId,
-        ownerId: c.ownerId ?? q.ownerId ?? null,
-        allowedPersons: c.allowedPersons, allowStrangerPrivate: c.allowStrangerPrivate,
-        sisterIds: c.sisterIds, ownAccountIds: c.ownAccountIds,
-        groupAccess: c.groupAccess, groupPolicy: c.groupPolicy,
+        ...qqInboundPolicy(c), // A10：settings.speech → allowStrangerPrivate/sisterIds/groupAccess（顶层显式优先）
         events: before.events, now: () => new Date(),
       };
       const r = ingestInbound({ msg: event, deps });
