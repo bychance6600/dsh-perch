@@ -4,10 +4,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateEvent, EVENT_FIELDS, EVENT_TYPES } from '../../src/event.js';
-import {
-  makeSpeechEvent, makeContactEvent, makePolicyChangeRecord,
-  SPEECH_OUTCOMES, CONTACT_EVENT_TYPES, POLICY_CHANGE_KIND,
-} from '../../src/outcomeevents.js';
 import { SPEECH_OUTCOMES as POLICY_SPEECH_OUTCOMES } from '../../src/speechpolicy.js';
 import {
   makeLifecycleEvent, makeDeletionAudit, DELETION_COVERAGE_TABLE, DATA_SCOPES,
@@ -27,65 +23,8 @@ const V1_SKELETON = Object.freeze({
   self_hash: null, action: 'say',
 });
 
-test('outcomeevents.makeSpeechEvent 与账本 v1 不兼容：补不齐 v1 必填，投影只剩 type', () => {
-  assert.equal(validateEvent({ ...V1_SKELETON }).ok, true, '骨架本身是合法 v1 事件（排除骨架写错）');
-  const made = makeSpeechEvent({
-    type: 'speech-suppressed', target: 'owner', channel: 'qq', rule: 'cooldown',
-    policyVersion: 'v1', turn: 3, outcome: 'deferred_by_policy', receipt: { why: 'cooldown' },
-  });
-  assert.equal(made.ok, true);
-  const v = validateEvent(made.event);
-  assert.equal(v.ok, false);
-  const fields = problemFields(v);
-  for (const k of ['kind', 'target', 'channel', 'rule', 'policyVersion', 'turn', 'outcome', 'receipt', 'privacy']) {
-    assert.ok(fields.has(k), `v1 拒未知字段 ${k}`);
-  }
-  for (const k of ['id', 'turn_id', 'ts', 'recorded_at', 'body', 'source', 'audience']) {
-    assert.ok(fields.has(k), `v1 缺必填 ${k}`);
-  }
-  // 只留 v1 认识的字段：仅剩 type；outcome 只在 delivery-result 的 body 前缀里有约定，rule/policyVersion/receipt/privacy 无字段可放。
-  assert.deepEqual(Object.keys(made.event).filter((k) => V1_KNOWN.has(k)), ['type']);
-  for (const k of ['kind', 'target', 'channel', 'rule', 'policyVersion', 'turn', 'outcome', 'receipt', 'privacy']) {
-    assert.equal(V1_KNOWN.has(k), false, `${k} 不是 v1 字段`);
-  }
-  // 即便把 v1 必填全部补齐，只要保留这些字段仍被拒（不是「缺字段」能靠集成层补上；是无损映射不存在）。
-  const padded = validateEvent({ ...V1_SKELETON, ...made.event });
-  assert.equal(padded.ok, false);
-  const pf = problemFields(padded);
-  for (const k of ['kind', 'target', 'channel', 'rule', 'policyVersion', 'turn', 'outcome', 'receipt', 'privacy']) {
-    assert.ok(pf.has(k), `补齐必填后仍拒未知字段 ${k}`);
-  }
-  assert.equal(pf.has('id'), false);
-  assert.equal(pf.has('body'), false);
-});
 
-test('outcomeevents 的 speech 五态词表与真实 speechpolicy 完全相同（唯一可共享的是词表，不是事件构造）', () => {
-  assert.deepEqual([...SPEECH_OUTCOMES], [...POLICY_SPEECH_OUTCOMES]);
-  // 真实 toolsay/deliverysemantics 已从 speechpolicy 取五态；再引 outcomeevents.isSpeechOutcome 只是同义替换，不改能力。
-  for (const o of SPEECH_OUTCOMES) assert.equal(typeof o, 'string');
-});
 
-test('outcomeevents 的 contact 事件与 policy record：类型已登记，形状仍被 v1 拒，policy kind 不在 EVENT_TYPES', () => {
-  const made = makeContactEvent({
-    type: 'contact-stop-requested', actor: 'owner', ts: AT, turn: 2, detail: { reason: 'rest' },
-  });
-  assert.equal(made.ok, true);
-  assert.ok(CONTACT_EVENT_TYPES.every((t) => EVENT_TYPES.includes(t)), '六种 contact 类型都已在 EVENT_TYPES 登记');
-  const v = validateEvent(made.event);
-  assert.equal(v.ok, false);
-  const fields = problemFields(v);
-  for (const k of ['kind', 'actor', 'turn', 'detail']) assert.ok(fields.has(k), `未知字段 ${k}`);
-  for (const k of ['id', 'turn_id', 'recorded_at', 'body', 'source', 'audience']) assert.ok(fields.has(k), `缺必填 ${k}`);
-  const padded = validateEvent({ ...V1_SKELETON, type: 'contact-stop-requested', ...made.event });
-  assert.equal(padded.ok, false);
-  for (const k of ['kind', 'actor', 'turn', 'detail']) assert.ok(problemFields(padded).has(k), `补齐后仍拒 ${k}`);
-
-  const policy = makePolicyChangeRecord({ actor: 'owner', effectiveAt: AT, param: 'groupCooldownMin', value: 20 });
-  assert.equal(policy.ok, true);
-  assert.equal(policy.record.kind, POLICY_CHANGE_KIND);
-  assert.equal(EVENT_TYPES.includes(POLICY_CHANGE_KIND), false, 'speech-policy-change 不是账本 v1 的事件类型');
-  assert.equal(validateEvent(policy.record).ok, false);
-});
 
 test('deletionmap.makeLifecycleEvent 与账本 v1 不兼容：v1 没有 epoch/operator/scopes/auditRefs', () => {
   const made = makeLifecycleEvent({

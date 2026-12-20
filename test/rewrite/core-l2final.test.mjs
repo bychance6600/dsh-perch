@@ -20,7 +20,6 @@ import { indexCorrections, aliasProposalEvents, indexProposalProblems, proposalU
 import { scanHotEntities } from '../../src/hot.js';
 import { nameSearch } from '../../src/namesearch.js';
 import { conflictFacts, claimStance } from '../../src/pastcheck.js';
-import { buildUnit, unitSource, isUnit } from '../../src/unit.js';
 
 const PUBLIC = { kind: 'public', id: null };
 const HER_ID = 'her-l2final';
@@ -28,7 +27,7 @@ const HER = { session: { id: HER_ID } };
 const OTHER = { session: { id: 'other-l2final' } };
 const off = () => {};
 const AT = () => new Date('2026-12-20T09:00:00.000Z');
-const FINAL_IDS = ['will', 'hazards', 'clearproof', 'indexowner', 'hot', 'namesearch', 'pastcheck', 'unit'];
+const FINAL_IDS = ['will', 'hazards', 'clearproof', 'indexowner', 'hot', 'namesearch', 'pastcheck'];
 
 function mount(t, cfg = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'perch-l2final-'));
@@ -62,7 +61,7 @@ function mount(t, cfg = {}) {
   return { dir, file, config, seen, tool, call };
 }
 
-test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；8 个模块不在呈现面/工具表/路由里，未接模块取章节回空串', (t) => {
+test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；7 个模块不在呈现面/工具表/路由里，未接模块取章节回空串', (t) => {
   const h = mount(t);
   const l2 = h.seen.contexts.filter((x) => String(x.name).startsWith('perch:l2-'));
   assert.deepEqual(l2.map((x) => x.name), L2_REST_SECTIONS.map((x) => x.name));
@@ -74,7 +73,7 @@ test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；8 个模
   }
   assert.deepEqual(h.seen.tools.map((x) => x.name), [...PERCH_TOOLS]);
   for (const r of h.seen.routes) {
-    assert.equal(/l2-|will|hazard|clearproof|indexowner|namesearch|pastcheck|unit/i.test(String(r.path)), false, `不应有 ${r.path}`);
+    assert.equal(/l2-|will|hazard|clearproof|indexowner|namesearch|pastcheck/i.test(String(r.path)), false, `不应有 ${r.path}`);
   }
   // 既有 6 节仍可用；她的会话无数据回空串，别的会话也回空串。
   for (const spec of L2_REST_SECTIONS) {
@@ -261,32 +260,3 @@ test('namesearch / pastcheck：查询期语义（要 term）在 perch_recall 之
   assert.equal(readFileSync(h.file, 'utf8'), before, '查询/对照不改账');
 });
 
-test('unit：buildUnit 的带出处冻结单元与 perch_recall 4 键条目形状冲突（既有测试已钉死 4 键），不硬接', async (t) => {
-  const h = mount(t);
-  const said = herSpeak({ file: h.file, body: '林檎今天在窗边晒太阳', audience: PUBLIC, now: AT });
-  const events = readEvents(h.file);
-  const r = await h.call('perch_recall', { query: '林檎', limit: 10 });
-  assert.equal(r.ok, true);
-  const item = r.items.find((x) => x.id === said.id);
-  assert.ok(item);
-  assert.deepEqual(Object.keys(item).sort(), ['citable', 'id', 'text', 'truncated']);
-
-  const unit = buildUnit(events, { seq: said.seq });
-  assert.equal(isUnit(unit), true);
-  assert.equal(Object.isFrozen(unit), true);
-  const keys = Object.keys(unit).sort();
-  for (const k of ['audienceId', 'audienceKind', 'body', 'fidelity', 'personId', 'refs', 'seq', 'sourceKind', 'speaker', 'taint', 'taint_refs', 'tags', 'ts']) {
-    assert.ok(keys.includes(k), `unit 应带 ${k}`);
-  }
-  assert.equal(keys.includes('citable'), false);
-  assert.equal(keys.includes('text'), false);
-  assert.equal(keys.includes('truncated'), false);
-  assert.equal(unit.seq, said.seq);
-  assert.equal(unit.body, '林檎今天在窗边晒太阳');
-  assert.deepEqual(Object.keys(unitSource(unit)).sort(), ['audienceId', 'audienceKind', 'personId', 'refs', 'sourceKind', 'speaker', 'ts']);
-
-  // 把 unit 直接塞进 recall 结果会破坏 core-l2self 已钉死的 4 键期望——本卡不改查询条目形状，因此不接。
-  assert.notDeepEqual(keys, ['citable', 'id', 'text', 'truncated']);
-  assert.equal(buildUnit(null, { seq: 1 }), null);
-  assert.equal(buildUnit(events, null), null);
-});

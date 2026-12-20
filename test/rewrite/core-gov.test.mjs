@@ -14,7 +14,6 @@ import { apply, startGovernance, stopGovernance } from '../../plugin/index.js';
 import { markRunning, markCleanExit } from '../../src/lifecycle.js';
 import { openLedger } from '../../src/ledger.js';
 import { readAnchor, verifyLedger, writeAnchor } from '../../src/anchor.js';
-import { makeSpeechEvent } from '../../src/outcomeevents.js';
 import { validateEvent } from '../../src/event.js';
 import { PERCH_TOOLS } from '../../src/toolsurface.js';
 
@@ -541,15 +540,4 @@ test('verifyLedger 抛错：report.ledger=null 并记 warn（不吐异常消息/
   assert.ok(s.report.marker && existsSync(markerPath(root)), '校验异常不拦启动：运行标记照写');
   assert.ok(logLines(root).some((l) => l.event === 'start.ready'), '治理走完 start.ready');
   assert.equal(stopGovernance(s), true);
-});
-
-test('未硬接的口径冲突钉住：outcomeevents 产出被 v1 validateEvent 拒（不落账、不改 schema）', () => {
-  const made = makeSpeechEvent({
-    type: 'speech-suppressed', target: 'owner', channel: 'qq', rule: 'cooldown',
-    policyVersion: 'v1', turn: 3, outcome: 'deferred_by_policy',
-  });
-  assert.equal(made.ok, true);
-  const verdict = validateEvent(made.event);
-  assert.equal(verdict.ok, false);
-  assert.ok(verdict.problems.length > 0);
 });
