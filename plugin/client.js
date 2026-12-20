@@ -233,22 +233,49 @@ window.__ModuleLoader__.load({
       [/^import-mark:/, () => '导入了一段旧记录'],
       [/^quiet:/, () => '安静了一会儿'],
     ];
+    function rdTodayType(b, it) {
+      const bt = b && typeof b.type === 'string' ? b.type.trim() : '';
+      if (bt !== '') return bt;
+      return it && typeof it.type === 'string' ? it.type.trim() : '';
+    }
     function rdTodaySys(b, it) {
       const s = (b && b.source) || (it && it.source) || {};
       const kind = typeof s.kind === 'string' ? s.kind.trim() : '';
       const chRaw = typeof s.channel === 'string' ? s.channel.trim() : '';
+      const type = rdTodayType(b, it);
+      // V18：别名索引记录是系统整理出来的一条记录（来源可能记作 owner），不当作对话展示。
+      if (type === 'entity-alias-confirmed' || type === 'entity-alias-rejected' || type === 'entity-alias-proposed') return true;
       return kind === 'system' || /^(sched|schedule|scheduler|timer|heartbeat|cron)$/i.test(chRaw);
+    }
+    // V18：系统记录里的 JSON 是给程序看的，正文转人话；别名记录里的两个名字原样留着可对照，不把裸 JSON 摆给用户。
+    function rdTodayName(v) { return typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : ''; }
+    function rdTodayJson(raw) {
+      const t = typeof raw === 'string' ? raw.trim() : '';
+      if (t === '' || (t[0] !== '{' && t[0] !== '[')) return null;
+      try { const v = JSON.parse(t); return v !== null && typeof v === 'object' ? v : null; } catch { return null; }
+    }
+    function rdAliasLine(type, raw) {
+      if (type !== 'entity-alias-confirmed' && type !== 'entity-alias-rejected' && type !== 'entity-alias-proposed') return null;
+      const o = rdTodayJson(raw);
+      const rec = o && !Array.isArray(o) ? o : {};
+      const alias = rdTodayName(rec.alias), canonical = rdTodayName(rec.canonical);
+      if (type === 'entity-alias-confirmed') return alias !== '' && canonical !== '' ? '把「' + alias + '」记成了「' + canonical + '」的别名' : '确认过一条别名记录';
+      if (type === 'entity-alias-rejected') return alias !== '' ? '没有采用「' + alias + '」这个别名' : '没有采用一个别名';
+      return alias !== '' && canonical !== '' ? '有人提议把「' + alias + '」当作「' + canonical + '」的别名' : '收到一个别名提议';
     }
     function rdTodayBody(b, it) {
       const raw = b && typeof b.body === 'string' ? b.body : '';
       if (raw === '') return '';
       if (!rdTodaySys(b, it)) return raw;
+      const aliasLine = rdAliasLine(rdTodayType(b, it), raw);
+      if (aliasLine !== null) return aliasLine;
       let m = /^wake-opportunity \d{4}-\d{2}-\d{2}#(\d+)$/.exec(raw);
       if (m) return '给了她一次自己开口的时间（第 ' + (Number(m[1]) + 1) + ' 次）';
       m = /^wake-outcome ([a-z]+)$/.exec(raw);
       if (m) return RD_WAKE_OUT[m[1]] || '自己的时间结束了';
       if (/^wake-context-selected\s/.test(raw)) return '为这次开口翻了翻记得的事';
       for (const [re, fn] of RD_LEGACY) if (re.test(raw)) return fn(raw);
+      if (/^\s*[\[{]/.test(raw)) return '系统做了一件事'; // 解析不了（如被截断）的 JSON 残片也不直接摆给用户
       if (/^[a-z][a-z0-9_-]*(?::|#)/.test(raw)) return '系统做了一件事';
       return raw;
     }

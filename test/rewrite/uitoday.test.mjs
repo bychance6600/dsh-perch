@@ -267,6 +267,81 @@ test('client: 普通对话以协议/英文冒号开头不被当成系统记录�
   assert.ok(!out.includes('排好了这一天的安排') && !out.includes('去休息了'), '普通对话不按旧账前缀改写');
 });
 
+// V18：合成账本上的别名索引记录（只造数据，不读真实账本）
+async function showToday(items, bodies) {
+  const { captured, sandbox } = loadClient(); const { api, render } = renderer(captured, sandbox);
+  sandbox.fetch = async (url) => {
+    if (url.startsWith('/perch/api/entry')) return resJ({ ok: true, mode: 'first' });
+    if (url.startsWith(T)) return resJ({ ok: true, state: 'ready', coverage: 'complete', range: { date: u(url).searchParams.get('date'), timeZone: 'UTC' }, items });
+    const ids = u(url).searchParams.get('ids').split(',');
+    return resJ({ ok: true, items: ids.filter((id) => bodies[id]).map((id) => bodies[id]), missing: [] });
+  };
+  const el = await enterToday(api, render);
+  return { el, out: text(el), logs: find(el, (e) => e.props && e.props.className === 'rd-logs').props.children.map(text) };
+}
+const aliasEv = (id, type, body, source, extra = {}) => ({ item: { id, ts: '2026-12-20T01:00:00.000Z', type, action: 'do', source: source || { kind: 'system', person_id: null } }, body: { id, type, action: 'do', body, truncated: false, epistemic: 'fact', source: source || { kind: 'system', person_id: null }, refs: [], ...extra } });
+
+test('V18：今天页系统记录里的别名 JSON 转人话，保留可对照的名字与人物 ID', async () => {
+  const owner = { kind: 'owner', person_id: null };
+  const rows = [
+    aliasEv('a1', 'entity-alias-confirmed', JSON.stringify({ alias: '阿林', canonical: 'person-7f3a9c' }), owner),
+    aliasEv('a2', 'entity-alias-confirmed', JSON.stringify({ alias: '  小周  ', canonical: '周老师' }), { kind: 'system', person_id: null }),
+    aliasEv('a3', 'entity-alias-rejected', JSON.stringify({ alias: '老周' }), owner),
+    aliasEv('a4', 'entity-alias-proposed', JSON.stringify({ alias: '阿林', canonical: 'person-7f3a9c' }), { kind: 'system', person_id: null }),
+  ];
+  // a2 的正文响应不带 type/source（旧接口形状）→ 回落到今天清单上的条目字段
+  delete rows[1].body.type; delete rows[1].body.source;
+  const bodies = Object.fromEntries(rows.map((r) => [r.body.id, r.body]));
+  const { out, logs } = await showToday(rows.map((r) => r.item), bodies);
+  assert.equal(logs.length, 4);
+  assert.ok(logs[0].includes('事实系统记录把「阿林」记成了「person-7f3a9c」的别名'), logs[0]);
+  assert.ok(logs[1].includes('把「小周」记成了「周老师」的别名'), logs[1]);
+  assert.ok(logs[2].includes('没有采用「老周」这个别名'), logs[2]);
+  assert.ok(logs[3].includes('有人提议把「阿林」当作「person-7f3a9c」的别名'), logs[3]);
+  assert.ok(logs.every((s) => s.includes('系统记录') && !s.includes('对话')), '别名索引记录不标成对话');
+  for (const bad of ['{"', '}', '"alias"', '"canonical"', 'canonical', 'alias', 'entity-alias']) assert.ok(!out.includes(bad), '不露 JSON 键/协议名：' + bad);
+  assert.ok(out.includes('person-7f3a9c'), '人物 ID 留在可读句子里，仍可追溯');
+});
+
+test('V18：普通对话的 JSON 原样保留，不当作系统记录转写', async () => {
+  const rawHer = '{"alias":"阿林","canonical":"person-1"}';
+  const rawOwner = '{"note":"这是你发的一段 JSON"}';
+  const items = [
+    { id: 'c1', ts: '2026-12-20T01:00:00.000Z', type: 'utterance', action: 'say', source: { kind: 'her', person_id: null } },
+    { id: 'c2', ts: '2026-12-20T02:00:00.000Z', type: 'utterance', action: 'say', source: { kind: 'owner', channel: 'qq' } },
+  ];
+  const bodies = {
+    c1: { id: 'c1', type: 'utterance', body: rawHer, truncated: false, epistemic: 'fact', source: { kind: 'her', person_id: null } },
+    c2: { id: 'c2', type: 'utterance', body: rawOwner, truncated: false, epistemic: 'fact', source: { kind: 'owner', channel: 'qq' } },
+  };
+  const { out, logs } = await showToday(items, bodies);
+  assert.ok(logs[0].includes(rawHer) && logs[1].includes(rawOwner), '她的原话、你的原话都原样');
+  assert.ok(out.includes('对话 · 她') && out.includes('对话 · 你'));
+  assert.ok(!out.includes('系统记录') && !out.includes('的别名') && !out.includes('系统做了一件事'));
+});
+
+test('V18：系统记录的其他 JSON 与坏别名载荷不裸露，退回可读兜底', async () => {
+  const sys = { kind: 'system', person_id: null };
+  const rows = [
+    aliasEv('d1', 'derived', JSON.stringify({ kind: 'belief', payload: { alias: '阿林', canonical: 'p-secret-9' }, extractor_version: 1 }), sys),
+    aliasEv('d2', 'entity-alias-confirmed', '{"alias":"阿林"', sys, { truncated: true }),
+    aliasEv('d3', 'entity-alias-confirmed', JSON.stringify({ alias: 42, canonical: 'p-secret-1' }), { kind: 'owner', person_id: null }),
+    aliasEv('d4', 'entity-alias-rejected', JSON.stringify({ alias: '   ' }), { kind: 'owner', person_id: null }),
+    aliasEv('d5', 'think', 'wake-outcome ok', sys),
+    aliasEv('d6', 'derived', '{"kind":"belief","payload":{"alias":"阿林"', sys, { truncated: true }),
+  ];
+  const bodies = Object.fromEntries(rows.map((r) => [r.body.id, r.body]));
+  const { out, logs } = await showToday(rows.map((r) => r.item), bodies);
+  assert.equal(logs.length, 6);
+  assert.ok(logs[0].includes('系统做了一件事'), '未知系统 JSON 走通用人话');
+  assert.ok(logs[1].includes('确认过一条别名记录'), '截断/坏 JSON 的确认记录不露原文');
+  assert.ok(logs[2].includes('确认过一条别名记录'), '字段类型不对的载荷不露原文');
+  assert.ok(logs[3].includes('没有采用一个别名'));
+  assert.ok(logs[4].includes('这次自己的时间顺利结束'), '既有系统转写不受影响');
+  assert.ok(logs[5].includes('系统做了一件事') && logs[5].includes('仅显示部分原文'), '截断的非别名系统 JSON 残片也不裸奔');
+  for (const bad of ['{', '}', 'extractor_version', 'payload', '"kind"', 'p-secret', 'belief', '42']) assert.ok(!out.includes(bad), '不露内部载荷：' + bad);
+});
+
 test('static: no html sink/links, CSS stays under .perch-app', () => {
   const { code, captured, sandbox } = loadClient(); const { css } = renderer(captured, sandbox);
   for (const bad of ['dangerouslySetInnerHTML', 'http://', 'https://', 'document.body']) assert.ok(!code.includes(bad), bad);
