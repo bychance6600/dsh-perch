@@ -89,7 +89,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const resJ = (data) => ({ ok: true, status: 200, async json() { return data; } });
 const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.children) === label);
 const byClassBtn = (el, cls) => find(el, (e) => e.type === 'button' && typeof e.props.className === 'string' && e.props.className.split(' ').includes(cls));
-const MAP_LABELS = ['首页', '今天', '记忆图谱', '星图', '', '总览记录与时间', '关系改口与出处', '记忆状态冷、快固化与矛盾', '实体人物、别名与印象', '进入星图'];
+const MAP_LABELS = ['', '首页', '今天', '记忆图谱', '星图', '', '总览记录与时间', '关系改口与出处', '记忆状态冷、快固化与矛盾', '实体人物、别名与印象', '进入星图'];
 const u = (url) => new URL('http://x' + url);
 function graph(over = {}) {
   return { ok: true, range: { date: '2026-12-15', timeZone: 'UTC', start: '2026-12-15T00:00:00.000Z', end: '2026-12-16T00:00:00.000Z' },
