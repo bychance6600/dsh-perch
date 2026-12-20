@@ -7,16 +7,32 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isStr = (v) => typeof v === 'string';
 const isNonEmpty = (v) => typeof v === 'string' && v.trim() !== '';
 
-export const MIGRATION_PHASES = Object.freeze(['idle', 'preparing', 'committing', 'committed', 'failed', 'rollback-done']);
-/** 终态与可写性（方案 v4 §9：每态可写性与下次启动动作写死）。 */
+export const MIGRATION_PHASES = Object.freeze(['idle', 'preparing', 'committing', 'committed', 'verified', 'failed', 'rollback-done']);
+/** 终态与可写性（方案 v4 §9：每态可写性与下次启动动作写死）。committed = 已切换但启动自检未过，禁止写入；只有 verified（自检通过）可写。 */
 export const PHASE_RULES = Object.freeze({
   idle: { writable: false, next: 'preparing', desc: '未开始：旧账可用' },
   preparing: { writable: false, next: 'committing', desc: '候选新账生成中：旧账仍权威' },
   committing: { writable: false, next: 'committed', desc: '原子切换中：候选/正式/备份三态判定' },
-  committed: { writable: true, next: 'committed', desc: '已切换：新账权威（自检前禁止写入）' },
+  committed: { writable: false, next: 'verified', desc: '已切换：新账权威（自检通过前禁止写入）' },
+  verified: { writable: true, next: 'verified', desc: '自检通过：新账可写' },
   failed: { writable: false, next: 'preparing', desc: '失败：保留旧账，可重试' },
   'rollback-done': { writable: false, next: 'preparing', desc: '已回滚：旧账权威' },
 });
+
+/** 是否允许写入新账：仅「已切换且启动自检通过」的 verified 相位；其余相位（含 committed 未自检）一律拒写。永不抛。 */
+export function isWritable(state) {
+  try {
+    if (!isObj(state) || state.phase !== 'verified' || state.selfCheckPassed !== true) return false;
+    return PHASE_RULES[state.phase]?.writable === true;
+  } catch { return false; }
+}
+/** 写保护闸（接线方在写入新账前调用）：非 verified 返回 {ok:false, why:'not-writable', phase}。永不抛。 */
+export function assertWritable(state) {
+  try {
+    if (isWritable(state)) return { ok: true, why: null, phase: state.phase };
+    return { ok: false, why: isObj(state) ? 'not-writable' : 'bad-state', phase: isObj(state) && isStr(state.phase) ? state.phase : null };
+  } catch { return { ok: false, why: 'bad-state', phase: null }; }
+}
 
 /** 迁移状态文件默认名。 */
 export const STATE_FILE = 'migration-state.json';
@@ -37,9 +53,10 @@ export function writePhase(stateFile, fsImpl, phase, info = {}) {
   try {
     if (!isNonEmpty(stateFile) || !fsImpl || typeof fsImpl.writeFileSync !== 'function') return { ok: false, why: 'bad-args' };
     if (!MIGRATION_PHASES.includes(phase)) return { ok: false, why: 'bad-phase' };
+    if (phase === 'verified' && info.selfCheckPassed !== true) return { ok: false, why: 'self-check-required' };
     const at = typeof info.now === 'function' ? info.now() : info.now ?? new Date();
     const ts = at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : new Date().toISOString();
-    const o = { phase, at: ts, converterVersion: isStr(info.converterVersion) ? info.converterVersion : null, newEventsCount: Number.isInteger(info.newEventsCount) ? info.newEventsCount : 0 };
+    const o = { phase, at: ts, converterVersion: isStr(info.converterVersion) ? info.converterVersion : null, newEventsCount: Number.isInteger(info.newEventsCount) ? info.newEventsCount : 0, selfCheckPassed: phase === 'verified' };
     fsImpl.writeFileSync(stateFile, JSON.stringify(o), 'utf8');
     return { ok: true, state: o };
   } catch { return { ok: false, why: 'state-write-failed' }; }
@@ -116,6 +133,7 @@ export function decideNext(stateFile, fsImpl, candidateExists, targetExists, old
       return { action: 'human-repair', why: 'committing-ambiguous' };
     }
     if (phase === 'committed') return { action: 'resume-verify' };
+    if (phase === 'verified') return isWritable(st.raw) ? { action: 'ready' } : { action: 'human-repair', why: 'self-check-flag-mismatch' };
     if (phase === 'failed') return { action: 'retry', why: 'failed' };
     if (phase === 'rollback-done') return { action: 'start' };
     return { action: 'human-repair', why: 'unknown-phase' };

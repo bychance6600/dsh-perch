@@ -1,7 +1,7 @@
 // M3 · 迁移状态机测试：终态、锁租约、幂等相位、回滚资格。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MIGRATION_PHASES, PHASE_RULES, readPhase, writePhase, lockInfo, acquireMigrationLock, releaseMigrationLock, canRollback, decideNext } from '../../src/migrationstate.js';
+import { MIGRATION_PHASES, PHASE_RULES, readPhase, writePhase, lockInfo, acquireMigrationLock, releaseMigrationLock, canRollback, decideNext, isWritable, assertWritable } from '../../src/migrationstate.js';
 
 function memFs(seed = {}) {
   const files = new Map(Object.entries(seed));
@@ -15,11 +15,45 @@ function memFs(seed = {}) {
   };
 }
 
-test('相位枚举与终态可写性冻结', () => {
+test('相位枚举与终态可写性冻结：committed 自检前不可写，verified 自检通过才可写', () => {
   assert.equal(MIGRATION_PHASES.includes('committed'), true);
+  assert.equal(MIGRATION_PHASES.includes('verified'), true);
   assert.equal(PHASE_RULES.idle.writable, false);
-  assert.equal(PHASE_RULES.committed.writable, true);
+  assert.equal(PHASE_RULES.committed.writable, false);
+  assert.equal(PHASE_RULES.committed.next, 'verified');
+  assert.match(PHASE_RULES.committed.desc, /自检通过前禁止写入/);
+  assert.equal(PHASE_RULES.verified.writable, true);
   assert.equal(PHASE_RULES.failed.writable, false);
+  assert.equal(PHASE_RULES['rollback-done'].writable, false);
+  // 写保护闸：committed 即使带了 selfCheckPassed 标志也不可写；verified 无自检标志不可写
+  for (const phase of ['idle', 'preparing', 'committing', 'committed', 'failed', 'rollback-done']) {
+    assert.equal(isWritable({ phase }), false, phase);
+    assert.equal(assertWritable({ phase }).ok, false, phase);
+    assert.equal(isWritable({ phase, selfCheckPassed: true }), false, phase);
+  }
+  assert.equal(isWritable({ phase: 'verified' }), false);
+  assert.equal(isWritable({ phase: 'verified', selfCheckPassed: false }), false);
+  assert.equal(isWritable({ phase: 'verified', selfCheckPassed: true }), true);
+  assert.deepEqual(assertWritable({ phase: 'verified', selfCheckPassed: true }), { ok: true, why: null, phase: 'verified' });
+  assert.deepEqual(assertWritable({ phase: 'committed' }), { ok: false, why: 'not-writable', phase: 'committed' });
+  assert.equal(assertWritable(null).ok, false);
+});
+
+test('writePhase：verified 必须带 selfCheckPassed:true；committed 永不记成可写', () => {
+  const fs = memFs();
+  const bad = writePhase('/root/s.json', fs, 'verified', { converterVersion: 'v1' });
+  assert.equal(bad.ok, false); assert.equal(bad.why, 'self-check-required');
+  assert.equal(fs.files.has('/root/s.json'), false);
+  const c = writePhase('/root/s.json', fs, 'committed', { selfCheckPassed: true, converterVersion: 'v1' });
+  assert.equal(c.ok, true); assert.equal(c.state.selfCheckPassed, false);
+  assert.equal(assertWritable(readPhase('/root/s.json', fs).raw).ok, false);
+  const v = writePhase('/root/s.json', fs, 'verified', { selfCheckPassed: true, converterVersion: 'v1' });
+  assert.equal(v.ok, true); assert.equal(v.state.selfCheckPassed, true);
+  assert.equal(assertWritable(readPhase('/root/s.json', fs).raw).ok, true);
+  // 手改 state 文件把 verified 的 selfCheckPassed 抹掉 → 仍拒写
+  fs.files.set('/root/s.json', JSON.stringify({ phase: 'verified', selfCheckPassed: false }));
+  assert.equal(assertWritable(readPhase('/root/s.json', fs).raw).ok, false);
+  assert.equal(decideNext('/root/s.json', fs, false, true, true).action, 'human-repair');
 });
 
 test('writePhase/readPhase：往返一致；坏文件 → failed', () => {
@@ -72,6 +106,8 @@ test('decideNext：各相位可执行下一步；半完成候选账可恢复', (
   assert.deepEqual(decideNext('/root/s.json', fs, false, true, true).action, 'resume-verify');
   writePhase('/root/s.json', fs, 'committed');
   assert.deepEqual(decideNext('/root/s.json', fs, false, true, true).action, 'resume-verify');
+  writePhase('/root/s.json', fs, 'verified', { selfCheckPassed: true });
+  assert.deepEqual(decideNext('/root/s.json', fs, false, true, true).action, 'ready');
   writePhase('/root/s.json', fs, 'failed');
   assert.deepEqual(decideNext('/root/s.json', fs, false, false, true).action, 'retry');
 });
