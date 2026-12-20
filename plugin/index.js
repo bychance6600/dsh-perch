@@ -12,7 +12,6 @@ import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
 import { perchSay, perchSticker, guardOutgoingText, reportOutboundAudit } from '../src/toolsay.js';
 import { advanceOutgoing, audienceKeyOf, outboundPoolOf, targetOfAudience } from '../src/outboundwire.js';
-import { gateToolArgs } from '../src/perceptgate.js';
 import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
@@ -483,47 +482,24 @@ function toolDeps(config, exec, qqState, lookMemo) {
   };
 }
 
-/** core-235 G4（A2·P0 感知/装配）：工具参数独立出口过闸（perceptgate.gateToolArgs：递归深拷贝 + 逐字符串过 outgate.classifyOutput）。
- *  这是工具注册 execute→runPerchTool 的真实入口：非 perch_say 的工具参数在进入任何执行器之前过闸——
- *  block（硬禁秘密/机制名，或不是可校验的普通 JSON 值：非容器、过深、循环、读字段抛错）→ 工具不执行，返回固定失败（不回显原文/参数）；
- *  downgrade（绝对路径/状态文件名/内部名）→ 用脱敏改写后的新副本执行（原 args 不被修改、词语原序保留）；pass → 同内容副本进入。
- *  perch_say 不在此提前过：它的 text 是待外发正文，已由 toolsay.guardOutgoingText（A1：classifyOutput→scrubEcho→审计）处理并落
- *  speech-suppressed/outboundAudit；入口先判会把 downgrade 提前洗成 pass 而丢审计 action/reasons（block 也会丢 suppressed 审计），
- *  并把 to/target 的路由号（QQ 号/群号）当外发内容误判。gateToolArgs 纯函数语义未改。 */
-export function gateToolCall(name, args) {
-  if (name === 'perch_say') return { go: true, args };
-  let g = null;
-  try { g = gateToolArgs(args); } catch { g = null; }
-  if (!g || g.ok !== true || g.allowed !== true) {
-    const outgate = !!g && g.action === 'block' && Array.isArray(g.reasons) && g.reasons.includes('outgate-block');
-    if (outgate) return { go: false, result: { ok: false, why: 'blocked-outgate', reasons: g.reasons.filter((r) => typeof r === 'string'), message: '这一步有个不能外带的东西，没往下走' } };
-    return { go: false, result: { ok: false, why: 'bad-args', message: '参数不对' } };
-  }
-  return { go: true, args: g.args };
-}
-
 async function runPerchTool(name, args, exec, config, qqState, lookMemo) {
   try {
     const callId = exec?.callId;
     if (typeof callId !== 'string' || callId.trim() === '') return { ok: false, why: 'internal', message: '现在不能这样做' };
-    // core-235 G4：工具参数独立出口过闸（perch_say 走 A1 自带闸与审计，见 gateToolCall）。
-    const gated = gateToolCall(name, args);
-    if (!gated.go) return gated.result;
-    const callArgs = gated.args;
     const deps = toolDeps(config, exec, qqState, lookMemo);
     switch (name) {
-      case 'perch_remember': return await perchRemember(callArgs, deps);
-      case 'perch_reflect': return await perchReflect(callArgs, deps);
-      case 'perch_replay': return await perchReplay(callArgs, deps);
-      case 'perch_recall': return await perchRecall(callArgs, deps);
-      case 'perch_diary': return await perchDiary(callArgs, deps);
-      case 'perch_say': return await perchSay(callArgs, deps);
-      case 'perch_sticker': return await perchSticker(callArgs, deps);
-      case 'perch_read': return await perchRead(callArgs, deps);
-      case 'perch_watch': return await perchWatch(callArgs, deps);
-      case 'perch_hear': return await perchHear(callArgs, deps);
+      case 'perch_remember': return await perchRemember(args, deps);
+      case 'perch_reflect': return await perchReflect(args, deps);
+      case 'perch_replay': return await perchReplay(args, deps);
+      case 'perch_recall': return await perchRecall(args, deps);
+      case 'perch_diary': return await perchDiary(args, deps);
+      case 'perch_say': return await perchSay(args, deps);
+      case 'perch_sticker': return await perchSticker(args, deps);
+      case 'perch_read': return await perchRead(args, deps);
+      case 'perch_watch': return await perchWatch(args, deps);
+      case 'perch_hear': return await perchHear(args, deps);
       case 'perch_look': {
-        const r = await perchLook(callArgs, deps);
+        const r = await perchLook(args, deps);
         if (lookMemo && r && typeof r === 'object') { if (r.state && typeof r.state === 'object') lookMemo.state = r.state; if (Array.isArray(r.seenIds)) lookMemo.seen = r.seenIds; }
         try {
           const c = config || {};
