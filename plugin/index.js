@@ -7,6 +7,9 @@ import { readCatalog, resolveCatalogRef } from '../src/catalogmap.js';
 import { readGraphDisplay } from '../src/graphdisplay.js';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { aliasTable } from '../src/indexing.js';
+import { indexProposalProblems, proposalUsage, indexCorrections, aliasProposalEvents } from '../src/indexowner.js';
 import { ALLOWED_HOST_TOOLS, PERCH_TOOLS } from '../src/toolsurface.js';
 import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
@@ -477,7 +480,18 @@ function appendHotRecords(ledger, view, writtenRecords) {
       if (!isRec(rec) || rec.type !== 'utterance' || typeof rec.body !== 'string' || rec.body.trim() === '') continue;
       if (!isRec(rec.source) || rec.source.kind === 'her') continue; // 自回流是她自己说的，不算入站热线索
       let scan = null;
-      try { scan = scanHotEntities(view.events, rec.body); } catch { scan = null; }
+      try {
+        // S4 BLOCK 修复：① 扫描集排除本次入站事件自身（避免自引用旧事）；② 只看「同受众或 public」的事件，
+        // 不把 owner 私有 / 别的私聊的事件 id、实体名、标签带进低权限或异域 audience 的 hot 记录。
+        let audKey = null;
+        try { audKey = JSON.stringify(rec.audience); } catch { audKey = null; }
+        const scoped = view.events.filter((e) => {
+          if (!isRec(e) || e.id === rec.id) return false;
+          if (isRec(e.audience) && e.audience.kind === 'public') return true;
+          try { return audKey !== null && JSON.stringify(e.audience) === audKey; } catch { return false; }
+        });
+        scan = scanHotEntities(scoped, rec.body);
+      } catch { scan = null; }
       const hits = scan && Array.isArray(scan.hits) ? scan.hits : [];
       for (let i = 0; i < hits.length; i += 1) {
         const hit = hits[i];
@@ -767,6 +781,7 @@ const SETTINGS_PATH = '/perch/api/settings';
 const OWNER_NOTES_PATH = '/perch/api/owner-notes', OWNER_NOTES_READ_PATH = '/perch/api/owner-notes/read';
 const OWNER_DM_PATH = '/perch/api/owner-dm', OWNER_DM_AUDIT_PATH = '/perch/api/owner-dm/audit';
 const OWNER_AMEND_PATH = '/perch/api/owner-amend';
+const OWNER_ALIAS_PATH = '/perch/api/owner-alias';
 /** owner 补录更正允许的 patch 字段：amend.correctEvent 白名单的子集，taint / taint_refs 不走主人补缺入口。 */
 const OWNER_AMEND_FIELDS = Object.freeze(['body', 'refs', 'tags', 'inferred', 'fidelity', 'action']);
 const HEALTH_PATH = '/perch/api/health', RESTART_PATH = '/perch/api/restart', RESTART_STATUS_PATH = '/perch/api/restart-status';
@@ -1117,6 +1132,62 @@ function ownerAmendHandler(x) {
     return reply(500, { ok: false, reason: 'io' });
   }
 }
+/** wire/7a · owner-only 索引纠错（indexowner 最小接线）：别名确认 / 拒绝。
+ *  POST body：{ op:'confirm', alias, canonical, input_refs:[事件id…] } 或 { op:'reject', alias, input_refs:[…] }。
+ *  先用 indexowner.indexProposalProblems / proposalUsage 校验显式提案（confirmed 才是 deterministic；rejected 不可用于检索）；
+ *  input_refs 必须指向 owner 可见、未删除、非派生、非日记的原文事件（无原文依据不写）；只追加 entity-alias-confirmed / entity-alias-rejected
+ *  （source owner，不伪装成她的判断；audience owner），不回改旧事件；生效口径是 indexing.aliasTable 的后写覆盖（confirmed 设置、rejected 删除），
+ *  由 graph / 目录读侧消费。GET：返回当前可见集上的生效别名表 + 别名提案事件 + 索引纠错事件（审计读，消费 aliasProposalEvents / indexCorrections）。 */
+function ownerAliasHandler(x) {
+  const c = cfgOf(x.config);
+  if (x.req && x.req.method === 'GET') {
+    const events = filterVisible(x.reader, ledgerEvents(c), { grants: grantsOf(c), now: Date.now() });
+    return reply(200, {
+      ok: true, aliases: aliasTable(events).aliases,
+      proposals: aliasProposalEvents(events).items, corrections: indexCorrections(events).items,
+    });
+  }
+  const b = plainObj(x.body) ? x.body : null;
+  if (!b) return reply(400, { ok: false, reason: 'bad-args' });
+  if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return reply(500, { ok: false, reason: 'no-store' });
+  if (b.op !== 'confirm' && b.op !== 'reject') return reply(400, { ok: false, reason: 'bad-op' });
+  const bounded = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= 200;
+  if (!bounded(b.alias)) return reply(400, { ok: false, reason: 'bad-alias' });
+  const alias = b.alias, canonical = b.op === 'confirm' ? b.canonical : null;
+  if (b.op === 'confirm' && (!bounded(canonical) || canonical === alias)) return reply(400, { ok: false, reason: 'bad-canonical' });
+  const inputRefs = Array.isArray(b.input_refs) ? b.input_refs : null;
+  if (!inputRefs || inputRefs.length === 0 || inputRefs.some((r) => typeof r !== 'string' || r.trim() === '')) return reply(400, { ok: false, reason: 'bad-refs' });
+  const status = b.op === 'confirm' ? 'confirmed' : 'rejected';
+  const proposal = { field: 'alias', source: 'explicit', status, input_refs: inputRefs, version: 'owner-alias-v1' };
+  const problems = indexProposalProblems(proposal);
+  if (problems.length > 0) return reply(400, { ok: false, reason: 'bad-proposal', problems });
+  const usage = proposalUsage(proposal);
+  if (b.op === 'confirm' ? usage !== 'deterministic' : usage !== 'unusable') return reply(400, { ok: false, reason: 'bad-proposal' });
+  let events;
+  try { events = readEvents(c.ledgerFile); } catch { return reply(500, { ok: false, reason: 'io' }); }
+  const visible = filterVisible(x.reader, events, { grants: grantsOf(c), now: Date.now() });
+  const byId = new Map();
+  for (const e of visible) if (plainObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);
+  const gone = new Set();
+  for (const e of visible) if (plainObj(e) && e.type === 'deleted' && Array.isArray(e.refs)) for (const r of e.refs) if (typeof r === 'string') gone.add(r);
+  for (const ref of inputRefs) {
+    const e = byId.get(ref);
+    if (!e || gone.has(ref) || ['deleted', 'derived', 'derived-invalidated'].includes(e.type)) return reply(400, { ok: false, reason: 'bad-refs' });
+    if (Array.isArray(e.tags) && e.tags.includes('diary')) return reply(400, { ok: false, reason: 'bad-refs' });
+  }
+  const now = new Date().toISOString();
+  const type = b.op === 'confirm' ? 'entity-alias-confirmed' : 'entity-alias-rejected';
+  const draft = {
+    id: `owner-alias:${randomUUID()}`, turn_id: 'owner-alias', type, action: 'do', ts: now, recorded_at: now,
+    body: b.op === 'confirm' ? JSON.stringify({ alias, canonical }) : JSON.stringify({ alias }),
+    refs: inputRefs, tags: ['index-proposal', 'index-field:alias', 'index-source:explicit', `index-status:${status}`, 'index-version:owner-alias-v1'],
+    fidelity: 'original', source: { kind: 'owner', person_id: null }, audience: { kind: 'owner', id: null },
+  };
+  try {
+    const written = openLedger({ file: c.ledgerFile }).append(draft);
+    return reply(200, { ok: true, eventId: written.id, seq: written.seq, status, usage });
+  } catch { return reply(500, { ok: false, reason: 'io' }); }
+}
 function healthHandler(x) {
   const c = cfgOf(x.config);
   const r = readHealth({ checks: c.healthChecks ?? {}, now: new Date().toISOString() });
@@ -1455,6 +1526,7 @@ function mount(ctx, config = {}) {
     add(OWNER_DM_PATH, 'GET', ownerDmHandler);
     add(OWNER_DM_AUDIT_PATH, 'GET, DELETE', (x) => (x.req.method === 'DELETE' ? ownerDmAuditDeleteHandler(x) : ownerDmAuditHandler(x)));
     add(OWNER_AMEND_PATH, 'POST', ownerAmendHandler);
+    add(OWNER_ALIAS_PATH, 'GET, POST', ownerAliasHandler); // wire/7a：owner-only 别名纠错（路由 35→36，disposer 37→38）
     add(HEALTH_PATH, 'GET', healthHandler);
     add(RESTART_PATH, 'POST', restartHandler);
     add(RESTART_STATUS_PATH, 'GET', restartStatusHandler);
