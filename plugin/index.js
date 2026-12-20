@@ -11,6 +11,7 @@ import { ALLOWED_HOST_TOOLS, PERCH_TOOLS } from '../src/toolsurface.js';
 import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
 import { perchSay, perchSticker, guardOutgoingText, reportOutboundAudit } from '../src/toolsay.js';
+import { advanceOutgoing, audienceKeyOf, outboundPoolOf, targetOfAudience } from '../src/outboundwire.js';
 import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
@@ -342,9 +343,19 @@ export async function hostSend(qqState, config, payload) {
     } catch {
       guarded = { blocked: true, action: 'block', reasons: ['internal-error'], text: '', audit: { kind: 'outgate', action: 'block', reasons: ['internal-error'], chars: typeof text === 'string' ? text.length : 0, sample: '' } };
     }
-    reportOutboundAudit(c.onOutboundAudit, guarded.audit);
-    if (guarded.blocked) return { ok: false, why: 'outgate-blocked', reasons: guarded.reasons.slice() };
-    const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments: [{ type: 'text', data: { text: guarded.text } }] };
+    if (guarded.blocked) {
+      reportOutboundAudit(c.onOutboundAudit, guarded.audit);
+      return { ok: false, why: 'outgate-blocked', reasons: guarded.reasons.slice() };
+    }
+    // core-235 G1：A1 放行后接出站链增量（跨人检测默认生效；payload 带了 refs 时走 outboundflow 全链）。失败关闭不发。
+    let ledgerEvents = [];
+    try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = readEvents(c.ledgerFile); } catch { ledgerEvents = []; }
+    let nowMs = NaN; try { nowMs = typeof c.now === 'function' ? c.now() : Date.now(); } catch { nowMs = NaN; }
+    const pool = outboundPoolOf(ledgerEvents, { now: nowMs, ownerId: c.ownerId });
+    const adv = advanceOutgoing({ text: guarded.text, audienceKey: audienceKeyOf(aud, c.ownerId), pool, events: ledgerEvents, refs: payload.refs, target: targetOfAudience(aud, c.ownerId) });
+    if (adv.ok !== true) { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'send-failed' }; }
+    reportOutboundAudit(c.onOutboundAudit, adv.text === guarded.text ? guarded.audit : { ...guarded.audit, sample: adv.text.slice(0, 40) });
+    const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments: [{ type: 'text', data: { text: adv.text } }] };
     const r = await client.sendEnvelope(envelope);
     if (r && r.ok === true && r.result) return r.result;
     return { ok: false, why: r && typeof r.why === 'string' && r.why !== '' ? r.why : 'send-failed' };
@@ -417,6 +428,8 @@ function toolDeps(config, exec, qqState, lookMemo) {
     // A1：调用方可选注入提示词片段与脱敏审计回调（perch_say 出站闸用；无则行为不变）。
     promptFragments: c.promptFragments,
     onOutboundAudit: typeof c.onOutboundAudit === 'function' ? c.onOutboundAudit : undefined,
+    // core-235 G1：调用方可选给出输出校验 refs；缺省 undefined → 只走 A1+crossAudience（不改变无 refs 调用的原文）。
+    refs: c.refs,
   };
 }
 

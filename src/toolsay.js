@@ -12,6 +12,8 @@ import { scopeOf } from './acl.js';
 import { pickSticker, stickerUsable, stickerUseVerdict } from './stickers.js';
 import { roundVerdict, stickerHourlySent } from './deliverysemantics.js';
 import { classifyOutput, scrubEcho, outboundAudit } from './outgate.js';
+import { advanceOutgoing, audienceKeyOf, outboundPoolOf, targetOfAudience } from './outboundwire.js';
+import { planDelivery } from './deliveryflow.js';
 const F = Object.freeze;
 export const SAY_TARGETS = F(['owner', 'person', 'group']);
 export const SAY_TOOL_WHY = F(['bad-args', 'bad-refs', 'denied', 'internal', 'no-conversation', 'sticker-unsupported', 'unknown-sticker', 'hourly-limit', 'no-sticker', 'blocked-outgate']);
@@ -198,14 +200,22 @@ export async function perchSay(args, deps) {
       if (look.state === 'done') return doneRes(look.entry);
       // A1：留话也先过输出侧隐私闸；block 不写 intent/不标 done，只留脱敏的 suppressed 审计记录。
       const guarded = guardOutgoingText(text, { fragments: deps.promptFragments });
-      reportOutboundAudit(deps.onOutboundAudit, guarded.audit);
       if (guarded.blocked) {
+        reportOutboundAudit(deps.onOutboundAudit, guarded.audit);
         if (!leaveEvs.some((e) => e.id === outgateId && e.type === 'speech-suppressed' && Array.isArray(e.tags) && e.tags.includes('outgate'))) {
           appendSpeech(deps, { id: outgateId, type: 'speech-suppressed', body: OUTGATE_BLOCKED_BODY, tags: ['outgate', ...guarded.reasons], audience: aud });
         }
         return { ok: false, why: 'blocked-outgate', reasons: guarded.reasons.slice() };
       }
-      const outgoing = guarded.text;
+      // core-235 G1：A1 之后的出站链增量（跨人检测默认生效；调用方给了 refs 时走 outboundflow 全链）。失败关闭不发不落原文。
+      let poolNowL = NaN; try { poolNowL = timeMs(deps); } catch { /* 池留空，后面原口径仍会报错 */ }
+      const advL = advanceOutgoing({
+        text: guarded.text, audienceKey: audienceKeyOf(aud, ownerId), pool: outboundPoolOf(leaveEvs, { now: poolNowL, ownerId }),
+        events: leaveEvs, refs: deps.refs, target: targetOfAudience(aud, ownerId),
+      });
+      if (advL.ok !== true) { reportOutboundAudit(deps.onOutboundAudit, guarded.audit); return INT(); }
+      const outgoing = advL.text;
+      reportOutboundAudit(deps.onOutboundAudit, advL.text === guarded.text ? guarded.audit : { ...guarded.audit, sample: advL.text.slice(0, 40) });
       if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
       if (!leaveEvs.some((e) => e.id === intentId && e.type === 'speech-intent')) appendSpeech(deps, { id: intentId, type: 'speech-intent', body: outgoing, tags: ['leave', 'to:owner', 'no-active-conversation'], audience: aud });
       done({ queued: true, intentId });
@@ -225,14 +235,20 @@ export async function perchSay(args, deps) {
         }
         // A1：真正外发（含 token/contact/speech/group 抑制入账）之前统一过 outgate；block 不发、不占 token、不标 done。
         const guarded = guardOutgoingText(text, { fragments: deps.promptFragments });
-        reportOutboundAudit(deps.onOutboundAudit, guarded.audit);
         if (guarded.blocked) {
+          reportOutboundAudit(deps.onOutboundAudit, guarded.audit);
           if (!evs.some((e) => e.id === outgateId && e.type === 'speech-suppressed' && Array.isArray(e.tags) && e.tags.includes('outgate'))) {
             appendSpeech(deps, { id: outgateId, type: 'speech-suppressed', body: OUTGATE_BLOCKED_BODY, tags: ['outgate', ...guarded.reasons], audience: aud });
           }
           return { ok: false, why: 'blocked-outgate', reasons: guarded.reasons.slice() };
         }
-        const outgoing = guarded.text;
+        // core-235 G1：A1 之后的出站链增量（跨人检测默认生效；调用方给了 refs 时走 outboundflow 全链）。失败关闭不发送不占 token。
+        let poolNow = NaN; try { poolNow = timeMs(deps); } catch { /* 池留空，后面原口径仍会报错 */ }
+        const wire = { key: audienceKeyOf(aud, ownerId), target: targetOfAudience(aud, ownerId), pool: outboundPoolOf(evs, { now: poolNow, ownerId }) };
+        const adv = advanceOutgoing({ text: guarded.text, audienceKey: wire.key, pool: wire.pool, events: evs, refs: deps.refs, target: wire.target });
+        if (adv.ok !== true) { reportOutboundAudit(deps.onOutboundAudit, guarded.audit); return INT(); }
+        const outgoing = adv.text;
+        reportOutboundAudit(deps.onOutboundAudit, adv.text === guarded.text ? guarded.audit : { ...guarded.audit, sample: adv.text.slice(0, 40) });
         if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
         tk = tokenFns(deps);
         if (tk.acquire && (await tk.acquire()) === false) {
@@ -252,12 +268,20 @@ export async function perchSay(args, deps) {
         let round = null; if (str(deps.turnId) && str(file)) { try { const rv = roundVerdict(evs, { turnId: deps.turnId }); if (rv && rv.ok === true) round = rv; } catch { /* 旧口径 */ } }
         if (round && round.allowed !== true) return await defer(['per-round']);
         const sentThisRound = round ? round.count : sp.sentThisRound;
+        // core-235 G1：group/owner 的投递判定走 deliveryflow.planDelivery（her-say-group 七条 / own-turn 即 leaveVerdict）；
+        // 坏 groupInput 仍走 groupDeliveryVerdict 原口径；person 目标保持 proactiveVerdict(acquaintance)。
         if (aud.kind === 'group') {
-          const gv = groupDeliveryVerdict(deps.groupInput, deps.groupPolicy);
+          let gv;
+          if (deps.groupInput !== null && typeof deps.groupInput === 'object' && !Array.isArray(deps.groupInput)) {
+            const plan = planDelivery({ channel: 'her-say-group', content: outgoing, target: wire.target, delivery: deps.groupInput, policy: deps.groupPolicy, events: evs, refs: deps.refs, audience: wire.key, pool: wire.pool, groupId: aud.id });
+            gv = { allowed: plan.allowed === true, reason: plan.allowed === true ? null : plan.reason };
+          } else gv = groupDeliveryVerdict(deps.groupInput, deps.groupPolicy);
           if (gv.allowed !== true) return await defer([String(gv.reason ?? 'deferred')]);
+        } else if (aud.kind === 'owner') {
+          const plan = planDelivery({ channel: 'own-turn', content: outgoing, target: wire.target, sentThisRound, sinceLastOwnerMin: sp.sinceLastContactMin, hour, policy: deps.policy, events: evs, refs: deps.refs, audience: wire.key, pool: wire.pool });
+          if (plan.allowed !== true) return await defer([String(plan.reason ?? 'deferred')]);
         } else {
-          const targetKind = aud.kind === 'owner' ? 'owner' : 'acquaintance';
-          const verdict = proactiveVerdict({ targetKind, sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);
+          const verdict = proactiveVerdict({ targetKind: 'acquaintance', sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);
           if (verdict.allowed !== true) return await defer([String(verdict.reason ?? 'deferred')]);
         }
         const nowMs = timeMs(deps);
