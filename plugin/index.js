@@ -40,6 +40,15 @@ import { formatTimeLine } from '../src/timenow.js';
 import { herRootOf, herActiveBinding, ensureHerHome } from '../src/herhome.js';
 import { affectPresentation, presentLine } from '../src/affectpresent.js';
 import { replyFrame, HONEST_PREFIXES, LOW_CONFIDENCE_MAX, UNOPENED_HINT } from '../src/perceptionhonesty.js';
+// 运行治理接线（wire-gov）：只写自己的进程标记/日志/账本旁证锚点，只读报告自检与日志策略；不改路由/ACL/账本口径。
+import { markRunning, reportUnclean, markCleanExit } from '../src/lifecycle.js';
+import { createLogger, LOG_ACTUALS } from '../src/log.js';
+import { runSelfCheck } from '../src/selfcheck.js';
+import { resolveLogPolicy } from '../src/logpolicy.js';
+import { verifyLedger, writeAnchor } from '../src/anchor.js';
+import { describeFfmpegAsset } from '../src/perceiveexec.js';
+import { resolveFfmpeg } from '../src/executor.js';
+import { PerchError } from '../src/errors.js';
 
 // core-229：挂载期 bootstrap 要用 workspaceRegistry/sessionController，必须声明依赖让 cordis 等到服务就绪再 apply
 // （真机 rc.4 实测：不写进 inject 时 apply 瞬间 ctx.get 两者皆 undefined，ensureHerHome 以 no-workspace-registry 静默降级）。
@@ -1008,6 +1017,120 @@ function assetsStatusHandler(x) {
   const c = cfgOf(x.config); const r = assetsStatus({ config: c, fsImpl: c.fsImpl });
   return r && r.ok === true ? reply(200, r) : reply(500, { ok: false, why: 'io' });
 }
+const GOVERNANCE_COMPONENT = 'governance';
+
+/** 启动自检的配置读取：<root>/config.json 存在就以它为准（坏 JSON/读不出来如实报 E_CONFIG）；没有就用本次挂载的 config。 */
+function readConfigForSelfCheck(root, config) {
+  let text;
+  try {
+    text = readFileSync(settingsFile(root), 'utf8');
+  } catch (cause) {
+    if (cause !== null && typeof cause === 'object' && cause.code === 'ENOENT') return plainObj(config) ? config : {};
+    throw new PerchError('E_CONFIG', '配置文件读不出来', { cause });
+  }
+  try { return JSON.parse(text); } catch (cause) { throw new PerchError('E_CONFIG', '配置文件读不出来', { cause }); }
+}
+
+/**
+ * 运行治理接线（wire-gov）：挂载时真实调用 lifecycle / log / selfcheck / logpolicy / anchor / perceiveexec。
+ * - lifecycle：reportUnclean 读旧标记（未干净退出写 warn）→ markRunning 写 <root>/logs/running.json；卸载时 stopGovernance → markCleanExit。
+ * - log：createLogger 写 <root>/logs/perch.log（内建 5MB / 3 份 / 不加密，写失败不抛）。
+ * - selfcheck：runSelfCheck 三项（data-dir / config / logs）只报事实；失败只写 warn，不拦启动。
+ * - logpolicy：仅只读校验入参并把 policy 与实际口径一起如实写进启动日志；policy 默认值（10MB/5 份/30 天/encrypt）与 log.js 冲突且无加密实现，
+ *   所以不驱动写路径。
+ * - anchor：启动时 verifyLedger；仅校验通过且账本非空才 writeAnchor 刷新 <账本所在目录>/anchor.json；发现问题只告警，不修账本、不覆盖旧锚点。
+ * - perceiveexec：describeFfmpegAsset 把 ffmpeg 运行资产来源的人话说明写进启动日志（只查文件，不 spawn、不吐绝对路径）。
+ * 治理失败一律吞掉、永不抛、永不拦启动。返回句柄供 stopGovernance 清理。
+ */
+export function startGovernance(config = {}) {
+  const state = { root: null, report: null };
+  try {
+    const c = plainObj(config) ? config : {};
+    let root = null;
+    try { root = herRootOf(c); } catch { root = null; }
+    if (typeof root !== 'string' || root === '') return state;
+    state.root = root;
+    const logger = createLogger({ root, component: GOVERNANCE_COMPONENT });
+    const report = { root, unclean: null, selfcheck: null, logPolicy: null, ledger: null, assets: null, marker: null };
+    state.report = report;
+    // 1) 上次有没有未干净退出：先读旧标记（reportUnclean 不删文件），第 6 步才覆盖写当前标记。
+    try { report.unclean = reportUnclean({ root, logger }); } catch { report.unclean = { unclean: false }; }
+    // 2) 启动自检：只报事实、永不抛。
+    try {
+      const sc = runSelfCheck({ root, readConfig: () => readConfigForSelfCheck(root, c) });
+      report.selfcheck = sc;
+      const checks = sc.checks.map((item) => (item.ok ? `${item.id}:ok` : `${item.id}:${item.why}`)).join(' | ');
+      if (sc.ok === true) logger.info('start.selfcheck', { msg: '启动自检通过', ctx: { ok: true, checks } });
+      else logger.warn('start.selfcheck', { msg: '启动自检有失败项', ctx: { ok: false, checks } });
+    } catch { report.selfcheck = { ok: false, checks: [] }; }
+    // 3) 日志策略只读呈现：resolveLogPolicy 校验入参；不把 policy 套到 log.js（口径冲突 + encrypt 无实现）。
+    try {
+      const resolved = resolveLogPolicy(c.logPolicy);
+      report.logPolicy = { resolved, actual: LOG_ACTUALS };
+      const reasons = resolved.reasons.join(',') || 'none';
+      const policy = resolved.ok === true ? resolved.policy : null;
+      const ctx = {
+        ok: resolved.ok === true && resolved.reasons.length === 0,
+        policyOk: resolved.ok === true, policyReasons: reasons,
+        policyMaxBytes: policy ? policy.maxBytes : null, policyMaxFiles: policy ? policy.maxFiles : null,
+        policyRetentionDays: policy ? policy.retentionDays : null, policyEncrypt: policy ? policy.encrypt : null,
+        actualMaxBytes: LOG_ACTUALS.maxBytes, actualKeep: LOG_ACTUALS.keep, actualEncrypt: LOG_ACTUALS.encrypt,
+      };
+      const msg = `日志策略只读不生效；log.js 实际 ${LOG_ACTUALS.maxBytes}B/${LOG_ACTUALS.keep}份/加密=${LOG_ACTUALS.encrypt}`;
+      if (resolved.ok === true && resolved.reasons.length === 0) logger.info('start.log-policy', { msg, ctx });
+      else logger.warn('start.log-policy', { msg, ctx });
+    } catch { report.logPolicy = null; }
+    // 4) 账本锚点：启动校验 + 校验通过才刷新锚点；发现截尾/回滚/替换只告警，绝不自动修账本或覆盖旧锚点。
+    try {
+      const ledgerFile = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : null;
+      if (ledgerFile !== null) {
+        const anchorFile = typeof c.anchorFile === 'string' && c.anchorFile !== '' ? c.anchorFile : path.join(path.dirname(ledgerFile), 'anchor.json');
+        const verified = verifyLedger({ ledgerFile, anchorFile });
+        let refreshed = false;
+        if (verified.ok === true && verified.entries > 0) {
+          try { writeAnchor({ file: anchorFile, ledgerFile }); refreshed = true; } catch { refreshed = false; }
+        }
+        report.ledger = { ok: verified.ok === true, entries: verified.entries, problems: verified.problems, refreshed };
+        if (verified.ok !== true) {
+          const problems = verified.problems.map((p) => `${p.code ?? p.seq ?? ''}:${p.why}`).join(' | ');
+          logger.warn('start.ledger-anchor', { msg: '账本链/锚点校验发现问题（不修账本、不覆盖旧锚点）', ctx: { ok: false, entries: verified.entries, problems } });
+        } else if (verified.entries > 0) {
+          logger.info('start.ledger-anchor', { msg: refreshed ? '账本链与锚点校验通过，锚点已刷新' : '账本链与锚点校验通过，锚点刷新失败', ctx: { ok: refreshed, entries: verified.entries } });
+        }
+      }
+    } catch { report.ledger = null; }
+    // 5) 运行资产人话说明（perceiveexec.describeFfmpegAsset；只查文件不 spawn，不吐绝对路径）。
+    try {
+      const ff = resolveFfmpeg({ env: c.env ?? process.env, platform: process.platform, arch: process.arch, appDir: c.appDir ?? '.' });
+      const note = describeFfmpegAsset({ resolved: ff });
+      report.assets = { available: !!(ff && ff.ok === true), note };
+      logger.info('start.assets', { msg: note, ctx: { ok: report.assets.available } });
+    } catch { report.assets = null; }
+    // 6) 写当前进程标记。写失败不拦启动（下一次检测按无标记处理）。
+    try {
+      report.marker = markRunning({ root });
+      logger.info('start.ready', { msg: '运行治理已就绪', ctx: { pid: report.marker.pid } });
+    } catch { report.marker = null; }
+  } catch { /* 治理永不拦启动 */ }
+  return state;
+}
+
+/** 卸载/干净退出：只删本次启动写下的 <root>/logs/running.json（pid+startedAt 对得上才删）。别的实例覆盖了标记就不动它；
+ *  标记本来不存在也算成功；失败吞掉，不改变已有清理流程的返回值。 */
+export function stopGovernance(state) {
+  try {
+    const root = state && typeof state.root === 'string' ? state.root : '';
+    if (root === '') return true;
+    const mine = state.report && state.report.marker ? state.report.marker : null;
+    if (mine === null) return true; // 本次没写下标记，不该删别人的
+    let current;
+    try { current = JSON.parse(readFileSync(path.join(root, 'logs', 'running.json'), 'utf8')); } catch { return true; }
+    if (!current || typeof current !== 'object' || current.pid !== mine.pid || current.startedAt !== mine.startedAt) return false;
+    markCleanExit({ root });
+    return true;
+  } catch { return false; }
+}
+
 export function apply(ctx, config = {}) {
   try {
     const compat = checkHostCompatibility(ctx);
@@ -1025,6 +1148,8 @@ function mount(ctx, config = {}) {
   try { server = ctx && ctx.webServer; } catch { return; }
   if (!server || typeof server.register !== 'function') return;
   const effect = (fn, name) => { try { if (typeof ctx.effect === 'function') return ctx.effect(fn, name); return fn(); } catch { return undefined; } };
+  // wire-gov：运行治理（进程标记/日志/启动自检/账本锚点校验/资产说明）。无数据根时跳过；永不抛、不拦启动、不改路由与账本口径。
+  const governance = startGovernance(config);
   // core-235 G2（A4）：启动补写上次中断的 wake 领取（账本只追加；坏账本/读不到时静默跳过）。
   try { recoverInterruptedWakes(config); } catch { /* 恢复失败不阻断挂载 */ }
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
@@ -1055,7 +1180,7 @@ function mount(ctx, config = {}) {
     }).catch(() => { bootstrapped = true; });
   };
   runBootstrap();
-  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
+  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };

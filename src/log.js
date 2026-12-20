@@ -85,8 +85,11 @@ function softFail() {
   try { process.stderr.write('[log] write failed\n'); } catch { /* stderr 也坏了就算了 */ }
 }
 
+/** 写路径的实际口径（只读事实，供启动治理如实呈现；改轮转阈值仍以 createLogger 选项为准）。 */
+export const LOG_ACTUALS = Object.freeze({ maxBytes: 5 * 1024 * 1024, keep: 3, encrypt: false });
+
 export function createLogger(options) {
-  const { root, component, now = () => new Date(), maxBytes = 5 * 1024 * 1024, keep = 3 } = options ?? {};
+  const { root, component, now = () => new Date(), maxBytes = LOG_ACTUALS.maxBytes, keep = LOG_ACTUALS.keep } = options ?? {};
   if (typeof root !== 'string' || root.length === 0) fail('E_BAD_ARGUMENT', 'logger 需要一个非空的 root（日志落在 <root>/logs/perch.log）');
   if (typeof now !== 'function') fail('E_BAD_ARGUMENT', 'now 必须是函数');
   if (!Number.isFinite(maxBytes) || maxBytes <= 0) fail('E_BAD_ARGUMENT', 'maxBytes 必须是正数');
