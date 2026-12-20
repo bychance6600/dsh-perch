@@ -120,3 +120,6 @@ export function scoreBlindSet(items, answers, judged = null) {
     return { ok: true, metrics, thresholds, pass };
   } catch { return { ok: false, metrics: zero, thresholds: {}, pass: false }; }
 }
+
+/** 正则化不完全 beta（供 blindstats.js 求 Clopper–Pearson 下界/双侧区间复用同一实现）。 */
+export { betai };
