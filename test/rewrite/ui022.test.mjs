@@ -206,3 +206,11 @@ test('ui-022 Canvas 降级：!starOk 自动展开结构化列表、提示类与�
   const out = text(list); for (const s of ['m1', 'personId：p1', 'ref：e1', 'm1 → m2', '出处（source）']) assert.ok(out.includes(s), s);
   for (const s of ['.perch-app .star-stage.perch-star-off .star-note{position:static', '.perch-app .star-stage.perch-star-off .star-hint,.perch-app .star-stage.perch-star-off .star-key{display:none}', '.perch-app .star-list-degrade{position:static', 'flex:1 1 0%;min-height:0;margin:10px 0 8px']) assert.ok(src.includes(s), '降级可见性规则缺失：' + s);
 });
+
+test('ui-022 容器/侧栏变化：外层 ResizeObserver 调内核 resize 边界，窄屏 backing 随 CSS 尺寸重算（不改冻结渲染块）', async () => {
+  assert.ok(src.includes('ctl.resize = () => resize();'), '内核边界暴露 resize（位于冻结渲染块之前）');
+  assert.ok(src.includes("new ResizeObserver(() => { try { if (ctlRef.current && typeof ctlRef.current.resize === 'function') ctlRef.current.resize(); }"), '外层监听星图容器并调用内核 resize');
+  const a = src.indexOf('          ctl.resize = () => resize();');
+  const b = src.indexOf('        const cv = cvRef.current, g = view.data;');
+  assert.ok(a > 0 && b > a, 'resize 接线只在冻结渲染块前，冻结块仍从 const cv 原样开始');
+});

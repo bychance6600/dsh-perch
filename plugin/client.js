@@ -941,6 +941,7 @@ window.__ModuleLoader__.load({
           ctl.spinning = () => spin;
           ctl.zoom = (step) => { scale = Math.max(.55, Math.min(2.5, scale * (step > 0 ? 1.08 : 1 / 1.08))); paint(); };
           ctl.reset = () => { rot = 0; pitch = .3; orbit = 0; scale = 1.16; rotV = 0; pitchV = 0; pendingRot = 0; pendingPitch = 0; spin = !(mq && mq.matches); paint(); wake(); };
+          ctl.resize = () => resize();
         }
         const cv = cvRef.current, g = view.data;
         if (!cv || typeof cv.getContext !== 'function') { setStarOk(false); return undefined; }
@@ -1112,6 +1113,11 @@ window.__ModuleLoader__.load({
         return () => clearInterval(id);
       }, [playing]);
       useEffect(() => { if (playing && date >= today) setPlaying(false); }, [date, playing]);
+      useEffect(() => {
+        const el = cvRef.current && cvRef.current.parentElement; if (!el || typeof ResizeObserver !== 'function') return undefined;
+        const ro = new ResizeObserver(() => { try { if (ctlRef.current && typeof ctlRef.current.resize === 'function') ctlRef.current.resize(); } catch (err) { /* ignore */ } });
+        ro.observe(el); return () => ro.disconnect();
+      }, [view.data]);
       useEffect(() => {
         try {
           if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
