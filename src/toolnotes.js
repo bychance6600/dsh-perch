@@ -8,6 +8,7 @@ import { filterAccessible } from './hostaccess.js';
 import { search, isPerceptionEvent } from './search.js';
 import { isDiary, writeDiary, writeNote } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
 import { envelopeView } from './continuity.js';
+import { writeVerdict } from './writeguard.js';
 import { renderSelfStatements } from './render.js';
 import { visibleStatements } from './fade.js';
 import { ruleGates, revisionHistory } from './stance.js';
@@ -56,6 +57,13 @@ function depsOf(deps) {
     id: typeof tu === 'string' && tu.trim() !== '' ? `${tu}:result` : undefined,
   };
 }
+
+/** A13：记忆区写入的信任闸（writeguard.writeVerdict）。已认证调用者的 reader.viewer（'owner' | 'guest'）在 SOURCE_TRUST 词表内：
+ *  owner 可写 memory 区；guest（untrusted）不得把内容写进她的记忆。事件落账的 source 仍由 capture/reflect 写死 her，不改账本字段。 */
+function memoryZoneAllows(d) {
+  try { return writeVerdict(d.reader.viewer, 'memory').ok === true; } catch { return false; }
+}
+const memoryWriteDenied = () => fail('denied', '现在不能写');
 
 /** 统一外壳：args 快照（getter 抛 → bad-args）；外层捕获 PerchError，永不抛。 */
 function wrap(args, keys, deps, body) {
@@ -137,6 +145,7 @@ export function perchRemember(args, deps) {
     if (!checkRefs(ctx, refs, kind === 'revise') || !checkRefs(ctx, [...(evRefs ?? []), ...(ceRefs ?? [])])) {
       return fail('bad-refs', REF_MSG);
     }
+    if (!memoryZoneAllows(d)) return memoryWriteDenied(); // A13：传入校验之后、落账之前过 writeguard 记忆区闸
     const event = writeNote({
       file: d.file, kind, body: a.text, refs, unsure: a.unsure, verdict: a.verdict, stance: a.stance,
       scope: a.scope, evidence_refs: evRefs, counterevidence_refs: ceRefs, uncertainty: a.uncertainty,
@@ -155,6 +164,7 @@ export function perchReflect(args, deps) {
     if (refs.length > 20) return bad();
     const ctx = contextOf(d);
     if (refs.length > 0 && !checkRefs(ctx, refs)) return fail('bad-refs', REF_MSG);
+    if (!memoryZoneAllows(d)) return memoryWriteDenied(); // A13：writeguard 记忆区闸（guest 不可写）
     const res = maybeWriteReflection({
       events: ctx.events, file: d.file, body: a.text, refs, unsure: refs.length === 0, tags: ['reflect'],
       now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
@@ -172,6 +182,7 @@ export function perchReplay(args, deps) {
     if (refs.length === 0) return bad();
     const ctx = contextOf(d);
     if (!checkRefs(ctx, refs, false, true)) return fail('bad-refs', REF_MSG);
+    if (!memoryZoneAllows(d)) return memoryWriteDenied(); // A13：writeguard 记忆区闸（guest 不可写）
     const event = writeReplay({ file: d.file, body: a.text, refs, tags: ['replay'], now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs });
     return { ok: true, written: true, eventId: event.id };
   });
@@ -342,6 +353,7 @@ export function perchDiary(args, deps) {
       if (Number.isNaN(nowDate.getTime())) return fail('internal', INTERNAL_MSG);
       if (a.date > nowDate.toISOString().slice(0, 10)) return bad();
     }
+    if (!memoryZoneAllows(d)) return memoryWriteDenied(); // A13：writeguard 记忆区闸（guest 不可写）
     const now = a.date === undefined ? d.now : () => new Date(`${a.date}T12:00:00.000Z`);
     const event = writeDiary({ file: d.file, body: a.text, now, id: d.id, recallTaintRefs: d.recallTaintRefs });
     return { ok: true, written: true, eventId: event.id };
