@@ -6,7 +6,7 @@ import { readOverview, readRevisions, readSources, readMemoryStatus } from '../s
 import { readCatalog, resolveCatalogRef } from '../src/catalogmap.js';
 import { readGraphDisplay } from '../src/graphdisplay.js';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { aliasTable } from '../src/indexing.js';
 import { indexProposalProblems, proposalUsage, indexCorrections, aliasProposalEvents } from '../src/indexowner.js';
@@ -834,8 +834,48 @@ function send(res, data) {
   res.end(JSON.stringify(data));
 }
 
+/** A5（读路径缓存）：eventsOf / ledgerEvents 共用的全量事件缓存。
+ *  账本只追加：以账本尾（字节数 + 末条 self_hash）加 stat（size + mtimeMs）判鲜；任一不符即整份重读并换新条目。
+ *  LRU 上限 READ_EVENTS_CACHE_MAX；只驻留内存，丢了/重启后从账本重建，不是第二份真相。
+ *  末行不完整（partial）时不走缓存、按 readEvents 原口径读/报错；读失败不写缓存，旧条目不会被当成结果返回。
+ *  返回的事件数组只读（下游 read* 纯函数不改入参）；测试经 clearReadEventsCache / readEventsCacheStats 观测。 */
+export const READ_EVENTS_CACHE_MAX = 8;
+const readEventsCache = new Map();
+let readEventsCacheHits = 0, readEventsCacheMisses = 0;
+export function clearReadEventsCache(file) {
+  try {
+    if (typeof file === 'string' && file !== '') readEventsCache.delete(file);
+    else if (file === undefined) readEventsCache.clear();
+  } catch { /* 清理不抛 */ }
+}
+export function readEventsCacheStats() {
+  return { size: readEventsCache.size, max: READ_EVENTS_CACHE_MAX, hits: readEventsCacheHits, misses: readEventsCacheMisses };
+}
+function cachedReadEvents(file) {
+  let stat = null, usable = true;
+  try { stat = statSync(file); } catch (cause) { if (!cause || cause.code !== 'ENOENT') usable = false; stat = null; }
+  let tail = null;
+  if (usable) { try { tail = openLedger({ file }).tail(); } catch { usable = false; } }
+  if (usable && tail !== null && !tail.partial) { // 末行不完整：不命中旧缓存，交给 readEvents 原口径
+    const hit = readEventsCache.get(file);
+    const hitStat = hit ? hit.stat : null;
+    const statSame = stat === null ? hitStat === null : hitStat !== null && hitStat.size === stat.size && hitStat.mtimeMs === stat.mtimeMs;
+    if (hit && hit.bytes === tail.bytes && hit.hash === tail.self_hash && statSame) {
+      readEventsCacheHits += 1;
+      readEventsCache.delete(file); readEventsCache.set(file, hit); // 命中即移到最近使用端
+      return hit.events;
+    }
+  }
+  const events = readEvents(file); // 唯一的全量重读入口：未命中 / partial / stat|tail 读不出来都走原口径（返回或抛）
+  if (!usable || tail === null || tail.partial || !Array.isArray(events)) return events; // 失败或半截状态不入缓存
+  readEventsCacheMisses += 1;
+  readEventsCache.delete(file);
+  readEventsCache.set(file, { bytes: tail.bytes, hash: tail.self_hash, stat: stat === null ? null : { size: stat.size, mtimeMs: stat.mtimeMs }, events });
+  while (readEventsCache.size > READ_EVENTS_CACHE_MAX) readEventsCache.delete(readEventsCache.keys().next().value);
+  return events;
+}
 function eventsOf(config) {
-  try { if (!config || typeof config.ledgerFile !== 'string' || config.ledgerFile === '') return { ok: false }; return { ok: true, events: readEvents(config.ledgerFile) }; } catch { return { ok: false }; }
+  try { if (!config || typeof config.ledgerFile !== 'string' || config.ledgerFile === '') return { ok: false }; return { ok: true, events: cachedReadEvents(config.ledgerFile) }; } catch { return { ok: false }; }
 }
 function grantsOf(config) { try { return Array.isArray(config.grants) ? config.grants : []; } catch { return []; } }
 function getOnly(run) {
@@ -1032,7 +1072,7 @@ function settingsHandler(config) {
 }
 const reply = (status, body) => ({ status, body });
 const rootOf = (c) => (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '' ? c.settingsRoot : '');
-const ledgerEvents = (c) => (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? readEvents(c.ledgerFile) : []);
+const ledgerEvents = (c) => (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? cachedReadEvents(c.ledgerFile) : []);
 /** owner-only 路由统一壳：先鉴权（401/403）再判方法（405+Allow），POST/DELETE 走 readBody ≤64KB；响应 no-store。 */
 function ownerRoute(config, allow, run, emptyBody = false) {
   const methods = allow.split(', ');
@@ -1461,7 +1501,7 @@ function mount(ctx, config = {}) {
     }).catch(() => { bootstrapped = true; });
   };
   runBootstrap();
-  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); if (affectCacheFile !== null) clearAffectEventsCache(affectCacheFile); }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
+  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); } }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };
