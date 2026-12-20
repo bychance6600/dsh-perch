@@ -1,7 +1,11 @@
 // M5 · 故障注入：校验器必须能查出 少一条/重复/主体互换/改权限/丢撤销/断出处/篡改证据。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { convertLegacyEvent, planLegacyImport } from '../../src/ledgerimport.js';
+import fs from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { convertLegacyEvent, planLegacyImport, applyLegacyImport } from '../../src/ledgerimport.js';
 import { reconcileSemantics, semanticEquivalence } from '../../src/normative.js';
 
 const OLD_A = { id: 'ev_a', type: 'utterance', ts: '2026-11-02T13:54:13.115Z', source: 'system', origin: 'self', text: '在。', refs: [], person: 'u_1', visibility: 'private' };
@@ -71,4 +75,33 @@ test('完好账本：对账全绿', () => {
   const r = reconcileSemantics(olds, news);
   assert.equal(r.ok, true);
   assert.equal(r.matched, 3);
+});
+
+// M5 扩展（F3 部分）：applyLegacyImport 在写盘边界注入故障（manifest rename 失败）→ 已替换的目标回滚到备份 / 无备份则移除，不留半成品。
+const EVAL_OK = { retrieval: { retrievalMeetsThreshold: true, keyEventCoverageMeets: true }, selfRelation: { selfEvidence: true, relationEvidence: true }, continuity: { pairedDiffs: [{ category: 'retrieval', lowerBound: 0 }] } };
+function applyCase(t, withExisting) {
+  const dir = mkdtempSync(join(tmpdir(), 'mig-fault-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const src = join(dir, 'legacy.jsonl'), target = join(dir, 'events.jsonl');
+  writeFileSync(src, [OLD_A, OLD_B].map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
+  if (withExisting) writeFileSync(target, 'PREVIOUS-TARGET\n', 'utf8');
+  const fsImpl = { ...fs, renameSync(a, b) { if (String(b).endsWith('.migration.json')) throw new Error('injected-rename-failure'); return fs.renameSync(a, b); } };
+  const res = applyLegacyImport({ sourceFile: src, targetFile: target, copyRoot: dir, evaluations: EVAL_OK, fsImpl });
+  return { dir, target, res };
+}
+test('F3/M5 故障注入：目标已有旧账，manifest 替换失败 → 目标恢复为原内容、无半成品残留', (t) => {
+  const { dir, target, res } = applyCase(t, true);
+  assert.equal(res.ok, false); assert.equal(res.why, 'io-error');
+  assert.equal(readFileSync(target, 'utf8'), 'PREVIOUS-TARGET\n');
+  assert.equal(fs.existsSync(`${target}.migration.json`), false);
+  assert.deepEqual(readdirSync(dir).filter((n) => n.includes('.tmp-migrate-')), []);
+  // 注入的备份文件仍在（供人工核对），原账源文件未改
+  assert.equal(readdirSync(dir).some((n) => n.startsWith('events.jsonl.bak-migrate-')), true);
+});
+test('F3/M5 故障注入：首次迁移（无备份），manifest 替换失败 → 新目标被移除，不误报成功', (t) => {
+  const { dir, target, res } = applyCase(t, false);
+  assert.equal(res.ok, false); assert.equal(res.why, 'io-error');
+  assert.equal(fs.existsSync(target), false);
+  assert.equal(fs.existsSync(`${target}.migration.json`), false);
+  assert.deepEqual(readdirSync(dir).filter((n) => n.includes('.tmp-migrate-')), []);
 });

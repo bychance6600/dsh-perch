@@ -1,6 +1,11 @@
 // M2 · 迁移资产清单与配置白名单迁移测试。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { ASSET_TABLE, ASSET_POLICIES, assetPlan, configMigrate, mediaRefsIn, checkMediaAssets } from '../../src/migrationassets.js';
 
 test('资产表：账本/附件 carry，派生 rebuild，凭据 keep，世界书 keep-legacy', () => {
@@ -50,6 +55,29 @@ test('mediaRefsIn：抽 body 里 media/ 引用去重排序', () => {
     { body: '没有引用' },
   ]);
   assert.deepEqual(refs, ['media/qq/comfy_a.png', 'media/qq/comfy_b.png']);
+});
+
+test('F3 接线：migrate-legacy dry-run 带出 M2 资产/配置/附件核对（只读、不回显 secret 值）', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mig-assets-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, 'copy'); mkdirSync(join(root, 'media', 'qq'), { recursive: true });
+  writeFileSync(join(root, 'media', 'qq', 'a.png'), 'x');
+  writeFileSync(join(root, 'config.json'), JSON.stringify({ wakesPerDay: 3, window: ['08:00', '23:00'], channels: { qq: { wsUrl: 'ws://127.0.0.1:8080', accessToken: 'SECRET-TOKEN-VALUE' } }, stageSpanDays: 30 }));
+  writeFileSync(join(root, 'legacy.jsonl'), JSON.stringify({ id: 'ev_m1', type: 'utterance', ts: '2026-11-02T13:54:13.115Z', source: 'system', origin: 'self', text: '看 media/qq/a.png 和 media/qq/missing.png', refs: [], visibility: 'private' }) + '\n');
+  const cli = fileURLToPath(new URL('../../tools/migrate-legacy.mjs', import.meta.url));
+  const src = join(root, 'legacy.jsonl'), target = join(root, 'events.jsonl');
+  const r = spawnSync(process.execPath, [cli, '--source', src, '--target', target, '--copy-root', root], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const d = JSON.parse(r.stdout);
+  assert.equal(d.assets.ok, true); assert.equal(d.assets.unknownDefault, 'keep');
+  assert.equal(d.assets.config.ok, true); assert.equal(d.assets.config.secrets, 1);
+  assert.equal(d.assets.config.migrated.includes('wakesPerDay'), true);
+  assert.equal(d.assets.config.migrated.includes('channels.qq.accessToken'), true);
+  assert.equal(d.assets.config.unknown.includes('stageSpanDays'), true);
+  assert.deepEqual(d.assets.media, { ok: true, total: 2, checkedCount: 1, missingCount: 1 });
+  assert.equal(r.stdout.includes('SECRET-TOKEN-VALUE'), false);
+  // dry-run 不写任何目标/配置
+  assert.equal(existsSync(target), false);
 });
 
 test('checkMediaAssets：存在的算 checked，缺的进 missing', () => {
