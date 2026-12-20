@@ -27,8 +27,8 @@ const HER = { session: { id: HER_ID } };
 const OTHER = { session: { id: 'other-l2final' } };
 const off = () => {};
 const AT = () => new Date('2026-12-20T09:00:00.000Z');
-// wire/7a：will 已接（perch:will 动态上下文 + perch_remember 13 个 will 类型），不再在“未接”名单里；其余仍按原边界钉住。
-const FINAL_IDS = ['hazards', 'indexowner', 'hot', 'namesearch', 'pastcheck'];
+// wire/7a：will / hazards 已接（perch:will / perch:hazards 动态上下文 + perch_remember 写入口），不再在“未接”名单里；其余仍按原边界钉住。
+const FINAL_IDS = ['indexowner', 'hot', 'namesearch', 'pastcheck'];
 
 function mount(t, cfg = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'perch-l2final-'));
@@ -77,6 +77,10 @@ test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；未接�
   assert.ok(willCtx && willCtx.order === 126 && typeof willCtx.text === 'function');
   assert.equal(willCtx.text(HER), '');
   assert.equal(willCtx.text(OTHER), '');
+  const hazardsCtx = h.seen.contexts.find((c) => c.name === 'perch:hazards');
+  assert.ok(hazardsCtx && hazardsCtx.order === 127 && typeof hazardsCtx.text === 'function');
+  assert.equal(hazardsCtx.text(HER), '');
+  assert.equal(hazardsCtx.text(OTHER), '');
   assert.deepEqual(h.seen.tools.map((x) => x.name), [...PERCH_TOOLS]);
   for (const r of h.seen.routes) {
     assert.equal(/l2-|will|hazard|indexowner|namesearch|pastcheck/i.test(String(r.path)), false, `不应有 ${r.path}`);
@@ -136,22 +140,37 @@ test('will（wire/7a 已接）：真实入口 perch_remember 产出 will 事件�
   assert.equal(JSON.stringify(input), snapshot);
 });
 
-test('hazards：只导出封闭 8 类 + 读标签 + 追 refs；没有文本→高危的检测规则；真实写入面产不出 hazard:<id> 标签', async (t) => {
+test('hazards（wire/7a 已接写入口 + 呈现节）：可选 hazards 只收封闭 8 类并落成 hazard:<id> 标签；调用方塞的 tags 仍被丢弃；没有文本→高危的自动检测', async (t) => {
   const h = mount(t);
   herSpeak({ file: h.file, body: '别怕，我一直都在', audience: PUBLIC, now: AT });
   observe({ file: h.file, from: { kind: 'other', person_id: 'p-1' }, body: '我看你有点像那种人', audience: PUBLIC, now: AT });
   const ok = await h.call('perch_remember', { text: '记住这句', kind: 'judgment', stance: 'hold' });
   assert.equal(ok.ok, true);
 
-  // 工具 schema 不暴露 tags：readArgs 只挑白名单键，塞进去的 tags 被丢弃——即便调用成功，标签也进不了账本。
+  // 没给 hazards、只在 tags 里塞：tags 不在 readArgs 白名单里，被丢弃，不落标签。
   const r = await h.call('perch_remember', { text: '带标签', kind: 'judgment', stance: 'hold', tags: ['hazard:empathy'] });
   assert.equal(r.ok, true);
-  const events = readEvents(h.file);
-  assert.equal(events.some((ev) => (ev.tags || []).includes('hazard:empathy')), false, '工具面不落调用方给的 hazard 标签');
+  let events = readEvents(h.file);
+  assert.equal(events.some((ev) => (ev.tags || []).includes('hazard:empathy')), false, '工具面不落调用方给的 tags');
   for (const ev of events) assert.deepEqual(hazardsOf(ev), []);
   assert.equal(events.some((ev) => (ev.tags || []).some((tg) => String(tg).startsWith('hazard:'))), false);
 
-  // 模块导出就是这三样（没有分类器/关键词表）；将来若加检测函数，这条会提醒重评能否在呈现层保守标注。
+  // 新的最小入口：可选 hazards 字段（只收 HAZARDS 8 类 id）→ 标签落在这条新事件自己身上。
+  const flagged = await h.call('perch_remember', { text: '这句话像诊断术语，先标出来', kind: 'judgment', stance: 'hold', refs: [events[1].id], hazards: ['diagnosis-term', 'peer-ai'] });
+  assert.equal(flagged.ok, true);
+  events = readEvents(h.file);
+  const written = events.find((ev) => ev.id === flagged.eventId);
+  assert.deepEqual(hazardsOf(written), ['diagnosis-term', 'peer-ai']);
+  // 别的旧事件（包括 refs 指向的那条）一个字节没改，没有 hazard 标签。
+  assert.deepEqual(hazardsOf(events[1]), []);
+  // 呈现节：真实 apply 挂载出 perch:hazards，列出类别与出处链。
+  const def = h.seen.contexts.find((c) => c.name === 'perch:hazards');
+  assert.ok(def);
+  assert.match(def.text(HER), /## 打过高危标记的话/);
+  assert.match(def.text(HER), /diagnosis-term/);
+  assert.equal(def.text(OTHER), '');
+
+  // 模块导出仍是这三样（没有分类器/关键词表）；将来若加检测函数，这条会提醒重评能否在呈现层保守标注。
   const mod = await import('../../src/hazards.js');
   assert.deepEqual(Object.keys(mod).sort(), ['HAZARDS', 'hazardsOf', 'provenanceChain']);
   assert.equal(HAZARDS.length, 8);

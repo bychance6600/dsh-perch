@@ -60,7 +60,7 @@ test('挂载：apply 注册 perch:will（order 126，只对她的会话）；既
   assert.equal(willCtx.text({}), '');
   assert.equal(willCtx.text({ session: { id: '' } }), '');
   assert.equal(existsSync(h.file), false, '呈现只读，不建账本');
-  assert.deepEqual(L2_WIRE_SECTIONS.map((s) => [s.id, s.name, s.order]), [['will', 'perch:will', 126]]);
+  assert.deepEqual(L2_WIRE_SECTIONS.filter((s) => s.id === 'will').map((s) => [s.id, s.name, s.order]), [['will', 'perch:will', 126]]);
   const calls = [];
   const sp = { context(def) { calls.push(def); return off; } };
   assert.equal(registerL2RestPrompt({ systemPrompt: sp }, {}), null);

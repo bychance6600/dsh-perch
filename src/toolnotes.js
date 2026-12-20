@@ -8,6 +8,7 @@ import { filterAccessible } from './hostaccess.js';
 import { search, isPerceptionEvent } from './search.js';
 import { isDiary, writeDiary, writeNote, writeWill } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
 import { STATUS_BY_TYPE, TERMINAL_STATUSES, kindOf as willKindOf } from './will.js';
+import { HAZARDS } from './hazards.js';
 import { envelopeView } from './continuity.js';
 import { writeVerdict } from './writeguard.js';
 import { renderSelfTestimony } from './render.js';
@@ -123,10 +124,11 @@ function checkRefs(ctx, ids, revise = false, replay = false) {
 }
 
 /** 记一条判断/自述/改口/拒绝/重聚（writeNote），或一条她的意愿 / 兴趣 / 计划（13 个 will 类型，writeWill）。
- *  will 类型：只用 text/kind/refs/review_after（review_after 仅 plan-proposed）；更新类 refs 必填且须指到一条可见、同类、未结束的条目。 */
+ *  will 类型：只用 text/kind/refs/review_after（review_after 仅 plan-proposed）；更新类 refs 必填且须指到一条可见、同类、未结束的条目。
+ *  可选 hazards（wire/7a）：只对 writeNote 的 kind 生效，封闭 8 类 id → `hazard:<id>` 标签（写在新事件自己身上，不改旧事件）。 */
 export function perchRemember(args, deps) {
   const keys = ['text', 'kind', 'refs', 'unsure', 'verdict', 'stance', 'scope',
-    'evidence_refs', 'counterevidence_refs', 'uncertainty', 'happened_at', 'review_after'];
+    'evidence_refs', 'counterevidence_refs', 'uncertainty', 'happened_at', 'review_after', 'hazards'];
   return wrap(args, keys, deps, (a, d) => {
     const kind = a.kind;
     const isWill = typeof kind === 'string' && WILL_TYPES.includes(kind);
@@ -134,7 +136,16 @@ export function perchRemember(args, deps) {
     if (a.refs !== undefined && !isStrArr(a.refs)) return bad();
     const refs = uniq(a.refs ?? []);
     if (refs.length > 20) return bad();
+    // wire/7a：可选 hazards —— 只收封闭 8 类 id（hazards.HAZARDS），去重保序后写成 `hazard:<id>` 标签，只落在本次新写的事件上。
+    let hazardTags = [];
+    if (a.hazards !== undefined) {
+      if (!isStrArr(a.hazards) || a.hazards.length > HAZARDS.length) return bad();
+      const ids = uniq(a.hazards);
+      if (ids.some((id) => !HAZARDS.includes(id))) return bad();
+      hazardTags = ids.map((id) => `hazard:${id}`);
+    }
     if (isWill) {
+      if (hazardTags.length > 0) return bad();
       for (const f of NOTE_FIELDS) if (a[f] !== undefined) return bad();
       if (a.happened_at !== undefined) return bad();
       if (a.review_after !== undefined) {
@@ -181,7 +192,7 @@ export function perchRemember(args, deps) {
     const event = writeNote({
       file: d.file, kind, body: a.text, refs, unsure: a.unsure, verdict: a.verdict, stance: a.stance,
       scope: a.scope, evidence_refs: evRefs, counterevidence_refs: ceRefs, uncertainty: a.uncertainty,
-      happened_at: a.happened_at, now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
+      happened_at: a.happened_at, tags: hazardTags, now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
     });
     return { ok: true, written: true, eventId: event.id };
   });

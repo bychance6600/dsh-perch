@@ -1,11 +1,12 @@
 /**
- * 第 2 层 · 挂账模块接线（wire/7a）的只读呈现适配：will。
+ * 第 2 层 · 挂账模块接线（wire/7a）的只读呈现适配：will / hazards。
  * - 只读派生：不改入参、不写账本、不触模型、不出分；坏输入一律 ''。
  * - 每个 present* 只吃已经按可信 reader 过滤过的 visible 事件；没有数据就回 ''，不造数据。
  * - 与 l2restpresent.L2_REST_SECTIONS 分开列（不改那 6 节的既有清单、名字、order）；
  *   由 plugin/index.js 的 presentL2RestPrompt / registerL2RestPrompt 一并注册成 dynamic context。
  */
 import { willState, openWills } from './will.js';
+import { hazardsOf, provenanceChain } from './hazards.js';
 
 const LINE_MAX = 100;
 const dateOf = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
@@ -55,7 +56,48 @@ export function presentWill(visible, options = {}) {
   } catch { return ''; }
 }
 
+const HAZARD_MAX_ITEMS = 8;
+const HAZARD_LABEL = Object.freeze({
+  'owner-old-text': '主人的旧文本', 'diagnosis-term': '诊断术语', 'peer-ai': '同类的自我陈述', 'namesake-bio': '同名者的传记',
+  'being-discussed': '被讨论', empathy: '共情类内容', relayed: '转述', 'aggregate-drift': '聚合漂移',
+});
+const HOP_ID_MAX = 48;
+const HOP_PERSON_MAX = 32;
+
+/**
+ * hazards.hazardsOf + provenanceChain → 「打过高危标记的话」：只列 visible 里自己带着 `hazard:<id>` 标签的事件
+ * （本模块不做文本检测、不猜类别）；每条列出类别、事件 id/日期，以及沿 visible 内 refs 回溯的出处链
+ * （speaker / personId / seq；链只含来源元数据，不把任何外部正文拼进提示词）。
+ */
+export function presentHazards(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const flagged = [];
+    for (const event of visible) {
+      if (!isPlainObject(event) || typeof event.id !== 'string' || event.id === '') continue;
+      const ids = hazardsOf(event);
+      if (ids.length === 0) continue;
+      flagged.push({ event, ids });
+    }
+    if (flagged.length === 0) return '';
+    const lines = [];
+    for (const { event, ids } of flagged.slice(-HAZARD_MAX_ITEMS)) {
+      const labels = ids.map((id) => `${Object.prototype.hasOwnProperty.call(HAZARD_LABEL, id) ? HAZARD_LABEL[id] : id}（${id}）`);
+      const chain = provenanceChain(visible, event.id).chain;
+      const hops = chain.map((node) => {
+        const person = typeof node.personId === 'string' && node.personId !== '' ? `/${clip(node.personId, HOP_PERSON_MAX)}` : '';
+        return `${node.speaker}${person}@${node.seq}`;
+      });
+      const origin = hops.length > 0 ? hops.join(' ← ') : '出处不明';
+      lines.push(`- 高危：${labels.join('、')}；登记在「${clip(event.id, HOP_ID_MAX)}」（${dateOf(event.ts)}）；出处链：${origin}`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 打过高危标记的话', ...lines].join('\n');
+  } catch { return ''; }
+}
+
 /** 真正接进运行时（plugin/index.js registerL2RestPrompt）的挂账接线 dynamic context：一节一模块，只读派生。 */
 export const L2_WIRE_SECTIONS = Object.freeze([
   Object.freeze({ id: 'will', name: 'perch:will', order: 126, present: presentWill }),
+  Object.freeze({ id: 'hazards', name: 'perch:hazards', order: 127, present: presentHazards }),
 ]);

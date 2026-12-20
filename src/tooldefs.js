@@ -12,7 +12,7 @@ const INT = { type: 'integer' };
 const ENUM = (...v) => ({ type: 'string', enum: v });
 
 const SPEC = {
-  perch_remember: ['记下此刻的想法：判断、自述、改口、拒绝或重逢；也记下自己的意愿、兴趣或计划（text/kind/refs/verdict/stance/review_after）。', {
+  perch_remember: ['记下此刻的想法：判断、自述、改口、拒绝或重逢；也记下自己的意愿、兴趣或计划（text/kind/refs/verdict/stance/review_after/hazards）。', {
     text: STR, kind: ENUM(
       'judgment', 'self', 'revise', 'refusal', 'reunion',
       'intention-created', 'intention-updated', 'intention-suspended', 'intention-resumed', 'intention-withdrawn',
@@ -21,7 +21,7 @@ const SPEC = {
     ), refs: ARR, unsure: BOOL,
     verdict: ENUM('refuted', 'refined', 'confirmed'), stance: ENUM('hold', 'adopt', 'doubt', 'reject', 'withdraw'),
     scope: STR, evidence_refs: ARR, counterevidence_refs: ARR, uncertainty: STR, happened_at: STR,
-    review_after: STR,
+    review_after: STR, hazards: ARR,
   }],
   perch_reflect: ['回头想一想最近的事，想明白了就写下来（text/refs）。', { text: STR, refs: ARR }],
   perch_replay: ['用现在的话重新讲以前的一件事（text/refs）。', { text: STR, refs: ARR }],
