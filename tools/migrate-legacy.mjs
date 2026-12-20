@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertCopyTarget, assertCopySource, assertCopyDir, planLegacyImport, applyLegacyImport, rollbackImport, LEDGER_CONVERTER_VERSION } from '../src/ledgerimport.js';
+import { assetPlan, configMigrate, checkMediaAssets } from '../src/migrationassets.js';
 import { openLedger } from '../src/ledger.js';
 import { readEvents } from '../src/snapshot.js';
 import { STATE_FILE, readPhase, writePhase, acquireMigrationLock, releaseMigrationLock, canRollback } from '../src/migrationstate.js';
@@ -43,9 +44,26 @@ if (opts.mode === 'dry-run') {
   if (opts.report !== undefined) {
     try { fs.writeFileSync(opts.report, JSON.stringify({ summary: plan.summary, reconciliation: plan.reconciliation, gate: plan.gate, references: plan.references }, null, 2), 'utf8'); } catch { bail(2, 'bad-report'); }
   }
+  // M2 接线（F3）：dry-run 顺带给出非事件状态核对（只读；只输出键名/计数，不输出配置值、凭据或正文）。
+  let assets = null;
+  try {
+    const oldRoot = path.dirname(path.resolve(opts.source));
+    const ap = assetPlan(oldRoot, path.dirname(path.resolve(opts.target)));
+    let config = null;
+    const cfgFile = path.join(oldRoot, 'config.json');
+    if (fs.existsSync(cfgFile)) {
+      try {
+        const cm = configMigrate(JSON.parse(fs.readFileSync(cfgFile, 'utf8')));
+        config = { ok: cm.ok, migrated: cm.migrated, unknown: cm.unknown, dropped: cm.dropped, secrets: cm.secrets };
+      } catch { config = { ok: false, why: 'bad-config' }; }
+    }
+    const media = checkMediaAssets(plan.migratedEvents, path.join(oldRoot, 'media'), fs);
+    assets = { ok: true, itemCount: Array.isArray(ap?.items) ? ap.items.length : 0, unknownDefault: ap?.unknownDefault ?? null, config, media: { ok: media.ok, total: media.total, checkedCount: media.checkedCount, missingCount: Array.isArray(media.missing) ? media.missing.length : 0 } };
+  } catch { assets = { ok: false, why: 'assets-audit-failed' }; }
   console.log(JSON.stringify({
     summary: plan.summary, reconciliation: { totals: plan.reconciliation.report?.totals ?? null },
     gate: { pass: plan.gate.pass, reason: plan.gate.reason, categories: plan.gate.categories, failedCategories: plan.gate.failedCategories, affectedIds: (plan.gate.affectedIds ?? []).slice(0, 20) },
+    assets,
   }));
   process.exit(0);
 }

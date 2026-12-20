@@ -33,7 +33,7 @@ function aggregateRare(codes, minCount) {
 
 /** 值级白名单：错误码只允许短标识符（不含路径分隔符/空格/冒号之外的自由文本）；不合规 → null（丢弃，不回显原文）。 */
 const CODE_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,39}$/;
-const PHASES = Object.freeze(['idle', 'preparing', 'committing', 'committed', 'verified', 'failed', 'rollback-done', 'rollback']);
+const PHASES = Object.freeze(['idle', 'preparing', 'committing', 'committed', 'verified', 'failed', 'rollback-done', 'rollback', 'calibrating']);
 const FORBIDDEN_KEYS = Object.freeze(['body', 'text', 'query', 'ids', 'eventId', 'hash', 'path', 'stack', 'acl', 'name', 'timeline', 'summary', 'refs', 'source', 'events', 'records']);
 
 /**
