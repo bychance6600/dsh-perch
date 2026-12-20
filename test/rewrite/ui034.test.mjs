@@ -39,9 +39,11 @@ test('ui-034：保留旧后批壳窄屏导航换行（≤700 自然换行；≤4
   assert.ok(light.includes('@container perchpage (max-width:700px)'));
 });
 
-test('ui-034：旧 LateShell 当前不挂 data-scene（仍无场景属性，未被 ui-032 改造）；首批/首页规则不动', () => {
+test('ui-034：ui-032 落地后 LateShell 根已挂 data-scene（限定规则正式生效且不放宽）；首批/首页规则不动', () => {
   assert.ok(client.includes('function LateShell(props) {'));
-  assert.ok(!client.includes("className: 'perch-app ph-late', 'data-scene'"), 'LateShell 未被提前接入 data-scene');
+  const late = client.slice(client.indexOf('function LateShell(props) {'), client.indexOf('    return {\n      inject'));
+  assert.ok(late.includes("'data-scene': scene") && late.includes("useLight('scene')"), 'ui-032 已在根上挂 data-scene');
+  assert.ok(light.includes('.perch-app.ph-late[data-scene] .pl-mast{position:sticky;top:0;z-index:24;') && light.includes('.perch-app.ph-late[data-scene] .pl-brand,') && light.includes('.perch-app.ph-late[data-scene] .pl-brand .pl-wordmark{'), '限定规则仍带 [data-scene]，未放宽回无场景选择器');
   assert.ok(light.includes('.perch-app.ph-first[data-page="today"] .rd-journal{width:min(48cqw,760px)}'));
   assert.ok(light.includes('@container perchpage (max-width:850px)'));
   const flat = light.replace(/@(?:media|container|keyframes)[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '');

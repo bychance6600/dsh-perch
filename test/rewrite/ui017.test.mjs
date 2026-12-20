@@ -114,7 +114,14 @@ test('LateShell：mast/左栏 01–05/激活/切换/维护可点/只读说明/�
   btn(el, '设置').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   const check = (active, title) => {
     const roots = byClass(el, 'perch-app'); assert.equal(roots.length, 1); assert.equal(roots[0].props.className, 'perch-app ph-late'); assert.equal(byClass(el, 'perch-inner').length, 1);
-    const brand = byClass(el, 'pl-brand')[0]; assert.ok(text(brand).includes('perch')); assert.equal(byClass(el, 'pl-bird').length, 1); assert.equal(byClass(el, 'pl-mast').length, 1);
+    assert.ok(['dawn', 'day', 'dusk', 'lake'].includes(roots[0].props['data-scene']), '后批根挂 data-scene');
+    assert.equal(byClass(el, 'pl-mast').length, 1);
+    const mast = byClass(el, 'pl-mast')[0];
+    const brand = byClass(mast, 'pl-brand'); assert.equal(brand.length, 1); assert.equal(brand[0].type, 'button'); assert.equal(brand[0].props.type, 'button'); assert.equal(brand[0].props['aria-label'], 'perch 首页'); assert.equal(typeof brand[0].props.onClick, 'function');
+    const mark = byClass(brand[0], 'pl-wordmark'); assert.equal(mark.length, 1); assert.equal(mark[0].type, 'img'); assert.equal(mark[0].props.src, '/perch/assets?name=wordmark.svg'); assert.equal(mark[0].props.alt, 'perch');
+    assert.equal(byClass(el, 'pl-bird').length, 0, '旧内联鸟标不再渲染'); assert.equal(all(brand[0], (e) => e.type === 'svg' || e.type === 'path' || e.type === 'circle').length, 0); assert.ok(!text(brand[0]).includes('栖木') && !text(brand[0]).includes('perch'), '品牌按钮无拼接文字');
+    const home = byClass(mast, 'pl-home'); assert.equal(home.length, 1); assert.equal(home[0].type, 'button'); assert.equal(home[0].props.type, 'button'); assert.equal(text(home[0]), '返回首页');
+    const air = byClass(el, 'pl-air'); assert.equal(air.length, 1); const art = byClass(air[0], 'pl-art'); assert.equal(art.length, 1); assert.equal(art[0].props.src, '/perch/assets?name=' + roots[0].props['data-scene'] + '.webp');
     const bs = all(byClass(el, 'pl-nav')[0], (e) => e.type === 'button');
     assert.deepEqual(bs.map((b) => text(b.props.children)), ['01设置', '02便利贴', '03主动查阅私聊', '04维护与自检', '05关于与反馈']);
     assert.deepEqual(bs.map((b) => b.props['aria-current'] || null), ['设置', '便利贴', '主动查阅私聊', '维护与自检', '关于与反馈'].map((l) => l === active ? 'page' : null));
@@ -130,4 +137,19 @@ test('LateShell：mast/左栏 01–05/激活/切换/维护可点/只读说明/�
   await pick('03主动查阅私聊'); check('主动查阅私聊', '主动查阅私聊');
   await pick('05关于与反馈'); check('关于与反馈', '关于与反馈');
   await pick('01设置'); check('设置', '设置');
+});
+
+test('五页都能通过常显按钮与字标回家', async () => {
+  const B = boot(mk());
+  for (const label of ['01设置','02便利贴','03主动查阅私聊','04维护与自检','05关于与反馈']) {
+    for (const cls of ['pl-home','pl-brand']) {
+      btn(B.render(), '设置').props.onClick();
+      btn(B.render(), label).props.onClick();
+      const page = B.render();
+      assert.equal(text(byClass(page,'pl-home')[0]), '返回首页');
+      const entry = byClass(page,cls)[0]; assert.ok(entry && typeof entry.props.onClick === 'function', label + ' ' + cls);
+      entry.props.onClick();
+      assert.equal(byClass(B.render(),'ph-home').length,1);
+    }
+  }
 });

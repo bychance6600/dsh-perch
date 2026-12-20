@@ -98,7 +98,7 @@ function cssBlock(css, marker) {
   return css.slice(start, j - 1);
 }
 
-test('静态：FirstShell pf-brand 是原字标按钮外壳；atmosphere 对 map 返回 null、四个阅读页用 feather；未带入 ui-032', () => {
+test('静态：FirstShell pf-brand 是原字标按钮外壳且不带后批 pl-home；atmosphere 对 map 返回 null、四个阅读页用 feather；ui-032 后批壳已落地', () => {
   const first = client.slice(client.indexOf('function FirstShell(props) {'), client.indexOf('    const LATE_CSS ='));
   assert.ok(first.includes("const scene = useLight('scene');"));
   assert.ok(first.includes("'data-scene': scene") && first.includes("'data-page': props.page === 'today' || props.page === 'map' ? props.page : 'book'"));
@@ -111,12 +111,12 @@ test('静态：FirstShell pf-brand 是原字标按钮外壳；atmosphere 对 map
   assert.ok(atm.includes("const isBook = ['overview','relations','status','entities'].includes(page);"));
   assert.ok(atm.includes("const name = isBook ? 'feather' : scene;"));
   assert.ok(atm.includes("className:'pl-air'") && atm.includes("className:'pl-land'") && atm.includes("className:'pl-art'") && atm.includes("'/perch/assets?name='+name+'.webp'"));
-  // ui-032 明确未摘：LateShell 仍无 data-scene/atmosphere/正式 wordmark/常显返回首页，旧内联 SVG+拼接文字原样
+  // ui-032 已落地：LateShell 接 data-scene/atmosphere/正式 wordmark/常显返回首页；旧内联鸟标与拼接文字移除，且不混入首批 pf-brand
   const late = client.slice(client.indexOf('function LateShell(props) {'), client.indexOf('    return {\n      inject'));
-  assert.ok(!late.includes('data-scene') && !late.includes('atmosphere(') && !late.includes('pl-home'));
-  assert.ok(late.includes("h('div', { className: 'pl-brand' }") && late.includes("h('svg', { className: 'pl-bird', viewBox: '0 0 64 44'") && late.includes("'栖木'"), 'LateShell 旧字标结构未动');
-  assert.ok(!late.includes('wordmark.svg') && !late.includes("setPage('home')"));
-  assert.ok(!/className:\s*'pl-home'/.test(client), '无 ui-032 的常显返回首页按钮');
+  assert.ok(late.includes("const scene = useLight('scene');") && late.includes("'data-scene': scene") && late.includes('atmosphere(props.page, scene)'), 'LateShell 接共享时钟与湖畔环境光');
+  assert.ok(late.includes("className: 'pl-home'") && late.includes("setPage('home')") && late.includes('/perch/assets?name=wordmark.svg'), 'LateShell 常显返回首页 + 正式 wordmark.svg');
+  assert.ok(!late.includes('pl-bird') && !late.includes('栖木') && !late.includes("viewBox: '0 0 64 44'") && !late.includes('cx: 45'), '旧内联鸟标/拼接文字不再出现');
+  assert.ok(!late.includes('pf-brand') && !late.includes('pf-logo'), '后批壳不混入首批 pf-brand/pf-logo');
 });
 
 test('渲染：首页不受影响、today 仍 data-page=today；pf-brand 点击回首页；图谱入口按钮顺序同步五份 MAP_LABELS', async () => {
@@ -134,7 +134,7 @@ test('渲染：首页不受影响、today 仍 data-page=today；pf-brand 点击�
   assert.equal(brand[0].props.type, 'button'); assert.equal(brand[0].props['aria-label'], '返回首页');
   const logo = byClass(brand[0], 'pf-logo'); assert.equal(logo.length, 1); assert.equal(logo[0].type, 'img');
   assert.equal(logo[0].props.src, '/perch/assets?name=wordmark.svg'); assert.equal(logo[0].props.alt, 'perch');
-  assert.equal(byClass(el, 'pl-home').length, 0, '不带入 ui-032 常显返回首页');
+  assert.equal(byClass(el, 'pl-home').length, 0, '首批壳 today 不出现后批 pl-home（返回首页由 pf-brand 承担）');
   brand[0].props.onClick(); el = await R.settle();
   assert.equal(root(el).props.className, 'perch-app ph-home'); assert.equal(byClass(el, 'pl-air').length, 0);
   btn(el, '记忆图谱').props.onClick(); el = await R.settle();

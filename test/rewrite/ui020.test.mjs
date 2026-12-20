@@ -105,7 +105,7 @@ test('设置：页头/强调条/8 组卡片与徽标/紧凑控件/保存仍 POST
   btn(groups()[0], '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.equal(posts().length, before + 1); assert.equal(posts().pop().body['day.eveningSummary'], false); assert.ok(text(groups()[0]).includes('已保存'));
   assert.equal(all(el, (e) => /^(input|select|textarea|button)$/.test(e.type) && typeof e.props.name === 'string' && /persona|personality|score|stage|bottleneck|stance|affection/i.test(e.props.name)).length, 0, '表单无名格/评分控件');
-  assert.equal(groups().length, 8); assert.equal(all(el, (e) => e.type === 'h1').length, 1); assert.equal(btn(el, '返回首页'), null, '后批走左栏，不再有旧返回首页');
+  assert.equal(groups().length, 8); assert.equal(all(el, (e) => e.type === 'h1').length, 1); assert.equal(btn(el, '返回首页').props.className, 'pl-home', '后批页顶部有返回首页');
   assert.equal(find(el, (e) => e.props && e.props.className === 'perch-set-group perch-set-health'), null, '维护自检已拆出设置页');
   const inner = byC(el, 'perch-inner')[0];
   assert.ok(!text(inner).includes('自检') && !text(inner).includes('重新检查') && !text(inner).includes('求助步骤'), '设置主体不含自检区');

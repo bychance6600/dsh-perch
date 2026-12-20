@@ -118,14 +118,14 @@ function cssBlock(css, marker) {
   return css.slice(start, j - 1);
 }
 
-test('静态：FirstShell 接 data-page/data-scene/atmosphere；TodayView 复用 useLight(date) 与 fetchToday/seq；ui-031 pf-brand 外壳已接入、不带入 ui-032 导航改版', () => {
+test('静态：FirstShell 接 data-page/data-scene/atmosphere；TodayView 复用 useLight(date) 与 fetchToday/seq；ui-031 pf-brand 外壳保留；ui-032 已落地后批壳不回流首批', () => {
   const first = client.slice(client.indexOf('function FirstShell(props) {'), client.indexOf('const LATE_CSS ='));
   assert.ok(first.includes("const scene = useLight('scene');"));
   assert.ok(first.includes("'data-scene': scene"));
   assert.ok(first.includes("'data-page': props.page === 'today' || props.page === 'map' ? props.page : 'book'"));
   assert.ok(first.includes('atmosphere(props.page, scene)'));
   assert.ok(first.includes("className: 'pf-brand', onClick: () => go('home')"), 'ui-031：pf-brand 是原字标按钮外壳');
-  assert.ok(!/pl-home|polish/.test(first), '只摘到 ui-031：不带入 ui-032 的返回首页按钮/导航改版');
+  assert.ok(!/pl-home|pl-brand|polish/.test(first), '首批壳不出现后批 pl-home/pl-brand：返回首页由 pf-brand 承担');
   const today = client.slice(client.indexOf('function TodayView(props) {'), client.indexOf('const OV_ACTIONS'));
   assert.ok(today.includes("const todayStr = useLight('date');") && today.includes('const [pinned, pin] = useState(null);') && today.includes('const date = pinned || todayStr;'));
   assert.ok(today.includes('const jump = delta => { const next = moveDay(date, delta); pin(next === todayStr ? null : next); };'));
@@ -134,7 +134,9 @@ test('静态：FirstShell 接 data-page/data-scene/atmosphere；TodayView 复用
   assert.ok(today.includes('deniedOf(r)') && today.includes('rdTodayBody(b, it)') && today.includes('rdEvidence(b.epistemic)'));
   assert.ok(today.includes("pinned !== null ? h('button', { type: 'button', className: 'textlink rd-today-back', onClick: () => pin(null) }, '回到今天') : null"));
   const late = client.slice(client.indexOf('function LateShell(props) {'), client.indexOf('return {\n      inject'));
-  assert.ok(!late.includes('data-scene') && !late.includes('atmosphere(') && !late.includes('pf-brand') && !late.includes('pl-home'), 'LateShell 环境光/品牌按钮/返回首页不在本卡范围（未摘 ui-032）');
+  assert.ok(late.includes("const scene = useLight('scene');") && late.includes("'data-scene': scene") && late.includes('atmosphere(props.page, scene)'), 'ui-032 已落地：LateShell 接共享时钟与湖畔环境光');
+  assert.ok(late.includes("className: 'pl-home'") && late.includes("className: 'pl-brand'") && late.includes('wordmark.svg') && !late.includes('pf-brand'), 'ui-032 已落地：LateShell 用正式字标与常显返回首页，首批 pf-brand 不混入');
+  assert.ok(!late.includes('栖木') && !late.includes('pl-bird'), '旧内联鸟标与拼接文字已移除');
   assert.equal((client.match(/data-perch-ui/g) || []).length, 1, '单一 data-perch-ui style');
 });
 
