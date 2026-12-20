@@ -44,8 +44,8 @@ export function guardOutgoingText(text, options = {}) {
     if (scaffoldBody !== '') {
       const scaffold = scrubScaffold(scaffoldBody);
       if (scaffold.action === 'block') {
-        const scr = [...reasons, 'scaffold'];
-        return { blocked: true, action: 'block', reasons: scr, text: '', audit: outboundAudit(original, { action: 'block', reasons: scr, text: '' }), echo: null };
+        // 不往 outgate 的 reasons 词表里加新原因码：block 原样沿用 outgate 判定的 reasons（纯脚手架通常是空），对外 shape 不变。
+        return { blocked: true, action: 'block', reasons, text: '', audit: outboundAudit(original, { action: 'block', reasons, text: '' }), echo: null };
       }
       if (scaffold.action === 'strip') {
         if (typeof scaffold.text !== 'string' || scaffold.text.trim() === '') return blockedFallback(original);

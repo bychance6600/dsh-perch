@@ -89,13 +89,13 @@ test('scaffold → 真实外发路径：perch_say 剥 DSML/工具汇报/括号�
   assert.equal(calls[1].text, '嗯。');
 
   const r3 = await say.execute({ to: 'owner', text: '（他好像在试探我）' }, { callId: 'c-sc-3' });
-  assert.deepEqual(r3, { ok: false, why: 'blocked-outgate', reasons: ['scaffold'] });
+  assert.deepEqual(r3, { ok: false, why: 'blocked-outgate', reasons: [] });
   assert.equal(calls.length, 2, '纯脚手架不调用 send');
   const evs = readEvents(join(dir, 'events.jsonl'));
   assert.equal(evs.some((e) => e.body.includes('他好像在试探我')), false, '原文不进账本');
   const sup = evs.find((e) => e.id === 'c-sc-3:outgate');
   assert.ok(sup && sup.type === 'speech-suppressed' && sup.body === '（已隐去）');
-  assert.ok(sup.tags.includes('outgate') && sup.tags.includes('scaffold'));
+  assert.deepEqual(sup.tags.filter((t) => t !== 'account:900000009'), ['outgate']);
   assert.equal(evs.some((e) => e.id === 'c-sc-3:intent'), false);
 
   // hostSend 最后兜底同样剥；outputcheck 的合法前缀保留
@@ -106,7 +106,7 @@ test('scaffold → 真实外发路径：perch_say 剥 DSML/工具汇报/括号�
   assert.equal(envs[0].segments[0].data.text, '（我不确定）也许吧');
   assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'owner', id: null }, text: '调用：search_recall → 3 条\n正文' }), { status: 'sent', messageId: 'm2' });
   assert.equal(envs[1].segments[0].data.text, '正文');
-  assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'owner', id: null }, text: '（旁白）' }), { ok: false, why: 'outgate-blocked', reasons: ['scaffold'] });
+  assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'owner', id: null }, text: '（旁白）' }), { ok: false, why: 'outgate-blocked', reasons: [] });
   assert.equal(envs.length, 2, 'hostSend 纯脚手架不调用 sendEnvelope');
 });
 
