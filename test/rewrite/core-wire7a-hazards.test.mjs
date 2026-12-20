@@ -115,6 +115,7 @@ test('负向：hazards 非数组 / 越界 id / 带前缀的写法 / 非字符串
   assert.deepEqual(hazardsOf(readEvents(h.file).find((e) => e.id === dupOk.eventId)), ['empathy']);
   const afterDup = readFileSync(h.file, 'utf8');
   for (const args of [
+    { text: '意愿上也贴高危', kind: 'intention-created', hazards: [] },
     { text: '意愿上也贴高危', kind: 'intention-created', hazards: ['empathy'] },
     { text: '兴趣上也贴高危', kind: 'interest-noted', hazards: ['relayed'] },
     { text: '计划上也贴高危', kind: 'plan-proposed', hazards: ['peer-ai'] },

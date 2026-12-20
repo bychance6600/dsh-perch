@@ -145,7 +145,7 @@ export function perchRemember(args, deps) {
       hazardTags = ids.map((id) => `hazard:${id}`);
     }
     if (isWill) {
-      if (hazardTags.length > 0) return bad();
+      if (a.hazards !== undefined) return bad(); // hazards 只配 writeNote 的 kind（意愿/兴趣/计划不是别人的话）
       for (const f of NOTE_FIELDS) if (a[f] !== undefined) return bad();
       if (a.happened_at !== undefined) return bad();
       if (a.review_after !== undefined) {
