@@ -72,10 +72,10 @@ test('域2：apply 缺 webServer 警告不注册；缺 effect 照常 34 路由�
   assert.ok(warns.some((w) => w.includes('宿主版本不兼容/缺某能力')));
   const routes = []; const offs = [];
   assert.doesNotThrow(() => apply({ webServer: { register(r) { routes.push(r); return () => {}; } } }, {}));
-  assert.equal(routes.length, 34);
+  assert.equal(routes.length, 35);
   for (const f of offs) assert.doesNotThrow(() => f());
   const full = host({});
-  assert.equal(full.seen.routes.length, 34);
+  assert.equal(full.seen.routes.length, 35);
   const r = full.routes['/perch/api/host-compat'];
   assert.ok(r && r.kind === 'exact' && typeof r.handler === 'function');
   const g = await call(r, 'GET', '/perch/api/host-compat');

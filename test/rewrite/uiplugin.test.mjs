@@ -37,7 +37,7 @@ test('host: one exact route, default auth, first entry', () => {
   const { ctx, seen } = makeHost();
   apply(ctx, {});
   const route = seen.routes[0];
-  assert.equal(seen.routes.length, 34); assert.equal(route.kind, 'exact'); assert.equal(route.path, '/perch/api/entry');
+  assert.equal(seen.routes.length, 35); assert.equal(route.kind, 'exact'); assert.equal(route.path, '/perch/api/entry');
   assert.notEqual(route.auth, 'anonymous'); assert.equal(typeof route.handler, 'function');
   assert.ok(seen.disposers.some((x) => x.label === 'perch: entry route')); // core-229 新增 bootstrap 重试 effect 在前，按 label 找
   const res = ask(route);

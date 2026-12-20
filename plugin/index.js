@@ -19,6 +19,7 @@ import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
 import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
 import { openLedger } from '../src/ledger.js';
+import { correctEvent } from '../src/amend.js';
 import { validateEvent } from '../src/event.js';
 import { createToolRuntime } from '../src/toolruntime.js';
 import { interruptedClaims } from '../src/schedulehost.js';
@@ -48,7 +49,7 @@ import { resolveLogPolicy } from '../src/logpolicy.js';
 import { verifyLedger, writeAnchor } from '../src/anchor.js';
 import { describeFfmpegAsset } from '../src/perceiveexec.js';
 import { resolveFfmpeg } from '../src/executor.js';
-import { PerchError } from '../src/errors.js';
+import { PerchError, isPerchError } from '../src/errors.js';
 import { L2_REST_SECTIONS } from '../src/l2restpresent.js';
 import { filterVisible } from '../src/visibility.js';
 import { AFFECT_TYPES } from '../src/affect.js';
@@ -717,6 +718,9 @@ const ASSETS_PATH = '/perch/assets';
 const SETTINGS_PATH = '/perch/api/settings';
 const OWNER_NOTES_PATH = '/perch/api/owner-notes', OWNER_NOTES_READ_PATH = '/perch/api/owner-notes/read';
 const OWNER_DM_PATH = '/perch/api/owner-dm', OWNER_DM_AUDIT_PATH = '/perch/api/owner-dm/audit';
+const OWNER_AMEND_PATH = '/perch/api/owner-amend';
+/** owner 补录更正允许的 patch 字段：amend.correctEvent 白名单的子集，taint / taint_refs 不走主人补缺入口。 */
+const OWNER_AMEND_FIELDS = Object.freeze(['body', 'refs', 'tags', 'inferred', 'fidelity', 'action']);
 const HEALTH_PATH = '/perch/api/health', RESTART_PATH = '/perch/api/restart', RESTART_STATUS_PATH = '/perch/api/restart-status';
 const HELP_PATH = '/perch/api/help', ABOUT_PATH = '/perch/api/about', HOST_COMPAT_PATH = '/perch/api/host-compat';
 const DIAG_PREVIEW_PATH = '/perch/api/diagnostic-preview', DIAG_EXPORT_PATH = '/perch/api/diagnostic-export', ISSUE_URL_PATH = '/perch/api/issue-url';
@@ -1043,6 +1047,27 @@ function ownerDmAuditDeleteHandler(x) {
   const r = deleteOwnerReadAudit({ file: viewRecordsFile(root), all, indexes, now: new Date().toISOString(), fsImpl: c.fsImpl });
   if (r && r.ok === true) return reply(200, { ok: true, removed: r.removed, kept: r.kept });
   return reply(r && r.why === 'bad-args' ? 400 : 500, { ok: false, reason: r && r.why === 'bad-args' ? 'bad-args' : 'io' });
+}
+/** 主人补录更正（owner-only）：二次确认 + 必填理由 + 字段白名单（不含 taint / taint_refs）；
+ * 只调 amend.correctEvent 追加一条 correction（原事件一个字节不动），失败一律不写账。 */
+function ownerAmendHandler(x) {
+  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : null;
+  if (!b) return reply(400, { ok: false, reason: 'bad-args' });
+  if (b.confirm !== true) return reply(400, { ok: false, reason: 'confirm-required' });
+  if (typeof b.reason !== 'string' || b.reason.trim() === '') return reply(400, { ok: false, reason: 'reason-required' });
+  if (!Number.isInteger(b.targetSeq) || b.targetSeq < 1) return reply(400, { ok: false, reason: 'bad-target' });
+  if (!plainObj(b.patch)) return reply(400, { ok: false, reason: 'bad-patch' });
+  const keys = Object.keys(b.patch);
+  if (keys.length === 0 || keys.some((k) => !OWNER_AMEND_FIELDS.includes(k))) return reply(400, { ok: false, reason: 'bad-patch' });
+  if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return reply(500, { ok: false, reason: 'no-store' });
+  try {
+    const patch = {}; for (const k of keys) patch[k] = b.patch[k];
+    const correction = correctEvent({ file: c.ledgerFile, targetSeq: b.targetSeq, patch, reason: b.reason, by: 'owner' });
+    return reply(200, { ok: true, correction });
+  } catch (error) {
+    if (isPerchError(error) && error.code === 'E_BAD_ARGUMENT') return reply(400, { ok: false, reason: 'bad-args' });
+    return reply(500, { ok: false, reason: 'io' });
+  }
 }
 function healthHandler(x) {
   const c = cfgOf(x.config);
@@ -1381,6 +1406,7 @@ function mount(ctx, config = {}) {
     add(OWNER_NOTES_READ_PATH, 'POST', noteReadHandler);
     add(OWNER_DM_PATH, 'GET', ownerDmHandler);
     add(OWNER_DM_AUDIT_PATH, 'GET, DELETE', (x) => (x.req.method === 'DELETE' ? ownerDmAuditDeleteHandler(x) : ownerDmAuditHandler(x)));
+    add(OWNER_AMEND_PATH, 'POST', ownerAmendHandler);
     add(HEALTH_PATH, 'GET', healthHandler);
     add(RESTART_PATH, 'POST', restartHandler);
     add(RESTART_STATUS_PATH, 'GET', restartStatusHandler);

@@ -108,10 +108,10 @@ test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单�
   assert.equal(bad.seen.registered.length, 11);
   assert.equal(bad.seen.guards.length, 1);
   for (const d of bad.seen.disposers) if (typeof d === 'function') d();
-  assert.equal(bad.seen.disposed, 46);
+  assert.equal(bad.seen.disposed, 47);
 
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 46);
+  assert.equal(seen.disposed, 47);
 });
 
 test('execute 分派：记住/翻旧事/日记/反思/重演/留话/表情/读/看/听', async (t) => {
@@ -192,12 +192,12 @@ test('guard 安装失败即中止：apply 不抛、不 restrict、不注册，co
 test('无 tools：apply 不抛、路由照常 34 条、清理不崩', (t) => {
   const { ctx, seen } = makeCtx({ noTools: true });
   assert.doesNotThrow(() => apply(ctx, cfgOf(t)));
-  assert.equal(seen.routes.length, 34);
+  assert.equal(seen.routes.length, 35);
   assert.equal(seen.registered.length, 0);
   assert.equal(seen.guards.length, 0);
   assert.equal(seen.restricts.length, 0);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 34);
+  assert.equal(seen.disposed, 35);
 });
 
 test('静态：plugin 无 lib 引用、不另写名字数组', () => {
