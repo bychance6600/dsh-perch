@@ -44,6 +44,37 @@ export function judgeQuery(q, oldR, newR) {
   } catch { return fail('judge-failed'); }
 }
 
+/**
+ * M4 · 用户历史查询回放（无标签、自动）：从一本账本的事件正文确定性派生检索查询。
+ * 只取可检索的正文（≥6 码点），跳过墓碑/空正文/明显系统流水行；query 去重保序；critical 恒 false（历史回放无标签，不冒充人工金标）。
+ * 永不抛。返回 [{qid, query, critical:false, origin:'history', sourceId}]。
+ */
+export function historyQueries(events, { limit = 300, maxChars = 40 } = {}) {
+  try {
+    const cap = Number.isInteger(limit) && limit > 0 ? limit : 300;
+    const width = Number.isInteger(maxChars) && maxChars >= 6 ? maxChars : 40;
+    const SYS = /^(rotate|look|looked|sched|seen|browse|wake|fired|dropped|turn|end|poke|scan|report|ding|letter)[：:]/;
+    const out = [], seen = new Set();
+    for (const e of Array.isArray(events) ? events : []) {
+      if (!isObj(e)) continue;
+      const id = isStr(e.id) ? e.id : null;
+      if (id === null || id === '') continue;
+      if (e.type === 'deleted' || (Array.isArray(e.tags) && (e.tags.includes('deleted') || e.tags.includes('tombstone')))) continue;
+      const body = isStr(e.body) ? e.body : isStr(e.text) ? e.text : '';
+      const trimmed = body.trim();
+      if (SYS.test(trimmed)) continue;
+      const cp = Array.from(trimmed.replace(/\s+/g, ' '));
+      if (cp.length < 6) continue;
+      const query = cp.slice(0, width).join('');
+      if (seen.has(query)) continue;
+      seen.add(query);
+      out.push({ qid: `hist:${id}:${out.length}`, query, critical: false, origin: 'history', sourceId: id });
+      if (out.length >= cap) break;
+    }
+    return out;
+  } catch { return []; }
+}
+
 /** 全量差分报告。queries:[{qid,critical}]；old/new 为 {qid: result} 或 result 数组带 qid。永不抛。 */
 export function diffQueries(queries, oldResults, newResults) {
   try {
