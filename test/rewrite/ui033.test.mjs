@@ -50,10 +50,10 @@ test('ui-033/022 内核渲染参数逐项断言：相机 pitch/rot 范围、配�
     'pitch = Math.max(-1.1, Math.min(1.1, pitch + pendingPitch));', 'Math.max(-1.5, Math.min(1.5, drag.vx))', 'Math.max(-1.2, Math.min(1.2, drag.vy))', 'if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 5) drag.moved = true;', 'let best = null, dist = 20;',
     'function onWheel(e) { if (e.preventDefault) e.preventDefault(); scale = Math.max(.55, Math.min(2.5, scale * (e.deltaY < 0 ? 1.08 : 1 / 1.08))); paint(); }',
     "add(cv, 'pointerdown', onDown)"]) assert.ok(kernel.includes(s), '渲染/相机参数缺失：' + s);
-  // 外围缩放控件与内核共用同一范围/倍率；复位只清惯性速度，不改相机视角/缩放/旋转开关
+  // 外围缩放控件与内核共用同一范围/倍率；复位恢复初值并清惯性、立即重绘，不改旋转开关
   assert.ok(kernel.includes('scale = Math.max(.55, Math.min(2.5, scale * (step > 0 ? 1.08 : 1 / 1.08)))'), '缩放控件共用滚轮范围 .55–2.5 与 1.08 倍率');
-  assert.ok(kernel.includes('ctl.reset = () => { rotV = 0; pitchV = 0; pendingRot = 0; pendingPitch = 0; };'), '复位只清惯性速度与待应用拖拽增量，不改 rot/pitch/orbit/scale/spin');
-  assert.ok(!kernel.includes('ctl.reset = () => { rot = 0;'), '复位不回初始相机');
+  assert.ok(kernel.includes('ctl.reset = () => { rot = 0; pitch = .3; orbit = 0; scale = 1.16; rotV = 0; pitchV = 0; pendingRot = 0; pendingPitch = 0; paint(); wake(); };'), '复位回初值 rot=0/pitch=.3/orbit=0/scale=1.16、清惯性并立即 paint/wake');
+  assert.ok(!/ctl\.reset = [^\n]*spin =/.test(kernel), '复位不改旋转开关（无 spin 赋值）');
   assert.ok(kernel.includes('if (props.hold === true) Promise.resolve().then(') && kernel.includes('ctl.stop();'), '手动停止状态在内核重建后经既有 ctl.stop 应用');
   assert.ok(outer.includes("'aria-label': '放大'") && outer.includes("'aria-label': '缩小'"));
 });

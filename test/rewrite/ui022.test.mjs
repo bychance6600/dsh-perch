@@ -130,9 +130,8 @@ test('ui-022 读图说明开合 / 停止旋转暂停内核 / 继续旋转 / 缩�
   B.calls.sig = 0; byAria(el, '放大').props.onClick(); const plus1 = B.calls.sig; assert.notEqual(plus1, 0); assert.notEqual(plus1, baseSig, '放大改变投影');
   for (let i = 0; i < 40; i += 1) byAria(el, '放大').props.onClick(); B.calls.sig = 0; byAria(el, '放大').props.onClick(); const maxSig = B.calls.sig; B.calls.sig = 0; byAria(el, '放大').props.onClick(); assert.equal(B.calls.sig, maxSig, '放大上限 2.5：继续点不再改变画面');
   for (let i = 0; i < 80; i += 1) byAria(el, '缩小').props.onClick(); B.calls.sig = 0; byAria(el, '缩小').props.onClick(); const minSig = B.calls.sig; B.calls.sig = 0; byAria(el, '缩小').props.onClick(); assert.equal(B.calls.sig, minSig, '缩放下限 .55：继续点不再改变画面');
-  B.calls.sig = 0; btn(el, '复位').props.onClick(); el = B.render(); assert.equal(B.calls.sig, 0, '复位本身不重绘（不清视角/缩放）');
-  byAria(el, '缩小').props.onClick(); assert.ok(Math.abs(B.calls.sig - minSig) < 1e-6, '复位后视角/缩放保持复位前');
-  assert.equal(B.rafQ.size, 0, '复位不改手动停止状态（仍静止）'); assert.equal(btn(el, '继续旋转').props['aria-pressed'], 'true');
+  B.calls.sig = 0; btn(el, '复位').props.onClick(); el = B.render(); assert.ok(Math.abs(B.calls.sig - baseSig) < 1e-6, '复位回初始相机与缩放（画面签名回到首帧）'); assert.ok(B.calls.arc > 0, '复位立即重绘');
+  assert.equal(btn(el, '继续旋转').props['aria-pressed'], 'true', '复位保留手动停止状态'); B.runFrames(2); assert.equal(B.rafQ.size, 0, '停止态复位不恢复自动旋转'); const still = B.calls.arc; B.runFrames(3); assert.equal(B.calls.arc, still, '停止态复位后不再重绘');
 });
 
 test('ui-022 成长时间轴：滑杆按授权 date 重取、回放成长/暂停回放、900ms 步进与清理', async () => {

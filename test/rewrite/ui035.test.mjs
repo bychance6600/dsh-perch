@@ -158,7 +158,7 @@ test('ui-035 旋转状态保持：手动停止后切日/回放切日不自动开
   btn(el, '暂停回放').props.onClick(); el = B.render(); assert.equal(B.timers.size, 0);
 });
 
-test('ui-035 窄屏旋转图标按钮（缩放组左侧、独立于回放）+ reduced 默认静止 + 拖动停转 + 复位不改视角', async () => {
+test('ui-035/ui-036 窄屏旋转图标按钮（缩放组左侧、独立于回放）+ reduced 默认静止 + 拖动停转 + 复位回初值（保留旋转开关/日期）', async () => {
   const star = src.slice(src.indexOf('const STAR_CSS = `'), src.indexOf('`;', src.indexOf('const STAR_CSS = `')));
   assert.ok(star.includes('.perch-app .star-zoom .star-spin-icon{display:none}'));
   const narrow = star.slice(star.indexOf('@container perchstar (max-width:760px){'));
@@ -175,17 +175,27 @@ test('ui-035 窄屏旋转图标按钮（缩放组左侧、独立于回放）+ re
   assert.equal(byAria(el, '停止旋转').props['aria-pressed'], 'false'); assert.ok(B.rafQ.size >= 1);
   const R = boot({ reduced: true }); const re = await R.enterGraph();
   assert.equal(R.rafQ.size, 0); assert.equal(byAria(re, '继续旋转').props['aria-pressed'], 'true'); assert.equal(btn(re, '继续旋转').props['aria-pressed'], 'true');
-  // 宽屏手动停转后慢拖（无惯性）停住，再点继续/停；最后验证复位只清速度不改视角
+  // 宽屏手动停转后慢拖（无惯性）停住；复位回初值（rot=0/pitch=.3/orbit=0/scale=1.16）并立即重绘、保留旋转开关与日期
   btn(el, '停止旋转').props.onClick(); el = B.render(); assert.equal(B.rafQ.size, 0);
   B.canvas.fire('pointerdown', { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
   B.canvas.fire('pointermove', { clientX: 150, clientY: 130, pointerId: 1 }); B.runFrames(11);
   B.canvas.fire('pointerup', { clientX: 150, clientY: 130, pointerId: 1 }); B.runFrames(1);
-  // 停转并拖转视角后：放大→缩小回到同一相机取基线签名 sigS0；再放大到 sigS1；复位不重绘；复位后缩小应回到 sigS0
-  byAria(el, '放大').props.onClick(); B.calls.sig = 0; byAria(el, '缩小').props.onClick(); const sigS0 = B.calls.sig; assert.notEqual(sigS0, 0);
-  B.calls.sig = 0; byAria(el, '放大').props.onClick(); const sigS1 = B.calls.sig; assert.notEqual(sigS1, sigS0);
-  B.calls.sig = 0; btn(el, '复位').props.onClick(); el = B.render();
-  assert.equal(B.calls.sig, 0, '复位不清视角、不重绘'); assert.equal(B.rafQ.size, 0, '复位不改旋转开关'); assert.ok(btn(el, '继续旋转'));
-  B.calls.sig = 0; byAria(el, '缩小').props.onClick(); assert.ok(Math.abs(B.calls.sig - sigS0) < 1e-6, '复位后相机/缩放与复位前一致（rot/pitch/orbit/scale 未被清零）');
+  // 停转态复位：立即重绘且相机回初值；旋转开关保持停止（wake 的一次空帧耗完后不再排帧/重绘）
+  B.calls.sig = 0; btn(el, '复位').props.onClick(); el = B.render(); const initSig = B.calls.sig; assert.ok(initSig !== 0, '复位立即重绘'); assert.equal(btn(el, '继续旋转').props['aria-pressed'], 'true', '停止态复位保持停止');
+  const arcsAfterReset = B.calls.arc; B.runFrames(2); assert.equal(B.rafQ.size, 0, '停止态复位不恢复自动旋转'); B.runFrames(3); assert.equal(B.calls.arc, arcsAfterReset, '停止态复位后不再重绘');
+  // 切到昨天后停转态再复位：日期/滑杆/读屏日期保持，相机回初值（签名与初始相机一致），仍停止
+  rangeOf(el).props.onChange({ target: { value: '42' } }); el = B.render(); el = await B.settle();
+  assert.equal(lastGraphDate(B), prevStr); assert.ok(btn(el, '继续旋转'));
+  B.calls.sig = 0; btn(el, '复位').props.onClick(); el = B.render(); const daySig = B.calls.sig; assert.ok(daySig !== 0, '切日后复位立即重绘'); assert.ok(Math.abs(daySig - initSig) < 1e-6, '复位后相机回初值（与初始相机签名一致）'); assert.equal(lastGraphDate(B), prevStr); assert.equal(rangeOf(el).props.value, 42); assert.equal(rangeOf(el).props['aria-valuetext'], zhDate(prevStr)); assert.ok(text(byCls(el, 'star-when')).includes(zhDate(prevStr))); assert.ok(btn(el, '继续旋转')); assert.equal(btn(el, '停止旋转'), null);
+  B.runFrames(2); assert.equal(B.rafQ.size, 0); assert.ok(btn(el, '继续旋转'));
+  // 偏离初值（放大×2 + 拖转视角）后复位：立即重绘，rot/pitch/orbit/scale 全回初值
+  byAria(el, '放大').props.onClick(); byAria(el, '放大').props.onClick();
+  B.canvas.fire('pointerdown', { button: 0, clientX: 120, clientY: 120, pointerId: 3 });
+  B.canvas.fire('pointermove', { clientX: 190, clientY: 150, pointerId: 3 }); B.runFrames(11);
+  B.canvas.fire('pointerup', { clientX: 190, clientY: 150, pointerId: 3 }); B.runFrames(1);
+  B.calls.sig = 0; byAria(el, '缩小').props.onClick(); assert.notEqual(B.calls.sig, initSig, '放大/拖转后视图偏离初值');
+  B.calls.sig = 0; btn(el, '复位').props.onClick(); el = B.render(); assert.ok(B.calls.sig !== 0, '偏离后复位立即重绘'); assert.ok(Math.abs(B.calls.sig - initSig) < 1e-6, '复位恢复 rot=0/pitch=.3/orbit=0/scale=1.16（签名回初值）'); assert.equal(rangeOf(el).props.value, 42); assert.equal(lastGraphDate(B), prevStr); assert.ok(btn(el, '继续旋转'), '复位不改旋转开关（停止态仍停止）');
+  B.runFrames(2); assert.equal(B.rafQ.size, 0); assert.ok(btn(el, '继续旋转'));
   // 拖动停转：onMove 令内核 spin=false，React onPointerUp 同步 UI 为继续旋转；切日保持停止；继续旋转恢复排帧
   btn(el, '继续旋转').props.onClick(); el = B.render(); assert.ok(B.rafQ.size >= 1);
   const cvEl = find(el, (e) => e.type === 'canvas');
@@ -196,6 +206,8 @@ test('ui-035 窄屏旋转图标按钮（缩放组左侧、独立于回放）+ re
   rangeOf(el).props.onChange({ target: { value: '0' } }); el = B.render(); el = await B.settle();
   assert.equal(lastGraphDate(B), startStr); assert.ok(btn(el, '继续旋转'), '拖动停转后切日仍保持停止'); assert.equal(B.rafQ.size, 0);
   btn(el, '继续旋转').props.onClick(); el = B.render(); assert.ok(B.rafQ.size >= 1, '保持当前视角可单独继续旋转'); assert.ok(btn(el, '停止旋转'));
+  // 旋转态复位：立即重绘、保持旋转（仍排帧继续转），不自动停止
+  B.calls.sig = 0; btn(el, '复位').props.onClick(); el = B.render(); assert.ok(B.calls.sig !== 0, '旋转态复位立即重绘'); assert.equal(btn(el, '停止旋转').props['aria-pressed'], 'false', '旋转态复位保持旋转'); const arcsSpin = B.calls.arc; B.runFrames(1); assert.ok(B.calls.arc > arcsSpin && B.rafQ.size >= 1, '旋转态复位后继续排帧重绘');
 });
 
 test('ui-035 里程碑时区：按查询时区转日、纯日期不变、按实际时刻取最新、非法/空隐藏', async () => {
@@ -223,13 +235,17 @@ test('ui-035 里程碑时区：按查询时区转日、纯日期不变、按实�
   assert.equal(byCls(el, 'star-milestone'), null);
 });
 
-test('ui-035 长详情：× 常显可访问名/可滚动 CSS、打开移焦 ×、Esc 关闭并返回来源（列表项或 canvas）、z12>z8', async () => {
+test('ui-035/ui-036 长详情：独立固定标题行（标题+×）与只滚正文分离、不遮正文/滚动条、移焦 ×、Esc/还焦、z12>z8', async () => {
   const star = src.slice(src.indexOf('const STAR_CSS = `'), src.indexOf('`;', src.indexOf('const STAR_CSS = `')));
   const zi = (cls) => Number(new RegExp('\\.perch-app \\.' + cls + '\\{[^}]*z-index:(\\d+)').exec(star)[1]);
   assert.ok(zi('star-detail') >= 12 && zi('star-detail') > zi('star-list'));
   assert.ok(/\.perch-app \.star-detail\{[^}]*max-height:82%;overflow:hidden/.test(star)); assert.ok(!/\.perch-app \.star-detail\{[^}]*overflow:auto/.test(star));
-  assert.ok(star.includes('display:flex;flex-direction:column;max-height:82%;overflow:hidden')); assert.ok(star.includes('.perch-app .star-detail-scroll{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;min-height:0}'));
-  assert.ok(star.includes('.perch-app .star-detail-x{position:absolute;right:10px;top:10px;z-index:2;'));
+  assert.ok(star.includes('display:flex;flex-direction:column;max-height:82%;overflow:hidden'));
+  assert.ok(star.includes('.perch-app .star-detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:0 0 auto;margin:0 0 12px}'), '独立标题行 flex 行');
+  assert.ok(star.includes('.perch-app .star-detail-title{') && !star.includes('.perch-app .star-detail .perch-graph-h{'), '标题样式独立（旧详情 .perch-graph-h 规则移除）');
+  assert.ok(star.includes('.perch-app .star-detail-scroll{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;min-height:0;padding-right:2px;scrollbar-gutter:stable}'), '只滚正文、为滚动条留位');
+  assert.ok(/\.perch-app \.star-detail-x\{appearance:none;flex:0 0 auto;width:32px;height:32px;/.test(star) && !/\.perch-app \.star-detail-x\{[^}]*position:absolute/.test(star), '× 随独立标题行布局，不再 absolute 盖在正文/滚动条上');
+  assert.ok(star.includes('.perch-app .star-detail-x:focus-visible{outline:2px solid #ffe1af;outline-offset:2px}'));
   const B = boot(); let el = await B.enterGraph();
   btn(el, '结构化列表').props.onClick(); el = B.render();
   const opener = { focused: 0, focus() { opener.focused += 1; } };
@@ -238,10 +254,17 @@ test('ui-035 长详情：× 常显可访问名/可滚动 CSS、打开移焦 ×�
   assert.ok(B.lastX && B.lastX.focused >= 1, '打开详情后焦点移入浮层内的 ×');
   el = await B.settle();
   const layer = byCls(el, 'star-detail'), x = byAria(el, '关闭详情');
+  const head = byCls(el, 'star-detail-head'), scroll = byCls(el, 'star-detail-scroll'), title = byCls(el, 'star-detail-title');
   assert.ok(layer && layer.props.role === 'dialog'); assert.ok(x && x.props.type === 'button' && x.props.className.split(' ').includes('star-detail-x') && text(x) === '×');
-  assert.equal(all(byCls(el, 'star-detail-scroll'), (e) => e.props && e.props.className === 'perch-graph-detail').length, 1, '正文在独立滚动区内；× 是浮层直接子级');
-  assert.ok(layer.props.children[0] === x, '× 为浮层首个直接子级（不随正文滚动）');
+  assert.ok(head && title && text(title) === '详情');
+  assert.ok(layer.props.children.length === 2 && layer.props.children[0] === head && layer.props.children[1] === scroll, 'aside 仅两个直接子级：独立标题行 head + 滚动正文区 scroll');
+  assert.ok(head.props.children[0] === title && head.props.children[1] === x && text(head) === '详情×', '标题与 × 同在固定标题行 head 内（× 为 head 第二个子级）');
+  assert.equal(all(scroll, (e) => e.props && typeof e.props.className === 'string' && /star-detail-x|star-detail-head|star-detail-title/.test(e.props.className)).length, 0, '滚动区内不含标题行/×/标题');
+  assert.equal(all(scroll, (e) => e.type === 'h2').length, 0, 'graphDetail 不再自带 h2，标题由外层统一生成');
+  assert.equal(all(scroll, (e) => e.props && e.props.className === 'perch-graph-detail').length, 1, '正文（含底部关闭按钮）只在滚动区内');
+  assert.equal(all(head, (e) => e.type === 'button').length, 1, 'head 内只有一个按钮（×）');
   assert.ok(text(layer).includes('正文-m1') && text(layer).includes('id：m1')); assert.ok(btn(el, '关闭详情'), '底部关闭按钮保留');
+  assert.equal(find(scroll, (e) => e.type === 'button' && text(e.props.children) === '关闭详情') !== null, true, '底部关闭按钮在滚动正文区内（随正文滚到末尾）');
   assert.equal(B.docEv.keydown.length, 1, '打开时挂 keydown Esc 监听');
   byCls(el, 'star-detail').props.onKeyDown({ key: 'Escape' }); el = B.render();
   assert.equal(byCls(el, 'star-detail'), null, 'Esc 关闭详情'); assert.equal(opener.focused, 1, '关闭后焦点返回原列表项'); assert.equal(B.docEv.keydown.length, 0, '关闭后移除 keydown 监听');
