@@ -8,6 +8,8 @@ import { filterAccessible } from './hostaccess.js';
 import { search, isPerceptionEvent } from './search.js';
 import { isDiary, writeDiary, writeNote } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
 import { envelopeView } from './continuity.js';
+import { renderSelfStatements } from './render.js';
+import { visibleStatements } from './fade.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
 export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay']);
 export const RECALL_KIND_MAP = Object.freeze({
@@ -179,6 +181,40 @@ const itemKind = (e, kind) => {
   return form === 'type' ? e.type === val : Array.isArray(e.tags) && e.tags.includes(val);
 };
 
+/** 证词行的固定尾巴：`（日期，id）` 后可能跟状态注记（render.lineOf）。去掉注记后从最后一个 `（` 起取 `日期，id`。 */
+const TESTIMONY_WHY_NOT_SURE = '（当时说没想清楚）';
+function testimonyIdOf(line) {
+  let core = line;
+  if (core.endsWith(TESTIMONY_WHY_NOT_SURE)) core = core.slice(0, -TESTIMONY_WHY_NOT_SURE.length);
+  else { const revised = /（后来我改了：[^）]*）$/.exec(core); if (revised !== null) core = core.slice(0, revised.index); }
+  const open = core.lastIndexOf('（');
+  if (open < 0 || !core.endsWith('）')) return null;
+  const inner = core.slice(open + 1, -1);
+  const comma = inner.indexOf('，');
+  return comma < 0 ? null : inner.slice(comma + 1);
+}
+
+/** core-236：`perch_recall` 的 kind='self' 走自我陈述渲染契约（render.renderSelfStatements → fade.statementFade）：
+ *  命中的自述以带日期的证词行回注（含「当时说没想清楚」/「后来我改了」）；已撤回的不再作为自述证词返回；
+ *  被显式取代的旧陈述只在 query（topic）与正文有共同 bigram 时出。渲染失败 → null（调用方原样回落原文）。 */
+function selfTestimonyOf(visible, query) {
+  try {
+    // 行级不封顶：证词先全量渲染，最终回注长度仍由 recall 自己的 4000 字预算裁剪（预算只有一处，不双重截断）。
+    const rendered = renderSelfStatements(visible, { budgetChars: Number.MAX_SAFE_INTEGER, topic: query });
+    if (rendered === null || typeof rendered !== 'object' || !Array.isArray(rendered.lines)) return null;
+    const lines = new Map();
+    for (const line of rendered.lines) {
+      if (typeof line !== 'string') continue;
+      const id = testimonyIdOf(line);
+      if (typeof id === 'string' && id !== '' && !lines.has(id)) lines.set(id, line);
+    }
+    const withdrawn = new Set(Array.isArray(rendered.withdrawn) ? rendered.withdrawn.filter((id) => typeof id === 'string') : []);
+    const vis = visibleStatements(visible, { topic: query });
+    const hidden = new Set(Array.isArray(vis.hidden) ? vis.hidden.filter((id) => typeof id === 'string') : []);
+    return { lines, withdrawn, hidden };
+  } catch { return null; }
+}
+
 /** 翻旧事：先取足量 50 → 默认排除 diary / 感知事件（H08） / kind / 日期过滤 → 截 limit → 预算 4000 组装 items。 */
 export function perchRecall(args, deps) {
   return wrap(args, ['query', 'limit', 'kind', 'since', 'until'], deps, (a, d) => {
@@ -198,6 +234,7 @@ export function perchRecall(args, deps) {
     const hits = Array.isArray(res.results) ? res.results : [];
     const byId = new Map();
     for (const e of visible) if (isObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);
+    const testimony = kind === 'self' ? selfTestimonyOf(visible, a.query) : null;
     const items = [];
     let budget = RECALL_MAX_CHARS;
     for (const hit of hits) {
@@ -218,7 +255,13 @@ export function perchRecall(args, deps) {
       // （continuity.envelopeView → envelope.envelopeOf）：他人/世界/系统的历史指令降级为「历史摘录」，可见的后续更正打「已更正」；
       // 她自己的指令/承诺不降级；坏或缺出处的旧条目回退原文。信封文本替代原文进入同一条目，预算/截断/条目形状不变、不新增字段。
       const view = envelopeView(visible, { seq: e.seq });
-      const shown = view.ok === true && view.envelope !== null && typeof view.envelope.text === 'string' ? view.envelope.text : e.body;
+      let shown = view.ok === true && view.envelope !== null && typeof view.envelope.text === 'string' ? view.envelope.text : e.body;
+      if (testimony !== null) {
+        if (testimony.withdrawn.has(id)) continue; // 她已撤回的自述：不算现在的证词（原话仍可经普通 recall 翻到）
+        if (testimony.hidden.has(id)) continue; // 被显式取代的旧陈述：本轮话题（query）没谈到它，按淡出门控不出
+        const line = testimony.lines.get(id);
+        if (line !== undefined) shown = line; // 她自己的证词行：带日期 + 状态注记；预算/截断/条目形状不变
+      }
       if (typeof shown === 'string' && shown.length > 0) {
         const textBody = shown.slice(0, budget);
         if (textBody.length > 0) item.text = textBody;
