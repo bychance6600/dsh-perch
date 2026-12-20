@@ -1,6 +1,7 @@
 /**
  * 第 3 层 · 自有工具 manifest（core-181）：11 个 perch_* 的静态 ToolDefinition 部分。
  * 名字只来自 toolsurface.PERCH_TOOLS（不另存名字数组）；parameters 只做说明，语义校验在执行器。
+ * wire/7a：perch_remember 的 kind 增加 13 个 will 事件类型（直观别名+复审时间 review_after）；工具数仍 11。
  */
 import { PERCH_TOOLS } from './toolsurface.js';
 
@@ -11,10 +12,16 @@ const INT = { type: 'integer' };
 const ENUM = (...v) => ({ type: 'string', enum: v });
 
 const SPEC = {
-  perch_remember: ['记下此刻的想法：判断、自述、改口、拒绝或重逢（text/kind/refs/verdict/stance）。', {
-    text: STR, kind: ENUM('judgment', 'self', 'revise', 'refusal', 'reunion'), refs: ARR, unsure: BOOL,
+  perch_remember: ['记下此刻的想法：判断、自述、改口、拒绝或重逢；也记下自己的意愿、兴趣或计划（text/kind/refs/verdict/stance/review_after）。', {
+    text: STR, kind: ENUM(
+      'judgment', 'self', 'revise', 'refusal', 'reunion',
+      'intention-created', 'intention-updated', 'intention-suspended', 'intention-resumed', 'intention-withdrawn',
+      'interest-noted', 'interest-revisited', 'interest-paused', 'interest-ended',
+      'plan-proposed', 'plan-step-observed', 'plan-revised', 'plan-abandoned',
+    ), refs: ARR, unsure: BOOL,
     verdict: ENUM('refuted', 'refined', 'confirmed'), stance: ENUM('hold', 'adopt', 'doubt', 'reject', 'withdraw'),
     scope: STR, evidence_refs: ARR, counterevidence_refs: ARR, uncertainty: STR, happened_at: STR,
+    review_after: STR,
   }],
   perch_reflect: ['回头想一想最近的事，想明白了就写下来（text/refs）。', { text: STR, refs: ARR }],
   perch_replay: ['用现在的话重新讲以前的一件事（text/refs）。', { text: STR, refs: ARR }],

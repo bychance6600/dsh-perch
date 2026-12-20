@@ -6,12 +6,14 @@
 import { isPerchError } from './errors.js'; import { readEvents } from './snapshot.js'; import { filterVisible } from './visibility.js';
 import { filterAccessible } from './hostaccess.js';
 import { search, isPerceptionEvent } from './search.js';
-import { isDiary, writeDiary, writeNote } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
+import { isDiary, writeDiary, writeNote, writeWill } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
+import { STATUS_BY_TYPE, TERMINAL_STATUSES, kindOf as willKindOf } from './will.js';
 import { envelopeView } from './continuity.js';
 import { writeVerdict } from './writeguard.js';
 import { renderSelfTestimony } from './render.js';
 import { visibleStatements } from './fade.js';
 import { ruleGates, revisionHistory } from './stance.js';
+import { willState } from './will.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
 export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay']);
 export const RECALL_KIND_MAP = Object.freeze({
@@ -29,6 +31,9 @@ const KIND_FIELDS = {
   judgment: ['stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty'], self: ['unsure'], revise: ['verdict'], refusal: [], reunion: [],
 };
 const NOTE_FIELDS = ['unsure', 'verdict', 'stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty'];
+// wire/7a：perch_remember 也承载她的长期意愿 / 兴趣 / 计划——kind 直接取 will.STATUS_BY_TYPE 的 13 个事件类型（与账本 type 一一对应）。
+const WILL_TYPES = Object.keys(STATUS_BY_TYPE);
+const WILL_CREATE_TYPES = ['intention-created', 'interest-noted', 'plan-proposed'];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const REF_MSG = '指回去的那件事找不到或者不能引用';
 const INTERNAL_MSG = '内部出了岔子，等一下再试';
@@ -117,16 +122,42 @@ function checkRefs(ctx, ids, revise = false, replay = false) {
   return true;
 }
 
-/** 记一条判断/自述/改口/拒绝/重聚：参数与字段组合校验 → 引用校验 → writeNote。 */
+/** 记一条判断/自述/改口/拒绝/重聚（writeNote），或一条她的意愿 / 兴趣 / 计划（13 个 will 类型，writeWill）。
+ *  will 类型：只用 text/kind/refs/review_after（review_after 仅 plan-proposed）；更新类 refs 必填且须指到一条可见、同类、未结束的条目。 */
 export function perchRemember(args, deps) {
   const keys = ['text', 'kind', 'refs', 'unsure', 'verdict', 'stance', 'scope',
-    'evidence_refs', 'counterevidence_refs', 'uncertainty', 'happened_at'];
+    'evidence_refs', 'counterevidence_refs', 'uncertainty', 'happened_at', 'review_after'];
   return wrap(args, keys, deps, (a, d) => {
     const kind = a.kind;
-    if (!textOk(a.text) || !NOTE_KINDS.includes(kind)) return bad();
+    const isWill = typeof kind === 'string' && WILL_TYPES.includes(kind);
+    if (!textOk(a.text) || (!NOTE_KINDS.includes(kind) && !isWill)) return bad();
     if (a.refs !== undefined && !isStrArr(a.refs)) return bad();
     const refs = uniq(a.refs ?? []);
     if (refs.length > 20) return bad();
+    if (isWill) {
+      for (const f of NOTE_FIELDS) if (a[f] !== undefined) return bad();
+      if (a.happened_at !== undefined) return bad();
+      if (a.review_after !== undefined) {
+        if (kind !== 'plan-proposed' || typeof a.review_after !== 'string' || Number.isNaN(Date.parse(a.review_after))) return bad();
+      }
+      const isCreate = WILL_CREATE_TYPES.includes(kind);
+      if (!isCreate && refs.length === 0) return bad();
+      const ctx = contextOf(d);
+      if (refs.length > 0 && !checkRefs(ctx, refs)) return fail('bad-refs', REF_MSG);
+      if (!isCreate) {
+        // 与 willState 的更新口径一致：按 items 顺序找第一个被 refs 指到的条目；必须同类、未到终态。
+        const target = willState(ctx.visible).items.find((item) => refs.includes(item.id));
+        if (target === undefined) return fail('bad-refs', REF_MSG);
+        if (willKindOf(kind) !== target.kind || TERMINAL_STATUSES.includes(target.status)) return bad();
+      }
+      if (!memoryZoneAllows(d)) return memoryWriteDenied();
+      const event = writeWill({
+        file: d.file, type: kind, body: a.text, refs, review_after: a.review_after,
+        now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
+      });
+      return { ok: true, written: true, eventId: event.id };
+    }
+    if (a.review_after !== undefined) return bad();
     for (const f of NOTE_FIELDS) if (a[f] !== undefined && !KIND_FIELDS[kind].includes(f)) return bad();
     let evRefs; let ceRefs;
     if (kind === 'judgment') {

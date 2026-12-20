@@ -51,6 +51,7 @@ import { describeFfmpegAsset } from '../src/perceiveexec.js';
 import { resolveFfmpeg } from '../src/executor.js';
 import { PerchError, isPerchError } from '../src/errors.js';
 import { L2_REST_SECTIONS } from '../src/l2restpresent.js';
+import { L2_WIRE_SECTIONS } from '../src/l2wirepresent.js';
 import { filterVisible } from '../src/visibility.js';
 import { AFFECT_TYPES } from '../src/affect.js';
 
@@ -293,14 +294,15 @@ export function registerAffectPrompt(ctx, config = {}) {
 }
 
 /** core-240 · L2 余下心智模块只读呈现（lead 裁决）：走宿主 dynamic context（ctx.systemPrompt.context），与 perch:time 同形；
- *  一节一模块（见 L2_REST_SECTIONS）——knowledge / claims / material / absorb / narrative / relation。
+ *  一节一模块（见 L2_REST_SECTIONS）——knowledge / claims / material / absorb / narrative / relation；
+ *  wire/7a 起并注册 L2_WIRE_SECTIONS（l2wirepresent.js）——perch:will（order 126）、perch:hazards、perch:hot。
  *  只在配置了账本时提供；只对她的会话（isPerchSessionContext）；先 readerForRequest 取可信 reader 再 filterVisible（与 perch:affect 同口径）；
  *  账本读法沿用 affectEventsOf 的尾巴判鲜缓存；任何失败回 ''；不改账本、不触模型、不新增路由/工具/事件。 */
 export function presentL2RestPrompt(sectionId, config = {}) {
   try {
     const c = plainObj(config) ? config : {};
     if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return '';
-    const spec = L2_REST_SECTIONS.find((x) => x.id === sectionId);
+    const spec = L2_REST_SECTIONS.find((x) => x.id === sectionId) ?? L2_WIRE_SECTIONS.find((x) => x.id === sectionId);
     if (!spec) return '';
     const acc = readerForRequest(null, c);
     if (!acc || !acc.reader) return '';
@@ -308,7 +310,7 @@ export function presentL2RestPrompt(sectionId, config = {}) {
     if (!Array.isArray(events)) return '';
     const visible = filterVisible(acc.reader, events, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now() });
     if (!Array.isArray(visible)) return '';
-    const text = spec.present(visible);
+    const text = spec.present(visible, { now: Date.now() });
     return typeof text === 'string' ? text : '';
   } catch { return ''; }
 }
@@ -321,7 +323,7 @@ export function registerL2RestPrompt(ctx, config = {}) {
     try { ledgerFile = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : ''; } catch { ledgerFile = ''; }
     if (typeof ledgerFile !== 'string' || ledgerFile === '') return null;
     const offs = [];
-    for (const spec of L2_REST_SECTIONS) {
+    for (const spec of [...L2_REST_SECTIONS, ...L2_WIRE_SECTIONS]) {
       try {
         const off = sp.context({
           name: spec.name, order: spec.order, interpolate: false,

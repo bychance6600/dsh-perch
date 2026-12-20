@@ -3,6 +3,7 @@
  * 只认 source.kind === 'her' 且 type 在 STATUS_BY_TYPE 内的事件；非 her 静默忽略。
  * 创建事件建条目；更新类事件靠 refs 含条目 id 指回改状态；终止态不复活。
  * 计划过了 review_after 且传入 now 合法且更晚 → 'pending-reconfirm'（不判违约）；
+ * review_after 先读事件顶层（原契约），没有则读 `review_after:<ISO>` 标签（账本 v1 事件只能用 tags 承载，wire/7a）。
  * 不读时钟、不碰 fs、不改入参、永不抛、无分数。
  */
 export const WILL_KINDS = Object.freeze(['intention', 'interest', 'plan']);
@@ -64,7 +65,19 @@ function toMillis(value) {
 }
 function safeReviewAfter(event) {
   const value = event.review_after;
-  return typeof value === 'string' && toMillis(value) !== null ? value : null;
+  if (typeof value === 'string' && toMillis(value) !== null) return value;
+  // 账本 v1 事件没有顶层 review_after 字段：写入端（capture.writeWill）把它编成 `review_after:<ISO>` 标签。
+  // 读侧先认旧的顶层字段（本模块原契约），读不到再认标签；坏标签忽略，结果仍只可能是合法时间串或 null。
+  const tags = event.tags;
+  if (Array.isArray(tags)) {
+    for (let i = 0; i < tags.length; i += 1) {
+      const tag = tags[i];
+      if (typeof tag !== 'string' || !tag.startsWith('review_after:')) continue;
+      const raw = tag.slice('review_after:'.length);
+      if (toMillis(raw) !== null) return raw;
+    }
+  }
+  return null;
 }
 function readNow(options) {
   try {

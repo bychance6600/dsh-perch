@@ -1,6 +1,6 @@
 /**
  * 第 2 层 · 写入端 API（图纸第 1 层第 2 条）：把「谁写的、写成什么动作」钉死成入口。
- * 她的话只能走 herSpeak（来源写死 her，不接受调用方传 source）；别人/世界/系统的话走 observe
+ * 她的话只能走 herSpeak（来源写死 her，不接受调用方传 source）；她的长期意愿 / 兴趣 / 计划走 writeWill（wire/7a，同样写死 her）；别人/世界/系统的话走 observe
  * （from.kind 只认 owner | other | world | system，her 必须拒）；日记是她的玩具，走 writeDiary
  * （think/think + tags:['diary'] + 来源 her + audience owner），不参与派生由消费方按 isDiary 排除。
  * 只追加：一律经 openLedger(file).append，不改旧事件；不合法在任何写盘之前就抛 E_BAD_ARGUMENT。
@@ -11,6 +11,7 @@ import { indexTagProblems } from './indexing.js';
 import { openLedger } from './ledger.js';
 import { readEvents } from './snapshot.js';
 import { computeWriteTaint, EPISODE_BOUNDARY_TYPE } from './taintwrite.js';
+import { STATUS_BY_TYPE, makeIntentionEvent } from './will.js';
 
 export const DIARY_TAG = 'diary';
 
@@ -306,6 +307,45 @@ export function writeNote(args = {}) {
       ts, recorded_at: recorded, body: snap.body, refs: finalRefs, tags: finalTags, fidelity: 'original',
       source: { kind: 'her', person_id: null }, audience: snap.audience, taint: computed.taint,
       taint_refs: unionRefs(computed.taint_refs),
+    });
+  });
+}
+
+/**
+ * 追加一条她的长期意愿 / 兴趣 / 计划事件（wire/7a）：type 只认 will.STATUS_BY_TYPE 的 13 个类型；
+ * 来源写死 her、audience owner（与 writeNote 同口径，她的话不能由调用方冒充）；形状先过 will.makeIntentionEvent。
+ * 账本 v1 没有 review_after 字段（不改 schema）：可选的复审时间编成 `review_after:<ISO>` 标签，willState 读侧认它。
+ * 只追加；语义（更新指不指得到条目、终态不复活）由工具入口校验。
+ */
+export function writeWill(args = {}) {
+  return guarded('writeWill', () => {
+    const { file, type, body, refs = [], review_after, now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
+    rejectSource('writeWill', extra);
+    const snap = {
+      file, body, refs: snapArray(refs), tags: [], audience: { kind: 'owner', id: null },
+      taint: null, taint_refs: [], fidelity: 'original',
+    };
+    checkCommon('writeWill', snap);
+    if (snap.body.length > MAX_BODY) fail('E_BAD_ARGUMENT', `writeWill：body 不能超过 ${MAX_BODY} 字`, { context: { field: 'body' } });
+    if (typeof type !== 'string' || !Object.prototype.hasOwnProperty.call(STATUS_BY_TYPE, type)) {
+      fail('E_BAD_ARGUMENT', 'writeWill：type 不是合法的意愿/兴趣/计划事件类型', { context: { field: 'type' } });
+    }
+    const finalId = checkId('writeWill', id);
+    const finalRefs = dedupeStrings('writeWill', 'refs', snap.refs);
+    if (finalRefs.length > MAX_REFS) fail('E_BAD_ARGUMENT', `writeWill：refs 去重后不能超过 ${MAX_REFS} 个`, { context: { field: 'refs' } });
+    // seq 只是形状校验的占位；真实 seq 由账本追加器分配。
+    const made = makeIntentionEvent({ type, id: finalId, source: { kind: 'her' }, seq: 1, refs: finalRefs, text: body, reviewAfter: review_after });
+    if (!made.ok) fail('E_BAD_ARGUMENT', `writeWill：${made.reason}`, { context: { field: made.reason === 'bad-reviewAfter' ? 'review_after' : 'type' } });
+    const tags = [];
+    if (made.event.review_after !== null) tags.push(`review_after:${made.event.review_after}`);
+    checkTagVocab('writeWill', tags);
+    const time = nowIso('writeWill', now);
+    const computed = computeWriteTaint({ events: readEvents(snap.file), kind: type, refs: finalRefs, recallTaintRefs });
+    return openLedger({ file: snap.file }).append({
+      id: finalId, turn_id: CAPTURE_TURN, type, action: 'think',
+      ts: time, recorded_at: time, body: made.event.text, refs: finalRefs, tags, fidelity: 'original',
+      source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
+      taint: computed.taint, taint_refs: computed.taint_refs,
     });
   });
 }

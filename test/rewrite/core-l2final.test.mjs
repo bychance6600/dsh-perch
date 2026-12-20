@@ -27,7 +27,8 @@ const HER = { session: { id: HER_ID } };
 const OTHER = { session: { id: 'other-l2final' } };
 const off = () => {};
 const AT = () => new Date('2026-12-20T09:00:00.000Z');
-const FINAL_IDS = ['will', 'hazards', 'indexowner', 'hot', 'namesearch', 'pastcheck'];
+// wire/7a：will 已接（perch:will 动态上下文 + perch_remember 13 个 will 类型），不再在“未接”名单里；其余仍按原边界钉住。
+const FINAL_IDS = ['hazards', 'indexowner', 'hot', 'namesearch', 'pastcheck'];
 
 function mount(t, cfg = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'perch-l2final-'));
@@ -61,16 +62,21 @@ function mount(t, cfg = {}) {
   return { dir, file, config, seen, tool, call };
 }
 
-test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；6 个挂账/补缺模块不在呈现面/工具表/路由里，未接模块取章节回空串', (t) => {
+test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；未接模块（hazards/indexowner/hot/namesearch/pastcheck）不在呈现面/工具表/路由里，未接模块取章节回空串；will 已接进 perch:will', (t) => {
   const h = mount(t);
   const l2 = h.seen.contexts.filter((x) => String(x.name).startsWith('perch:l2-'));
   assert.deepEqual(l2.map((x) => x.name), L2_REST_SECTIONS.map((x) => x.name));
   assert.deepEqual(L2_REST_SECTIONS.map((x) => x.id), ['knowledge', 'claims', 'material', 'absorb', 'narrative', 'relation']);
   for (const id of FINAL_IDS) {
-    assert.equal(L2_REST_SECTIONS.some((s) => s.id === id), false, `${id} 不进呈现面`);
+    assert.equal(L2_REST_SECTIONS.some((s) => s.id === id), false, `${id} 不进 L2_REST_SECTIONS`);
     assert.equal(presentL2RestPrompt(id, h.config), '');
     assert.equal(h.seen.contexts.some((c) => String(c.name).includes(id)), false);
   }
+  // will 已接：新节不叫 perch:l2-*（既有 6 节计数不变），单独 perch:will；空数据对她也回空串。
+  const willCtx = h.seen.contexts.find((c) => c.name === 'perch:will');
+  assert.ok(willCtx && willCtx.order === 126 && typeof willCtx.text === 'function');
+  assert.equal(willCtx.text(HER), '');
+  assert.equal(willCtx.text(OTHER), '');
   assert.deepEqual(h.seen.tools.map((x) => x.name), [...PERCH_TOOLS]);
   for (const r of h.seen.routes) {
     assert.equal(/l2-|will|hazard|indexowner|namesearch|pastcheck/i.test(String(r.path)), false, `不应有 ${r.path}`);
@@ -86,7 +92,7 @@ test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；6 个挂
   assert.equal(existsSync(h.file), false, '呈现只读，不建账本');
 });
 
-test('will：读侧可用但当前运行时无生产者——真实入口只落既有事件类型，willState 对真实账本恒空（含逾期 now）', async (t) => {
+test('will（wire/7a 已接）：真实入口 perch_remember 产出 will 事件并进 perch:will；旧的判断/自述/改口/日记仍不产 will 类型', async (t) => {
   const h = mount(t);
   const a = herSpeak({ file: h.file, body: '我想以后每周去一次图书馆', audience: PUBLIC, now: AT });
   const b = observe({ file: h.file, from: { kind: 'owner', person_id: null }, body: '主人说：周末去爬山', audience: PUBLIC, now: AT });
@@ -97,14 +103,30 @@ test('will：读侧可用但当前运行时无生产者——真实入口只落�
   const diary = await h.call('perch_diary', { text: '日记不是意愿事件', date: '2026-12-20' });
   assert.equal(remembered.ok, true); assert.equal(diary.ok, true);
 
-  const events = readEvents(h.file);
   const willTypes = new Set(Object.keys(STATUS_BY_TYPE));
   assert.equal(willTypes.size, 13);
-  for (const ev of events) assert.equal(willTypes.has(ev.type), false, `真实入口不应产出 will 类型：${ev.type}`);
-  assert.deepEqual(willState(events).items, []);
-  assert.deepEqual(willState(events, { now: '2027-01-01T00:00:00.000Z' }).items, []);
+  // 既有入口一条 will 类型都不产。
+  for (const ev of readEvents(h.file)) assert.equal(willTypes.has(ev.type), false, `旧入口不应产出 will 类型：${ev.type}`);
+  assert.deepEqual(willState(readEvents(h.file)).items, []);
 
-  // 读侧本身没问题：合成的 her 显式类型事件能产出；非 her / 普通 utterance 不产出；不改入参。
+  // 新的最小写入口：perch_remember 的 will kind 产出一条 v1 合法事件，直接喂 willState 有结果，呈现节读得到。
+  const madeWill = await h.call('perch_remember', { text: '想以后每周去一次图书馆', kind: 'intention-created' });
+  assert.equal(madeWill.ok, true);
+  assert.equal(madeWill.written, true);
+  const events = readEvents(h.file);
+  const produced = events.filter((ev) => willTypes.has(ev.type));
+  assert.equal(produced.length, 1);
+  assert.equal(produced[0].type, 'intention-created');
+  assert.equal(produced[0].source.kind, 'her');
+  assert.equal(produced[0].body, '想以后每周去一次图书馆');
+  assert.deepEqual(willState(events).items.map((i) => [i.kind, i.status]), [['intention', 'open']]);
+  const def = h.seen.contexts.find((c) => c.name === 'perch:will');
+  assert.ok(def, 'apply 应注册 perch:will 动态上下文');
+  assert.match(def.text(HER), /想以后每周去一次图书馆/);
+  assert.equal(def.text(OTHER), '');
+  assert.equal(def.text({}), '');
+
+  // 读侧本身没变：非 her / 普通 utterance 不产出；不改入参。
   const syn = (over = {}) => ({ type: 'intention-created', id: 'i1', source: { kind: 'her' }, seq: 100, refs: [], body: '想学画画', ...over });
   assert.equal(willState([syn()]).items[0].status, 'open');
   assert.equal(willState([syn({ source: { kind: 'owner' } })]).items.length, 0);
