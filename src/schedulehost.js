@@ -6,6 +6,7 @@
 import { DEFAULT_POLICY, resolveSchedulePolicy, scheduleDay } from './scheduler.js';
 import { selectWakeContext } from './ownturn.js';
 import { settleRoam, normalizeState } from './sourcepolicy.js';
+import { readSettings } from './settingsschema.js';
 
 export const WAKE_OUTCOMES = Object.freeze(['ok', 'interrupted', 'abandoned', 'timeout']);
 export const FALLBACK_TS = '1970-01-01T00:00:00.000Z';
@@ -24,6 +25,32 @@ function ledgerEvent(type, id, ts, body, refs, tags) {
   return { seq: null, id, turn_id: 'scheduler', type, ts, recorded_at: ts, body, body_hash: null, refs, tags, fidelity: 'original',
     source: { kind: 'system', person_id: null }, audience: { kind: 'owner', id: null }, inferred: false, taint: null,
     taint_refs: [], prev_hash: null, self_hash: null, action: null };
+}
+/** 'HH:MM' → 当天分钟数（00:00 → 0，23:59 → 1439）；非字符串/格式不对 → null。永不抛。 */
+function hhmmToMinute(v) {
+  try {
+    if (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) return null;
+    return Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
+  } catch { return null; }
+}
+/**
+ * A15（A4 余项）：真实设置 → 调度 policy。只读 day 组（windowStart/windowEnd/wakesPerDay/minGapMin/ownerActiveWindowMin/eveningSummary）；
+ * 入参可以是 settingsstore.readSettingsStore 的 settings、readSettings 的归一出参或原始 config.json 对象（先经 readSettings 归一，坏值回落默认）。
+ * world 组的同名 windowStart/windowEnd 不参与。windowEnd <= windowStart（如 00:00 或跨夜）→ 整个 window 回落默认（resolveSchedulePolicy 既有口径），
+ * 其余字段各自生效；缺/坏入参 → DEFAULT_POLICY 等价策略。返回新对象，不改入参；永不抛。
+ * 注意：保存当天即生效/次日生效的 changedOn、previousPolicy 需调用方另行传入（settingsstore 目前不记变更日期）。永不抛。 */
+export function schedulePolicyFromSettings(settings) {
+  try {
+    const src = isObj(settings) ? settings : {};
+    const day = readSettings(src).settings.day;
+    const start = hhmmToMinute(day.windowStart), end = hhmmToMinute(day.windowEnd);
+    const overrides = {
+      wakesPerDay: day.wakesPerDay, minGapMin: day.minGapMin,
+      ownerActiveWindowMin: day.ownerActiveWindowMin, eveningSummary: day.eveningSummary,
+    };
+    if (start !== null && end !== null && start < end) overrides.window = { start, end };
+    return resolveSchedulePolicy(overrides);
+  } catch { return resolveSchedulePolicy(); }
 }
 /** 槽位 / 领取稳定 id。永不抛。 */
 export function wakeSlotId(date, index) { try { return `wake:${date}:${index}`; } catch { return null; } }
