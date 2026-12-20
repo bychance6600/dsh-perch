@@ -63,6 +63,13 @@ test('群主动走 groupDeliveryVerdict 七条、不走 proactiveVerdict 他人�
   assert.deepEqual(await say(h4.deps, '主人冷却仍旧走 proactive'), { ok: true, outcome: 'deferred_by_policy' });
   assert.deepEqual(tagsOf(h4.events()[0]), ['cooldown']);
 });
+test('群坏 groupInput（缺省/null/数组/非对象）无会话信号：不许发、记 bad-input，不读 groupPolicy', async (t) => {
+  for (const bad of [undefined, null, [], 'x', 7, true]) {
+    const h = mk(t, { groupInput: bad, groupPolicy: { whitelisted: true } });
+    assert.deepEqual(await groupSay(h.deps, '坏输入不冒泡'), { ok: true, outcome: 'deferred_by_policy' }, String(bad));
+    assert.equal(h.calls.length, 0); assert.deepEqual(tagsOf(h.events()[0]), ['bad-input'], String(bad));
+  }
+});
 test('person 主动：映射 acquaintance，60 分钟冷却生效，开关默认关', async (t) => {
   const policy = { ...DEFAULT_POLICY, acquaintanceEnabled: true };
   const ask = (deps, text) => M.perchSay({ text, to: 'person', target: 'p1' }, deps);

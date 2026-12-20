@@ -5,7 +5,6 @@ import { dirname } from 'node:path';
 import { openLedger } from './ledger.js'; import { readEvents } from './snapshot.js';
 import { computeWriteTaint } from './taintwrite.js';
 import { proactiveVerdict, SPEECH_OUTCOMES } from './speechpolicy.js';
-import { groupDeliveryVerdict } from './speechgate.js';
 import { speechOutcomeOfDelivery } from './adaptercontract.js';
 import { canContact } from './contactgate.js';
 import { scopeOf } from './acl.js';
@@ -287,14 +286,15 @@ export async function perchSay(args, deps) {
         let round = null; if (str(deps.turnId) && str(file)) { try { const rv = roundVerdict(evs, { turnId: deps.turnId }); if (rv && rv.ok === true) round = rv; } catch { /* 旧口径 */ } }
         if (round && round.allowed !== true) return await defer(['per-round']);
         const sentThisRound = round ? round.count : sp.sentThisRound;
-        // core-235 G1：group/owner 的投递判定走 deliveryflow.planDelivery（her-say-group 七条 / own-turn 即 leaveVerdict）；
-        // 坏 groupInput 仍走 groupDeliveryVerdict 原口径；person 目标保持 proactiveVerdict(acquaintance)。
+        // core-235 G1：群投递判定只有一条链——deliveryflow.planDelivery（her-say-group 七条，内部即 groupDeliveryVerdict）。
+        // 缺省/非对象/数组的 groupInput 没有会话信号：与 groupDeliveryVerdict 对非 plain object 恒返的 { allowed:false, reason:'bad-input' } 等价（不读 policy）。
+        // owner 走 planDelivery('own-turn' → ownTurnDelivery → leaveVerdict)；person 目标保持 proactiveVerdict(acquaintance)。
         if (aud.kind === 'group') {
           let gv;
           if (deps.groupInput !== null && typeof deps.groupInput === 'object' && !Array.isArray(deps.groupInput)) {
             const plan = planDelivery({ channel: 'her-say-group', content: outgoing, target: wire.target, delivery: deps.groupInput, policy: deps.groupPolicy, events: evs, refs: deps.refs, audience: wire.key, pool: wire.pool, groupId: aud.id });
             gv = { allowed: plan.allowed === true, reason: plan.allowed === true ? null : plan.reason };
-          } else gv = groupDeliveryVerdict(deps.groupInput, deps.groupPolicy);
+          } else gv = { allowed: false, reason: 'bad-input' };
           if (gv.allowed !== true) return await defer([String(gv.reason ?? 'deferred')]);
         } else if (aud.kind === 'owner') {
           const plan = planDelivery({ channel: 'own-turn', content: outgoing, target: wire.target, sentThisRound, sinceLastOwnerMin: sp.sinceLastContactMin, hour, policy: deps.policy, events: evs, refs: deps.refs, audience: wire.key, pool: wire.pool });
