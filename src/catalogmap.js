@@ -3,6 +3,7 @@
  * 先按可信 reader 过滤再派生；输出清理 seq / reason / problems / 未授权 refs；无分数键；纯函数、永不抛、只读、不改入参、不读时钟。
  */
 import { filterVisible, sanitizeItem } from './visibility.js';
+import { personIdsOf } from './impression.js';
 import { graphView } from './graph.js';
 import { graphStatus } from './graphstatus.js';
 import { dayRange } from './dayread.js';
@@ -152,7 +153,7 @@ function normalizeSliceSeq(events) {
 }
 
 /** 星图时间切片 { ok, range, nodes, edges }；失败全 null；先过滤再按 ts < 次日 0 点切片；边两端节点都在切片才出。永不抛。 */
-export function readGraphSlice(events, reader, options = {}) {
+export function readGraphSlice(events, reader, options = {}, includePeople = false) {
   try {
     if (!validReader(reader)) return failSlice();
     const date = readOption(options, 'date'); const tzRaw = readOption(options, 'timeZone');
@@ -185,7 +186,14 @@ export function readGraphSlice(events, reader, options = {}) {
       const ev = slice[order[k].i];
       const id = readProp(ev, 'id'); if (!nonEmptyString(id)) continue;
       const ts = readProp(ev, 'ts'); const type = readProp(ev, 'type'); const action = readProp(ev, 'action');
+      if (nodeIds.has(id)) continue;
+      // Only the display selector requests associations. Resolve inside the ACL/date/diary slice.
+      let people = [];
+      if (includePeople === true) {
+        try { people = [...new Set(personIdsOf(ev))].map((pid) => 'person:' + pid); } catch { /* unreadable association */ }
+      }
       addNode(id, {
+        ...(people.length ? { people } : {}),
         id, kind: 'memory', ts: typeof ts === 'string' ? ts : null,
         type: typeof type === 'string' ? type : null, action: typeof action === 'string' ? action : null,
       });

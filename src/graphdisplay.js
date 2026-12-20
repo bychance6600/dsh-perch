@@ -101,13 +101,25 @@ const failDisplay = () => ({ ok: false, range: null, stats: null, nodes: null, e
 /** 星图显示策略：完整授权切片 → stats 完整统计 → 配额/哈希选集 ≤300 节点 → 选中集内边 ≤600。永不抛。 */
 export function readGraphDisplay(events, reader, options = {}) {
   try {
-    const slice = readGraphSlice(events, reader, options);
+    const slice = readGraphSlice(events, reader, options, true);
     if (!slice || slice.ok !== true) return failDisplay();
     const stats = summarizeGraph(slice);
     const nodeSel = selectGraphNodes(slice.nodes); if (!nodeSel.ok) return failDisplay();
     const nodeSet = new Set(); for (let i = 0; i < nodeSel.nodes.length; i += 1) nodeSet.add(nodeSel.nodes[i].id);
     const edgeSel = selectGraphEdges(slice.edges, nodeSet); if (!edgeSel.ok) return failDisplay();
+    // Hover links are not evidence edges. Do not expose unselected people or change source statistics.
+    const selectedPeople = new Set(nodeSel.nodes.filter((n) => n.kind === 'person').map((n) => n.id));
+    const personLinks = [];
+    for (const n of nodeSel.nodes) {
+      if (n.kind !== 'memory' || !Object.hasOwn(n, 'people')) continue;
+      for (const to of n.people) {
+        if (personLinks.length + edgeSel.edges.length >= GRAPH_EDGE_LIMIT) break;
+        if (selectedPeople.has(to)) personLinks.push({ from: n.id, to });
+      }
+      delete n.people;
+    }
     return { ok: true, range: slice.range, stats, nodes: nodeSel.nodes, edges: edgeSel.edges,
+      ...(personLinks.length ? { personLinks } : {}),
       truncated: nodeSel.truncated || edgeSel.truncated,
       limits: { nodes: GRAPH_NODE_LIMIT, edges: GRAPH_EDGE_LIMIT, quotas: { memory: GRAPH_QUOTAS.memory, person: GRAPH_QUOTAS.person, entity: GRAPH_QUOTAS.entity, milestone: GRAPH_QUOTAS.milestone } },
       listPath: GRAPH_LIST_PATH, decorationNotNode: DECORATION_NOT_NODE };

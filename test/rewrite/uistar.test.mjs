@@ -239,3 +239,30 @@ test('累计星图：同日历史记忆分布到外臂，人物融入中心，�
   }
   assert.equal(layout([], 9743).dust.length, 17500);
 });
+
+test('无引用边也能悬停看人物关联，移开收线，悬停不读取正文', async () => {
+  const mem = Array.from({ length: 12 }, (_, i) => ({ kind: 'memory', id: 'm' + i }));
+  const person = { kind: 'person', id: 'person:p1', personId: 'p1' };
+  const data = graph({ nodes: [...mem, person], edges: [], personLinks: [
+    { from: 'missing', to: person.id }, { from: person.id, to: 'm1' }, { from: 'm1', to: 'm2' },
+    ...mem.map((n) => ({ from: n.id, to: person.id })),
+  ] });
+  const scope = {};
+  vm.runInNewContext(src.slice(src.indexOf("    const BG = '#071727'"), src.indexOf('    function starDayNum(s)')) + ';globalThis.layout=starLayout;', scope);
+  const layout = scope.layout(data);
+  assert.equal(layout.edges.length, mem.length);
+  const B = boot({ reduced: true }), urls = [];
+  B.sandbox.fetch = fakeFetch(urls, { graph: data });
+  await B.enterGraph();
+  assert.equal(B.calls.stroke || 0, 0);
+  function hover(id, count) {
+    const n = layout.map.get(id), y = n.y * Math.cos(.3) - n.z * Math.sin(.3);
+    const depth = n.z * Math.cos(.3) + n.y * Math.sin(.3), k = Math.min(.415 * 800, .62 * 520) * 1.16 / (1 - depth * .19);
+    B.calls.stroke = 0;
+    B.canvas.fire('pointermove', { clientX: 800 * .545 + (n.x * .95 + y * .29) * k, clientY: 520 * .52 + (y * .64 - n.x * .24) * k, pointerId: 1 });
+    assert.equal(B.calls.stroke, count, id);
+    B.calls.stroke = 0; B.canvas.fire('pointerleave', {}); assert.equal(B.calls.stroke, 0);
+  }
+  hover(person.id, 6); hover('m1', 1); hover('m11', 1);
+  assert.ok(!urls.some((url) => url.includes('/bodies?')));
+});

@@ -869,7 +869,7 @@ window.__ModuleLoader__.load({
     }
     const BG = '#071727', dustPalette = ['#f6f3eb', '#c2e5dc', '#f3dbb3', '#d4d0e4', '#e9bfbe'], starPalette = ['#fff1d8', '#e4f1ec', '#d8e5f6', '#e6dcf5', '#f0dce3', '#d0e9e2', '#f0dfb6', '#cedce5'];
     const eventColors = { utterance: '#f3e8d5', heard: '#c8e1dc', meta: '#e2dfd8', voice: '#e5c7cb', revise: '#ecd9b6', reflect: '#d9d5e4', narration: '#ead2c4', openq: '#bce6dd', answer: '#c9e0e5', ask: '#d6d5e5', refusal: '#e1c2c2', named: '#e4d6b6', seed: '#f3e8d5', absence: '#cbd7dc', grant_offer: '#c9e1d2' };
-    const edgeColors = { revise: '#edce9b', respond: '#a9d4d0', reflects: '#c8baf1', narrates: '#8cb3bd', openq: '#edb4be', reference: '#93aabc', revision: '#edce9b', contradiction: '#edb4be', source: '#a9d4d0' };
+    const edgeColors = { personLink: '#bce6dd', revise: '#edce9b', respond: '#a9d4d0', reflects: '#c8baf1', narrates: '#8cb3bd', openq: '#edb4be', reference: '#93aabc', revision: '#edce9b', contradiction: '#edb4be', source: '#a9d4d0' };
     const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i += 1) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
     function starLayout(g) {
       const nodes = [], map = new Map();
@@ -905,7 +905,7 @@ window.__ModuleLoader__.load({
         if (n.kind === 'memory') continue;
         const nr = rng(n.id), nz = () => nr() + nr() + nr() + nr() - 2;
         if (n.kind === 'person') {
-          // The display slice carries no membership links. Use a soft central distribution.
+          // Keep the original person positions independent of hover links.
           const spread = .035 + Math.pow(nr(), 2) * .47;
           n.x = nz() * spread; n.y = nz() * spread * .76; n.z = nz() * spread * .55;
         } else {
@@ -943,6 +943,12 @@ window.__ModuleLoader__.load({
       const edges = [];
       for (const e of (Array.isArray(g.edges) ? g.edges : [])) {
         if (e && typeof e.from === 'string' && typeof e.to === 'string' && map.has(e.from) && map.has(e.to)) edges.push({ a: e.from, b: e.to, kind: String(e.kind) });
+      }
+      // Existing pointer hover draws only incident lines. Keep person links out of the evidence list.
+      for (const link of (Array.isArray(g.personLinks) ? g.personLinks : [])) {
+        if (edges.length >= 600) break;
+        const a = link && map.get(link.from), b = link && map.get(link.to);
+        if (a && a.kind === 'memory' && b && b.kind === 'person') edges.push({ a: a.id, b: b.id, kind: 'personLink' });
       }
       return { nodes, map, edges, dust };
     }
@@ -1030,8 +1036,10 @@ window.__ModuleLoader__.load({
             ctx.globalAlpha = item.alpha * depth; ctx.fillStyle = item.color; ctx.beginPath(); ctx.arc(p.sx, p.sy, size, 0, Math.PI * 2); ctx.fill();
             if (item.glint && !fastDraw) { const halo = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, size * 4.4); halo.addColorStop(0, item.color + '82'); halo.addColorStop(.24, item.color + '32'); halo.addColorStop(1, item.color + '00'); ctx.fillStyle = halo; ctx.globalAlpha = .58 * depth; ctx.fillRect(p.sx - size * 4.4, p.sy - size * 4.4, size * 8.8, size * 8.8); }
           }
+          let personRays = 0;
           if (hot !== null) for (const e of data.edges) {
             if (e.a !== hot && e.b !== hot) continue;
+            if (e.kind === 'personLink' && e.b === hot && personRays++ >= 6) continue;
             const a = data.map.get(e.a), b = data.map.get(e.b); if (!a || !b) continue;
             const p = project(a), q = project(b);
             ctx.globalAlpha = .52; ctx.strokeStyle = edgeColors[e.kind] || '#dce5df'; ctx.lineWidth = .9;

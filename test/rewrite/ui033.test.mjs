@@ -18,11 +18,14 @@ const gEnd = client.indexOf('\n    const SET_FAIL', gStart);
 const outer = client.slice(gStart, gEnd);
 const uistar = readFileSync(new URL('./uistar.test.mjs', import.meta.url), 'utf8');
 
-test('ui-033/022 纯渲染内核冻结：布局块/渲染块基线哈希（布局按累计记忆修订，渲染与原 GraphView 一致）', () => {
-  assert.ok(layoutStart > 0 && layoutEnd > layoutStart && layout.length === 7254, '布局块切片有效');
-  assert.equal(sha(layout), 'b259d5730ab0be389087c8fc50d191867fd93d84f4791f6a3e7f3609d74f7564', '星图布局（配色/旋臂/星点/星尘）块保持基线');
-  assert.ok(rStart > kStart && rEnd > rStart && render.length === 11476, '渲染块切片有效');
-  assert.equal(sha(render), '277b097eb2ac34bb6dd2e9d39c0890c9b1995ae53a4c216bb688bafe272c6748', '渲染块（project/hit/paint/resize/tick/拖动/滚轮/hover）与拆分前 GraphView 逐字节一致');
+test('ui-033/022 纯渲染内核冻结：布局块/渲染块基线哈希（布局按累计记忆修订，人物悬停最多六线）', () => {
+  assert.ok(layoutStart > 0 && layoutEnd > layoutStart && layout.length === 7687, '布局块切片有效');
+  assert.equal(sha(layout), '14b59cb10011a578c5b6cec91aa629ca497acfba98d906eb2a37c7d04295ae8c', '星图布局（配色/旋臂/星点/星尘）块保持基线');
+  assert.ok(rStart > kStart && rEnd > rStart && render.length === 11593, '渲染块切片有效');
+  assert.equal(sha(render), 'cfd939947c6172bc17da21456c6ed3e03721518bcd8c50066e6a5c1e2cd59495', '渲染块（project/hit/paint/resize/tick/拖动/滚轮/hover）包含人物悬停限线');
+  const beforeHoverLimit = render.replace('          let personRays = 0;\n', '')
+    .replace("            if (e.kind === 'personLink' && e.b === hot && personRays++ >= 6) continue;\n", '');
+  assert.equal(sha(beforeHoverLimit), '277b097eb2ac34bb6dd2e9d39c0890c9b1995ae53a4c216bb688bafe272c6748', '除人物悬停限线外，渲染块与旧基线相同');
   assert.ok(kStart > layoutEnd && kEnd > kStart && kernel.length > 12000 && render.length < kernel.length, '纯内核 = StarKernel 接线 + 原渲染块');
   for (const k of ['function project(p)', 'function hit(x, y)', 'function paint()', 'function resize()', 'function tick(t)', 'function wake()', 'function onDown(e)', 'function onMove(e)', 'function onUp(e)', 'function onWheel(e)', 'requestAnimationFrame', 'devicePixelRatio', 'pitchV', 'rotV', 'drag', 'strokeStyle']) assert.ok(kernel.includes(k), k);
 });

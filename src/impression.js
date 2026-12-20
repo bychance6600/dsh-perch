@@ -48,7 +48,7 @@ const failed = (problems, event, cause) => problems.push({
 });
 
 /** 一条事件里能认出来的人：source.person_id 与 audience(kind === 'person').id，都只认非空字符串。 */
-function personIdsOf(event) {
+export function personIdsOf(event) {
   const ids = [];
   const source = event.source;
   if (source !== null && typeof source === 'object') {

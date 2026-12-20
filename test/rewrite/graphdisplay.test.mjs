@@ -146,3 +146,27 @@ test('readGraphDisplay：milestone 节点与金环进入节点集、不新造边
   assert.deepEqual(d.stats.byKind, { memory: 2, person: 0, entity: 0, milestone: 1 });
   assert.equal(d.stats.totalNodes, 3); assert.equal(d.edges.length, 0);
 });
+
+test('悬停关联只取可见的已入选两端，不改变证据统计和上限', () => {
+  const source = { kind: 'her', person_id: 'p1' };
+  const events = deepFreeze([
+    ev('m', { source }),
+    ev('later', { source, ts: '2026-12-16T00:00:00Z' }),
+    ev('hidden', { source: { kind: 'guest', person_id: 'p1' }, audience: { kind: 'person', id: 'p1' } }),
+    ev('journal', { source, tags: ['diary'], audience: { kind: 'owner' } }),
+  ]);
+  const d = readGraphDisplay(events, OWNER, opts);
+  assert.deepEqual(d.personLinks, [{ from: 'm', to: 'person:p1' }]);
+  assert.equal(d.stats.totalEdges, 0); assert.deepEqual(d.edges, []);
+  assert.ok(d.nodes.every((n) => !Object.hasOwn(n, 'people')));
+  const many = Array.from({ length: 60 }, (_, i) => ev('m' + i, { source: { kind: 'her', person_id: 'p' + i } }));
+  const sampled = readGraphDisplay(many, OWNER, opts);
+  const ids = new Set(sampled.nodes.map((n) => n.id));
+  assert.equal(sampled.personLinks.length, 40);
+  assert.ok(sampled.personLinks.every((l) => ids.has(l.from) && ids.has(l.to)));
+  const dense = Array.from({ length: 40 }, (_, i) => ev('k' + i, { source, refs: Array.from({ length: i }, (_, j) => 'k' + j) }));
+  const full = readGraphDisplay(dense, OWNER, opts);
+  assert.equal(full.edges.length, 600); assert.equal(full.personLinks, undefined);
+  const partial = readGraphDisplay(dense.slice(0, 35), OWNER, opts);
+  assert.equal(partial.edges.length, 595); assert.equal(partial.personLinks.length, 5);
+});
