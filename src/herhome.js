@@ -1,6 +1,7 @@
 /** 集成层 · 她的家/会话 bootstrap + session 绑定（core-228）：锚= session id，只读 <root>/rooms/rooms.json 的 active 行（'perch-main'）；工作区独立于数据根（<root>-workbench）；写盘沿 roomtx bind/swap（CAS+epoch）；永不抛，失败返回 {ok:false,why}。 */
 import fs from 'node:fs'; import path from 'node:path';
 import { createRoomStore } from './roomtx.js';
+import { beginRoomRotation, finishRoomRotation } from './roomwire.js';
 
 export const HER_SCOPE = 'perch-main';
 export const HER_WORKSPACE_TITLE = '她的家';
@@ -127,7 +128,7 @@ const writeJson = (file, p) => { try { const t = file + '.tmp-' + process.pid; f
 const rebindFallback = new Map();
 const delJson = (file) => { try { fs.unlinkSync(file); } catch { /* 无 */ } };
 
-async function ensureTalkOnce({ workspaceRegistry, sessionController, root, title = HER_SESSION_TITLE } = {}) {
+async function ensureTalkOnce({ workspaceRegistry, sessionController, root, title = HER_SESSION_TITLE, rotation, ledgerFile } = {}) {
   if (!workspaceRegistry || typeof workspaceRegistry.create !== 'function') return { ok: false, why: 'no-workspace-registry', dir: herWorkspaceDir(root) };
   if (!sessionController || typeof sessionController.create !== 'function') return { ok: false, why: 'no-session-controller' };
   if (typeof sessionController.rename !== 'function') return { ok: false, why: 'no-session-rename' }; // 缺失 rename → 不 create（会话/工作区都不建）
@@ -152,8 +153,14 @@ async function ensureTalkOnce({ workspaceRegistry, sessionController, root, titl
   const sid = String(sessionId), rnFail = { ok: false, why: 'rename-failed', sessionId: sid, workspaceId: wsId };
   const savePend = () => writeJson(pendFile(root), { sessionId: sid, workspaceId: wsId, scope: HER_SCOPE });
   try { const rn = await sessionController.rename({ sessionId: sid, title }); if (rn === false || (rn && rn.ok === false)) { savePend(); return rnFail; } } catch { savePend(); return rnFail; } // rename 失败：存 pending、不写绑定
-  if (active && str(active.sessionId)) { const sw = await store.swap(HER_SCOPE, active.sessionId, sid, nextEpoch(active.epoch));
-    if (!(sw && sw.ok === true)) return { ok: false, why: (sw && sw.why) || 'swap-failed', workspaceId: wsId, sessionId: sid };
+  if (active && str(active.sessionId)) {
+    // 第 8 层换房交接：swap 前做策略/携带包/体温层判定（写 rotation-started），成功后落 carryover/常驻层/拆层视图/rotation-completed；
+    // 失败写 rotation-failed。roomwire 永不抛，返回值/换房语义与原先完全一致。
+    const epoch = nextEpoch(active.epoch);
+    const rot = beginRoomRotation({ root, rows: store.table(), scope: HER_SCOPE, fromSessionId: active.sessionId, toSessionId: sid, epoch, ledgerFile, rotation });
+    const sw = await store.swap(HER_SCOPE, active.sessionId, sid, epoch);
+    if (!(sw && sw.ok === true)) { finishRoomRotation(rot, { ok: false, why: (sw && sw.why) || 'swap-failed' }); return { ok: false, why: (sw && sw.why) || 'swap-failed', workspaceId: wsId, sessionId: sid }; }
+    finishRoomRotation(rot, { ok: true });
     delJson(pendFile(root)); delJson(rebindFile(root)); rebindFallback.delete(fbKey); return { ok: true, workspaceId: wsId, sessionId: sid, created: !pend, swapped: true };
   }
   const b = await store.bind(HER_SCOPE, sid, 1); if (!(b && b.ok === true)) return { ok: false, why: (b && b.why) || 'bind-failed', workspaceId: wsId, sessionId: sid };
@@ -168,7 +175,12 @@ export async function ensureHerHome(ctx = {}, config = {}) {
   try {
     const root = herRootOf(config);
     if (!root) { const out = { ok: false, why: 'no-root' }; herHomeState.result = out; return out; }
-    const out = await ensureTalkSession({ workspaceRegistry: svc('workspaceRegistry'), sessionController: svc('sessionController'), root });
+    // 第 8 层换房交接的可注入输入：config.rotation（见 roomwire.beginRoomRotation 注释）；缺省时仍走账本推导（体温层/拆层视图）。
+    let rotation, ledgerFile; try { rotation = isObj(config) ? config.rotation : undefined; ledgerFile = isObj(config) && str(config.ledgerFile) ? config.ledgerFile : undefined; } catch { rotation = undefined; ledgerFile = undefined; }
+    const talkOpts = { workspaceRegistry: svc('workspaceRegistry'), sessionController: svc('sessionController'), root };
+    if (rotation !== undefined) talkOpts.rotation = rotation;
+    if (ledgerFile !== undefined) talkOpts.ledgerFile = ledgerFile;
+    const out = await ensureTalkSession(talkOpts);
     herHomeState.result = out;
     return out;
   } catch { const out = { ok: false, why: 'bootstrap-failed' }; herHomeState.result = out; return out; }
