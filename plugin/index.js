@@ -143,13 +143,28 @@ export function registerIdentityPrompt(ctx, config = {}, brief = null) {
  *  无账本配置 / 无 reader / 呈现失败 → ''；有证词才返回节。 */
 export const AFFECT_SECTION_NAME = 'perch:affect';
 export const AFFECT_SECTION_ORDER = 110;
+const affectEventsCache = new Map();
+/** 每轮 assemble 都要读证词：按账本尾巴（字节数 + self_hash）判鲜，不每次全量重读；读不动返回 null。 */
+function affectEventsOf(file) {
+  try {
+    const tail = openLedger({ file }).tail();
+    if (tail.partial) return null;
+    const hit = affectEventsCache.get(file);
+    if (hit && hit.bytes === tail.bytes && hit.hash === tail.self_hash) return hit.events;
+    const events = readEvents(file);
+    if (affectEventsCache.size > 16) affectEventsCache.clear();
+    affectEventsCache.set(file, { bytes: tail.bytes, hash: tail.self_hash, events });
+    return events;
+  } catch { return null; }
+}
 export function presentAffectPrompt(config = {}) {
   try {
     const c = plainObj(config) ? config : {};
     if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return '';
     const acc = readerForRequest(null, c);
     if (!acc || !acc.reader) return '';
-    const events = readEvents(c.ledgerFile);
+    const events = affectEventsOf(c.ledgerFile);
+    if (!Array.isArray(events)) return '';
     const pres = affectPresentation(events, acc.reader, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now() });
     if (!pres || pres.ok !== true) return '';
     const lines = [];

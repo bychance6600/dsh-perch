@@ -112,7 +112,7 @@ test('scaffold → 真实外发路径：perch_say 剥 DSML/工具汇报/括号�
 
 test('affectpresent → 提示词读呈现：先按 reader 过滤，只出她自己的证词与时间，无标签/当前状态；无账本不注册', (t) => {
   // 账本与 rooms 同根（herRootOf 优先取 ledgerFile 所在目录）
-  const { seen } = mount(t, { instanceId: 'inst-1' }, {
+  const { seen, root } = mount(t, { instanceId: 'inst-1' }, {
     setup(root) {
       const file = join(root, 'events.jsonl');
       const ledger = openLedger({ file });
@@ -134,6 +134,17 @@ test('affectpresent → 提示词读呈现：先按 reader 过滤，只出她自
   assert.equal(text.includes('私下难过'), false, '别人私聊里的证词不因 viewer=owner 而默认可见');
   for (const banned of ['mood', 'score', 'current', 'seq', 'certainty', 'low']) assert.equal(text.includes(banned), false, banned);
   assert.equal(textOf(sec, OTHER), '');
+  // 账本只追加：新证词下一次 assemble 就能读到（缓存按尾巴判鲜）；非 her 来源不算她的证词
+  openLedger({ file: join(root, 'events.jsonl') }).append({
+    id: 'aff-new', turn_id: 't1', type: 'affect-report', ts: '2026-12-16T12:00:00.000Z', body: '后来轻松些', refs: [],
+    source: { kind: 'owner', person_id: null }, tags: [], audience: { kind: 'public', id: null },
+  });
+  assert.equal(textOf(sec).includes('后来轻松些'), false, '非 her 来源不是她的证词');
+  openLedger({ file: join(root, 'events.jsonl') }).append({
+    id: 'aff-her2', turn_id: 't1', type: 'affect-report', ts: '2026-12-16T12:05:00.000Z', body: '现在踏实了', refs: [],
+    source: { kind: 'her', person_id: null }, tags: [], audience: { kind: 'public', id: null },
+  });
+  assert.ok(textOf(sec).includes('- 现在踏实了（2026-12-16T12:05:00.000Z）'), '追加后的新证词立即可见');
   assert.equal(sec.order > 0 && sec.interpolate === false, true);
   assert.equal(presentAffectPrompt({}), '');
   // 无账本不注册（既有 identity-wiring 的 section 列表保持）
