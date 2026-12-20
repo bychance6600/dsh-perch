@@ -26,7 +26,8 @@ import { openLedger } from '../src/ledger.js';
 import { correctEvent } from '../src/amend.js';
 import { validateEvent } from '../src/event.js';
 import { createToolRuntime } from '../src/toolruntime.js';
-import { interruptedClaims } from '../src/schedulehost.js';
+import { interruptedClaims, schedulePolicyFromSettings } from '../src/schedulehost.js';
+import { createWakeRuntime, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
 import { ingestLookSeen } from '../src/lookintake.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
@@ -580,10 +581,27 @@ export function createQqInboundHandler(config, qqState = null) {
   };
 }
 
+/** A15：叫醒调度用的本地时区偏移（相对 UTC 的分钟，东八区 480）。config.timeZone（IANA）优先，缺失/无效回落系统本地时区；永不抛。 */
+function wakeTzOffsetMin(config) {
+  try {
+    const tz = plainObj(config) && typeof config.timeZone === 'string' && config.timeZone.trim() !== '' ? config.timeZone.trim() : null;
+    if (tz !== null) {
+      const whole = Math.floor(Date.now() / 1000) * 1000;
+      const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(whole));
+      const p = {}; for (const x of parts) if (x.type !== 'literal') p[x.type] = Number(x.value);
+      if ([p.year, p.month, p.day, p.hour, p.minute, p.second].every(Number.isFinite)) {
+        const off = Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - whole) / 60000);
+        if (off >= -720 && off <= 840) return off;
+      }
+    }
+  } catch { /* 回落系统时区 */ }
+  try { const o = -new Date().getTimezoneOffset(); return Number.isFinite(o) ? o : 0; } catch { return 0; }
+}
+
 /** core-235 G2（A4）：启动补写中断的 wake 领取（schedulehost.interruptedClaims）——挂载时从真实账本只读扫描本实例
  * （config.ledgerFile + config.instanceId）的 wake-opportunity，没有 wake-outcome 的领取按日补写 outcome:interrupted。
  * 已有 outcome 的不重写（重复 apply 幂等）；别的实例/日期不动；坏账本/写失败吞掉、不阻断挂载。返回补写条数。
- * 宿主定时 60s tick、agent.followup 真调用与 wake 5 分钟计时仍挂 B7（本卡不启动定时器、不调宿主 followup）。 */
+ * A15：mount 在其后挂 createWakeRuntime（60s tick，清理并进既有 disposer）；createUserMessage 只认显式注入，拿不到由 runtime 自己 skip host-unavailable。 */
 export function recoverInterruptedWakes(config) {
   let written = 0;
   try {
@@ -1532,6 +1550,34 @@ function mount(ctx, config = {}) {
   const governance = startGovernance(config);
   // core-235 G2（A4）：启动补写上次中断的 wake 领取（账本只追加；坏账本/读不到时静默跳过）。
   try { recoverInterruptedWakes(config); } catch { /* 恢复失败不阻断挂载 */ }
+  // A15 挂载：叫醒运行时接进真实挂载生命周期。上一行启动恢复先补写 interrupted，再建运行时；60s tick 只调 wake.tick()（永不抛）。
+  // 依赖全注入：账本走 snapshot.readEvents / openLedger.append；agent 每次现查 her active session 的活 agent；
+  // policy 每次现读设置（schedulePolicyFromSettings，坏/缺设置回落默认）；createUserMessage 只认显式注入（config.createUserMessage 或宿主 ctx.createUserMessage），
+  // 拿不到就是 undefined —— runtime 自己 skip host-unavailable，不硬造 UserMessage。清理并进既有 bootstrap effect 的 disposer（不新增 effect）。
+  let wake = null, wakeTimer = null;
+  try {
+    const wakeCfg = plainObj(config) ? config : {};
+    const wakeFile = typeof wakeCfg.ledgerFile === 'string' && wakeCfg.ledgerFile !== '' ? wakeCfg.ledgerFile : null;
+    const wakeLedger = wakeFile === null ? null : openLedger({ file: wakeFile });
+    let createUserMessage;
+    if (typeof wakeCfg.createUserMessage === 'function') createUserMessage = wakeCfg.createUserMessage;
+    else { try { if (typeof ctx.createUserMessage === 'function') createUserMessage = ctx.createUserMessage; } catch { /* 宿主没给 */ } }
+    wake = createWakeRuntime({
+      now: () => Date.now(),
+      readEvents: () => (wakeFile === null ? null : readEvents(wakeFile)),
+      append: (event) => { if (wakeLedger === null) throw new Error('wake: no ledger'); return wakeLedger.append(event); },
+      instanceId: typeof wakeCfg.instanceId === 'string' && wakeCfg.instanceId !== '' ? wakeCfg.instanceId : undefined,
+      tzOffsetMin: wakeTzOffsetMin(wakeCfg),
+      policy: () => { const cur = currentSettingsOf(wakeCfg); return schedulePolicyFromSettings(cur && cur.ok === true ? cur.settings : undefined); },
+      agent: () => { const sid = herActiveBinding(herRootOf(wakeCfg))?.sessionId; if (!sid) return null; try { return ctx.get?.('agents')?.get(sid) ?? null; } catch { return null; } },
+      createUserMessage,
+    });
+    wakeTimer = setInterval(() => { void wake.tick(); }, TICK_INTERVAL_MS);
+    wakeTimer?.unref?.();
+  } catch {
+    try { if (wakeTimer !== null) clearInterval(wakeTimer); wakeTimer = null; if (wake) wake.stop(); } catch { /* 清理不抛 */ }
+    wake = null;
+  }
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
   registerTimePrompt(ctx, config);
@@ -1563,7 +1609,7 @@ function mount(ctx, config = {}) {
     }).catch(() => { bootstrapped = true; });
   };
   runBootstrap();
-  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); } }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
+  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); } try { if (wakeTimer !== null) { clearInterval(wakeTimer); wakeTimer = null; } } catch { /* 清理不抛 */ } try { if (wake) wake.stop(); } catch { /* 清理不抛 */ } }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // A11：上下文 refs 快照（她的会话里流过的账本事件 id）；随本实例清理，不落盘。
   const refsMemo = new Map();

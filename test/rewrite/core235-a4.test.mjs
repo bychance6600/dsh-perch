@@ -142,14 +142,18 @@ test('③ deliveryflow toolDeps 直通（apply→perch_say）：config.groupInpu
 
 // B7 挂账清单（评估结论，不硬造接口）：
 // - 2026-12-20 不可达模块审计：旧出站编排 outboundchain（与 toolsay 重复）与旧叫醒消息构造 wake（由 ownturn 取代）已清理退役。
-// - schedulehost 的 planDay/tickWake/preFollowupRecheck/selectContextForClaim/settleWorldScreen、ownturn 的 own-turn 口径与
-//   scheduler 的排期决策仍随 B7 的 60s tick + 真实 followup 接入；本卡只接启动 interrupted 补写（上面 ②）与 toolDeps/ownturn（③）。
-test('④ B7 挂账边界：apply 不启动真实定时器、不直调宿主 followup；旧出站编排不进 plugin；依赖三字段仍空', () => {
+// - A15 已收口：schedulehost 的 planDay/tickWake/preFollowupRecheck/selectContextForClaim/settleWorldScreen 与 scheduler 排期经
+//   wakeruntime 在 mount 里挂成 60s tick（createWakeRuntime + setInterval；清理并进既有 disposer：clearInterval + wake.stop）。
+//   行为断言见 a15-mount.test.mjs；createUserMessage 拿不到时 runtime 自己 skip host-unavailable，plugin 不直接调 agent.followup。
+test('④ A15 挂载边界：createWakeRuntime 与 60s timer 已接且清理齐；plugin 不直调宿主 followup；旧出站编排不进 plugin；依赖三字段仍空', () => {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   for (const k of ['dependencies', 'peerDependencies', 'devDependencies']) assert.deepEqual(pkg[k], {}, k);
   const idx = readFileSync(new URL('../../plugin/index.js', import.meta.url), 'utf8');
-  assert.equal(/\bsetInterval\s*\(/.test(idx), false, '真实 60s tick 挂 B7');
-  assert.equal(/\.followup\s*\(/.test(idx), false, '宿主 agent.followup 真调用挂 B7');
+  assert.ok(idx.includes('createWakeRuntime('), '叫醒运行时已挂进 mount');
+  assert.ok(/setInterval\s*\(\s*\(\)\s*=>\s*\{\s*void wake\.tick\(\);\s*\},\s*TICK_INTERVAL_MS\s*\)/.test(idx), '真实 60s tick 调 wake.tick()');
+  assert.ok(/\bclearInterval\s*\(\s*wakeTimer\s*\)/.test(idx), 'dispose 清 timer');
+  assert.ok(/\bwake\.stop\s*\(\s*\)/.test(idx), 'dispose 停 runtime');
+  assert.equal(/\.followup\s*\(/.test(idx), false, 'plugin 不直调宿主 agent.followup（只经 wakeruntime 注入的 agent）');
   assert.equal(idx.includes('outboundchain'), false, '旧出站编排（已退役）不进 plugin');
   assert.ok(idx.includes('interruptedClaims(') && idx.includes('recoverInterruptedWakes('), 'schedulehost 启动补写已接');
 });
