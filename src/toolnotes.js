@@ -68,11 +68,13 @@ function wrap(args, keys, deps, body) {
   }
 }
 
-/** 可见事件：deps.allowedScopes 是数组 → 按对话受众 scope 白名单（core-194）；否则旧 reader+grants 规则（now 传 null，与 visibility 口径一致）。 */
+/** 可见事件：deps.allowedScopes 是数组 → 按对话受众 scope 白名单（core-194），并叠加 reader 身份：
+ * 'owner' scope 只属于 owner reader（authority.defaultScopesFor：guest 默认只见 public），非 owner 一律剔掉 owner scope；
+ * 否则旧 reader+grants 规则（now 传 null，与 visibility 口径一致）。 */
 function visibleEventsFor(d, events) {
-  return Array.isArray(d.allowedScopes)
-    ? filterAccessible(events, d.allowedScopes)
-    : filterVisible(d.reader, events, { grants: d.grants, now: null });
+  if (!Array.isArray(d.allowedScopes)) return filterVisible(d.reader, events, { grants: d.grants, now: null });
+  const scopes = d.reader.viewer === 'owner' ? d.allowedScopes : d.allowedScopes.filter((s) => s !== 'owner');
+  return filterAccessible(events, scopes);
 }
 /** 读账本并计算可见事件。 */
 function contextOf(d) {

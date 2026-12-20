@@ -430,13 +430,14 @@ function toolDeps(config, exec, qqState, lookMemo) {
   const ws = c.workspaceRoot ?? '.';
   const fn = (key, fallback) => (typeof c[key] === 'function' ? c[key] : fallback);
   const rt = createToolRuntime({ host: c.host });
+  const reader = readerForRequest(null, c)?.reader ?? { viewer: 'guest', instanceId: 'dsh-perch' };
   return {
     file: c.ledgerFile,
     indexFile: c.indexFile ?? (c.ledgerFile ? c.ledgerFile + '.idem.jsonl' : ''),
     toolUseId: String(exec?.callId ?? ''),
     now: () => new Date(),
-    allowedScopes: toolScopesForConversation(c.conversation),
-    reader: readerForRequest(null, c)?.reader ?? { viewer: 'guest', instanceId: 'dsh-perch' },
+    allowedScopes: toolScopesForConversation(c.conversation, reader.viewer),
+    reader,
     workspaceRoot: ws,
     capabilities: { web: c.capabilities?.web === true, files: c.capabilities?.files === true },
     authorized: c.authorized !== false,

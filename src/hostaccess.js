@@ -10,18 +10,22 @@ const OWNER_SCOPES = Object.freeze(['public', 'owner']);
 const nonEmptyStr = (v) => typeof v === 'string' && v.trim() !== '';
 const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
 const isPrivateScope = (s) => typeof s === 'string' && s.startsWith('person:') && s.length > 'person:'.length;
-/** 对话受众 → 工具可见 scope 白名单：owner/缺省 → ['public','owner']；person → ['person:<id>']；group → ['group:<id>']；其它坏 → []。永不抛。 */
-export function toolScopesForConversation(conversation) {
+/** 对话受众 → 工具可见 scope 白名单：owner/缺省 → ['public','owner']；person → ['person:<id>']；group → ['group:<id>']；其它坏 → []。
+ * A12：传了 viewer 且不是 'owner'（guest/坏值）时剔掉 owner scope——owner 只属于主人读上下文（authority.defaultScopesFor），
+ * guest 缺省只见 public；不传 viewer 的旧调用保持原样。永不抛。 */
+export function toolScopesForConversation(conversation, viewer) {
   try {
-    if (conversation === undefined || conversation === null) return [...OWNER_SCOPES];
-    if (!isObj(conversation)) return [];
-    const kind = conversation.kind;
-    if (kind === 'owner') return [...OWNER_SCOPES];
-    if (kind === 'person' || kind === 'group') {
+    let ownerAudience = false;
+    if (conversation === undefined || conversation === null) ownerAudience = true;
+    else if (!isObj(conversation)) return [];
+    else if (conversation.kind === 'owner') ownerAudience = true;
+    else if (conversation.kind === 'person' || conversation.kind === 'group') {
       const id = conversation.id;
-      if (nonEmptyStr(id)) return [`${kind}:${id}`];
+      if (nonEmptyStr(id)) return [`${conversation.kind}:${id}`];
+      return [];
     }
-    return [];
+    if (!ownerAudience) return [];
+    return viewer === undefined || viewer === 'owner' ? [...OWNER_SCOPES] : ['public'];
   } catch { return []; }
 }
 /** 取 peer 的 {authenticated, viewer, instanceId}（支持直接形态与 {principal:{...}}）；不合格 → null。 */
@@ -82,11 +86,11 @@ export function readerForRequest(peer, config) {
     return reader === null ? null : { reader };
   } catch { return null; }
 }
-/** 对话 + 身份 → {ok:true, allowedScopes, reader}；空 scope → {ok:false, why:'no-scope'}；坏身份 → ok:false。永不抛。 */
+/** 对话 + 身份 → {ok:true, allowedScopes, reader}；空 scope → {ok:false, why:'no-scope'}；坏身份 → ok:false。
+ * A12：allowedScopes 按已验证的 viewer 收窄（guest 缺省不含 owner）。永不抛。 */
 export function toolAccessForConversation(conversation, options = {}) {
   try {
-    const allowedScopes = toolScopesForConversation(conversation);
-    if (allowedScopes.length === 0) return { ok: false, why: 'no-scope' };
+    if (toolScopesForConversation(conversation).length === 0) return { ok: false, why: 'no-scope' };
     let viewer = 'owner'; let instanceId = 'dsh-perch';
     if (options !== undefined && options !== null) {
       if (typeof options !== 'object') return { ok: false, why: 'bad-reader' };
@@ -95,7 +99,7 @@ export function toolAccessForConversation(conversation, options = {}) {
     }
     const reader = readerFromHost({ authenticated: true, viewer, instanceId });
     if (reader === null) return { ok: false, why: 'bad-reader' };
-    return { ok: true, allowedScopes, reader };
+    return { ok: true, allowedScopes: toolScopesForConversation(conversation, viewer), reader };
   } catch { return { ok: false, why: 'bad-reader' }; }
 }
 /** 事件受众 → scope（acl.scopeOf）；坏事件 → null。永不抛。 */
