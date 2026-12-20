@@ -1,5 +1,5 @@
 /**
- * 第 2 层 · 挂账模块接线（wire/7a）的只读呈现适配：will / hazards。
+ * 第 2 层 · 挂账模块接线（wire/7a）的只读呈现适配：will / hazards / hot。
  * - 只读派生：不改入参、不写账本、不触模型、不出分；坏输入一律 ''。
  * - 每个 present* 只吃已经按可信 reader 过滤过的 visible 事件；没有数据就回 ''，不造数据。
  * - 与 l2restpresent.L2_REST_SECTIONS 分开列（不改那 6 节的既有清单、名字、order）；
@@ -96,8 +96,48 @@ export function presentHazards(visible) {
   } catch { return ''; }
 }
 
+const HOT_MAX_ITEMS = 4;
+const HOT_ENTITY_MAX = 48;
+
+/**
+ * hot 记录（plugin/index.js appendHotRecords 写的：type think / action think / source system / tags 含 hot-entity 与 hot-entity:<实体>）
+ * → 「入站消息里提到的熟名字」：只列 reader 可见的 hot 记录里最近 4 条；每条给实体名、时间、记录 id，
+ * 以及 refs 里除入站消息之外的相关旧事 id（只给线索，不把旧事正文拼进来）。没有记录回 ''；不改入参、不读时钟。
+ */
+export function presentHot(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const found = [];
+    for (const event of visible) {
+      if (!isPlainObject(event) || event.type !== 'think' || event.action !== 'think') continue;
+      if (!(isPlainObject(event.source) && event.source.kind === 'system')) continue;
+      const tags = event.tags;
+      if (!Array.isArray(tags) || !tags.includes('hot-entity')) continue;
+      let entity = null;
+      for (const tag of tags) {
+        if (typeof tag === 'string' && tag.startsWith('hot-entity:')) { entity = tag.slice('hot-entity:'.length); break; }
+      }
+      if (typeof entity !== 'string' || entity.trim() === '') continue;
+      const seq = Number.isInteger(event.seq) ? event.seq : 0;
+      found.push({ event, entity, seq });
+    }
+    if (found.length === 0) return '';
+    found.sort((a, b) => b.seq - a.seq);
+    const lines = [];
+    for (const { event, entity } of found.slice(0, HOT_MAX_ITEMS)) {
+      const refs = Array.isArray(event.refs) ? event.refs.filter((r) => typeof r === 'string' && r !== '') : [];
+      const related = refs.slice(1).map((id) => clip(id, HOP_ID_MAX));
+      const tail = related.length > 0 ? `；想起的相关旧事：${related.join('、')}` : '';
+      lines.push(`- 刚才的话里提到「${clip(entity, HOT_ENTITY_MAX)}」（${dateOf(event.ts)}，${clip(typeof event.id === 'string' ? event.id : '', HOP_ID_MAX)}）${tail}`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 入站消息里提到的熟名字', ...lines].join('\n');
+  } catch { return ''; }
+}
+
 /** 真正接进运行时（plugin/index.js registerL2RestPrompt）的挂账接线 dynamic context：一节一模块，只读派生。 */
 export const L2_WIRE_SECTIONS = Object.freeze([
   Object.freeze({ id: 'will', name: 'perch:will', order: 126, present: presentWill }),
   Object.freeze({ id: 'hazards', name: 'perch:hazards', order: 127, present: presentHazards }),
+  Object.freeze({ id: 'hot', name: 'perch:hot', order: 128, present: presentHot }),
 ]);

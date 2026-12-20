@@ -17,6 +17,7 @@ import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
 import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
+import { scanHotEntities } from '../src/hot.js';
 import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
 import { openLedger } from '../src/ledger.js';
 import { correctEvent } from '../src/amend.js';
@@ -463,9 +464,52 @@ export function qqInboundPolicy(config) {
   };
 }
 
+/** wire/7a hot：入站消息落账成功后，对这条入站正文跑 scanHotEntities（实体来自账本 entity:<名> 标签）。
+ *  命中则在账本只追加一条 hot 记录（每个命中实体一条，id 稳定可幂等）：type think / action think / source system /
+ *  audience 继承该入站事件（同一 ACL，不把群聊或别人私聊的内容抄进 owner scope）/ taint untrusted；
+ *  tags 带 hot-entity 与 hot-entity:<实体>，refs = [入站事件 id, ...该实体的相关旧事 id]。
+ *  不触模型、不回发、不叫醒；后续由 perch:hot 只读动态上下文（按 reader 可见集）消费。永不抛。 */
+function appendHotRecords(ledger, view, writtenRecords) {
+  const isRec = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  let wrote = false;
+  try {
+    for (const rec of writtenRecords) {
+      if (!isRec(rec) || rec.type !== 'utterance' || typeof rec.body !== 'string' || rec.body.trim() === '') continue;
+      if (!isRec(rec.source) || rec.source.kind === 'her') continue; // 自回流是她自己说的，不算入站热线索
+      let scan = null;
+      try { scan = scanHotEntities(view.events, rec.body); } catch { scan = null; }
+      const hits = scan && Array.isArray(scan.hits) ? scan.hits : [];
+      for (let i = 0; i < hits.length; i += 1) {
+        const hit = hits[i];
+        if (!isRec(hit) || typeof hit.entity !== 'string' || hit.entity === '') continue;
+        const id = `hot:${rec.id}:${i}`;
+        if (view.ids.has(id)) continue;
+        const refs = [rec.id];
+        for (const rel of Array.isArray(hit.events) ? hit.events : []) {
+          if (isRec(rel) && typeof rel.id === 'string' && rel.id !== '' && !refs.includes(rel.id)) refs.push(rel.id);
+        }
+        const tags = ['hot-entity', `hot-for:${rec.id}`, `hot-entity:${hit.entity}`];
+        for (const name of Array.isArray(hit.names) ? hit.names : []) {
+          if (typeof name === 'string' && name !== '' && !tags.includes(`hot-name:${name}`)) tags.push(`hot-name:${name}`);
+        }
+        try {
+          const written = ledger.append({
+            id, turn_id: 'hot', type: 'think', action: 'think', ts: rec.ts, recorded_at: rec.ts,
+            body: '入站消息提到一个熟名字，相关的旧事见这条记录引用的条目。', refs, tags, fidelity: 'summary',
+            source: { kind: 'system', person_id: null }, audience: rec.audience, taint: 'untrusted', taint_refs: [rec.id],
+          });
+          view.ids.add(written.id); view.events.push(written); wrote = true;
+        } catch { /* 单条 hot 记录写失败不影响入站落账与其他命中 */ }
+      }
+    }
+  } catch { /* hot 扫描任何异常都不进 WS 回调 */ }
+  return wrote;
+}
+
 /** core-234（A3）：QQ 入站只落账的 onEvent。事件原样交 inboundflow.ingestInbound（准入/notice/自回流全按既有口径），
  * 只把返回的合法 events 经账本追加；落账前按事件 id（由 messageDedupeKey / noticeDedupeKey 派生）对照账本已有 id 保证幂等。
  * 账本只追加，缓存以 tail().bytes / self_hash 判鲜，重启或别的实例写入后自动重读账本。
+ * wire/7a：落账成功后对入站消息调 scanHotEntities，命中再追加 hot 记录（appendHotRecords；见上）。
  * 永不抛（异常全吞）、不触发模型、不回发、不添加昵称/群名片字段（source 等字段原样保留，交给 B8）。 */
 export function createQqInboundHandler(config, qqState = null) {
   let cache = null;
@@ -499,16 +543,18 @@ export function createQqInboundHandler(config, qqState = null) {
       const records = r && Array.isArray(r.events) ? r.events : [];
       if (records.length === 0) return null;
       const ledger = openLedger({ file });
-      let appended = false;
+      const writtenNow = [];
       for (const rec of records) {
         try {
           if (!isRec(rec) || typeof rec.id !== 'string' || rec.id === '' || before.ids.has(rec.id)) continue;
           if (!validateEvent(rec).ok) continue;
           const written = ledger.append(rec);
-          before.ids.add(rec.id); before.events.push(written); appended = true;
+          before.ids.add(rec.id); before.events.push(written); writtenNow.push(written);
         } catch { /* 单条写失败不回滚、不外抛 */ }
       }
-      if (appended) {
+      if (writtenNow.length > 0) {
+        // 只对这次真的落进账本的入站消息扫热实体；重复投递（没写新东西）不重复扫。
+        try { appendHotRecords(ledger, before, writtenNow); } catch { /* hot 失败不影响入站落账 */ }
         const after = ledger.tail();
         cache = { bytes: after.bytes, hash: after.self_hash, ids: before.ids, events: before.events };
       }

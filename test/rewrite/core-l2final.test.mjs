@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply, presentL2RestPrompt } from '../../plugin/index.js';
+import { apply, presentL2RestPrompt, createQqInboundHandler } from '../../plugin/index.js';
 import { herSpeak, observe, writeNote } from '../../src/capture.js';
 import { readEvents } from '../../src/snapshot.js';
 import { L2_REST_SECTIONS } from '../../src/l2restpresent.js';
@@ -27,8 +27,8 @@ const HER = { session: { id: HER_ID } };
 const OTHER = { session: { id: 'other-l2final' } };
 const off = () => {};
 const AT = () => new Date('2026-12-20T09:00:00.000Z');
-// wire/7a：will / hazards 已接（perch:will / perch:hazards 动态上下文 + perch_remember 写入口），不再在“未接”名单里；其余仍按原边界钉住。
-const FINAL_IDS = ['indexowner', 'hot', 'namesearch', 'pastcheck'];
+// wire/7a：will / hazards / hot 已接（perch:will / perch:hazards / perch:hot 动态上下文 + 写入口/入站扫描），不再在“未接”名单里；其余仍按原边界钉住。
+const FINAL_IDS = ['indexowner', 'namesearch', 'pastcheck'];
 
 function mount(t, cfg = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'perch-l2final-'));
@@ -81,6 +81,10 @@ test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；未接�
   assert.ok(hazardsCtx && hazardsCtx.order === 127 && typeof hazardsCtx.text === 'function');
   assert.equal(hazardsCtx.text(HER), '');
   assert.equal(hazardsCtx.text(OTHER), '');
+  const hotCtx = h.seen.contexts.find((c) => c.name === 'perch:hot');
+  assert.ok(hotCtx && hotCtx.order === 128 && typeof hotCtx.text === 'function');
+  assert.equal(hotCtx.text(HER), '');
+  assert.equal(hotCtx.text(OTHER), '');
   assert.deepEqual(h.seen.tools.map((x) => x.name), [...PERCH_TOOLS]);
   for (const r of h.seen.routes) {
     assert.equal(/l2-|will|hazard|indexowner|namesearch|pastcheck/i.test(String(r.path)), false, `不应有 ${r.path}`);
@@ -208,13 +212,13 @@ test('indexowner：index-correction / entity-alias-* 无生产者；没有可校
   assert.ok(indexProposalProblems({ field: 'alias', source: 'explicit', status: 'confirmed' }).includes('缺 input_refs'));
 });
 
-test('hot：scanHotEntities 必须喂入站消息才命中；动态上下文 text(context) 拿不到消息，也没有召起/调度钩子', async (t) => {
+test('hot（wire/7a 已接）：入站 onEvent 落账成功后对入站消息跑 scanHotEntities；命中只追加 hot 记录（不触模型/不回发）；perch:hot 动态上下文按 reader 可见集消费', async (t) => {
   const h = mount(t);
   const said = herSpeak({ file: h.file, body: '林檎今天在窗边晒太阳', entities: ['林檎'], audience: PUBLIC, now: AT });
-  const events = readEvents(h.file);
+  let events = readEvents(h.file);
   assert.ok(events.find((e) => e.id === said.id).tags.includes('entity:林檎'));
 
-  // 事件里有实体；给一句入站消息能命中——语义是「入站命中即被动召起」，不是每轮呈现。
+  // 读侧本身：给一句入站消息能命中；空/非字符串不命中。
   const hit = scanHotEntities(events, '你还记得林檎吗', { limitPerEntity: 2 });
   assert.equal(hit.hits.length, 1);
   assert.equal(hit.hits[0].entity, '林檎');
@@ -222,11 +226,32 @@ test('hot：scanHotEntities 必须喂入站消息才命中；动态上下文 tex
   assert.deepEqual(scanHotEntities(events, '').hits, [], '没有消息不命中');
   assert.deepEqual(scanHotEntities(events, undefined).hits, [], 'message 非字符串不命中');
 
-  // 呈现层只有 (sectionId, config)；注册的 dynamic context text(context) 只收会话上下文，拿不到当前消息。
-  const l2defs = h.seen.contexts.filter((x) => String(x.name).startsWith('perch:l2-'));
-  assert.equal(l2defs.length, 6);
-  for (const def of l2defs) assert.ok(def.text.length <= 1, 'context text 只接 context，不接消息');
-  assert.equal(presentL2RestPrompt('hot', h.config), '');
+  // 真实入站钩子：handler 经 ingestInbound 落账后调 scanHotEntities，命中追加一条 hot 记录（无模型、无回发）。
+  const state = { accountId: 'acct-1', client: null };
+  const onEvent = createQqInboundHandler(h.config, state);
+  assert.equal(onEvent({ kind: 'message', channel: 'qq', accountId: 'acct-1', messageId: 'm-hot-1', scope: 'private:900000001', sender: { id: '900000001' }, text: '你还记得林檎吗', ts: '2026-12-20T09:00:00.000Z' }), null);
+  events = readEvents(h.file);
+  const inbound = events.find((e) => e.type === 'utterance' && e.turn_id === 'inbound');
+  const hot = events.find((e) => e.turn_id === 'hot');
+  assert.ok(inbound && hot, '入站一条 + hot 记录一条');
+  assert.equal(hot.id, `hot:${inbound.id}:0`);
+  assert.deepEqual(hot.refs, [inbound.id, said.id]);
+  assert.equal(hot.source.kind, 'system');
+  assert.deepEqual(hot.audience, inbound.audience, 'audience 继承入站（同一 ACL）');
+  assert.ok(hot.tags.includes('hot-entity') && hot.tags.includes('hot-entity:林檎') && hot.tags.includes(`hot-for:${inbound.id}`));
+
+  // perch:hot 动态上下文：默认 owner 读取范围看不到 person:* 私聊入站派生出的 hot 记录（ACL 正解）；带该 person scope 的授权可见。
+  const hotDef = h.seen.contexts.find((c) => c.name === 'perch:hot');
+  assert.ok(hotDef && hotDef.order === 128);
+  assert.equal(presentL2RestPrompt('hot', h.config), '', '无授权时不把私聊派生的 hot 记录呈现给 owner 默认范围');
+  h.config.hostContext = { authenticated: true, viewer: 'owner', instanceId: 'i-owner' };
+  h.config.grants = [{ viewer: 'owner', instanceId: 'i-owner', scopes: ['person:900000001'], purpose: 'wire7a-hot', expiresAt: '2099-01-01T00:00:00.000Z' }];
+  const shown = presentL2RestPrompt('hot', h.config);
+  assert.match(shown, /## 入站消息里提到的熟名字/);
+  assert.ok(shown.includes('林檎') && shown.includes(said.id), '给出实体与相关旧事线索');
+  assert.equal(shown.includes('你还记得林檎吗'), false, '不把入站原话拼进这一节');
+  // 既有 6 个 perch:l2-* 与 hot 新节分开：L2_REST_SECTIONS 不变。
+  assert.equal(h.seen.contexts.filter((x) => String(x.name).startsWith('perch:l2-')).length, 6);
   assert.equal(L2_REST_SECTIONS.some((s) => s.id === 'hot'), false);
 });
 
