@@ -71,7 +71,7 @@ export function makeCalibrationPlan(input) {
     const criteria = Object.freeze({ ...DEFAULT_CRITERIA, ...(isObj(input.criteria) ? input.criteria : {}) });
     if (validCriteriaShape(criteria) === null) return { ok: false, why: 'bad-criteria', plan: null };
     const plan = { kind: 'calibration-plan', id: input.id, converterVersion: input.converterVersion, ledgers, criteria,
-      iterationsUsed: Number.isInteger(input.iterationsUsed) ? input.iterationsUsed : 0, createdAt: isStr(input.now) ? input.now : new Date().toISOString() };
+      iterationsUsed: Number.isInteger(input.iterationsUsed) ? input.iterationsUsed : 0, createdAt: isStr(input.now) ? input.now : (isStr(input.createdAt) ? input.createdAt : new Date().toISOString()) };
     for (const k of Object.keys(input)) {
       if (CAL_PLAN_RESERVED.includes(k) || UNSAFE_KEYS.includes(k)) continue;
       const v = cloneJson(input[k]);
