@@ -345,7 +345,7 @@ const DIAG_PREVIEW_PATH = '/perch/api/diagnostic-preview', DIAG_EXPORT_PATH = '/
 const LOGIN_STATUS_PATH = '/perch/api/login/status', BILI_BEGIN_PATH = '/perch/api/login/bilibili/begin', BILI_CANCEL_PATH = '/perch/api/login/bilibili/cancel', DOUYIN_OPEN_PATH = '/perch/api/login/douyin/open';
 const STICKERS_PATH = '/perch/api/stickers', STICKER_IMPORT_PATH = '/perch/api/stickers/import', STICKER_DELETE_PATH = '/perch/api/stickers/delete', ASSETS_STATUS_PATH = '/perch/api/assets-status';
 const MAX_BODY = 64 * 1024;
-const ASSET_NAMES = new Set(['day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp']);
+const ASSET_NAMES = new Set(['dawn.webp', 'day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp']);
 const ASSET_TYPES = { webp: 'image/webp', svg: 'image/svg+xml' };
 const JSON_TYPE = 'application/json; charset=utf-8';
 

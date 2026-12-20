@@ -6,7 +6,7 @@ import { apply } from '../../plugin/index.js';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const readBuf = (p) => readFileSync(new URL(p, import.meta.url));
-const ASSETS = ['day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp'];
+const ASSETS = ['dawn.webp', 'day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp'];
 const A = '/perch/assets';
 const client = read('../../plugin/client.js');
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -18,9 +18,9 @@ const btn = (el, label) => find(el, (e) => e.type === 'button' && text(e.props.c
 const byClass = (el, cls) => find(el, (e) => e.props && typeof e.props.className === 'string' && e.props.className.split(' ').includes(cls));
 const ask = (route, url, method = 'GET') => { const res = { statusCode: null, headers: {}, body: undefined, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(c) { if (c !== undefined) this.body = Buffer.isBuffer(c) ? c : String(c); } }; route.handler({ method, url }, res); return res; };
 
-test('素材：5 个文件就位；webp 为合法 RIFF/WEBP；wordmark.svg 纯静态图形字标', () => {
+test('素材：6 个文件就位；webp 为合法 RIFF/WEBP；wordmark.svg 纯静态图形字标', () => {
   for (const n of ASSETS) assert.ok(readBuf('../../plugin/assets/' + n).length > 0, n + ' 存在且非空');
-  for (const n of ['day.webp', 'dusk.webp', 'lake.webp', 'feather.webp']) {
+  for (const n of ['dawn.webp', 'day.webp', 'dusk.webp', 'lake.webp', 'feather.webp']) {
     const b = readBuf('../../plugin/assets/' + n);
     assert.equal(b.subarray(0, 4).toString('latin1'), 'RIFF', n + ' RIFF');
     assert.equal(b.subarray(8, 12).toString('latin1'), 'WEBP', n + ' WEBP');
@@ -41,7 +41,7 @@ function host() {
   apply(ctx, {});
   return { seen, route: seen.routes.find((r) => r.path === A) };
 }
-test('路由：GET /perch/assets 5 个完整文件名 → 200 + MIME/cache/nosniff；exact 注册进 effect（34 条，清理）', () => {
+test('路由：GET /perch/assets 6 个完整文件名 → 200 + MIME/cache/nosniff；exact 注册进 effect（34 条，清理）', () => {
   const { seen, route } = host();
   assert.equal(seen.routes.length, 34);
   assert.equal(route.kind, 'exact'); assert.equal(typeof route.handler, 'function');
@@ -73,7 +73,7 @@ test('路由：缺失/未知/旧名/遍历 name → 400 bad-asset；非 GET → 
   assert.doesNotThrow(() => route.handler({ method: 'GET', get url() { throw new Error('x'); } }, boom));
   assert.equal(boom.statusCode, 500); assert.equal(JSON.parse(boom.body).reason, 'server-error');
   const idx = read('../../plugin/index.js');
-  assert.ok(idx.includes("ASSET_NAMES = new Set(['day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp'])"));
+  assert.ok(idx.includes("ASSET_NAMES = new Set(['dawn.webp', 'day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp'])"));
   assert.ok(idx.includes("ASSET_TYPES = { webp: 'image/webp', svg: 'image/svg+xml' }"));
   assert.ok(idx.includes("readFileSync(new URL('./assets/' + name, import.meta.url))"));
   assert.ok(idx.includes("'perch: assets route'"));
@@ -193,8 +193,8 @@ function boot(opt = {}) {
   return { render, settle, enterGraph, renderHome, freshHome, resetHome, strokes, styles, appended, disposers, timers, comps, unmount() { rendered = new Set(); sweep(); }, setNow(h) { nowMs = new Date(2026, 11, 19, h, 0, 0).getTime(); }, css: () => styles.map((e) => e.textContent).join('') };
 }
 
-test('PerchHome 三时段：day/dusk/lake 原画、问候、夜间 h1 类、日期与字标；首页不渲染旧四图', () => {
-  const cases = [[4, 'lake', '夜深了', true], [5, 'lake', '早上好', true], [6, 'dusk', '早上好', false], [7, 'dusk', '早上好', false], [8, 'day', '早上好', false], [9, 'day', '上午好', false], [12, 'day', '中午好', false], [15, 'day', '下午好', false], [17, 'dusk', '下午好', false], [18, 'dusk', '暮色正好', false], [19, 'lake', '夜色正好', true], [21, 'lake', '夜色正好', true]];
+test('PerchHome 四时段：dawn/day/dusk/lake 原画、问候、夜间 h1 类、日期与字标；首页不渲染旧四图', () => {
+  const cases = [[4, 'lake', '夜深了', true], [5, 'lake', '早上好', true], [6, 'dawn', '早上好', false], [7, 'dawn', '早上好', false], [8, 'day', '早上好', false], [9, 'day', '上午好', false], [12, 'day', '中午好', false], [15, 'day', '下午好', false], [17, 'dusk', '下午好', false], [18, 'dusk', '暮色正好', false], [19, 'lake', '夜色正好', true], [21, 'lake', '夜色正好', true]];
   const wk = '日一二三四五六'[new Date(2026, 11, 19).getDay()];
   for (const [h, scene, greeting, night] of cases) {
     const el = boot({ nowHour: h }).freshHome({});

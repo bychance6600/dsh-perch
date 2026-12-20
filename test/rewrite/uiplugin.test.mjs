@@ -167,6 +167,7 @@ test('client: click re-queries entry and updates view to stop', async () => {
     { ok: true, mode: 'stop', reason: 'swap-incomplete', target: null },
   ];
   const fakeReact = {
+    useRef(init) { const st = cur, i = st.cursor++; return st.hooks[i] ??= { current: init }; },
     createElement(type, props, ...ch) { const out = { ...(props || {}) }; if (ch.length) out.children = ch.length === 1 ? ch[0] : ch; return { type, props: out }; },
     useState(init) { const s = cur, i = s.cursor++; if (!(i in s.hooks)) s.hooks[i] = typeof init === 'function' ? init() : init; return [s.hooks[i], (v) => { s.hooks[i] = typeof v === 'function' ? v(s.hooks[i]) : v; }]; },
     useEffect(fn, d) { const s = cur; s.pending.push({ i: s.cursor++, fn, d }); },

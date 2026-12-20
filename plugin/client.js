@@ -1892,31 +1892,106 @@ window.__ModuleLoader__.load({
             h('p', { className: 'lt-foot' }, '记录只用于核对本次查阅，不写入她的账本，也不进入她的上下文。'))));
     }
 
+    // Shared by the mounted perch views. No listeners before mount or after last release.
+    function localLight(now) {
+      const hour = now.getHours();
+      const scene = hour < 6 || hour >= 19 ? 'lake' : hour < 8 ? 'dawn' : hour < 17 ? 'day' : 'dusk';
+      const greeting = hour < 5 ? '夜深了' : hour < 9 ? '早上好' : hour < 12 ? '上午好'
+        : hour < 14 ? '中午好' : hour < 18 ? '下午好' : hour < 19 ? '暮色正好' : '夜色正好';
+      const date = ymd(now);
+      return { date, scene, greeting, day: (now.getMonth()+1)+' 月 '+now.getDate()+' 日', week: now.getDay() };
+    }
+    const lightListeners = new Set();
+    let releaseLight = null;
+    function useLight(part) {
+      const read = () => { const t = localLight(new Date()); return part ? t[part] : t; };
+      const [value, set] = useState(read);
+      useEffect(() => {
+        let last = value;
+        const update = () => {
+          const next = read();
+          if (part ? last === next : last.date === next.date && last.scene === next.scene && last.greeting === next.greeting) return;
+          last = next;
+          set(next);
+        };
+        lightListeners.add(update);
+        if (!releaseLight) {
+          const doc = typeof document === 'object' ? document : null;
+          const win = typeof window === 'object' ? window : null;
+          const sync = () => { if (!doc?.hidden) lightListeners.forEach(fn => fn()); };
+          const timer = typeof setInterval === 'function' ? setInterval(sync, 30000) : null;
+          doc?.addEventListener?.('visibilitychange', sync);
+          win?.addEventListener?.('pageshow', sync);
+          win?.addEventListener?.('focus', sync);
+          releaseLight = () => {
+            if (timer !== null) clearInterval(timer);
+            doc?.removeEventListener?.('visibilitychange', sync);
+            win?.removeEventListener?.('pageshow', sync);
+            win?.removeEventListener?.('focus', sync);
+            releaseLight = null;
+          };
+        }
+        update();
+        return () => { lightListeners.delete(update); if (!lightListeners.size) releaseLight(); };
+      }, [part]);
+      return value;
+    }
+    function LightPicture({ url, className }) {
+      // Keep the loaded picture under the incoming image only during an actual change.
+      const [base, setBase] = useState('');
+      const [failed, setFailed] = useState('');
+      const current = useRef(null);
+      const motion = useRef(null);
+      useEffect(() => () => { motion.current?.cancel(); }, []);
+      function loaded(e) {
+        const img = e.currentTarget;
+        if (img !== current.current) return;
+        setFailed('');
+        const finish = () => {
+          if (img !== current.current) return;
+          motion.current = null;
+          setBase(url);
+        };
+        const reduce = img.closest('[data-light="lite"]') || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        motion.current?.cancel();
+        img.style.opacity = '1';
+        if (!base || base === url || !img.animate || reduce) return finish();
+        const anim = img.animate([{opacity:0},{opacity:1}], {duration:1050,easing:'ease-in-out'});
+        motion.current = anim;
+        anim.onfinish = finish;
+      }
+      const image = (src, extra) => h('img', { key:src, src, className, alt:'', draggable:false, ...extra });
+      return h(React.Fragment, null,
+        image(url, { ref:current, onLoad:loaded, onError:e => { if (e.currentTarget === current.current) setFailed(url); }, style:{ visibility:failed === url ? 'hidden' : undefined, opacity:base && base !== url ? 0 : 1 } }),
+        base && url !== base ? image(base, { 'aria-hidden':true, style:{zIndex:-3} }) : null);
+    }
+    function atmosphere(page, scene) {
+      if (page === 'map') return null;
+      const isBook = ['overview','relations','status','entities'].includes(page);
+      const name = isBook ? 'feather' : scene;
+      return h('div', { className:'pl-air', 'aria-hidden':true },
+        h('div', { className:'pl-land' },
+          h(LightPicture, { key:isBook ? 'book' : 'shore', className:'pl-art', url:'/perch/assets?name='+name+'.webp' })));
+    }
+
     const HOME_CSS = `.perch-app.ph-home{height:100%;width:100%;padding:0;background:#081729;color:#fff3dc;container:perchhome / size;overflow:auto;font:16px/1.6 "Noto Sans SC","Source Han Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif} .perch-app.ph-home *{box-sizing:border-box} .perch-app.ph-home .ph-frame{isolation:isolate;position:relative;min-height:max(100%,420px);overflow:hidden;--hh:clamp(76px,11.9cqh,142px)} .perch-app.ph-home .ph-view{display:block;position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;object-position:76% 46%;pointer-events:none;z-index:-2} .perch-app.ph-home .ph-frame:before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(#061424ad,transparent 24%),linear-gradient(90deg,#08172999,#08172955 32%,transparent 68%)} .perch-app.ph-home header{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;height:var(--hh);padding:0 4.25cqw;font-size:clamp(15px,1.34cqw,19px);letter-spacing:.065em} .perch-app.ph-home .ph-logo{width:clamp(116px,11.4cqw,190px);height:auto} .perch-app.ph-home nav,.perch-app.ph-home .ph-tools{display:flex;align-items:center;gap:clamp(15px,3.4cqw,68px)} .perch-app.ph-home .ph-tools{justify-self:end;gap:1.65cqw} .perch-app.ph-home button{cursor:pointer;color:#e1edf3;min-height:44px;line-height:1.5;border:0;padding:0 4px;letter-spacing:inherit;font:inherit;background:transparent;white-space:nowrap} .perch-app.ph-home button:focus-visible{outline:2px solid #bce6dd;outline-offset:3px} .perch-app.ph-home header button:hover,.perch-app.ph-home button[aria-current]{color:#ffda9e} .perch-app.ph-home button[aria-current]{position:relative} .perch-app.ph-home button[aria-current]:after{content:'';position:absolute;bottom:0;left:calc(50% - 19px);width:38px;height:8px;background:#ffda9e;clip-path:polygon(0 42%,39% 42%,50% 0,61% 42%,100% 42%,100% 58%,61% 58%,50% 100%,39% 58%,0 58%)} .perch-app.ph-home .ph-main{margin-left:7.6cqw;padding:clamp(35px,calc(31cqh - var(--hh)),36cqh) 0 44px;max-width:49cqw} .perch-app.ph-home .ph-date{display:flex;align-items:center;gap:1em;color:#ffdfad;letter-spacing:.13em;font-size:clamp(14px,1.4cqw,21px)} .perch-app.ph-home .ph-date i{width:2em;height:1px;background:currentColor;opacity:.6} .perch-app.ph-home h1{font:500 clamp(56px,min(7.2cqw,10.3cqh),116px)/1.25 "Noto Serif SC","Source Han Serif SC",SimSun,serif;margin:clamp(20px,4.2cqh,58px) 0 clamp(38px,7.2cqh,98px) -.05em;letter-spacing:.075em;color:#fff3dc;text-shadow:0 2px 24px #08172966} .perch-app.ph-home h1.ph-night{font-family:"Noto Sans SC","Microsoft YaHei",sans-serif;font-weight:300;letter-spacing:.11em} .perch-app.ph-home .ph-action{display:inline-flex;align-items:center;gap:30px;padding:0 1.4em;height:clamp(48px,6.9cqh,64px);font-size:clamp(15px,1.5cqw,18px);letter-spacing:.065em;border-radius:99px;color:#081729;background:#ffda9e} .perch-app.ph-home .ph-action:hover{filter:brightness(1.07)} .perch-app.ph-home .ph-action:disabled{cursor:wait} .perch-app.ph-home p{font-size:15px;overflow-wrap:anywhere;color:#d8e8ef;margin:14px 0;text-shadow:0 1px 5px #04121f} .perch-app.ph-home p[role=alert]{color:#ffcec0;background:#3e2327e6;padding:6px 12px;border-radius:8px} @container perchhome (max-width:760px){ .perch-app.ph-home header{grid-template-columns:1fr auto;grid-template-rows:62px 46px;height:108px;width:100%;min-width:0} .perch-app.ph-home .ph-logo{width:105px} .perch-app.ph-home nav{grid-row:2;grid-column:1/-1;justify-content:space-between;gap:0;min-width:0} .perch-app.ph-home .ph-main{padding-top:clamp(20px,5cqh,50px);margin-left:7cqw;max-width:86cqw} .perch-app.ph-home h1{font-size:clamp(32px,min(10.5cqw,8cqh),65px);margin:14px 0 26px} .perch-app.ph-home .ph-view{height:78%;top:auto;object-position:80% 50%;mask-image:linear-gradient(transparent,#000 32%)} .perch-app.ph-home .ph-frame:before{background:linear-gradient(#081729 18%,#081729aa 35%,transparent 62%)} } @container perchhome (max-width:320px){.perch-app.ph-home header{font-size:13px} .perch-app.ph-home .ph-logo{width:78px}} @container perchhome (min-aspect-ratio:2/1){.perch-app.ph-home .ph-view{width:200cqh;left:auto;mask-image:linear-gradient(90deg,transparent,#000 30%)}}`;
 
 function createPerchHome(React,asset) {
   const h=React.createElement;
   return function PerchHome({entry,busy,error,hostWarn,onContinue,setPage,stopText}) {
-    const [now,tick]=React.useState(()=>new Date());
-    React.useEffect(()=>{
-      const timer=setInterval(()=>tick(new Date()),30000);
-      return ()=>clearInterval(timer);
-    },[]);
-    const hr=now.getHours(),scene=hr<6||hr>=19?'lake':hr<8||hr>=17?'dusk':'day';
-    const greeting=hr<5?'夜深了':hr<9?'早上好':hr<12?'上午好':hr<14?'中午好':hr<18?'下午好':hr<19?'暮色正好':'夜色正好';
-    const day=(now.getMonth()+1)+' 月 '+now.getDate()+' 日';
+    const {day,week,scene,greeting}=useLight();
     const chat=entry?.ok===true && entry.mode==='continue';
     const hint=error||(!entry?'正在看看…':chat?'':entry.ok&&entry.mode==='first'?'还没有会话':stopText?.[entry.reason]||'暂时打不开');
     const go=(key,text)=>h('button',{type:'button',onClick:()=>setPage(key),'aria-current':key==='home'?'page':undefined},text);
-    return h('div',{className:'perch-app ph-home'},
+    return h('div',{className:'perch-app ph-home','data-scene':scene},
       h('section',{className:'ph-frame','aria-label':'perch 首页'},
-        h('img',{className:'ph-view',src:asset(scene+'.webp'),alt:'',draggable:false}),
+        h(LightPicture,{className:'ph-view',url:asset(scene+'.webp')}),
         h('header',null,h('img',{src:asset('wordmark.svg'),alt:'perch',className:'ph-logo'}),
           h('nav',{'aria-label':'页面'},go('home','首页'),go('today','今天'),go('map','记忆图谱'),go('graph','星图')),
           h('div',{className:'ph-tools'},go('notes','便利贴'),go('settings','设置'))),
         h('div',{className:'ph-main'},
           hostWarn?h('p',{role:'alert'},hostWarn):null,
-          h('div',{className:'ph-date'},day,h('i',null),'星期'+'日一二三四五六'[now.getDay()]),
+          h('div',{className:'ph-date'},day,h('i',null),'星期'+'日一二三四五六'[week]),
           h('h1',{className:scene==='lake'?'ph-night':''},greeting),
           h('button',{type:'button',className:'ph-action',disabled:chat&&busy,onClick:chat?onContinue:()=>setPage('today')},
             chat?(busy?'正在看看…':'继续聊天'):'看看今天',h('span',{'aria-hidden':true},'↗')),
@@ -2234,7 +2309,8 @@ function createPerchHome(React,asset) {
       `.perch-app.ph-late .lt-banner.warn{border-color:#edce9b4a;background:linear-gradient(90deg,#3a3323,#1f2629);color:#f0e2c4} .perch-app.ph-late .lt-banner.warn .lt-banner-icon{border-color:#edce9b88;color:#eed4a0} .perch-app.ph-late .lt-banner.warn small{color:#d9c49a}` +
       ` .perch-app.ph-late .lt-badge-warn{color:#eed4a0;border-color:#edce9b35} .perch-app.ph-late .lt-badge-warn:before{background:var(--lp-gold)} .perch-app.ph-late .lt-badge-fail{color:#f0b8ae;border-color:#e6a9a035} .perch-app.ph-late .lt-badge-fail:before{background:#e6a9a0;box-shadow:0 0 10px #e6a9a066} .perch-app.ph-late .lt-badge-unknown{color:var(--lp-muted);border-color:#ffffff20;background:#ffffff06} .perch-app.ph-late .lt-badge-unknown:before{background:var(--lp-dim);box-shadow:none} .perch-app.ph-late .lt-maint .lt-row-title{color:#e7e9df;font-size:14px;line-height:1.5} .perch-app.ph-late .lt-maint .lt-row{padding:15px 0} .perch-app.ph-late .lt-maint .lt-card-top+.lt-row{padding-top:2px} .perch-app.ph-late .lt-danger{border-color:#9d625d;background:#351f25;color:#efbbb2} .perch-app.ph-late .lt-danger:hover{border-color:#e6a9a0;background:#42262c} .perch-app.ph-late .lt-ok{color:var(--lp-mint)} .perch-app.ph-late .lt-no-restart{border-color:#ffffff20;color:var(--lp-dim)}` +
       ` .perch-app.ph-late .lt-restart-panel{margin:2px 0 14px;padding:13px 15px;border:1px solid #edce9b30;border-radius:12px;background:#edce9b08} .perch-app.ph-late .lt-restart-panel .lt-note{margin:0 0 10px} .perch-app.ph-late .lt-inline-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:0} .perch-app.ph-late .lt-restart-status{margin:4px 0 0} .perch-app.ph-late .lt-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:0} .perch-app.ph-late .lt-two .perch-btn{width:100%;min-height:44px;padding:10px 14px;font-size:14px} .perch-app.ph-late .lt-help-out{margin:14px 0 0;padding-top:12px;border-top:1px solid #ffffff12} .perch-app.ph-late .lt-help-out .lt-mini-h{margin-top:0} .perch-app.ph-late .lt-steps{margin:8px 0 0;padding-left:22px;color:#d6dfd8;font-size:13px;line-height:1.8} .perch-app.ph-late .lt-steps li{margin:0 0 6px} .perch-app.ph-late .lt-steps b{color:var(--lp-ink);font-weight:550} .perch-app.ph-late .lt-diag-fields{list-style:none;padding:0;margin:8px 0;display:grid;gap:4px} .perch-app.ph-late .lt-diag-fields li{color:#d6dfd8;font-size:12px;line-height:1.7;overflow-wrap:anywhere} .perch-app.ph-late .lt-diag-log{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;margin:6px 0;padding:10px 12px;border:1px solid #ffffff1a;border-left:2px solid var(--lp-mint);border-radius:8px;background:#06151f;color:#d9e5dd;font-family:var(--lp-sans);font-size:12px;line-height:1.7} .perch-app.ph-late .lt-maint-note{margin:6px 0 0}` +
-      `@container perchpage (max-width:700px){.perch-app.ph-late .lt-banner{flex-wrap:wrap;align-items:flex-start;padding:13px 14px} .perch-app.ph-late .lt-banner-text{flex:1 1 calc(100% - 44px)} .perch-app.ph-late .lt-banner .perch-btn{margin:2px 0 0 40px} .perch-app.ph-late .lt-two{grid-template-columns:minmax(0,1fr);gap:10px} .perch-app.ph-late .lt-inline-actions{justify-content:flex-start} .perch-app.ph-late .lt-maint .lt-card-top{flex-wrap:wrap} .perch-app.ph-late .lt-asset-badges{justify-content:flex-start} .perch-app.ph-late .lt-steps{padding-left:20px}}`;
+      `@container perchpage (max-width:700px){.perch-app.ph-late .lt-banner{flex-wrap:wrap;align-items:flex-start;padding:13px 14px} .perch-app.ph-late .lt-banner-text{flex:1 1 calc(100% - 44px)} .perch-app.ph-late .lt-banner .perch-btn{margin:2px 0 0 40px} .perch-app.ph-late .lt-two{grid-template-columns:minmax(0,1fr);gap:10px} .perch-app.ph-late .lt-inline-actions{justify-content:flex-start} .perch-app.ph-late .lt-maint .lt-card-top{flex-wrap:wrap} .perch-app.ph-late .lt-asset-badges{justify-content:flex-start} .perch-app.ph-late .lt-steps{padding-left:20px}}` +
+      `.perch-app[data-scene]{--air:117 191 201;--glint:237 206 155;--airtime:1050ms} .perch-app[data-scene="dawn"]{--air:154 209 205;--glint:255 205 158} .perch-app[data-scene="day"]{--air:106 196 224;--glint:226 248 225} .perch-app[data-scene="dusk"]{--air:207 139 156;--glint:255 178 113} .perch-app[data-scene="lake"]{--air:90 138 185;--glint:122 227 215} .perch-app[data-light="lite"]{--airtime:0ms} .perch-app.ph-first[data-scene],.perch-app.ph-late[data-scene]{container-type:size;isolation:isolate;position:relative;background:#081729} .perch-app .pl-air{height:0;position:sticky;top:0;z-index:-1;pointer-events:none} .perch-app .pl-land{position:relative;isolation:isolate;height:100cqh;overflow:hidden;background:#081729} .perch-app .pl-art{position:absolute;inset:0;width:100%;height:100%;max-width:none;object-fit:cover;object-position:76% 50%;z-index:-2} .perch-app .pl-land:before,.perch-app .pl-land:after{content:"";position:absolute;inset:0} .perch-app .pl-land:before{background:rgb(var(--air) / .055);transition:background-color var(--airtime)} .perch-app .pl-land:after{background:linear-gradient(90deg,#071627 0%,#071627ee 30%,#071627d2 48%,#071627b9 55%,#0716277a 62%,#07162736 69%,#07162712 78%),linear-gradient(#071627cb,transparent 28%,transparent 66%,#071627ae)} .perch-app.ph-first[data-page="today"] .rd-journal{width:min(48cqw,760px)} .perch-app.ph-first[data-page="book"] .pl-land:after{background:linear-gradient(90deg,#071627e6 5%,#071627cf 72%,#07162797),linear-gradient(#07162788,transparent 46%,#071627a0)} .perch-app.ph-first[data-page="book"] .pl-art{object-position:72% center} .perch-app.ph-first[data-page="book"] .pl-land:before{background:rgb(var(--glint) / .27)} .perch-app.ph-first[data-page="map"] .pm-frame .feather img{filter:var(--feather-filter,none);transition:filter var(--airtime)} .perch-app.ph-first[data-scene="dawn"]{--feather-filter:sepia(.26) brightness(1.09)} .perch-app.ph-first[data-scene="day"]{--feather-filter:brightness(1.14) saturate(.92)} .perch-app.ph-first[data-scene="dusk"]{--feather-filter:sepia(.54) saturate(1.15)} .perch-app.ph-late[data-scene]{scroll-padding-top:104px;--lp-dim:#a2b9c3;--lp-muted:#c6d9d8} .perch-app.ph-late .pl-land:after{background:linear-gradient(90deg,#081729ce,#081729ef 32%,#081729d6 66%,#0817299e),linear-gradient(0deg,#081729c4,#08172952 58%,#08172977)} .perch-app.ph-late .pl-land:before{background:rgb(var(--glint) / .13)} .perch-app.ph-late .pl-art{object-position:76% center} .perch-app.ph-late .pl-land:before{mask-image:linear-gradient(90deg,transparent 18%,black)} .perch-app.ph-late .pl-shell{min-height:100%} .perch-app.ph-late .pl-mast{position:sticky;top:0;z-index:24;background:#081729f2;border:0} .perch-app.ph-late .pl-mast:before{content:"";position:absolute;inset:0 -46px;z-index:-1;background:linear-gradient(90deg,#081729 12%,#081729ed),rgb(var(--air) / .88);border-bottom:1px solid rgb(var(--air) / .26);pointer-events:none;transition:border-color var(--airtime),background-color var(--airtime)} .perch-app.ph-late .pl-side{top:116px;max-height:max(88px,calc(100cqh - 130px));overflow-y:auto;scrollbar-width:thin} .perch-app.ph-late .pl-brand,.perch-app.ph-first .pf-brand,.perch-app.ph-late .pl-home{appearance:none;cursor:pointer;background:transparent;border:0;padding:0;min-height:44px;justify-self:start} .perch-app.ph-late .pl-brand .pl-bird{display:block;width:clamp(112px,12cqw,160px);height:auto} .perch-app.ph-late .lt-view .lt-callout{background-color:#0a1e2bcf} .perch-app.ph-late .lt-head-mark{color:#d4e5e3;white-space:normal;max-width:36%} .perch-app.ph-late .pl-layout{position:relative} .perch-app.ph-late .pl-nav button:not([aria-current]):not(:hover){color:#cee1e2} .perch-app.ph-late .pl-nav .pl-num{color:#afc7d0} .perch-app[data-scene][data-light="lite"] .pl-land:before{display:none} .perch-app[data-scene][data-light="lite"] .pm-frame .feather img{filter:none} .perch-app.ph-late .pl-home{display:inline-flex;align-items:center;justify-content:center;gap:10px;font:500 14px/1.4 var(--lp-sans);letter-spacing:.05em;color:#fff3dc;white-space:nowrap;border:1px solid rgb(var(--glint) / .38);background:rgb(var(--glint) / .07);border-radius:24px;padding:0 18px;transition:background-color .2s,border-color .2s} .perch-app.ph-late .pl-home svg{width:20px;height:20px;color:rgb(var(--glint));transition:color var(--airtime)} .perch-app.ph-late .pl-home:hover{background:#ffffff17;border-color:#fff3dc99} .perch-app.ph-first .pf-brand:focus-visible,.perch-app.ph-late .pl-mast button:focus-visible{outline:2px solid #bce6dd;outline-offset:3px} @container perchpage (max-width:1000px){ .perch-app.ph-late .pl-mast:before{inset-inline:-28px} .perch-app.ph-first[data-page="today"] .rd-journal{width:53cqw} .perch-app.ph-first[data-page="today"] .pl-land:after{background:linear-gradient(90deg,#071627fd,#071627e0 42%,#071627be 59%,#07162777 68%,#07162724 78%),linear-gradient(#071627bd,transparent 40%,#07162777)} } @container perchpage (max-width:850px){ .perch-app.ph-first[data-page="today"] .rd-journal{width:100%} .perch-app.ph-first[data-page="today"] .pl-land:after,.perch-app.ph-first[data-page="book"] .pl-land:after{background:linear-gradient(#071627ee,#071627c9 33%,#071627da 70%,#071627f5)} .perch-app.ph-first[data-page="today"] .pl-art{object-position:76% 50%} } @container perchpage (max-width:700px){ .perch-app.ph-late .pl-side{max-height:none;overflow:visible;margin-bottom:18px} .perch-app.ph-late .pl-mast:before{inset-inline:-18px} .perch-app.ph-late .pl-home{gap:6px;padding:0 13px;font-size:13px} .perch-app.ph-late .pl-nav{display:flex;flex-wrap:wrap;overflow:visible;gap:3px 4px;padding:0} .perch-app.ph-late .pl-nav button{min-height:44px;flex:auto;padding:7px 10px;justify-content:center;font-size:13px} .perch-app.ph-late .pl-nav button[aria-current=page]{box-shadow:inset 0 -2px #bce6dd;background:#bce6dd11} } @container perchpage (max-width:430px){ .perch-app.ph-late .pl-nav{display:grid;grid-template-columns:repeat(6,1fr)} .perch-app.ph-late .pl-nav button{grid-column:span 2;padding:6px 0} .perch-app.ph-late .pl-nav button:nth-child(n+4){grid-column:span 3} } @container perchpage (max-width:340px){ .perch-app.ph-late .pl-brand{font-size:26px;gap:6px} .perch-app.ph-late .pl-brand .pl-bird{width:94px} .perch-app.ph-late .pl-nav button{font-size:12px} } @media (prefers-reduced-motion:reduce){ .perch-app[data-scene]{--airtime:0ms} .perch-app.ph-late .pl-home{transition:none} }`;
     const LATE_NAV = [['settings', '01', '设置'], ['notes', '02', '便利贴'], ['dm', '03', '主动查阅私聊'], ['maintenance', '04', '维护与自检'], ['about', '05', '关于与反馈']];
     function LateShell(props) {
       return h('div', { className: 'perch-app ph-late' },

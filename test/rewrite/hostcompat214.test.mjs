@@ -100,6 +100,7 @@ function boot(fetchImpl) {
   vm.runInNewContext(client, sandbox);
   const states = new Map();
   const React = {
+    useRef(init) { const st = cur, i = st.cursor++; return st.hooks[i] ??= { current: init }; },
     createElement(type, props, ...ch) { const out = { ...(props || {}) }; if (ch.length) out.children = ch.length === 1 ? ch[0] : ch; return { type, props: out }; },
     useState(init) { const st = cur, i = st.cursor++; if (!(i in st.hooks)) st.hooks[i] = typeof init === 'function' ? init() : init; return [st.hooks[i], (v) => { st.hooks[i] = typeof v === 'function' ? v(st.hooks[i]) : v; }]; },
     useEffect(fn) { const st = cur; st.pending.push({ i: st.cursor++, fn }); },

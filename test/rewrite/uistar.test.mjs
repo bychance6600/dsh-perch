@@ -91,7 +91,7 @@ function boot(opts = {}) {
     if (el == null || typeof el !== 'object') return el;
     if (Array.isArray(el)) return el.map(node);
     if (typeof el.type === 'function') {
-      let s = states.get(el.type); if (!s) { s = { hooks: [], prev: [], pending: [], cursor: 0 }; states.set(el.type, s); }
+      active.add(el.type); let s = states.get(el.type); if (!s) { s = { hooks: [], prev: [], pending: [], cursor: 0 }; states.set(el.type, s); }
       cur = s; s.cursor = 0; s.pending = []; const out = el.type(el.props);
       for (const e of s.pending) {
         const p = s.prev[e.i], d = e.d, changed = !p || !d || !p.d || d.length !== p.d.length || d.some((x, k) => x !== p.d[k]);
@@ -102,7 +102,17 @@ function boot(opts = {}) {
     const props = { ...el.props }; if (props.children !== undefined) props.children = Array.isArray(props.children) ? props.children.map(node) : node(props.children);
     return { type: el.type, props };
   }
-  const render = (props) => node({ type: main.c, props });
+  // Match React unmounts so light and canvas listeners are counted separately.
+  const active = new Set();
+  const render = (props) => {
+    active.clear();
+    const out = node({ type: main.c, props });
+    for (const [t, s] of states) if (!active.has(t)) {
+      for (const p of s.prev) p?.cleanup?.();
+      states.delete(t);
+    }
+    return out;
+  };
   const runFrames = (n = 1) => { for (let i = 0; i < n; i += 1) { clock += 16; const q = [...rafQ.values()]; rafQ.clear(); for (const fn of q) fn(clock); } };
   const fire = (k, e) => { for (const f of (docEv[k] || []).slice()) f(e); };
   const css = () => els.map((e) => e.textContent).join('');
