@@ -1,5 +1,6 @@
-// wire-l2final（L2 余下 8 个不可达模块的收口核对）：will / hazards / clearproof / indexowner / hot / namesearch / pastcheck / unit。
-// 结论：8 个都不硬接（不改 plugin/index.js、不改 src、不新增路由/工具/上下文、不改 perch_recall 4 键条目）。
+// wire-l2final（L2 挂账/补缺模块的收口核对）：will / hazards / indexowner / hot / namesearch / pastcheck。
+// （clearproof 与 unit 已由 2026-12-20 不可达模块审计判为清理并移除，对应契约对照测试随之移除。）
+// 结论：余下 6 个仍不硬接（不改 plugin/index.js、不改 src、不新增路由/工具/上下文、不改 perch_recall 4 键条目）。
 // 本文件用契约对照测试钉住「为什么接不了」：真实 apply 挂载 + 合成账本 + 真实写入入口/召回工具，
 // 逐模块证明读侧可用、但缺少生产者/入站消息/查询期输入，或与既有查询形状冲突；将来补了上游，这些断言会提醒重评。
 // 不触模型、不联网、不写真实数据。
@@ -15,7 +16,6 @@ import { L2_REST_SECTIONS } from '../../src/l2restpresent.js';
 import { PERCH_TOOLS } from '../../src/toolsurface.js';
 import { willState, STATUS_BY_TYPE } from '../../src/will.js';
 import { HAZARDS, hazardsOf, provenanceChain } from '../../src/hazards.js';
-import { clearEffect, clearProofProblems, rejudgedTargets } from '../../src/clearproof.js';
 import { indexCorrections, aliasProposalEvents, indexProposalProblems, proposalUsage } from '../../src/indexowner.js';
 import { scanHotEntities } from '../../src/hot.js';
 import { nameSearch } from '../../src/namesearch.js';
@@ -27,7 +27,7 @@ const HER = { session: { id: HER_ID } };
 const OTHER = { session: { id: 'other-l2final' } };
 const off = () => {};
 const AT = () => new Date('2026-12-20T09:00:00.000Z');
-const FINAL_IDS = ['will', 'hazards', 'clearproof', 'indexowner', 'hot', 'namesearch', 'pastcheck'];
+const FINAL_IDS = ['will', 'hazards', 'indexowner', 'hot', 'namesearch', 'pastcheck'];
 
 function mount(t, cfg = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'perch-l2final-'));
@@ -61,7 +61,7 @@ function mount(t, cfg = {}) {
   return { dir, file, config, seen, tool, call };
 }
 
-test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；7 个模块不在呈现面/工具表/路由里，未接模块取章节回空串', (t) => {
+test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；6 个挂账/补缺模块不在呈现面/工具表/路由里，未接模块取章节回空串', (t) => {
   const h = mount(t);
   const l2 = h.seen.contexts.filter((x) => String(x.name).startsWith('perch:l2-'));
   assert.deepEqual(l2.map((x) => x.name), L2_REST_SECTIONS.map((x) => x.name));
@@ -73,7 +73,7 @@ test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；7 个模
   }
   assert.deepEqual(h.seen.tools.map((x) => x.name), [...PERCH_TOOLS]);
   for (const r of h.seen.routes) {
-    assert.equal(/l2-|will|hazard|clearproof|indexowner|namesearch|pastcheck/i.test(String(r.path)), false, `不应有 ${r.path}`);
+    assert.equal(/l2-|will|hazard|indexowner|namesearch|pastcheck/i.test(String(r.path)), false, `不应有 ${r.path}`);
   }
   // 既有 6 节仍可用；她的会话无数据回空串，别的会话也回空串。
   for (const spec of L2_REST_SECTIONS) {
@@ -139,39 +139,6 @@ test('hazards：只导出封闭 8 类 + 读标签 + 追 refs；没有文本→�
   const root = { id: 'e1', seq: 1, source: { kind: 'owner', person_id: null }, audience: PUBLIC, ts: '2026-12-20T09:00:00.000Z', refs: [] };
   const relay = { id: 'e2', seq: 2, source: { kind: 'other', person_id: 'p-1' }, audience: PUBLIC, ts: '2026-12-20T09:01:00.000Z', refs: ['e1'] };
   assert.deepEqual(provenanceChain([root, relay], 'e2').chain.map((x) => x.id), ['e2', 'e1']);
-});
-
-test('clearproof：taint-cleared 无写入入口；真实改口 revise(refuted) 不算它的消解；合规 proof 只对合成事件生效', (t) => {
-  const h = mount(t);
-  const src = observe({
-    file: h.file, from: { kind: 'other', person_id: 'p-1' }, body: '转来的话：她一向小气',
-    taint: 'untrusted', taint_refs: ['o1'], audience: PUBLIC, now: AT,
-  });
-  const revise = writeNote({ file: h.file, kind: 'revise', body: '改口：这句话不成立', verdict: 'refuted', refs: [src.id], audience: PUBLIC, now: AT });
-  const events = readEvents(h.file);
-  assert.equal(events.some((e) => e.type === 'taint-cleared'), false, '真实写入入口产不出 taint-cleared');
-  const rev = events.find((e) => e.id === revise.id);
-  assert.ok(rev.tags.includes('refuted'));
-  assert.equal(clearEffect(rev), null, 'clearproof 只认 type=taint-cleared，不认 revise+refuted（那是 taint.js 的消解口径）');
-  assert.deepEqual(clearProofProblems(rev), [], '不归 clearproof 管，不报问题');
-  assert.deepEqual(rejudgedTargets(events), []);
-
-  // 合规 proof 只在合成时生效：函数没问题，缺的是写入者。
-  const proof = JSON.stringify({
-    target_refs: [src.id], review_refs: [rev.id], stance: '改判', scope: '判断层',
-    cleared_by: 'her', evidence_refs: [], no_counterevidence: true,
-  });
-  const synthetic = { id: 'tc1', seq: 50, type: 'taint-cleared', body: proof, refs: [src.id], tags: [], source: { kind: 'her', person_id: null } };
-  assert.deepEqual(clearProofProblems(synthetic), []);
-  assert.equal(clearEffect(synthetic), 'rejudged');
-  assert.deepEqual(rejudgedTargets([synthetic]), [src.id]);
-  // 缺 no_counterevidence 的 proof 不合规（口径仍在）。
-  const bad = { ...synthetic, body: JSON.stringify({ ...JSON.parse(proof), no_counterevidence: undefined }) };
-  assert.equal(clearEffect(bad), null);
-
-  const before = readFileSync(h.file, 'utf8');
-  clearEffect(rev); rejudgedTargets(events); clearProofProblems(synthetic);
-  assert.equal(readFileSync(h.file, 'utf8'), before, '只读派生不改账');
 });
 
 test('indexowner：index-correction / entity-alias-* 无生产者；没有可校验的落盘提案，也没有确定性检索消费方', async (t) => {
@@ -259,4 +226,3 @@ test('namesearch / pastcheck：查询期语义（要 term）在 perch_recall 之
   assert.equal(presentL2RestPrompt('pastcheck', { ...h.config, hostContext: { authenticated: true, viewer: 'guest', instanceId: 'i-guest' } }), '');
   assert.equal(readFileSync(h.file, 'utf8'), before, '查询/对照不改账');
 });
-
