@@ -1,8 +1,9 @@
 // A13 · 写闸契约组（writeguard；continuity 余项挂账）：
 // 1) 真接线：writeguard.writeVerdict 作为记忆区写闸接进真实 perch_* 写工具（owner 过、guest 拒、账本/形状不变）。
-// 2) writeguard 署理 grant 与 authority 读授权不是一张票。
+// 2) authority 读授权只在读侧生效；writeguard 写闸按自身 SOURCE_TRUST 词表判，二者不是一张票。
 // 3) continuity 余项（缺三路检索器 / buildResident 数据源）只是静态挂账，不接运行路径。
 // 旧注入装配 injection.buildInjection 已退役（由 perch_recall + continuity.envelopeView 取代），原契约对照测试随之移除。
+// 旧署理段 writeguard.grantProxy/isProxyActive/modeFor/proxyAllows 随 authorityops 退役、零消费者，已删（不属现役写闸契约）。
 // 只走 apply 注册的工具 execute 与合成账本；不触模型、不联网、不写真实数据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +13,7 @@ import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
 import { herSpeak, observe, writeDiary, writeNote } from '../../src/capture.js';
 import { readEvents } from '../../src/snapshot.js';
-import { grantProxy, trustOf, writeVerdict, isProxyActive, modeFor, proxyAllows } from '../../src/writeguard.js';
+import { trustOf, writeVerdict } from '../../src/writeguard.js';
 import { grantReview, effectiveScopes, activeReviewScopes } from '../../src/authority.js';
 
 const FIXED = () => new Date('2026-12-20T10:00:00.000Z');
@@ -101,27 +102,17 @@ test('writeguard 记忆区闸对 owner 全通且不改账本形状：remember/re
   assert.ok(byId.get(replay.eventId).tags.includes('replay'));
 });
 
-test('writeguard 署理 grant 与 authority 读授权不是一张票；账本 source.kind 词表与 writeguard source 词表不同构', (t) => {
+test('authority 读授权只进读侧范围、不进写闸；账本 source.kind 词表与 writeguard source 词表不同构', (t) => {
   const now = 1_800_000_000_000;
   const expiresAt = now + 60_000;
   const reader = { viewer: 'owner', instanceId: 'inst-1' };
 
-  // 读授权（authority.grantReview）：viewer/instanceId + person:* 范围；不能当署理 grant 用。
+  // 读授权（authority.grantReview）：viewer/instanceId + person:* 范围；只在读侧生效（activeReviewScopes/effectiveScopes）。
   const review = grantReview(reader, { scopes: ['person:p1'], purpose: '查阅', expiresAt }, { now });
   assert.equal(review.ok, true);
-  assert.equal(isProxyActive(review.grant, { now }), false);
-  assert.equal(modeFor(review.grant, { now }), 'personal');
-  assert.equal(proxyAllows(review.grant, 'person:p1', { now }), false);
   assert.deepEqual(activeReviewScopes(reader, [review.grant], { now }), ['person:p1'], '读授权只进 effectiveScopes');
-
-  // 署理 grant（writeguard.grantProxy）：grantedBy:owner + explicit:true + scopes/purpose/expiresAt；读侧不认它。
-  const proxy = grantProxy({ grantedBy: 'owner', explicit: true, scopes: ['web', 'files'], purpose: '帮做事', expiresAt }, { now });
-  assert.equal(proxy.ok, true);
-  assert.equal(isProxyActive(proxy.grant, { now }), true);
-  assert.equal(modeFor(proxy.grant, { now }), 'proxy');
-  assert.equal(proxyAllows(proxy.grant, 'web', { now }), true);
-  assert.deepEqual(activeReviewScopes(reader, [proxy.grant], { now }), [], '署理 grant 不进读授权');
-  assert.deepEqual(effectiveScopes(reader, [proxy.grant], { now }), ['public', 'owner'], '读范围不变');
+  assert.deepEqual(writeVerdict(review.grant, 'memory'), { ok: false, reason: 'untrusted-no-write' }, '读授权 grant 不是写闸来源');
+  assert.deepEqual(effectiveScopes(reader, [review.grant], { now }), ['public', 'owner', 'person:p1'], '读授权仍在读侧生效');
 
   // 词表不同构：账本事件 source.kind 是 her/other/world/system…；writeguard.SOURCE_TRUST 只认 self/stranger/guest…
   assert.equal(trustOf('her'), 'untrusted'); // 她的合法写入以 source.kind='her' 落账；直接喂 writeguard 会误拒

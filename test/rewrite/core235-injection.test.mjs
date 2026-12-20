@@ -162,5 +162,5 @@ test('坏/缺出处旧条目回退原文；无命中仍 { ok:true, items:[] }（
 //   relationship/selfVersionChain 数据源与常驻层渲染器；prefixClass/prefixStabilityCheck 无消费方（身份段随会话变化是既有行为）；
 //   makeIndexRecord 无索引落盘。均等集成层数据源/渲染口径定了再接。
 // - writeguard：真实记忆写入全是 her（self）写账本记忆区（perch_remember/reflect/replay/diary/say），无 personality/rules/session 写入入口；
-//   唯一引用者 authorityops（grantProxy/switchMode）不可达、无署理模式入口；config.grants 是 authority 的审阅授权（读），不是 writeguard 的署理授权；
+//   唯一引用者 authorityops（switchMode）与 writeguard 署理段（grantProxy 等）均已清理、无署理模式入口；config.grants 是 authority 的审阅授权（读），不是 writeguard 的署理授权；
 //   套到入站/observe 会改账本数据口径。挂 B1（authorityops/署理）或写入分区真落地。
