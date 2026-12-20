@@ -188,11 +188,24 @@ export function planLegacyImport(input) {
 }
 function stampOf(now) { try { const raw = typeof now === 'function' ? now() : new Date(), d = raw instanceof Date ? raw : new Date(raw); if (!Number.isNaN(d.getTime())) return d.toISOString(); } catch { /* 忽略 */ } return new Date().toISOString(); }
 function unlinkQuiet(fsImpl, file) { try { fsImpl.unlinkSync(file); } catch { /* 忽略 */ } }
+/** M3：fsync 文件（失败向上抛，由调用方回滚）。fsImpl 缺 openSync/fsyncSync（测试替身）→ 跳过。 */
+function fsyncFile(fsImpl, file) {
+  if (typeof fsImpl.openSync !== 'function' || typeof fsImpl.fsyncSync !== 'function') return;
+  let fd = null;
+  try { fd = fsImpl.openSync(file, 'r+'); fsImpl.fsyncSync(fd); } finally { if (fd !== null && typeof fsImpl.closeSync === 'function') { try { fsImpl.closeSync(fd); } catch { /* 忽略 */ } } }
+}
+/** M3：fsync 目录（POSIX；Windows 无目录 fsync 语义，rename 原子性由 NTFS 保证）。 */
+function fsyncDir(fsImpl, dir) {
+  if (process.platform === 'win32') return;
+  if (typeof fsImpl.openSync !== 'function' || typeof fsImpl.fsyncSync !== 'function') return;
+  let fd = null;
+  try { fd = fsImpl.openSync(dir, 'r'); fsImpl.fsyncSync(fd); } finally { if (fd !== null && typeof fsImpl.closeSync === 'function') { try { fsImpl.closeSync(fd); } catch { /* 忽略 */ } } }
+}
 export function applyLegacyImport({ sourceFile, targetFile, copyRoot, evaluations, now, waiveLines, fsImpl = fs } = {}) {
   if (!guarded(copyRoot, [targetFile])) return { ok: false, why: 'outside-copy' };
   if (!isNonEmpty(sourceFile)) return { ok: false, why: 'bad-source' }; if (!guarded(copyRoot, [sourceFile])) return { ok: false, why: 'outside-copy' };
   const target = path.resolve(targetFile); if (sameFile(sourceFile, target)) return { ok: false, why: 'same-file' };
-  let tmp = null, manTmp = null, backup = null, replaced = false;
+  let tmp = null, manTmp = null, backup = null, replaced = false, manifestCommitted = false;
   try {
     let rawText; try { rawText = fsImpl.readFileSync(sourceFile, 'utf8'); } catch { return { ok: false, why: 'bad-source' }; }
     const plan = planLegacyImport({ rawText, evaluations, now, waiveLines }); if (!plan.ok) return plan;
@@ -207,11 +220,14 @@ export function applyLegacyImport({ sourceFile, targetFile, copyRoot, evaluation
     const manifestFile = `${target}.migration.json`; manTmp = `${manifestFile}.tmp-migrate-${process.pid}`;
     const manifest = { converterVersion: plan.converterVersion, at, sourceFile, targetFile: target, backup, summary: plan.summary, records: plan.records, reconciliation: plan.reconciliation, gate: plan.gate };
     fsImpl.writeFileSync(manTmp, JSON.stringify(manifest, null, 2), 'utf8');
-    fsImpl.renameSync(tmp, target); tmp = null; replaced = true; fsImpl.renameSync(manTmp, manifestFile); manTmp = null;
+    fsyncFile(fsImpl, tmp); fsyncFile(fsImpl, manTmp);
+    fsImpl.renameSync(tmp, target); tmp = null; replaced = true; fsImpl.renameSync(manTmp, manifestFile); manTmp = null; manifestCommitted = true;
+    fsyncDir(fsImpl, path.dirname(target));
     return { ok: true, written: written.length, backup, manifest: manifestFile, gate: plan.gate, summary: plan.summary };
   } catch {
     if (tmp) unlinkQuiet(fsImpl, tmp); if (manTmp) unlinkQuiet(fsImpl, manTmp);
     if (replaced) { try { if (backup) fsImpl.copyFileSync(backup, target); else if (fsImpl.existsSync(target)) fsImpl.unlinkSync(target); } catch { /* 仍报 io-error */ } }
+    if (manifestCommitted) unlinkQuiet(fsImpl, `${target}.migration.json`);
     return { ok: false, why: 'io-error' };
   }
 }
@@ -226,7 +242,7 @@ export function rollbackImport({ targetFile, manifestFile, copyRoot, fsImpl = fs
     if (isNonEmpty(manifest.backup)) {
       if (!guarded(copyRoot, [manifest.backup])) return { ok: false, why: 'outside-copy' }; if (!fsImpl.existsSync(manifest.backup)) return { ok: false, why: 'bad-manifest' };
       const tmp = `${target}.tmp-rollback-${process.pid}`;
-      try { fsImpl.copyFileSync(manifest.backup, tmp); fsImpl.renameSync(tmp, target); } catch { unlinkQuiet(fsImpl, tmp); return { ok: false, why: 'io-error' }; }
+      try { fsImpl.copyFileSync(manifest.backup, tmp); fsyncFile(fsImpl, tmp); fsImpl.renameSync(tmp, target); fsyncDir(fsImpl, path.dirname(target)); } catch { unlinkQuiet(fsImpl, tmp); return { ok: false, why: 'io-error' }; }
       return { ok: true, restored: manifest.backup };
     }
     if (fsImpl.existsSync(target)) { fsImpl.unlinkSync(target); return { ok: true, restored: 'removed' }; }
