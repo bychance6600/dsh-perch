@@ -112,3 +112,33 @@ test('不抛：取不到正文的命中按非锚点处理（保持原序），�
   const out2 = search([mid(2, 'n1', '2026-02-01T00:00:00.000Z', '一')], '甲乙丙丁');
   assert.deepEqual(ids(out2), ['n1']);
 });
+
+test('多命中进 exactAnchorOrder：一条锚点候选取正文时 getter 抛错 → 按非锚点保持原序，不抛，其它锚点仍优先', () => {
+  // 需要「rankL0 能命中（前几次读 body 正常）但锚点判定那次读 body 失败」的条目：
+  // body getter 前 5 次（rankL0 四次 + dedupeHits 一次）返回正常正文，之后抛错。
+  // 它的正文以整句 query 开头、时间最新——若可读会抢到第一；降级后必须留在非锚点档的原位置（排在其它非锚点之前、真锚点之后）。
+  const reads = { count: 0, thrown: 0 };
+  const BAD_BODY = '甲乙丙丁，这条本来像锚点，但锚点判定时取不到正文。';
+  const flaky = ev(11, 'badGetter', '', '2026-03-01T00:00:00.000Z');
+  Object.defineProperty(flaky, 'body', { enumerable: true, configurable: true, get() { reads.count += 1; if (reads.count <= 5) return BAD_BODY; reads.thrown += 1; throw new Error('body unavailable'); } });
+  const events = [
+    ev(10, 'anchorEarly', '甲乙丙丁，这是很久以前的锚点原话。', '2026-01-01T00:00:00.000Z'),
+    flaky,
+    mid(12, 'n3', '2026-02-03T00:00:00.000Z', '三'),
+    mid(13, 'n2', '2026-02-02T00:00:00.000Z', '二'),
+    mid(14, 'n1', '2026-02-01T00:00:00.000Z', '一'),
+  ];
+  let out;
+  assert.doesNotThrow(() => { out = search(events, '甲乙丙丁', { limit: 5 }); });
+  assert.equal(out.abstained, false);
+  assert.deepEqual(out.layersUsed, ['L0']);
+  assert.ok(out.results.some((r) => r.id === 'badGetter'), '取正文失败的条目仍在命中里（前几次读取成功进了 L0）');
+  assert.ok(reads.count >= 6 && reads.thrown >= 1, '确实走到了锚点判定那次取正文并抛错（rankL0 命中 + exactAnchorOrder 还原事件）');
+  // 降级后的顺序：真锚点 anchorEarly 被提到最前；badGetter 在非锚点档内保持 rankL0 原序（它最新，本就在非锚点最前）。
+  assert.deepEqual(ids(out), ['anchorEarly', 'badGetter', 'n3', 'n2', 'n1']);
+  assert.ok(out.results.every((r) => r.score === out.results[0].score && r.score >= EXACT_BONUS), '同分桶：只改次序、不改分');
+  // 对照：同样的正文改为普通可读条目时它是锚点，会排第一（证明上面的降级确实由取正文失败触发）。
+  const readable = ev(11, 'badGetter', BAD_BODY, '2026-03-01T00:00:00.000Z');
+  const ctrl = search([events[0], readable, events[2], events[3], events[4]], '甲乙丙丁', { limit: 5 });
+  assert.deepEqual(ids(ctrl), ['badGetter', 'anchorEarly', 'n3', 'n2', 'n1']);
+});
