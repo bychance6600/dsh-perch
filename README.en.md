@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch share card: switch models, she is still herself" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.0--rc.3-6a5acd" alt="release candidate" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.0-6a5acd" alt="release candidate" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>Append-only ledger</strong>　·　<strong>Switch models, keep her</strong>　·　<strong>Auditable permissions and sources</strong></p>
 
@@ -66,9 +66,9 @@ Start from a read-only copy. Check coverage, semantic hashes, provenance, retrie
 
 This is an optional upgrade route, not the default install step. Read [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md) and [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移-切换手册-实例级状态机.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移-切换手册-实例级状态机.md) before starting.
 
-## What rc.3 does not do yet
+## What 1.0.0 does not do yet
 
-- `1.0.0-rc.3` is still a release candidate. Reset and complete deletion are not open yet.
+- `1.0.0` is the official release. Reset and complete deletion are not open yet; they will follow after the safety audit.
 - ASR exposes prepare, cancel, and status only. The host has no uninstall interface and no voiceprint installation interface.
 - Migration gates are for migration calibration only. They are not a daily quality score or a capability promise.
 - The QQ channel currently records inbound events only: it does not wake the model or send QQ replies automatically. Cooldowns, daily group limits, quiet hours, and proactive-acquaintance settings are not connected yet, so changing them has no runtime effect.

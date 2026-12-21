@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.0--rc.3-6a5acd" alt="release candidate" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.0-6a5acd" alt="release candidate" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
@@ -68,7 +68,7 @@ npm install dsh-perch
 
 ## 现在还不能做什么
 
-- `1.0.0-rc.3` 仍是候选版，重置她与完全删除暂未开放。
+- `1.0.0` 正式版。重置她与完全删除暂未开放，安全审计完成后在后续版本提供。
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
 - 迁移 gate 仅用于迁移校准，不能理解成日常质量分或能力承诺。
 - QQ 渠道当前只做入站落账，不自动唤醒模型、不回发 QQ 消息；冷却、群每日上限、静默时段、主动熟人等群发言设置尚未接入，改设置暂不生效。
