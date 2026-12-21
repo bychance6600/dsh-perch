@@ -1,5 +1,11 @@
 ## 未发布
 
+- **迁移器 v4 收尾·M3 3 倍空间预检 + TOCTOU 源账复核（branch wire/mig-gaps，2026-12-21；不改判据/阈值/题集、不碰正式数据）**：
+  - 新 `src/migpreflight.js`：`SPACE_MULTIPLIER=3`、`estimateMigrationBytes`（`3 × (源账本字节 + 已存在目标字节)`）、`spacePreflight`（用 `fs.statfsSync` 查目标最近存在目录的可用空间；不够 → `ok:false, why:'insufficient-space'`；环境缺 statfs/不可算 → 不拦但 `checked:false` 并标原因）、`snapshotDigest`（`sha256:<hex>`）、`sourceUnchanged`（重读源账比摘要；不一致 `source-changed`、读不到 `source-unreadable`）。
+  - `src/ledgerimport.js` 的 `applyLegacyImport`：gate 通过后、备份/临时文件/状态任何写入之前做空间预检（不够直接 `{ok:false, why:'insufficient-space', requiredBytes, availableBytes}`，目标与目录原样）；快照摘要写进 manifest `sourceDigest`；`fsync` 临时账本+临时 manifest 之后、rename 切换之前重读源账复核，变了/读不到 → 清理临时文件/临时 manifest，返回 `{ok:false, why:'source-changed'}`，目标不切换；成功结果多 `preflight` 字段。
+  - 测试：`test/rewrite/migpreflight.test.mjs` 5 条（预检口径/假 statfs 边界、空间不足零写入、够则成功+manifest 摘要、切换前源追加→source-changed 后重试含新事件、无既有目标/源消失同样中止）。
+  - 回写：`src/migpreflight.js`、`src/ledgerimport.js`、`test/rewrite/migpreflight.test.mjs`、`docs/迁移-切换手册-实例级状态机.md`、本 CHANGELOG。反向：回退 `ledgerimport.js` 的预检/复核 → 新测试 3 条红。
+  - 仍缺（如实）：备份恢复演练；旧 6.2 进程不认迁移锁，复核与 rename 之间仍有极短窗口（彻底消除需旧进程侧接入迁移锁）。
 - **迁移器 v4 收尾·M3 运行时写闸接线（branch wire/mig-gaps，2026-12-21；不改判据/阈值/题集、不接正式数据）**：
   - `src/migrationstate.js` 新增 `migrationWriteGate(ledgerFile, opts)`：账本同目录存在 `migration-state.json` 时走 `readPhase` + `guardWrite`，只有 `phase==='verified' && selfCheckPassed===true` 放行；其余相位、坏文件、读失败一律拒写（fail-closed）；状态文件**不存在** → `{ok:true, enforced:false}`，没迁移过的运行时写路径保持旧行为。可注入 `{stateFile, fsImpl, enabled:false}`。
   - `src/ledger.js` 的 `openLedger({file,...})` 新增可选 `migrationGuard`（缺省用 `migrationWriteGate`；`false` 关闭；函数可注入），在 `append` 持锁后、读末行/写盘前检查：不通过抛 `E_LEDGER_APPEND`（`context.why='migration-write-protected'`、`context.guard`、`context.phase`），不建文件不写字节；读路径不变。所有经 `openLedger.append` 的现役写入口（工具/入站/修正/热记录等）因此统一受闸，`plugin/index.js`、`plugin/client.js` 未改。

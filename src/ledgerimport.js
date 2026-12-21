@@ -5,6 +5,7 @@ import path from 'node:path';
 import { openLedger } from './ledger.js';
 import { readEvents } from './snapshot.js';
 import { markLegacy } from './migrate.js';
+import { spacePreflight, snapshotDigest, sourceUnchanged } from './migpreflight.js';
 import { makeMigrationRecord, valueReconciliation, evaluateMigrationGate } from './migrationgate.js';
 import { canRead } from './acl.js';
 export const LEDGER_CONVERTER_VERSION = 'legacy-6.2-to-v1:1';
@@ -223,6 +224,12 @@ export function applyLegacyImport({ sourceFile, targetFile, copyRoot, evaluation
     let rawText; try { rawText = fsImpl.readFileSync(sourceFile, 'utf8'); } catch { return { ok: false, why: 'bad-source' }; }
     const plan = planLegacyImport({ rawText, evaluations, now, waiveLines }); if (!plan.ok) return plan;
     if (plan.gate.pass !== true) return { ok: false, why: 'gate-blocked', gate: plan.gate, summary: plan.summary };
+    // M3 升级前预检①：磁盘 3 倍空间（3×(源账本字节+已存在目标字节)）；不够 → 在备份/临时文件/状态任何写入之前中止。
+    const preflight = spacePreflight({ targetFile: target, sourceBytes: Buffer.byteLength(rawText, 'utf8'), fsImpl });
+    if (preflight.ok !== true) return { ok: false, why: 'insufficient-space', requiredBytes: preflight.requiredBytes, availableBytes: preflight.availableBytes };
+    // M3 升级前预检②（TOCTOU）：记下本次快照（rawText）的摘要；rename 切换前再读源账复核，变了/读不到 → source-changed，不切换。
+    const sourceDigest = snapshotDigest(rawText);
+    if (sourceDigest === null) return { ok: false, why: 'bad-source' };
     const at = stampOf(now);
     if (fsImpl.existsSync(target)) { backup = `${target}.bak-migrate-${at.replace(/[:.]/g, '-')}`; fsImpl.copyFileSync(target, backup); }
     tmp = `${target}.tmp-migrate-${process.pid}`; unlinkQuiet(fsImpl, tmp); fsImpl.mkdirSync(path.dirname(target), { recursive: true });
@@ -232,16 +239,20 @@ export function applyLegacyImport({ sourceFile, targetFile, copyRoot, evaluation
     const written = readEvents(tmp);
     if (written.length !== plan.migratedEvents.length || !ledger.verifyChain().ok) throw new Error('verify-failed');
     const manifestFile = `${target}.migration.json`; manTmp = `${manifestFile}.tmp-migrate-${process.pid}`;
-    const manifest = { converterVersion: plan.converterVersion, at, sourceFile, targetFile: target, backup, summary: plan.summary, records: plan.records, reconciliation: plan.reconciliation, gate: plan.gate };
+    const manifest = { converterVersion: plan.converterVersion, at, sourceFile, targetFile: target, backup, sourceDigest, summary: plan.summary, records: plan.records, reconciliation: plan.reconciliation, gate: plan.gate };
     fsImpl.writeFileSync(manTmp, JSON.stringify(manifest, null, 2), 'utf8');
     fsyncFile(fsImpl, tmp); fsyncFile(fsImpl, manTmp);
+    // TOCTOU 复核：紧贴切换前重读源账，与快照摘要比对；不一致就抛特定码进清理分支（目标一个字节都不动）。
+    const recheck = sourceUnchanged(sourceFile, sourceDigest, fsImpl);
+    if (recheck.ok !== true) { const changed = new Error('migration-source-changed'); changed.code = 'MIG_SOURCE_CHANGED'; changed.detail = recheck.why; throw changed; }
     fsImpl.renameSync(tmp, target); tmp = null; replaced = true; fsImpl.renameSync(manTmp, manifestFile); manTmp = null; manifestCommitted = true;
     fsyncDir(fsImpl, path.dirname(target));
-    return { ok: true, written: written.length, backup, manifest: manifestFile, gate: plan.gate, summary: plan.summary };
-  } catch {
+    return { ok: true, written: written.length, backup, manifest: manifestFile, gate: plan.gate, summary: plan.summary, preflight: { checked: preflight.checked, requiredBytes: preflight.requiredBytes, availableBytes: preflight.availableBytes, why: preflight.why } };
+  } catch (cause) {
     if (tmp) unlinkQuiet(fsImpl, tmp); if (manTmp) unlinkQuiet(fsImpl, manTmp);
     if (replaced) { try { if (backup) fsImpl.copyFileSync(backup, target); else if (fsImpl.existsSync(target)) fsImpl.unlinkSync(target); } catch { /* 仍报 io-error */ } }
     if (manifestCommitted) unlinkQuiet(fsImpl, `${target}.migration.json`);
+    if (cause && cause.code === 'MIG_SOURCE_CHANGED') return { ok: false, why: 'source-changed' };
     return { ok: false, why: 'io-error' };
   }
 }
