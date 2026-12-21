@@ -231,6 +231,7 @@ test('static: palette, fonts, package fields', () => {
   assert.equal(pkg.main, 'plugin/index.js'); assert.equal(pkg.exports['.'], './plugin/index.js'); assert.equal(pkg.exports['./client'], './plugin/client.js');
   assert.equal(pkg.dsh.client.platform, 'web'); assert.equal(pkg.dsh.client.immediately, true);
   assert.deepEqual(pkg.dsh.client.inject, ['@deepseek-ai/dsh-client-ui-layout', '@deepseek-ai/dsh-client-ui-sidebar', '@deepseek-ai/dsh-client-ui-workspace']);
+  assert.deepEqual(pkg.dsh.marketplace, { profiles: ['desktop', 'web'], requiresBuildApproval: false, requiresRestart: true, manualSteps: false });
   assert.ok(pkg.files.includes('plugin')); assert.deepEqual(pkg.dependencies, {});
   assert.ok(read('../../cordis.patch.yml').includes('name: dsh-perch'));
 });

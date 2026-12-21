@@ -33,6 +33,12 @@
       "immediately": true,
       "inject": ["@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-workspace"]
     },
+    "marketplace": {
+      "profiles": ["desktop", "web"],
+      "requiresBuildApproval": false,
+      "requiresRestart": true,
+      "manualSteps": false
+    },
     "compatibility": {
       "dsh": ">=0.2.0-rc.1",
       "dshReleases": {
