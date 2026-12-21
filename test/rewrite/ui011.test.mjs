@@ -117,10 +117,11 @@ test('登录/QQ/表情/资产/数据/其它 + 设置页不再含自检区', asyn
   named(el, 'stickers.file').props.onChange({ target: { files: [{ name: 'a.png', type: 'image/png' }] } }); el = B.render(); named(el, 'stickers.scope').props.onChange({ target: { value: 'public' } }); el = B.render(); named(el, 'stickers.label').props.onChange({ target: { value: '新表情' } }); el = B.render();
   btn(section(el, 'stickers'), '导入').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.deepEqual(mf.calls.find((c) => c.url === '/perch/api/stickers/import' && c.method === 'POST').body, { bytesBase64: 'QQ==', mime: 'image/png', scope: 'public', label: '新表情' });
-  const dSec = section(el, 'data'); assert.deepEqual(all(dSec, (e) => e.type === 'button' || e.type === 'a').map((e) => text(e.props.children)), ['保存', '主动查阅私聊']); assert.ok(!all(dSec, (e) => e.type === 'button' || e.type === 'a').some((e) => /备份|导出/.test(text(e.props.children))));
+  const dSec = section(el, 'data'); assert.deepEqual(all(dSec, (e) => e.type === 'button' || e.type === 'a').map((e) => text(e.props.children)), ['主动查阅私聊']); assert.ok(!all(dSec, (e) => e.type === 'button' || e.type === 'a').some((e) => /备份|导出/.test(text(e.props.children))));
   btn(dSec, '主动查阅私聊').props.onClick(); el = B.render(); assert.ok(btn(el, '查看') && text(el).includes('查看记录') && !section(el, 'data'), '切到 dm 页');
   find(find(el, (e) => e.props && e.props.className === 'pl-nav'), (e) => e.type === 'button' && text(e.props.children).includes('设置')).props.onClick(); el = B.render(); await B.settle(); el = B.render();
   const at = text(section(el, 'assets')); for (const s of ['ffmpeg：可用', '随包', '语音转写：不可用', '听不了语音', '声纹：不可用', '认不出谁说的']) assert.ok(at.includes(s), s);
+  assert.equal(btn(section(el, 'assets'), '保存'), null, '运行资产全是只读状态，不显示保存按钮');
   const ot = text(section(el, 'other')); assert.ok(ot.includes('版本 0.2.0') && ot.includes('匿名月活心跳（只含随机安装 ID + 版本号）；默认开启，可关闭'));
   assert.equal(find(section(el, 'other'), (e) => e.type === 'a' && text(e.props.children) === '查看更新').props.href, ABOUT.links.repo); assert.equal(find(section(el, 'other'), (e) => e.type === 'a' && text(e.props.children) === '反馈').props.href, ABOUT.links.githubIssue);
   assert.deepEqual(all(section(el, 'other'), (e) => e.type === 'button' && e.props.role !== 'switch').map((e) => text(e.props.children)), ['保存', '关于与反馈']);

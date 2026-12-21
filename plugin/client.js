@@ -1848,7 +1848,9 @@ window.__ModuleLoader__.load({
         const groups = Array.isArray(st.schema.groups) ? st.schema.groups : [];
         mainBody = groups.length === 0 ? note('没有可显示的设置') : groups.map((g, gi) => {
           if (!g || typeof g.id !== 'string') return null;
-          const cur = st.settings && st.settings[g.id] && typeof st.settings[g.id] === 'object' ? st.settings[g.id] : {}, err = sec['err-' + g.id];
+          const rawCur = st.settings && st.settings[g.id] && typeof st.settings[g.id] === 'object' ? st.settings[g.id] : {}, err = sec['err-' + g.id];
+          // 「其它」的版本只读行用 aboutInfo 当前版本填充（schema 里 version 默认空，会显示成 —）；不改 settings 持久值。
+          const cur = g.id === 'other' && sec.about && sec.about.info && typeof sec.about.info.version === 'string' && sec.about.info.version.trim() !== '' ? Object.assign({}, rawCur, { version: sec.about.info.version.trim() }) : rawCur;
           const meta = SET_META[g.id] || [two(gi + 1), ''], fs = Array.isArray(g.fields) ? g.fields : [], fnodes = [], open = (x) => x && x.fixed !== true && x.readOnly !== true && x.secret !== true;
           for (let fi = 0; fi < fs.length; fi += 1) {
             const f = fs[fi], nf = fs[fi + 1];
@@ -1861,7 +1863,7 @@ window.__ModuleLoader__.load({
           return h('section', { key: g.id, className: 'perch-set-group perch-set-' + g.id },
             h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-set-h' }, typeof g.label === 'string' && g.label !== '' ? g.label : g.id), meta[1] ? h('p', { className: 'lt-sub' }, meta[1]) : null), h('span', { className: 'lt-group-tag' }, meta[0])),
             fnodes,
-            h('div', { className: 'lt-save-row' }, h('button', { type: 'button', className: 'perch-btn perch-set-save lt-primary', disabled: saving === g.id, onClick: () => saveGroup(g) }, saving === g.id ? '正在保存…' : '保存'), sec.saved === g.id ? h('span', { className: 'perch-set-ok lt-saved' }, '已保存') : null),
+            fs.some(open) ? h('div', { className: 'lt-save-row' }, h('button', { type: 'button', className: 'perch-btn perch-set-save lt-primary', disabled: saving === g.id, onClick: () => saveGroup(g) }, saving === g.id ? '正在保存…' : '保存'), sec.saved === g.id ? h('span', { className: 'perch-set-ok lt-saved' }, '已保存') : null) : null,
             err ? h('p', { className: 'perch-note perch-error lt-err', role: 'alert' }, err) : null, extraOf(g));
         });
       }
