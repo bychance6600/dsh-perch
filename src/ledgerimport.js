@@ -221,10 +221,50 @@ function fsyncDir(fsImpl, dir) {
   let fd = null;
   try { fd = fsImpl.openSync(dir, 'r'); fsImpl.fsyncSync(fd); } finally { if (fd !== null && typeof fsImpl.closeSync === 'function') { try { fsImpl.closeSync(fd); } catch { /* 忽略 */ } } }
 }
+/** M5 临时文件命名口径：`<target>.tmp-migrate-<pid>` 与 `<target>.migration.json.tmp-migrate-<pid>`（pid 为十进制正整数）。 */
+const MIGRATE_TMP_RE = /\.tmp-migrate-(\d+)$/;
+function defaultPidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (cause) { return !!(cause && cause.code === 'EPERM'); }
+}
+/**
+ * M5：清理同目录陈旧迁移临时文件（`*.tmp-migrate-<pid>`）。applyLegacyImport 入口调用（每次 apply 先清一次）。
+ * - 只有属主 pid 确认不存活才删；pid 存活、本进程自己、pid 非法（0/超大）→ 跳过；
+ * - 只删普通文件（lstat；符号链接/目录一律跳过）；不匹配这个名字的（`.bak-migrate-*`、`.tmp-rollback-*`、非数字后缀…）不碰；
+ * - 读目录/stat/unlink 失败都静默跳过，不挡住迁移；永不抛。返回 { ok, removed:[names], skipped:[{name,why}] }。
+ * opts: { fsImpl, isPidAlive, pid }（isPidAlive 仅供测试注入；它抛错时保守当作存活=保留）。
+ */
+export function cleanupStaleMigrateTemps(dir, { fsImpl = fs, isPidAlive = defaultPidAlive, pid = process.pid } = {}) {
+  const removed = [], skipped = [];
+  try {
+    if (!isNonEmpty(dir) || !isObj(fsImpl) || typeof fsImpl.readdirSync !== 'function') return { ok: false, removed, skipped, why: 'bad-args' };
+    let names;
+    try { names = fsImpl.readdirSync(dir); } catch (cause) { return { ok: false, removed, skipped, why: cause?.code === 'ENOENT' ? 'no-dir' : 'readdir-failed' }; }
+    const statOf = typeof fsImpl.lstatSync === 'function' ? fsImpl.lstatSync : typeof fsImpl.statSync === 'function' ? fsImpl.statSync : null;
+    for (const name of names) {
+      const m = MIGRATE_TMP_RE.exec(String(name));
+      if (!m) continue;
+      const owner = Number(m[1]);
+      if (!Number.isSafeInteger(owner) || owner <= 0) { skipped.push({ name, why: 'bad-pid' }); continue; }
+      if (owner === pid) { skipped.push({ name, why: 'self' }); continue; }
+      let alive = true;
+      try { alive = isPidAlive(owner) !== false; } catch { alive = true; }
+      if (alive) { skipped.push({ name, why: 'owner-alive' }); continue; }
+      if (statOf === null || typeof fsImpl.unlinkSync !== 'function') { skipped.push({ name, why: 'unsupported-fs' }); continue; }
+      const full = path.join(dir, name);
+      let st;
+      try { st = statOf(full); } catch (cause) { if (cause?.code !== 'ENOENT') skipped.push({ name, why: 'stat-failed' }); continue; }
+      if (!st || typeof st.isFile !== 'function' || st.isFile() !== true) { skipped.push({ name, why: 'not-regular-file' }); continue; }
+      try { fsImpl.unlinkSync(full); removed.push(name); } catch { skipped.push({ name, why: 'unlink-failed' }); }
+    }
+    return { ok: true, removed, skipped };
+  } catch { return { ok: false, removed, skipped, why: 'cleanup-failed' }; }
+}
 export function applyLegacyImport({ sourceFile, targetFile, copyRoot, evaluations, now, waiveLines, fsImpl = fs } = {}) {
   if (!guarded(copyRoot, [targetFile])) return { ok: false, why: 'outside-copy' };
   if (!isNonEmpty(sourceFile)) return { ok: false, why: 'bad-source' }; if (!guarded(copyRoot, [sourceFile])) return { ok: false, why: 'outside-copy' };
   const target = path.resolve(targetFile); if (sameFile(sourceFile, target)) return { ok: false, why: 'same-file' };
+  // M5：下次 apply 的入口先清同目录陈旧 `.tmp-migrate-<pid>` 残留（只清属主已死的普通文件；活进程的/不匹配的不碰；失败不挡迁移）。
+  cleanupStaleMigrateTemps(path.dirname(target), { fsImpl });
   let tmp = null, manTmp = null, backup = null, replaced = false, manifestCommitted = false;
   try {
     let rawText; try { rawText = fsImpl.readFileSync(sourceFile, 'utf8'); } catch { return { ok: false, why: 'bad-source' }; }
