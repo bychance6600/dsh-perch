@@ -81,6 +81,54 @@ test('静态：about 分支/设置入口/禁词/根限定/600px/无自动更新/
   assert.ok(body.includes("postJson('/perch/api/diagnostic-export', { confirm: true })") && body.includes("postJson('/perch/api/issue-url', { title, body })"));
 });
 
+test('R4 star：有仓库链接才出现 Star，href 为仓库主页（含由 githubIssue 推导）；无链接/非 GitHub 不显示、不联网', async () => {
+  const INFO = 'perch-about-card perch-about-info-card';
+  const starOf = (el) => all(sec(el, INFO), (e) => e.type === 'a' && text(e).includes('Star'));
+  const show = async (info) => {
+    const s = mkServer({ about: info }), B = boot(s);
+    let el = await B.enterAbout(); await B.settle(); el = B.render();
+    const before = s.calls.length; el = B.render();
+    assert.equal(s.calls.length, before, '渲染 Star 不发请求');
+    assert.ok(!s.calls.some((c) => /api\.github|githubusercontent/.test(c.url)), '不调 GitHub API');
+    return { el, s };
+  };
+  // repo 主页 / 带尾斜杠 / 带子路径 / .git → 统一归一到 owner/repo 主页；target/rel 正确。
+  for (const [repo, expect] of [
+    ['https://github.com/acme/perch', 'https://github.com/acme/perch'],
+    ['https://github.com/acme/perch/', 'https://github.com/acme/perch'],
+    ['https://github.com/acme/perch/releases', 'https://github.com/acme/perch'],
+    ['https://github.com/acme/perch.git', 'https://github.com/acme/perch'],
+  ]) {
+    const { el } = await show({ version: '0.2.0', links: { repo } });
+    const st = starOf(el);
+    assert.equal(st.length, 1, repo);
+    assert.equal(text(st[0].props.children), '去 GitHub 给 perch 点个 Star');
+    assert.equal(st[0].props.href, expect); assert.equal(st[0].props.target, '_blank'); assert.equal(st[0].props.rel, 'noreferrer');
+  }
+  // repo 无效/缺失，但 githubIssue 可推导出 github.com/owner/repo → 仍出现 Star 且指向仓库主页。
+  for (const links of [
+    { githubIssue: 'https://github.com/acme/perch/issues' },
+    { repo: 'https://gitlab.com/acme/perch', githubIssue: 'https://github.com/acme/perch/issues/12' },
+    { repo: '', githubIssue: 'https://github.com/acme/perch/issues/new?title=x' },
+  ]) {
+    const { el } = await show({ links });
+    const st = starOf(el);
+    assert.equal(st.length, 1, JSON.stringify(links));
+    assert.equal(st[0].props.href, 'https://github.com/acme/perch');
+    assert.equal(st[0].props.target, '_blank'); assert.equal(st[0].props.rel, 'noreferrer');
+    assert.equal(all(sec(el, INFO), (e) => e.type === 'a' && text(e).includes('Star')).length, 1, '只出一个 Star 入口');
+  }
+  // 无 links / 空 links / repo 非 GitHub 且无法推导 / issue 非 GitHub → 不显示 Star（不放假按钮）。
+  for (const info of [
+    {}, { links: {} }, { links: { repo: 'https://gitlab.com/acme/perch' } }, { links: { repo: 'javascript:alert(1)', githubIssue: 'https://example.test/acme/perch/issues' } },
+    { links: { repo: 42, githubIssue: null } }, { links: { repo: 'https://github.com/acme' } }, { links: { githubIssue: 'https://github.com/acme/perch/pulls' } },
+  ]) {
+    const { el } = await show(info);
+    assert.equal(starOf(el).length, 0, JSON.stringify(info));
+    assert.ok(!text(el).includes('Star'), JSON.stringify(info));
+  }
+});
+
 test('about/links：版本/系统/仅已配置链接/无自动更新按钮/失败通用文案/缺字段安全', async () => {
   const s = mkServer(), B = boot(s), INFO = 'perch-about-card perch-about-info-card';
   let el = await B.enterAbout();
@@ -89,14 +137,14 @@ test('about/links：版本/系统/仅已配置链接/无自动更新按钮/失�
   const info = sec(el, INFO), it = text(info);
   assert.ok(it.includes('版本 0.2.0') && it.includes('系统：win32 · x64 · Node v24'), it);
   assert.deepEqual(all(info, (e) => e.type === 'a').map((a) => [text(a.props.children), a.props.href, a.props.target, a.props.rel]), [
-    ['查看更新', ABOUT.links.repo, '_blank', 'noreferrer'], ['GitHub 反馈', ABOUT.links.githubIssue, '_blank', 'noreferrer'], ['QQ 群', ABOUT.links.qqGroup, '_blank', 'noreferrer']]);
+    ['查看更新', ABOUT.links.repo, '_blank', 'noreferrer'], ['GitHub 反馈', ABOUT.links.githubIssue, '_blank', 'noreferrer'], ['QQ 群', ABOUT.links.qqGroup, '_blank', 'noreferrer'], ['去 GitHub 给 perch 点个 Star', 'https://github.com/acme/perch', '_blank', 'noreferrer']]);
   for (const lab of ['检查更新', '立即更新', '更新']) assert.equal(btn(el, lab), null, lab);
   assert.ok(!text(el).includes('undefined') && !text(el).includes('link-only'));
   assert.equal(s.calls.filter((c) => c.path === '/perch/api/about').length, 2, '设置页一次 + 关于页一次'); assert.equal(B.opened(), 0);
   const B2 = boot(mkServer({ about: { version: '0.3.0', system: { os: 'linux' }, links: { repo: 'https://github.com/acme/perch' }, updateMode: 'link-only' } }));
   let e2 = await B2.enterAbout(); await B2.settle(); e2 = B2.render();
   const i2 = sec(e2, INFO), it2 = text(i2);
-  assert.deepEqual(all(i2, (e) => e.type === 'a').map((a) => text(a.props.children)), ['查看更新'], '未配置链接不显示');
+  assert.deepEqual(all(i2, (e) => e.type === 'a').map((a) => text(a.props.children)), ['查看更新', '去 GitHub 给 perch 点个 Star'], '未配置链接不显示；只配 repo 时 Star 仍可达');
   assert.ok(it2.includes('版本 0.3.0') && it2.includes('系统：linux') && !it2.includes('undefined') && !it2.includes('Node'), it2);
   const B3 = boot(mkServer({ about: {} }));
   let e3 = await B3.enterAbout(); await B3.settle(); e3 = B3.render();
