@@ -155,5 +155,7 @@ test('④ A15 挂载边界：createWakeRuntime 与 60s timer 已接且清理齐�
   assert.ok(/\bwake\.stop\s*\(\s*\)/.test(idx), 'dispose 停 runtime');
   assert.equal(/\.followup\s*\(/.test(idx), false, 'plugin 不直调宿主 agent.followup（只经 wakeruntime 注入的 agent）');
   assert.equal(idx.includes('outboundchain'), false, '旧出站编排（已退役）不进 plugin');
+  // harden-th：wake.js 已删，但防回流口径与原断言一致（显式禁止静态导回已退役的叫醒构造模块）。
+  assert.equal(idx.includes("from '../src/wake.js'") || idx.includes("from '../src/outboundchain.js'"), false, 'wake/outboundchain（已退役）不进 plugin');
   assert.ok(idx.includes('interruptedClaims(') && idx.includes('recoverInterruptedWakes('), 'schedulehost 启动补写已接');
 });

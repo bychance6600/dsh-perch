@@ -87,7 +87,8 @@ test('收口边界：真实挂载仍只有 6 个 perch:l2-* 上下文；未接�
   assert.equal(hotCtx.text(OTHER), '');
   assert.deepEqual(h.seen.tools.map((x) => x.name), [...PERCH_TOOLS]);
   for (const r of h.seen.routes) {
-    assert.equal(/l2-|will|hazard|indexowner|namesearch|pastcheck/i.test(String(r.path)), false, `不应有 ${r.path}`);
+    // harden-th：unit 模块虽已清理，路由负向边界保留（现役全部路由路径都不含 unit 子串），避免将来以 unit 命名接回路由不告警。
+    assert.equal(/l2-|will|hazard|indexowner|namesearch|pastcheck|unit/i.test(String(r.path)), false, `不应有 ${r.path}`);
   }
   // 既有 6 节仍可用；她的会话无数据回空串，别的会话也回空串。
   for (const spec of L2_REST_SECTIONS) {
