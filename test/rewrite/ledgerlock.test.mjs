@@ -363,3 +363,30 @@ test('TH-261-01 并发回收回归：6 个子进程同一时刻冲向同一把�
   assert.equal(existsSync(`${file}.lock`), false, '主锁不残留');
   assert.equal(existsSync(`${file}.lock.reap`), false, '回收守卫不残留');
 });
+
+test('TH-245-02 定向回归：陈旧锁删不掉（unlink 持续 EPERM）→ 仍走统一 deadline 抛 ELOCKTIMEOUT，在期限附近退出、不空转占死线程', (t) => {
+  const { file } = tempFile(t);
+  const lockFile = `${file}.lock`;
+  const staleRaw = JSON.stringify({ pid: 999999, ts: Date.now() - 10 * 60 * 1000, token: 'stale-undeletable' });
+  writeFileSync(lockFile, staleRaw, 'utf8');
+  let unlinkAttempts = 0;
+  const stuckFs = {
+    ...fs,
+    unlinkSync(p) {
+      if (String(p) === lockFile) { unlinkAttempts += 1; const e = new Error('EPERM: 合成锁文件删不掉'); e.code = 'EPERM'; throw e; }
+      return fs.unlinkSync(p);
+    },
+  };
+  const t0 = Date.now();
+  assert.throws(
+    () => withLedgerAppendLock(file, () => 'never', { fsImpl: stuckFs, isPidAlive: () => false, timeoutMs: 80, pollMs: 5 }),
+    (error) => error.code === 'ELOCKTIMEOUT',
+    '陈旧锁持续删不掉时必须以 ELOCKTIMEOUT 退出（旧缺陷：回收分支 continue 绕过 deadline）',
+  );
+  const elapsed = Date.now() - t0;
+  assert.ok(elapsed >= 60 && elapsed < 5000, `必须在等待期限附近退出，实际 ${elapsed}ms`);
+  assert.ok(unlinkAttempts >= 1, '确实尝试过回收陈旧锁（只是删不掉）');
+  assert.equal(readFileSync(lockFile, 'utf8'), staleRaw, '删不掉的旧锁原样留着');
+  assert.equal(existsSync(`${lockFile}.reap`), false, '回收守卫用完即释放，不因删锁失败而残留');
+  rmSync(lockFile, { force: true });
+});
