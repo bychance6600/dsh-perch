@@ -138,7 +138,7 @@ test('今天：逐日时间线、事实/转述/推测、频道、截断、不完
   el = await enter(B2, ['ph-action']); const empty = byClass(el, 'rd-empty')[0]; assert.ok(empty);
   assert.ok(text(empty).includes('今天没有可看的记录')); assert.equal(byClass(empty, 'ico').length, 1);
 });
-test('总览：summary/四类动作卡片/备注/只读搜索占位，无假结果；空态', async () => {
+test('总览：summary/四类动作卡片/备注/授权搜索；空态', async () => {
   const calls = []; const B = boot(mk({}, calls)); let el = await enter(B, ['记忆图谱', 'perch-map-overview']);
   const out = text(el);
   assert.ok(out.includes(day('2026-12-01T01:02:03.000Z') + ' 至 ' + day('2026-12-16T04:05:06.000Z') + '，共 7 条事件。'));
@@ -148,13 +148,13 @@ test('总览：summary/四类动作卡片/备注/只读搜索占位，无假结�
   assert.ok(out.includes('另有 2 条记录未计入四类动作。')); assert.ok(!out.includes('未分类'));
   const label = find(el, (e) => e.type === 'label'), input = find(el, (e) => e.type === 'input'); assert.ok(label && input);
   assert.equal(text(label), '查找记录'); assert.equal(label.props.htmlFor, input.props.id);
-  assert.equal(input.props.type, 'search'); assert.equal(input.props.placeholder, '搜索还没接入'); assert.equal(input.props.maxLength, 60);
-  assert.equal(input.props.autoComplete, 'off'); assert.equal(input.props.spellCheck, false); assert.equal(input.props.disabled, true);
-  assert.equal(input.props.title, '待接入授权查询'); assert.equal(input.props.onChange, undefined); assert.equal(input.props.onInput, undefined);
-  assert.ok(out.includes('待接入授权查询'));
+  assert.equal(input.props.type, 'search'); assert.equal(input.props.placeholder, '输入词语查找记录'); assert.equal(input.props.maxLength, 60);
+  assert.equal(input.props.autoComplete, 'off'); assert.equal(input.props.spellCheck, false); assert.equal(input.props.disabled, undefined);
+  assert.equal(input.props.title, undefined); assert.equal(typeof input.props.onChange, 'function');
+  assert.ok(out.includes('只搜索当前有权查看的记录。'));
   assert.equal(calls.filter((u) => u.startsWith('/perch/api/overview')).length, 1);
   assert.ok(!calls.some((u) => u.startsWith('/perch/api/bodies') || u.startsWith('/perch/api/sources')), '不新增请求');
-  assert.ok(!out.includes('事实正文') && !out.includes('没有找到这条记录'), '无假结果/假无匹配');
+  assert.ok(!out.includes('事实正文') && !out.includes('没有找到这条记录'), '初始状态没有假结果/假无匹配');
   const B2 = boot(mk({ '/perch/api/overview': () => ({ ok: true, overview: { events: 0, firstTs: null, lastTs: null, byAction: {}, noAction: 0 } }) }));
   el = await enter(B2, ['记忆图谱', 'perch-map-overview']);
   assert.ok(text(el).includes('还没有可看的记录')); assert.equal(find(el, (e) => e.type === 'input'), null); assert.equal(byClass(el, 'search').length, 0);

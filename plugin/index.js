@@ -2,7 +2,7 @@ import { continueEntry } from '../src/continueentry.js';
 import { readEvents } from '../src/snapshot.js';
 import { readToday } from '../src/dayread.js';
 import { readBodies } from '../src/readbodies.js';
-import { readOverview, readRevisions, readSources, readMemoryStatus } from '../src/readquery.js';
+import { readOverview, readOverviewSearch, readRevisions, readSources, readMemoryStatus } from '../src/readquery.js';
 import { readCatalog, resolveCatalogRef } from '../src/catalogmap.js';
 import { readGraphDisplay } from '../src/graphdisplay.js';
 import path from 'node:path';
@@ -1003,10 +1003,15 @@ function overviewHandler(config) {
   return getOnly((req, peer) => {
     const acc = readerForRequest(peer, config);
     if (!acc) return UNAUTH;
-    void req.url; // 本路由不收查询参数；坏请求在这里进 500
+    const url = new URL(req.url, 'http://x');
     const ev = eventsOf(config);
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
-    const r = readOverview(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
+    const opts = { grants: grantsOf(config), now: Date.now() };
+    if (url.searchParams.has('q')) {
+      const r = readOverviewSearch(ev.events, url.searchParams.get('q'), acc.reader, opts);
+      return r && r.ok === true ? r : { ok: false, reason: 'bad-request' };
+    }
+    const r = readOverview(ev.events, acc.reader, opts);
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
   });
 }

@@ -106,6 +106,39 @@ export function readOverview(events, reader, options = {}) {
   } catch { return { ok: false, overview: null }; }
 }
 
+export const OVERVIEW_SEARCH_MAX_QUERY = 60;
+export const OVERVIEW_SEARCH_MAX_RESULTS = 20;
+const OVERVIEW_SEARCH_SNIPPET = 280;
+/** 总览只读检索：先按当前 reader/授权范围过滤，再搜非日记正文。只返回去标识的短摘录，最新记录优先。 */
+export function readOverviewSearch(events, query, reader, options = {}) {
+  const failSearch = () => ({ ok: false, items: null, truncated: false });
+  try {
+    if (!validReader(reader) || !isArray(events) || typeof query !== 'string') return failSearch();
+    const raw = query.trim();
+    if (raw === '' || raw.length > OVERVIEW_SEARCH_MAX_QUERY) return failSearch();
+    const needle = raw.normalize('NFKC').toLocaleLowerCase();
+    const f = filterResult(events, reader, options); if (!f.ok) return failSearch();
+    const hits = []; const seen = new Set();
+    for (let i = 0; i < f.events.length; i += 1) {
+      const event = f.events[i];
+      let diary = false; try { diary = isDiary(event); } catch { diary = false; }
+      if (diary || !isPlainObject(event)) continue;
+      const id = readProp(event, 'id'); const body = readProp(event, 'body');
+      if (typeof id !== 'string' || id.trim() === '' || seen.has(id) || typeof body !== 'string') continue;
+      const normalized = body.normalize('NFKC');
+      if (!normalized.toLocaleLowerCase().includes(needle)) continue;
+      seen.add(id);
+      const idx = normalized.toLocaleLowerCase().indexOf(needle);
+      const from = Math.max(0, idx - 90); const to = Math.min(normalized.length, from + OVERVIEW_SEARCH_SNIPPET);
+      hits.push({ ts: readProp(event, 'ts') ?? null, type: readProp(event, 'type') ?? null,
+        action: readProp(event, 'action') ?? null, excerpt: (from > 0 ? '…' : '') + normalized.slice(from, to) + (to < normalized.length ? '…' : ''),
+        time: (() => { const ts = readProp(event, 'ts'); const n = typeof ts === 'string' ? Date.parse(ts) : NaN; return Number.isFinite(n) ? n : -Infinity; })() });
+    }
+    hits.sort((a, b) => b.time - a.time);
+    return { ok: true, items: hits.slice(0, OVERVIEW_SEARCH_MAX_RESULTS).map(({ time, ...item }) => item), truncated: hits.length > OVERVIEW_SEARCH_MAX_RESULTS };
+  } catch { return failSearch(); }
+}
+
 const failStatus = () => ({ ok: false, status: null, summary: null, overview: null });
 
 /** 排除日记（状态三清单不参与派生）：保序、不改入参、不抛；坏条目照旧交给下游。 */

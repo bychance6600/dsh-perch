@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os'; import path from 'node:path'; import vm from 'node:vm';
 import { apply } from '../../plugin/index.js';
 import { herSpeak, observe, writeDiary, startEpisode } from '../../src/capture.js';
+import { readOverviewSearch } from '../../src/readquery.js';
 
 const O = '/perch/api/overview';
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -85,6 +86,38 @@ test('host: empty ledger is ok, missing/corrupt ledger is read-failed, 405, 500,
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
 
+test('host: total overview search reuses the authorized overview route and returns safe snippets', () => {
+  const f = fixture();
+  try {
+    const route = host({ ledgerFile: f.file, instanceId: 'inst-1' }).routes[O];
+    const res = ask(route, { method: 'GET', url: O + '?q=' + encodeURIComponent('一句话') });
+    assert.equal(res.statusCode, 200); assert.equal(res.headers['cache-control'], 'no-store');
+    const j = J(res); assert.equal(j.ok, true); assert.equal(j.items.length, 1);
+    assert.match(j.items[0].excerpt, /一句话/); assert.equal(j.items[0].type, 'utterance');
+    assert.equal(Object.hasOwn(j.items[0], 'id'), false, '搜索响应不暴露原始事件 ID');
+    assert.deepEqual(J(ask(route, { method: 'GET', url: O + '?q=' + encodeURIComponent('日记') })).items, [], '日记不参与总览检索');
+    const bad = J(ask(route, { method: 'GET', url: O + '?q=' + 'a'.repeat(61) })); assert.equal(bad.ok, false); assert.equal(bad.reason, 'bad-request');
+  } finally { rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test('readOverviewSearch: ACL 先行、排除日记、稳定摘录、最多 20 条和坏查询关闭', () => {
+  const owner = { viewer: 'owner', instanceId: 'i1' }, guest = { viewer: 'guest', instanceId: 'i1' };
+  const events = [
+    { id: 'pub', seq: 1, ts: '2026-12-15T00:00:00Z', type: 'utterance', action: 'say', body: 'needle public', source: { kind: 'her' }, audience: { kind: 'public' }, refs: [], tags: [] },
+    { id: 'private', seq: 2, ts: '2026-12-15T01:00:00Z', type: 'utterance', action: 'say', body: 'needle private owner', source: { kind: 'her' }, audience: { kind: 'owner' }, refs: [], tags: [] },
+    { id: 'diary', seq: 3, ts: '2026-12-15T02:00:00Z', type: 'utterance', action: 'say', body: 'needle diary', source: { kind: 'her' }, audience: { kind: 'owner' }, refs: [], tags: ['diary'] },
+  ];
+  const before = JSON.stringify(events);
+  assert.deepEqual(readOverviewSearch(events, 'needle', guest).items.map((x) => x.excerpt), ['needle public']);
+  assert.deepEqual(readOverviewSearch(events, 'needle', owner).items.map((x) => x.excerpt), ['needle private owner', 'needle public']);
+  const many = Array.from({ length: 25 }, (_, i) => ({ id: 'm' + i, ts: `2026-12-${String(i + 1).padStart(2, '0')}T00:00:00Z`, body: 'ABC needle', type: 'utterance', audience: { kind: 'public' }, source: { kind: 'her' }, tags: [] }));
+  const page = readOverviewSearch(many, 'ａｂｃ needle', guest);
+  assert.equal(page.items.length, 20); assert.equal(page.truncated, true); assert.match(page.items[0].excerpt, /^ABC needle/);
+  assert.deepEqual(readOverviewSearch(events, '', owner), { ok: false, items: null, truncated: false });
+  assert.equal(readOverviewSearch(events, 'x'.repeat(61), owner).ok, false);
+  assert.equal(JSON.stringify(events), before, '不修改账本事件');
+});
+
 function loadClient() {
   const code = read('../../plugin/client.js'); let captured = null;
   const sandbox = { setInterval: () => 0, clearInterval: () => {}, window: { __ModuleLoader__: { load(def) { captured = def; } } }, fetch: undefined, document: undefined };
@@ -163,10 +196,10 @@ test('client: graph entry only overview; ok renders events/actions/range; no for
     const fact = find(el, (e) => e.type === 'div' && e.props['data-action'] === k);
     assert.ok(fact, k); assert.equal(text(fact), label + val);
   }
-  for (const s of ['另有 2 条记录未计入四类动作。', '待接入授权查询', '查找记录']) assert.ok(out.includes(s), s);
+  for (const s of ['另有 2 条记录未计入四类动作。', '只搜索当前有权查看的记录。', '查找记录']) assert.ok(out.includes(s), s);
   for (const bad of ['未分类', 'say', '（say）', '认识天数', '反思条数', '里程碑', '记忆条数']) assert.ok(!out.includes(bad), bad);
   const input = find(el, (e) => e.type === 'input'); assert.ok(input);
-  assert.equal(input.props.type, 'search'); assert.equal(input.props.disabled, true); assert.equal(input.props.title, '待接入授权查询');
+  assert.equal(input.props.type, 'search'); assert.equal(input.props.disabled, undefined); assert.equal(input.props.title, undefined);
   assert.equal(find(el, (e) => e.type === 'textarea'), null);
   assert.ok(btn(el, '返回图谱入口') && btn(el, '返回首页'));
 });
@@ -211,6 +244,29 @@ test('client: empty vs failure distinct; late old response discarded by sequence
   await tick(); await tick();
   el = r3.render({ api: r3.api });
   assert.ok(text(el).includes('NEW-FIRST')); assert.ok(!text(el).includes('OLD-FIRST')); assert.ok(!text(el).includes('99'));
+});
+
+test('client: overview search submits authorized query, shows results/no-match, and clears safely', async () => {
+  const { captured, sandbox } = loadClient(); const r = renderer(captured, sandbox); const urls = [];
+  sandbox.fetch = async (url) => {
+    urls.push(url);
+    if (url === O) return resJ({ ok: true, overview: { events: 3, firstTs: '2026-12-10T01:00:00Z', lastTs: '2026-12-10T04:00:00Z', byAction: { say: 1, see: 1, think: 0, do: 1 }, noAction: 0 } });
+    if (url.startsWith(O + '?q=')) return resJ(url.includes(encodeURIComponent('找不到')) ? { ok: true, items: [], truncated: false } : { ok: true, items: [{ ts: '2026-12-10T01:00:00Z', type: 'utterance', action: 'say', excerpt: '找到这条记录' }], truncated: false });
+    return resJ({ ok: true, mode: 'first' });
+  };
+  let el = await enter(r.api, r.render); await tick(); await tick(); el = r.render({ api: r.api });
+  const input = () => find(el, (x) => x.type === 'input' && x.props.id === 'rd-query');
+  input().props.onChange({ target: { value: '旧事' } }); el = r.render({ api: r.api });
+  find(el, (x) => x.type === 'form' && x.props.className.includes('rd-search')).props.onSubmit({ preventDefault() {} });
+  el = r.render({ api: r.api }); assert.ok(text(el).includes('正在搜索授权可见的记录'));
+  await tick(); await tick(); el = r.render({ api: r.api });
+  assert.ok(text(el).includes('找到 1 条匹配记录') && text(el).includes('找到这条记录') && text(el).includes('发言'));
+  assert.ok(urls.some((u) => u === O + '?q=' + encodeURIComponent('旧事')));
+  const clear = btn(el, '清除'); clear.props.onClick(); el = r.render({ api: r.api });
+  assert.equal(input().props.value, ''); assert.equal(find(el, (x) => x.props && x.props.className === 'rd-search-results'), null);
+  input().props.onChange({ target: { value: '找不到' } }); el = r.render({ api: r.api });
+  find(el, (x) => x.type === 'form' && x.props.className.includes('rd-search')).props.onSubmit({ preventDefault() {} });
+  await tick(); await tick(); el = r.render({ api: r.api }); assert.ok(text(el).includes('没有找到这条记录。'));
 });
 
 test('static: scoped CSS, plain text, no forbidden wording', () => {
