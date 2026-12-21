@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   parseWaiveLines, waiveOptions, projectBadLines, projectSelfRelation, resolveExecutedHead,
-  resolveOutTarget, writeSummaryOut, compareLedgers, PREREGISTERED_BASELINE_COMMIT, COPIES,
+  resolveOutTarget, writeSummaryOut, compareLedgers, runLedger, PREREGISTERED_BASELINE_COMMIT, COPIES,
 } from '../../tools/migrate-calibrate-owner231.mjs';
 import { parseLegacyLedger, planLegacyImport } from '../../src/ledgerimport.js';
 // core-273 NOTE 加固：豁免参数校验与分开、脱敏白名单投影、预注册基线 vs 实际执行版本、--out 安全排他写。
@@ -159,4 +159,48 @@ test('owner231：模块可被 import（顶层入口 guard 生效）；CLI 对非
   const c7 = runCli(['bogus']);
   assert.equal(c7.status, 2); assert.match(c7.stderr, /usage:/);
   for (const c of [c1, c2, c3, c4, c5, c6, c7]) { assert.equal(c.status, 2, String(c.stderr)); assert.ok(!/SECRET/.test(c.stderr + c.stdout)); }
+});
+
+// core-282 NOTE：执行器失败装配不再由测试手工复刻——直接过生产 runLedger（仅注入合成账本与坏旧库 fixture，不读写真实副本/正式数据）。
+const SYN_LEGACY = [
+  { id: 'ev_u1', v: 1, ts: '2026-11-01T01:00:00.000Z', type: 'utterance', source: 'system', text: '春天的小河慢慢流过了石桥旁的柳树', refs: [] },
+  { id: 'ev_u2', v: 1, ts: '2026-11-01T02:00:00.000Z', type: 'utterance', source: 'system', text: '夜里的灯塔照着远方归来的木船', refs: [] },
+  { id: 'ev_u3', v: 1, ts: '2026-11-01T03:00:00.000Z', type: 'utterance', source: 'system', text: '秋天的银杏叶铺满了长长的石板路', refs: [] },
+  { id: 'ev_h1', v: 1, ts: '2026-11-01T04:00:00.000Z', type: 'heard', origin: 'owner', text: '他说明天清早要去后山采蘑菇和竹笋', refs: [] },
+  { id: 'ev_h2', v: 1, ts: '2026-11-01T05:00:00.000Z', type: 'heard', origin: 'owner', text: '窗外忽然传来一阵很轻的风铃声', refs: [] },
+  { id: 'ev_h3', v: 1, ts: '2026-11-01T06:00:00.000Z', type: 'heard', origin: 'world', text: '院子里的旧木头门吱呀响了一声', refs: [] },
+];
+test('owner231/core-282：生产 runLedger 装配 bad old runner → continuityRun.ok=false(old-runner-failed)、continuity unavailable、gate continuity false 且 pass=false', (t) => {
+  const dir = tmp(t);
+  const rawText = SYN_LEGACY.map((x) => JSON.stringify(x)).join('\n') + '\n';
+  const ledger = path.join(dir, 'synthetic-legacy.jsonl'); fs.writeFileSync(ledger, rawText, 'utf8');
+  // 坏旧库：searchEvents 抛错且异常消息夹带正文/查询原文（runner 只应吐安全码，执行器 detail 也只能带安全码）
+  const fixture = path.join(dir, 'bad-old-recall.mjs');
+  fs.writeFileSync(fixture, "export function searchEvents(events, query) { throw new Error('内部错误：' + events[0].text + ' / ' + query); }\n", 'utf8');
+  const report = runLedger({ ledger: 'synth', role: 'calibrate', waiveLines: [], 'old-recall': fixture }, { copies: { synth: ledger } });
+  assert.equal(report.ledger, 'synth'); assert.equal(report.role, 'calibrate');
+  assert.equal(report.copy.path, ledger); assert.equal(report.copy.eventsParsed, SYN_LEGACY.length); assert.match(report.copy.sha256, /^[0-9A-F]{64}$/);
+  assert.equal(report.baselineCommit, PREREGISTERED_BASELINE_COMMIT); assert.equal(report.preregisteredBaseline, PREREGISTERED_BASELINE_COMMIT);
+  assert.ok(report.executedHead === null || /^[0-9a-f]{40}$/.test(report.executedHead));
+  // 生产装配如实把旧的坏 runner 记成不可用
+  assert.equal(report.continuityRun.attempted, true);
+  assert.equal(report.continuityRun.ok, false);
+  assert.equal(report.continuityRun.why, 'old-runner-failed');
+  assert.match(String(report.continuityRun.detail), /old-search-failed/);
+  assert.equal(report.evaluations.continuity.unavailable, true);
+  assert.equal(report.evaluations.continuity.reason, 'old-runner-failed');
+  assert.equal(report.evaluations.continuity.pairedDiffsCount, 0);
+  assert.equal('pairedDiffs' in report.evaluations.continuity, false, '报告里不可用时不带 pairedDiffs 数组（只记计数 0）');
+  // 门禁不通过：continuity 判否，整体 pass=false、不冒充通过
+  assert.equal(report.gate.categories.continuity, false);
+  assert.equal(report.gate.pass, false);
+  assert.ok(report.gate.failedCategories.includes('continuity'));
+  assert.equal(report.checks.gatePass.ok, false); assert.equal(report.ledgerMeetsGatePass, false); assert.equal(report.allPerLedgerChecksOk, false);
+  // 脱敏：合成账本正文、查询原文与注入异常原文都不进报告
+  const s = JSON.stringify(report);
+  for (const w of ['春天的小河', '石桥', '灯塔', '银杏', '风铃', '蘑菇', '内部错误']) assert.ok(!s.includes(w), '报告不得泄漏：' + w);
+  // 只读合成账本：内容未变；报告投影字段为白名单形状
+  assert.equal(fs.readFileSync(ledger, 'utf8'), rawText);
+  assert.deepEqual(report.copy.badLines, []); assert.deepEqual(report.evaluations.selfRelation, { selfEvidence: true, relationEvidence: true });
+  assert.deepEqual(Object.keys(report.evaluations.selfRelation).sort(), ['relationEvidence', 'selfEvidence']);
 });

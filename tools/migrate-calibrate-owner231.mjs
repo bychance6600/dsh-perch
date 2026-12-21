@@ -281,12 +281,16 @@ function retrievalFailures(m) {
   return out;
 }
 
-function runLedger(o) {
+/**
+ * run 模式装配（core-282 NOTE：导出并允许注入 copies/toolsDir，测试可用合成账本直接走生产装配，不碰真实副本）。
+ * CLI 走默认 copies=COPIES、toolsDir=本 tools 目录；参数错误仍由 die 以退出码 2 结束（仅 CLI 路径会触发）。
+ */
+export function runLedger(o, { copies = COPIES, toolsDir = here } = {}) {
   const ledger = o.ledger, role = o.role;
-  if (!Object.hasOwn(COPIES, ledger)) die(`unknown --ledger (expected yunque|yunmei): ${ledger}`);
+  if (!Object.hasOwn(copies, ledger)) die(`unknown --ledger (expected yunque|yunmei): ${ledger}`);
   if (!ROLES.includes(role)) die(`unknown --role (expected calibrate|validate): ${role}`);
   const waiveLines = Array.isArray(o.waiveLines) ? o.waiveLines : [];
-  const buf = readFileSync(COPIES[ledger]);
+  const buf = readFileSync(copies[ledger]);
   const rawText = buf.toString('utf8');
   const lines = rawText.split('\n');
   const parsed = parseLegacyLedger(rawText);
@@ -303,7 +307,7 @@ function runLedger(o) {
   if (o['no-continuity'] === true) {
     continuityRun = { attempted: false, why: 'disabled-by-flag' };
   } else {
-    const co = runContinuityOracle({ rawText, migratedEvents: bare.migratedEvents, oldRecallPath: typeof o['old-recall'] === 'string' ? o['old-recall'] : undefined, samples: 150 });
+    const co = runContinuityOracle({ rawText, migratedEvents: bare.migratedEvents, oldRecallPath: typeof o['old-recall'] === 'string' ? o['old-recall'] : undefined, samples: 150, toolsDir });
     if (co.ok) { continuityInput = co.continuity; continuityRun = { attempted: true, ok: true, ...co.meta }; }
     else { continuityInput = { pairedDiffs: [], unavailable: true, reason: co.why }; continuityRun = { attempted: true, ok: false, why: co.why, detail: co.detail ?? null }; }
   }
@@ -331,7 +335,7 @@ function runLedger(o) {
     ledger, role,
     supplemental: o.supplemental ? String(o.supplemental) : null,
     countsTowardPreregisteredVerdict: false, // 本执行器只出读数；最终判定由 lead/主人按 plan 汇总
-    copy: { path: COPIES[ledger], bytes: buf.length, sha256: sha256Upper(buf), nonEmptyLines: lines.filter((l) => l.trim() !== '').length, eventsParsed: parsed.events.length, badLines: projectBadLines(parsed.badLines), duplicateIds: ids.length - new Set(ids).size },
+    copy: { path: copies[ledger], bytes: buf.length, sha256: sha256Upper(buf), nonEmptyLines: lines.filter((l) => l.trim() !== '').length, eventsParsed: parsed.events.length, badLines: projectBadLines(parsed.badLines), duplicateIds: ids.length - new Set(ids).size },
     waiveLines, inheritedUsed: inherited ? true : false,
     continuityRun,
     converterVersion: p.converterVersion, converterVersionMatchesPlan: p.converterVersion === PREREGISTERED.converterVersion && LEDGER_CONVERTER_VERSION === PREREGISTERED.converterVersion,

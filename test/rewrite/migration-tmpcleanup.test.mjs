@@ -78,7 +78,9 @@ test('cleanupStaleMigrateTemps：判活抛错 → 保守保留；fs 能力缺失
 
 test('cleanupStaleMigrateTemps 默认判活（process.kill 注入）：只有 ESRCH 判不存活并删除；EPERM/EIO/EINVAL/无 code/非对象异常一律保守保留', (t) => {
   const dir = tmp(t);
-  const name = 'events.jsonl.tmp-migrate-4242';
+  // core-282 NOTE：候选 PID 动态避开测试进程自身——若进程恰为 4242，自身保护分支会提前跳过，测不到默认判活。
+  const cand = process.pid === 4242 ? 4243 : 4242;
+  const name = 'events.jsonl.tmp-migrate-' + cand;
   const f = path.join(dir, name);
   let thrown = null;
   t.mock.method(process, 'kill', () => { throw thrown; });
@@ -111,8 +113,9 @@ test('cleanupStaleMigrateTemps 默认判活（process.kill 注入）：只有 ES
 
 test('cleanupStaleMigrateTemps 只认 lstatSync：fsImpl 只有 statSync 时记 unsupported-fs 不删任何东西；有 lstatSync 时普通文件照删、symlink 不删', (t) => {
   const dir = tmp(t);
-  const plain = 'events.jsonl.tmp-migrate-4242';
-  const link = 'link.tmp-migrate-4242';
+  const cand = process.pid === 4242 ? 4243 : 4242; // 同 core-282 NOTE：候选 PID 不得等于测试进程自身
+  const plain = 'events.jsonl.tmp-migrate-' + cand;
+  const link = 'link.tmp-migrate-' + cand;
   const target = 'target.txt';
   fs.writeFileSync(path.join(dir, target), 'original', 'utf8');
   fs.writeFileSync(path.join(dir, plain), 'candidate', 'utf8');
