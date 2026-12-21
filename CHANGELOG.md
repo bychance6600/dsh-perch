@@ -1,3 +1,11 @@
+## 1.0.0-rc.2（2026-12-21）
+
+- **她的日记可见（R1）**：今天页 diary 条目标注「日记 · 她」并新增「她的日记」只读入口；新增 owner-only GET /perch/api/diaries，只列 owner 可见日记（按时间倒序、默认 100 条、正文只读、排除墓碑/坏行、不写账本、不参与派生）；readBodies 增加只读布尔 diary（不外泄 tags）。UI 新增只读 DiaryView 与入口；测试新增 diaries/ui-diary/readbodies 等。
+- **GitHub Star 引导（R4）**：设置·关于与反馈页项目现状卡新增「去 GitHub 给 perch 点个 Star」链接，仅当 links.repo/githubIssue 可推导仓库主页时显示，不拉 API、不联网；无链接不显示。
+- **README/推广包重做（Card P2）**：首屏社交海报、星图主视觉、今天/实体/设置/首页合成截图 gallery、一次改口的故事、多模型协作与迁移口径；README 图片改绝对 raw GitHub URL 以兼容 GitHub 与 npm；新增平台投放素材与交互导览。
+- **QQ 群入口**：README/推广包加入 perch栖木交流群 1063840839、邀请短链 https://qm.qq.com/q/6oaKwUtwis 与二维码 docs/promo/qq-group-1063840839.png；关于页 QQ 群按钮走 links.qqGroup。
+- **如实边界补充**：QQ 渠道当前只做入站落账，不自动唤醒/回复；冷却/群每日上限/静默/主动熟人等群发言设置在接入前不生效；Card C/D（重置/完全删除）仍不在本候选版。
+
 ## 1.0.0-rc.1（2026-12-21）
 
 - **补审 NOTE 必改清单：core-285 / core-273 / core-276 / core-279 / core-282（branch `wire/notes-mustfix`，独立 worktree `.worktrees/notes-mustfix`，基于 rewrite `82c2c7e`，2026-12-21；只改 NOTE 所在文件 + 测试 + 本 CHANGELOG；不 push、不碰主 worktree / plan / team / 正式数据；未改 `plugin/index.js`、未碰 `src/lifecycleops.js`）**：

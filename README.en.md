@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch share card: switch models, she is still herself" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.0--rc.1-6a5acd" alt="release candidate" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.0--rc.2-6a5acd" alt="release candidate" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>Append-only ledger</strong>　·　<strong>Switch models, keep her</strong>　·　<strong>Auditable permissions and sources</strong></p>
 
@@ -66,12 +66,14 @@ Start from a read-only copy. Check coverage, semantic hashes, provenance, retrie
 
 This is an optional upgrade route, not the default install step. Read [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md) and [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移-切换手册-实例级状态机.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移-切换手册-实例级状态机.md) before starting.
 
-## What rc.1 does not do yet
+## What rc.2 does not do yet
 
-- `1.0.0-rc.1` is still a release candidate. Reset and complete deletion are not open yet.
+- `1.0.0-rc.2` is still a release candidate. Reset and complete deletion are not open yet.
 - ASR exposes prepare, cancel, and status only. The host has no uninstall interface and no voiceprint installation interface.
 - Migration gates are for migration calibration only. They are not a daily quality score or a capability promise.
-- The baseline is `node --test` 3875 total, 3872 pass, 1 Windows symbolic-link environment red, and 2 skipped. Release check says “no new failures”, not “fully green”.
+- The QQ channel currently records inbound events only: it does not wake the model or send QQ replies automatically. Cooldowns, daily group limits, quiet hours, and proactive-acquaintance settings are not connected yet, so changing them has no runtime effect.
+- GitHub and QQ group links on the About & Feedback page come from the plugin links config (repo / githubIssue / qqGroup); unset links stay hidden, and the repository contains no personal token.
+- The baseline is `node --test` 3885 total, 3882 pass, 1 Windows symbolic-link environment red, and 2 skipped. Release check says “no new failures”, not “fully green”.
 
 ## Promotion and sharing
 
@@ -84,6 +86,14 @@ This card is for GitHub Social Preview, the opening of an article, and a product
 - [Interactive tour](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html) is for live demos and defaults to synthetic data.
 - `docs/promo/platform/` keeps platform artwork for Bilibili, Zhihu, Xiaohongshu, and GitHub.
 - `docs/promo/social-card.svg` and `social-card.png` are fallbacks where WebP is unavailable.
+
+## Join the community
+
+**perch community QQ group: 1063840839**. Scan the code or use the invite link to join the conversation.
+
+<p align="center"><a href="https://qm.qq.com/q/6oaKwUtwis"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/qq-group-1063840839.png" width="260" alt="perch community QQ group QR code" /></a></p>
+
+Invite link: https://qm.qq.com/q/6oaKwUtwis
 
 ## Docs and license
 

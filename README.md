@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.0--rc.1-6a5acd" alt="release candidate" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.0--rc.2-6a5acd" alt="release candidate" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
@@ -68,10 +68,12 @@ npm install dsh-perch
 
 ## 现在还不能做什么
 
-- `1.0.0-rc.1` 仍是候选版，重置她与完全删除暂未开放。
+- `1.0.0-rc.2` 仍是候选版，重置她与完全删除暂未开放。
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
 - 迁移 gate 仅用于迁移校准，不能理解成日常质量分或能力承诺。
-- 测试基线是 `node --test` 3875 条、3872 过、1 条 Windows 符号链接环境红、2 skip。发布检查写的是“无新增失败”，不是“全绿”。
+- QQ 渠道当前只做入站落账，不自动唤醒模型、不回发 QQ 消息；冷却、群每日上限、静默时段、主动熟人等群发言设置尚未接入，改设置暂不生效。
+- 关于与反馈页的 GitHub / QQ 群链接来自插件配置 links（repo / githubIssue / qqGroup），未配置时不显示；仓库不内置任何个人 token。
+- 测试基线是 `node --test` 3885 条、3882 过、1 条 Windows 符号链接环境红、2 skip。发布检查写的是“无新增失败”，不是“全绿”。
 
 ## 推广与分享
 
@@ -84,6 +86,14 @@ npm install dsh-perch
 - [交互导览](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html) 适合现场演示，默认只喂合成数据。
 - `docs/promo/platform/` 留着 B 站、知乎、小红书和 GitHub 的平台投放图。
 - `docs/promo/social-card.svg` 与 `social-card.png` 是不支持 WebP 的备用源稿。
+
+## 加入交流群
+
+**perch栖木交流群：1063840839**。有问题、想法或想认识同好，欢迎扫码进来聊。
+
+<p align="center"><a href="https://qm.qq.com/q/6oaKwUtwis"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/qq-group-1063840839.png" width="260" alt="perch栖木交流群二维码" /></a></p>
+
+邀请短链：https://qm.qq.com/q/6oaKwUtwis
 
 ## 文档与许可
 
