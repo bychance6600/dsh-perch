@@ -21,6 +21,8 @@
  * 旧侧 tools/oracle-runner-old.mjs（冻结 6.2 searchEvents）与新侧 tools/oracle-runner-new.mjs 各起独立子进程配对，
  * 经 src/pairedci.js 算丢失率差/配对差/单侧 95% 下界后传给 buildEvaluations({continuity})。找不到冻结旧库或 runner 失败时
  * 如实 unavailable 并记 continuityRun.why；--no-continuity 可完全跳过（评估回到原 unavailable 口径）。不写副本/不写仓库。
+ * wire/oracle-scope：旧侧 runner 显式传 `--read-scope owner`——旧侧先按 ledgerimport 的迁移 audience 映射过滤 raw legacy 事件，
+ * 与 新侧 readScopes:['owner'] 读域对齐（只对齐读域，不改判据/阈值/题集/新系统 ACL）。
  */
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -116,11 +118,13 @@ export function resolveOldRecallFile(explicit, toolsDir = here) {
  * 旧侧 oracle-runner-old（冻结 6.2 searchEvents，rawText 写 tmp legacy 账本）+ 新侧 oracle-runner-new（tmp 迁移账本带 seq）分进程各跑一次；
  * 按「qid 本身或同文别名在 refs」判 hit（与 evaluateRetrieval 同口径）→ pairedContinuity（all / critical / non-critical）。
  * 只读入参；只写 OS tmp，finally 清理；返回汇总数字，不含正文/查询原文/事件 ID。永不抛。
+ * readScope 缺省 'owner'（旧侧按迁移后 owner 读域过滤 raw legacy 事件；'legacy-all' 仅供对照：不过滤）。
  */
-export function runContinuityOracle({ rawText, migratedEvents, oldRecallPath, samples = 150, toolsDir = here } = {}) {
+export function runContinuityOracle({ rawText, migratedEvents, oldRecallPath, samples = 150, toolsDir = here, readScope = 'owner' } = {}) {
   let dir = null;
   try {
     if (typeof rawText !== 'string' || !Array.isArray(migratedEvents) || migratedEvents.length === 0) return { ok: false, why: 'bad-input' };
+    if (readScope !== 'owner' && readScope !== 'legacy-all') return { ok: false, why: 'bad-read-scope' };
     const recallFile = resolveOldRecallFile(oldRecallPath, toolsDir);
     if (recallFile === null) return { ok: false, why: 'old-recall-not-found' };
     const oldRunner = path.join(toolsDir, 'oracle-runner-old.mjs');
@@ -138,7 +142,7 @@ export function runContinuityOracle({ rawText, migratedEvents, oldRecallPath, sa
     writeFileSync(legacyFile, rawText, 'utf8');
     writeFileSync(migratedFile, migratedEvents.map((e, i) => JSON.stringify({ ...e, seq: i + 1 })).join('\n') + '\n', 'utf8');
     writeFileSync(queriesFile, JSON.stringify(queries), 'utf8');
-    const rOld = spawnSync(process.execPath, [oldRunner, '--events', legacyFile, '--queries', queriesFile, '--out', oldOut, '--old-recall', recallFile], { encoding: 'utf8', cwd: dir, env: { ...process.env, MIG_ORACLE_SIDE: 'old' } });
+    const rOld = spawnSync(process.execPath, [oldRunner, '--events', legacyFile, '--queries', queriesFile, '--out', oldOut, '--old-recall', recallFile, '--read-scope', readScope], { encoding: 'utf8', cwd: dir, env: { ...process.env, MIG_ORACLE_SIDE: 'old' } });
     if (rOld.status !== 0) return { ok: false, why: 'old-runner-failed', detail: String(rOld.stderr || '').slice(0, 240) };
     const rNew = spawnSync(process.execPath, [newRunner, '--events', migratedFile, '--queries', queriesFile, '--out', newOut], { encoding: 'utf8', cwd: dir, env: { ...process.env, MIG_ORACLE_SIDE: 'new' } });
     if (rNew.status !== 0) return { ok: false, why: 'new-runner-failed', detail: String(rNew.stderr || '').slice(0, 240) };
@@ -166,7 +170,10 @@ export function runContinuityOracle({ rawText, migratedEvents, oldRecallPath, sa
         queryCount: queries.length, oldResultCount: oldSide.results.length, newResultCount: newSide.results.length,
         oldPid: Number.isInteger(oldSide.pid) ? oldSide.pid : null, newPid: Number.isInteger(newSide.pid) ? newSide.pid : null, mainPid: process.pid,
         separateProcesses: Number.isInteger(oldSide.pid) && Number.isInteger(newSide.pid) && oldSide.pid !== newSide.pid && oldSide.pid !== process.pid && newSide.pid !== process.pid,
-        oldRecallPath: recallFile, oldMode: 'literal', oldWeigh: true, limit: 5, hitRule: 'gold-id-or-same-body',
+        oldRecallPath: recallFile, oldReadScope: oldSide.readScope ?? null,
+        oldEventsIn: Number.isInteger(oldSide.eventsIn) ? oldSide.eventsIn : null,
+        oldEventsKept: Number.isInteger(oldSide.eventsKept) ? oldSide.eventsKept : null,
+        oldMode: 'literal', oldWeigh: true, limit: 5, hitRule: 'gold-id-or-same-body',
       },
     };
   } catch (e) {

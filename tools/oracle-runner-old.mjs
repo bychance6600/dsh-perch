@@ -4,14 +4,20 @@
 // 协议与 oracle-runner-new 同形：--events F --queries Q --out R；R = { pid, side:'old', results:[{qid,found,refs}] }。
 // 冻结旧库：--old-recall PATH（recall.js 文件，或其 lib 目录，或仓库根）| 环境 DSH_OLD_RECALL_PATH / MIG_OLD_RECALL |
 // 缺省找本仓同级 dsh-perch-stable/lib/recall.js（兼容主仓与 .worktrees 布局）。只读该目录，不写入。
+// 读域（wire/oracle-scope）：--read-scope owner → 调旧 searchEvents 前先按 src/ledgerimport.js 的迁移 audience 映射
+// 过滤 raw legacy 事件（legacyVisibleToOwner：迁移后 owner 可见的 public + owner 保留，person:<他人> 等排除），
+// 与被迁移后 readScopes:['owner'] 的新侧读域对齐；缺省 legacy-all（不过滤，保持原 raw 重放行为）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { legacyVisibleToOwner } from '../src/ledgerimport.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2); const opts = {};
 for (let i = 0; i < argv.length; i += 2) { if (!argv[i].startsWith('--') || argv[i + 1] === undefined) { process.stderr.write('bad-args\n'); process.exit(2); } opts[argv[i].slice(2)] = argv[i + 1]; }
-if (!opts.events || !opts.queries || !opts.out) { process.stderr.write('usage: node tools/oracle-runner-old.mjs --events F --queries Q --out R [--old-recall PATH]\n'); process.exit(2); }
+if (!opts.events || !opts.queries || !opts.out) { process.stderr.write('usage: node tools/oracle-runner-old.mjs --events F --queries Q --out R [--old-recall PATH] [--read-scope owner|legacy-all]\n'); process.exit(2); }
+const readScope = opts['read-scope'] === undefined ? 'legacy-all' : opts['read-scope'];
+if (readScope !== 'owner' && readScope !== 'legacy-all') { process.stderr.write(`bad-read-scope: ${readScope}（--read-scope 只认 owner|legacy-all）\n`); process.exit(2); }
 
 /** 解析冻结旧 recall.js：显式参数/环境变量优先（只认给定路径），否则找本仓同级的 dsh-perch-stable。 */
 function resolveRecallFile() {
@@ -54,11 +60,13 @@ try {
     process.stderr.write('old-recall-bad-module: 冻结旧 recall.js 缺少 searchEvents 导出\n');
     process.exit(2);
   }
-  const events = readLegacyEvents(opts.events);
+  const rawEvents = readLegacyEvents(opts.events);
+  // 读域过滤：只给旧 searchEvents 看迁移后 owner 可见的事件；时钟仍按 raw 账本最大 ts 算，不因过滤漂移。
+  const events = readScope === 'owner' ? rawEvents.filter(legacyVisibleToOwner) : rawEvents;
   const queries = JSON.parse(fs.readFileSync(opts.queries, 'utf8').replace(/^\uFEFF/, ''));
   // 确定性重放时钟：账本最大 ts + 1 天（literal 不用新鲜度；仅让 rows 的 ago 等字段不随挂钟漂）。
   let now = 0;
-  for (const ev of events) { const ts = Date.parse(ev && ev.ts); if (Number.isFinite(ts) && ts > now) now = ts; }
+  for (const ev of rawEvents) { const ts = Date.parse(ev && ev.ts); if (Number.isFinite(ts) && ts > now) now = ts; }
   now += 86400000;
   const results = [];
   for (const q of Array.isArray(queries) ? queries : []) {
@@ -68,7 +76,7 @@ try {
     const refs = rows.map((h) => h && h.id).filter((id) => typeof id === 'string');
     results.push({ qid: q.qid, found: refs.length > 0, refs });
   }
-  fs.writeFileSync(opts.out, JSON.stringify({ pid: process.pid, side: 'old', results }), 'utf8');
+  fs.writeFileSync(opts.out, JSON.stringify({ pid: process.pid, side: 'old', readScope, eventsIn: rawEvents.length, eventsKept: events.length, results }), 'utf8');
   process.exit(0);
 } catch (e) {
   process.stderr.write(`oracle-runner-old failed: ${e && e.message ? e.message : e}\n`);

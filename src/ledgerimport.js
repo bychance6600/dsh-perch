@@ -6,6 +6,7 @@ import { openLedger } from './ledger.js';
 import { readEvents } from './snapshot.js';
 import { markLegacy } from './migrate.js';
 import { makeMigrationRecord, valueReconciliation, evaluateMigrationGate } from './migrationgate.js';
+import { canRead } from './acl.js';
 export const LEDGER_CONVERTER_VERSION = 'legacy-6.2-to-v1:1';
 export const LEGACY_TYPE_MAP = Object.freeze({
   utterance: 'utterance', voice: 'utterance', heard: 'see', revise: 'revise', refusal: 'refusal', ask: 'utterance', answer: 'utterance',
@@ -45,6 +46,18 @@ const audienceOf = (o) => { const guest = o.origin === 'guest' && isNonEmpty(o.p
   // M1 修正（冻结 6.2 语义，见旧 guard.js「老事件没有 visibility 默认按 owner 算」）：缺失 → owner，绝不扩成 public。
   return { kind: 'owner', id: null }; };
 const aclOf = (audience) => !isObj(audience) ? [] : audience.kind === 'public' ? ['public'] : audience.kind === 'owner' ? ['owner'] : audience.kind === 'person' && isNonEmpty(audience.id) ? [`person:${audience.id}`] : [];
+/**
+ * 迁移后 owner 读域对齐（wire/oracle-scope）：旧 raw legacy 事件能否被迁移后的 owner 读域读到。
+ * 按 convertLegacyEvent 的 audience 映射（visibility → public/person/owner，再经 aclOf）复用 acl.canRead(['owner'], …)：
+ * public（顶元）与 owner 可读，person:<id>（他人私聊/私有）不可读；不按 origin 猜。迁移不了的事件（convert 失败）不在迁移后读域里 → false。
+ * 纯函数、永不抛。
+ */
+export function legacyVisibleToOwner(oldEvent) {
+  try {
+    const conv = convertLegacyEvent(oldEvent);
+    return conv.ok === true && canRead(['owner'], aclOf(conv.event.audience));
+  } catch { return false; }
+}
 const sourceAudienceOk = (event) => { const s = event.source, a = event.audience;
   return isObj(s) && SOURCE_KINDS.includes(s.kind) && (typeof s.person_id === 'string' || s.person_id === null) && isObj(a) && AUDIENCE_KINDS.includes(a.kind) && (typeof a.id === 'string' || a.id === null); };
 function realish(p) {

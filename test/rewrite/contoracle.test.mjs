@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { planLegacyImport, parseLegacyLedger } from '../../src/ledgerimport.js';
+import { planLegacyImport, parseLegacyLedger, legacyVisibleToOwner } from '../../src/ledgerimport.js';
 import { buildEvaluations, evaluateContinuity, buildMigratedEvents, materializeLedger } from '../../src/migrateeval.js';
 import { pairedContinuity } from '../../src/pairedci.js';
 import { evaluateMigrationGate } from '../../src/migrationgate.js';
@@ -118,6 +118,102 @@ test('runContinuityOracle → buildEvaluations({continuity})：真配对结果�
     // 冻结旧库找不到：runContinuityOracle 失败；执行器会把它记成 unavailable（此处直接验证 evaluateContinuity 保留原因）
     const miss = runContinuityOracle({ rawText, migratedEvents: bare.migratedEvents, oldRecallPath: join(dir, 'nope.mjs') });
     assert.equal(miss.ok, false); assert.equal(miss.why, 'old-recall-not-found');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// wire/oracle-scope · 旧侧读域对齐：合成 legacy 事件（owner 默认、guest 私聊、guest 群公开、guest 缺 visibility 的 heard）。
+const SCOPE_LEGACY = [
+  { id: 'ev_own_pub', v: 1, ts: '2026-11-02T01:00:00.000Z', type: 'utterance', source: 'system', text: '周末去山里看云海和日出吧', refs: [] },
+  { id: 'ev_guest_private', v: 1, ts: '2026-11-02T02:00:00.000Z', type: 'heard', origin: 'guest', person: 'guest-1', visibility: 'private', text: '这是别人私聊里说的小秘密花园', refs: [] },
+  { id: 'ev_guest_group', v: 1, ts: '2026-11-02T03:00:00.000Z', type: 'heard', origin: 'guest', person: 'guest-1', visibility: 'public', text: '群里大家都在聊夏天的西瓜和冰棍', refs: [] },
+  { id: 'ev_guest_default_private', v: 1, ts: '2026-11-02T04:00:00.000Z', type: 'heard', origin: 'guest', person: 'guest-2', text: '那句没有明说公开范围的悄悄话', refs: [] },
+];
+
+test('legacyVisibleToOwner：按 convertLegacyEvent/audienceOf 映射判 owner 读域，不按 origin 猜；迁移不了的旧事件不算可读', () => {
+  const ev = (o) => ({ id: 'ev_x', v: 1, ts: '2026-11-02T01:00:00.000Z', refs: [], ...o });
+  // 保留：缺 visibility 默认 owner、显式 public、guest 群里的公开 heard（origin=guest 不误伤）、world heard（映射为 owner）
+  assert.equal(legacyVisibleToOwner(ev({ type: 'utterance', source: 'system', text: '默认没有 visibility 按 owner' })), true);
+  assert.equal(legacyVisibleToOwner(ev({ type: 'utterance', origin: 'guest', visibility: 'public', text: '显式公开' })), true);
+  assert.equal(legacyVisibleToOwner(ev({ type: 'heard', origin: 'guest', person: 'guest-1', visibility: 'public', text: '群聊公开听到的话' })), true);
+  assert.equal(legacyVisibleToOwner(ev({ type: 'heard', origin: 'world', text: 'world 听到的映射为 owner 读域' })), true);
+  assert.equal(legacyVisibleToOwner(ev({ type: 'utterance', visibility: 'private', text: 'owner 自己的私有事件' })), true);
+  // 排除：guest 私聊/他人私有（显式 private 或缺 visibility 的 heard）
+  assert.equal(legacyVisibleToOwner(ev({ type: 'heard', origin: 'guest', person: 'guest-1', visibility: 'private', text: '他人私聊听到的话' })), false);
+  assert.equal(legacyVisibleToOwner(ev({ type: 'heard', origin: 'guest', person: 'guest-1', text: '缺 visibility 的 heard 按 person 收窄' })), false);
+  assert.equal(legacyVisibleToOwner(ev({ type: 'utterance', origin: 'guest', person: 'guest-1', visibility: 'private', text: '显式 private 的他人事件' })), false);
+  // 迁移失败（未知类型/缺 id/非对象）不在迁移后读域
+  assert.equal(legacyVisibleToOwner(ev({ type: 'no-such-type', text: '迁移不了的旧类型' })), false);
+  assert.equal(legacyVisibleToOwner({ type: 'utterance', text: '没有 id' }), false);
+  assert.equal(legacyVisibleToOwner(null), false);
+  assert.equal(legacyVisibleToOwner({}), false);
+});
+
+test('oracle-runner-old --read-scope owner：调旧 searchEvents 前滤掉 guest 私聊、保留 public/owner；缺省 legacy-all 保持原样、坏值 fail-closed', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cont-scope-runner-'));
+  try {
+    const fixture = join(dir, 'old-recall.mjs');
+    writeFileSync(fixture, FIXTURE, 'utf8');
+    const ledger = join(dir, 'legacy.jsonl');
+    writeFileSync(ledger, rawOf(SCOPE_LEGACY), 'utf8');
+    const queries = join(dir, 'queries.json');
+    writeFileSync(queries, JSON.stringify([
+      { qid: 'ev_own_pub', query: '云海和日出' }, { qid: 'ev_guest_private', query: '小秘密花园' },
+      { qid: 'ev_guest_group', query: '夏天的西瓜' }, { qid: 'ev_guest_default_private', query: '悄悄话' },
+    ]), 'utf8');
+    const run = (out, extra, env = cleanEnv()) => spawnSync(NODE, [oldRunner, '--events', ledger, '--queries', queries, '--out', join(dir, out), '--old-recall', fixture, ...extra], { encoding: 'utf8', env });
+    // owner：只留 owner（无 visibility）+ public 两条；guest 私聊与缺 visibility 的 guest heard 都不再交给旧 searchEvents
+    const rOwner = run('owner-out.json', ['--read-scope', 'owner']);
+    assert.equal(rOwner.status, 0, rOwner.stderr);
+    const owner = readJson(join(dir, 'owner-out.json'));
+    assert.equal(owner.readScope, 'owner'); assert.equal(owner.eventsIn, 4); assert.equal(owner.eventsKept, 2);
+    assert.deepEqual(owner.results, [
+      { qid: 'ev_own_pub', found: true, refs: ['ev_own_pub'] },
+      { qid: 'ev_guest_private', found: false, refs: [] },
+      { qid: 'ev_guest_group', found: true, refs: ['ev_guest_group'] },
+      { qid: 'ev_guest_default_private', found: false, refs: [] },
+    ]);
+    // 缺省 legacy-all：原 raw 重放行为不变（包括 guest 私聊）
+    const rRaw = run('raw-out.json', []);
+    assert.equal(rRaw.status, 0, rRaw.stderr);
+    const raw = readJson(join(dir, 'raw-out.json'));
+    assert.equal(raw.readScope, 'legacy-all'); assert.equal(raw.eventsIn, 4); assert.equal(raw.eventsKept, 4);
+    assert.deepEqual(raw.results.map((x) => x.found), [true, true, true, true]);
+    assert.deepEqual(raw.results[1].refs, ['ev_guest_private']);
+    // 坏读域：fail-closed，不写结果
+    const rBad = run('bad-out.json', ['--read-scope', 'everyone']);
+    assert.equal(rBad.status, 2); assert.match(rBad.stderr, /bad-read-scope/);
+    assert.equal(existsSync(join(dir, 'bad-out.json')), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('runContinuityOracle 默认以 --read-scope owner 调旧侧：guest 私聊的假旧命中消失（b=0）；legacy-all 对照仍 b>0', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cont-scope-e2e-'));
+  try {
+    const fixture = join(dir, 'old-recall.mjs');
+    writeFileSync(fixture, FIXTURE, 'utf8');
+    const rawText = rawOf(SCOPE_LEGACY);
+    const bare = planLegacyImport({ rawText, waiveLines: [] });
+    assert.equal(bare.ok, true, JSON.stringify(bare.why ?? bare.problems));
+    assert.equal(bare.migratedEvents.length, SCOPE_LEGACY.length);
+    // 迁移映射核对：guest 私聊 → person:<guest>，guest 群公开 → public
+    const aud = Object.fromEntries(bare.migratedEvents.map((e) => [e.id, e.audience.kind]));
+    assert.deepEqual(aud, { ev_own_pub: 'owner', ev_guest_private: 'person', ev_guest_group: 'public', ev_guest_default_private: 'person' });
+    // 默认 owner 读域：旧侧看不到他人私聊；新侧 ACL 同样滤掉 → 两边都未命中，不再算 b
+    const owner = runContinuityOracle({ rawText, migratedEvents: bare.migratedEvents, oldRecallPath: fixture, samples: 150 });
+    assert.equal(owner.ok, true, JSON.stringify(owner));
+    assert.equal(owner.meta.oldReadScope, 'owner');
+    assert.equal(owner.meta.oldEventsIn, 4); assert.equal(owner.meta.oldEventsKept, 2);
+    const byOwner = Object.fromEntries(owner.continuity.pairedDiffs.map((d) => [d.category, d]));
+    assert.equal(byOwner.all.oldHits, 2); assert.equal(byOwner.all.newHits, 2);
+    assert.equal(byOwner.all.b, 0); assert.equal(byOwner.all.c, 0); assert.equal(byOwner.all.n, 4);
+    // 对照 legacy-all（未对齐旧口径）：旧侧把 guest 私聊也命中 → b=2 假差异
+    const raw = runContinuityOracle({ rawText, migratedEvents: bare.migratedEvents, oldRecallPath: fixture, samples: 150, readScope: 'legacy-all' });
+    assert.equal(raw.ok, true, JSON.stringify(raw));
+    assert.equal(raw.meta.oldReadScope, 'legacy-all'); assert.equal(raw.meta.oldEventsKept, 4);
+    const byRaw = Object.fromEntries(raw.continuity.pairedDiffs.map((d) => [d.category, d]));
+    assert.equal(byRaw.all.oldHits, 4); assert.equal(byRaw.all.newHits, 2); assert.equal(byRaw.all.b, 2); assert.equal(byRaw.all.c, 0);
+    // 坏值：编排层 fail-closed
+    assert.deepEqual(runContinuityOracle({ rawText, migratedEvents: bare.migratedEvents, oldRecallPath: fixture, readScope: 'everyone' }), { ok: false, why: 'bad-read-scope' });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
