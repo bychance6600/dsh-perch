@@ -358,3 +358,28 @@ test('真实路由：/perch/api/migrate owner-only、GET 预览、POST 确认迁
   const nope = await call('POST', { action: 'nope' });
   assert.equal(nope.s, 400);
 });
+
+test('真实路由：空数据根（无旧版 events.jsonl）GET/POST preview 返回 200 空状态；migrate 仍 400 no-legacy-ledger', async (t) => {
+  const base = tmp(t), oldRoot = path.join(base, 'empty-old'), newRoot = path.join(base, 'new');
+  const routes = [];
+  const h = hostCtx(routes);
+  t.after(() => h.dispose());
+  apply(h.ctx, { settingsRoot: newRoot, ledgerFile: path.join(newRoot, 'ledger', 'events.jsonl'), migrationRoots: { root: newRoot, oldRoot, newRoot }, workspaceRoot: base, capabilities: {} });
+  const route = routes.find((r) => r && r.path === '/perch/api/migrate');
+  const call = async (method, body) => {
+    const res = resOf();
+    const req = { method, url: '/perch/api/migrate', body };
+    await route.handler(req, res);
+    return { s: res.statusCode, j: res.body ? JSON.parse(res.body) : null };
+  };
+  for (const [method, body] of [['GET', undefined], ['POST', { action: 'preview' }]]) {
+    const r = await call(method, body);
+    assert.equal(r.s, 200, JSON.stringify(r.j));
+    assert.equal(r.j.ok, true); assert.equal(r.j.emptyLegacy, true); assert.equal(r.j.sourceExists, false);
+    assert.equal(r.j.ready, false); assert.equal(r.j.migrated, false); assert.equal(r.j.targetExists, false);
+    assert.deepEqual(r.j.badLines, []); assert.deepEqual(r.j.unknownTypes, []); assert.equal(r.j.counts.migratedOld, 0);
+  }
+  const mig = await call('POST', { action: 'migrate', discardBadLines: [] });
+  assert.equal(mig.s, 400); assert.equal(mig.j.reason, 'no-legacy-ledger');
+  assert.equal(fs.existsSync(path.join(newRoot, 'ledger', 'events.jsonl')), false, '空根预览/失败迁移不写新账');
+});

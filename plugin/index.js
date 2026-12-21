@@ -32,7 +32,7 @@ import { validateEvent } from '../src/event.js';
 import { createToolRuntime } from '../src/toolruntime.js';
 import { interruptedClaims, schedulePolicyFromSettings } from '../src/schedulehost.js';
 import { buildWakeContextInput, buildSituationText } from '../src/wakecontext.js';
-import { createWakeRuntime, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
+import { createWakeRuntime, createFallbackUserMessage, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
 import { ingestLookSeen } from '../src/lookintake.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
@@ -434,6 +434,19 @@ function toolGuard(execution, config = {}) {
     return undefined;
   }
   return { reason: '这个工具现在不能用' };
+}
+
+/** 取 UserMessage 工厂：显式注入的 config.createUserMessage 或宿主 ctx.createUserMessage 优先；
+ *  DSH 0.3.0-rc.4 真机 ctx 未暴露该工厂 → 用与宿主 createUserMessage 同形的冻结消息兜底（叫醒/QQ 共用）。
+ *  调用宿主方法时保留其 this；任何探测异常按缺失处理，永不抛。 */
+function hostCreateUserMessageOf(config, ctx) {
+  for (const owner of [config, ctx]) {
+    try {
+      const fn = owner && owner.createUserMessage;
+      if (typeof fn === 'function') return (input) => fn.call(owner, input);
+    } catch { /* 试下一个来源 */ }
+  }
+  return createFallbackUserMessage;
 }
 
 /** 渠道全关（缺 qq / enabled 非 true / wsUrl 空）→ null，调用方不得碰连接。
@@ -1854,8 +1867,8 @@ function mount(ctx, config = {}) {
   try { recoverInterruptedWakes(config); } catch { /* 恢复失败不阻断挂载 */ }
   // A15 挂载：叫醒运行时接进真实挂载生命周期。上一行启动恢复先补写 interrupted，再建运行时；60s tick 只调 wake.tick()（永不抛）。
   // 依赖全注入：账本走 snapshot.readEvents / openLedger.append；agent 每次现查 her active session 的活 agent；
-  // policy 每次现读设置（schedulePolicyFromSettings，坏/缺设置回落默认）；createUserMessage 只认显式注入（config.createUserMessage 或宿主 ctx.createUserMessage），
-  // 拿不到就是 undefined —— runtime 自己 skip host-unavailable，不硬造 UserMessage。清理并进既有 bootstrap effect 的 disposer（不新增 effect）。
+  // policy 每次现读设置（schedulePolicyFromSettings，坏/缺设置回落默认）；createUserMessage 先取显式注入（config.createUserMessage 或宿主 ctx.createUserMessage），
+  // 真机 rc.4 两者都没有时用 hostCreateUserMessageOf 的宿主同形冻结消息兜底。清理并进既有 bootstrap effect 的 disposer（不新增 effect）。
   // 看世界共享内存态（配额/已见）：perch_look 工具与背景自主 collectWorld 共用同一份；配额由 wakeruntime 的 settleWorldScreen 统一 +1 后落回这里。
   const lookStateFile = lookStateFileOf(config);
   const initialLookState = config?.lookState !== undefined ? config.lookState : readLookStateFile(lookStateFile);
@@ -1871,9 +1884,7 @@ function mount(ctx, config = {}) {
       const wakeCfg = plainObj(config) ? config : {};
       const wakeFile = typeof wakeCfg.ledgerFile === 'string' && wakeCfg.ledgerFile !== '' ? wakeCfg.ledgerFile : null;
       const wakeLedger = wakeFile === null ? null : openLedger({ file: wakeFile });
-      let createUserMessage;
-      if (typeof wakeCfg.createUserMessage === 'function') createUserMessage = wakeCfg.createUserMessage;
-      else { try { if (typeof ctx.createUserMessage === 'function') createUserMessage = ctx.createUserMessage; } catch { /* 宿主没给 */ } }
+      const createUserMessage = hostCreateUserMessageOf(wakeCfg, ctx);
       wake = createWakeRuntime({
         now: () => Date.now(),
         readEvents: () => (wakeFile === null ? null : currentEpochEvents(readEvents(wakeFile))),
@@ -1967,9 +1978,7 @@ function mount(ctx, config = {}) {
       const state = { client: null, accountId: qq.accountId ?? null };
       // QQ 入站唤醒 + 自动回发：入站落账后把消息作为不可信素材递给她当前会话；
       // 她这轮可见回复（session/event assistant 消息）由 waker 按 pending 对回同一 QQ 目标，经 hostSend（outgate + 出站链）发送。
-      let qqCreateUserMessage;
-      if (typeof config?.createUserMessage === 'function') qqCreateUserMessage = config.createUserMessage;
-      else { try { if (typeof ctx.createUserMessage === 'function') qqCreateUserMessage = ctx.createUserMessage; } catch { /* 宿主没给 */ } }
+      const qqCreateUserMessage = hostCreateUserMessageOf(config, ctx);
       const qqSessionId = () => { try { return herActiveBinding(herRootOf(config))?.sessionId ?? null; } catch { return null; } };
       // pending 回发目标落盘到派生目录（跨重启 5 分钟内仍能对回目标；重置时清空）。
       const qqWakeRoot = typeof config?.settingsRoot === 'string' && config.settingsRoot.trim() !== '' ? config.settingsRoot : (typeof config?.ledgerFile === 'string' && config.ledgerFile !== '' ? path.dirname(config.ledgerFile) : '');

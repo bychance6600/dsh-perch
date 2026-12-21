@@ -271,3 +271,39 @@ test('真实挂载接线：QQ 入站落账 → 唤醒绑定会话 agent → 她�
 
   for (const d of seen.disposers) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
 });
+
+test('真实挂载接线：宿主 ctx 无 createUserMessage（rc.4 真机）→ QQ 入站唤醒用同形冻结兜底消息', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-fb-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-fb', 1);
+  const followups = [];
+  const agent = { id: 'her-session-fb', status: 'idle', followup: (m) => followups.push(m) };
+  const disposers = [];
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register() { return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on() { return off; },
+    get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-fb' ? agent : null) } : null; },
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-fb', ownerId: OWNER,
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  apply(ctx, cfg);
+  const ws = FakeWS.inst[0];
+  ws.emit('open');
+  ws.emit('message', rawMsg({ message_id: 'fb1', message: [T('兜底测试')] }));
+  await until(() => followups.length === 1);
+  assert.equal(followups.length, 1, '兜底工厂下 QQ 入站仍唤醒绑定 agent');
+  const msg = followups[0];
+  assert.equal(msg.role, 'user');
+  assert.equal(typeof msg.id, 'string'); assert.ok(msg.id.length >= 16);
+  assert.equal(msg.source.kind, WAKE_SOURCE_KIND);
+  assert.ok(msg.content[0].text.includes('兜底测试'));
+  assert.equal(Object.isFrozen(msg) && Object.isFrozen(msg.content) && Object.isFrozen(msg.source), true);
+  for (const d of disposers.splice(0)) { try { d(); } catch { /* 清理 */ } }
+});

@@ -19,6 +19,7 @@
  * - 候选、处境、世界素材全部由调用方注入；缺省 = 空候选 + 无处境 → 内容只有「这一轮是你自己的。」（空回合允许、不造话题、不催）。
  * - 歇一天链路按图纸-第6层（2026-12-16 主人拍板）已删，本模块不读 rest-day 标记。
  */
+import { randomUUID } from 'node:crypto';
 import { resolveSchedulePolicy } from './scheduler.js';
 import {
   tickWake, preFollowupRecheck, selectContextForClaim, wakeOutcomeEvent, timeoutWake,
@@ -35,6 +36,24 @@ const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Arra
 const isFn = (v) => typeof v === 'function';
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const pad2 = (n) => String(n).padStart(2, '0');
+
+function freezeDeep(value, seen = new WeakSet()) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return value;
+  if (seen.has(value) || (typeof AbortSignal !== 'undefined' && value instanceof AbortSignal)) return value;
+  seen.add(value);
+  try { for (const key of Object.keys(value)) freezeDeep(value[key], seen); } catch { /* 忽略 */ }
+  try { return Object.freeze(value); } catch { return value; }
+}
+
+/** 宿主 UserMessage 同形兜底：DSH 0.3.0-rc.4 的 @deepseek-ai/dsh-llm createUserMessage 只做
+ *  structuredClone({...input, id: randomUUID()}) + role:'user' + 深冻结。宿主未在 ctx 暴露工厂时用它，
+ *  产出与宿主事件校验所需字段完全一致（id/role/content/source）；永不抛。 */
+export function createFallbackUserMessage(input) {
+  try {
+    if (!isObj(input)) return null;
+    return freezeDeep(structuredClone({ ...input, id: randomUUID(), role: 'user' }));
+  } catch { return null; }
+}
 
 /** 本地日期与分钟：nowMs（UTC 毫秒）+ tzOffsetMin（相对 UTC 的分钟，东八区 480）→ { date:'YYYY-MM-DD', minute:0..1439 }；坏入参 → null。永不抛。 */
 export function localDayMinute(nowMs, tzOffsetMin) {

@@ -429,11 +429,37 @@ function publicPreviewOf(plan) {
   return out;
 }
 
-/** 只读预览入口（供路由 GET / 预览）。 */
+const EMPTY_MIGRATION_COUNTS = Object.freeze({
+  sourceTotal: 0, validEvents: 0, migratedOld: 0, skippedMeta: 0, badLines: 0, unavailableTypes: 0,
+  unknownTypeEvents: 0, diaryFiles: 0, worldbookEnabled: 0, worldbookDisabled: 0, migratedTotal: 0,
+  retainedExtras: 0, eventRefs: 0, externalRefs: Object.freeze({ bilibili: 0, inbound: 0, other: 0 }),
+});
+
+/** 只读预览入口（供路由 GET / 预览）。没有旧账文件（events.jsonl 不存在）不是错误：返回空状态（sourceExists:false, emptyLegacy:true）。 */
 export function previewMigration(opts = {}) {
   const p = planMigration(opts);
-  if (!p.ok) return p;
   const fsImpl = opts.fsImpl || fs;
+  if (!p.ok) {
+    if (p.why !== 'no-legacy-ledger') return p;
+    const paths = migrationPaths(opts);
+    if (!paths) return p;
+    let sourceExists = true;
+    try { sourceExists = fsImpl.existsSync(paths.sourceFile) === true; } catch { sourceExists = true; }
+    if (!sourceExists) {
+      const st = readPhase(paths.stateFile, fsImpl);
+      const info = rollbackInfo(paths, fsImpl);
+      let targetExists = false;
+      try { targetExists = fsImpl.existsSync(paths.targetFile) === true && (Number(fsImpl.statSync(paths.targetFile).size) || 0) > 0; } catch { targetExists = false; }
+      return {
+        ok: true, ready: false, emptyLegacy: true, sourceExists: false, migrated: false, targetExists,
+        counts: { ...EMPTY_MIGRATION_COUNTS, externalRefs: { ...EMPTY_MIGRATION_COUNTS.externalRefs } },
+        badLines: [], unknownTypes: [], unconfirmedBadLines: [], ignoredDiscardLines: [],
+        selfCheck: { pass: false, checks: {}, skipped: true, reason: 'no-legacy-ledger' }, legacyViewCounts: {},
+        phase: st.ok ? st.phase : 'failed', ...info,
+      };
+    }
+    return p;
+  }
   const st = readPhase(p.paths.stateFile, fsImpl);
   const info = rollbackInfo(p.paths, fsImpl);
   let sourceExists = false;

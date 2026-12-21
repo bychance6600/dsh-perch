@@ -1709,6 +1709,7 @@ window.__ModuleLoader__.load({
           if (!alive.current || seq.current !== mine) return;
           if (deniedOf(d)) { denySt(); return; }
           if (d && d.ok === true) put('migration', Object.assign({}, d, { confirm: false, busy: false, msg: '' }));
+          else if (d && d.reason === 'no-legacy-ledger') put('migration', { ok: true, emptyLegacy: true, sourceExists: false, ready: false, migrated: false, badLines: [], unavailableTypes: [], counts: {}, msg: '' });
           else put('migration', Object.assign({}, sec.migration && typeof sec.migration === 'object' ? sec.migration : {}, { fail: true }));
         });
       }
@@ -2123,11 +2124,12 @@ window.__ModuleLoader__.load({
           const migNodes = [];
           if (m) {
             if (m.fail) migNodes.push(note('旧版迁移状态没读出来，稍后再试'));
+            else if (m.emptyLegacy === true || m.sourceExists === false) migNodes.push(note('没有找到旧版账本，这里不用迁移。'));
             else if (m.migrated) migNodes.push(note('旧版数据已经迁到新账本。新账本里开始写入后就不能退回，只能向前。'));
             else if (m.ready) migNodes.push(note('可以迁移：旧事件 ' + String(counts.validEvents ?? 0) + ' 条，日记 ' + String(counts.diaryFiles ?? 0) + ' 篇，世界书 ' + String(counts.worldbookEnabled ?? 0) + ' 条；系统流水不进新账。'));
             else migNodes.push(note('旧版事件 ' + String(counts.migratedOld ?? 0) + ' 条可迁，系统流水 ' + String(counts.skippedMeta ?? 0) + ' 条不进新账；坏行 ' + String(counts.badLines ?? 0) + ' 条，旧事件类型 ' + String(counts.unavailableTypes ?? 0) + ' 种还没对上。'));
             if (bad.length > 0) migNodes.push(h('ul', { className: 'perch-set-list perch-mig-badlines' }, bad.slice(0, 20).map((b) => h('li', { key: 'bad-' + b.line, className: 'perch-set-item' }, '第 ' + String(b.line) + ' 行：' + String(b.why || '坏行')))));
-            if (m.phase && !m.migrated) migNodes.push(note('当前状态：' + String(m.phase)));
+            if (m.phase && !m.migrated && m.emptyLegacy !== true && m.sourceExists !== false) migNodes.push(note('当前状态：' + String(m.phase)));
           }
           return h('div', { className: 'perch-set-extra' },
             note('旧版迁移：旧账只读不动，新账另写；先看预览和本机核对，过关才切换。'),

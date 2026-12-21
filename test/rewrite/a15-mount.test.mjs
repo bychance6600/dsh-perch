@@ -11,7 +11,7 @@ import { validateEvent } from '../../src/event.js';
 import { createRoomStore } from '../../src/roomtx.js';
 import { planDay, claimIdOf } from '../../src/schedulehost.js';
 import { resolveSchedulePolicy } from '../../src/scheduler.js';
-import { TICK_INTERVAL_MS } from '../../src/wakeruntime.js';
+import { TICK_INTERVAL_MS, createFallbackUserMessage } from '../../src/wakeruntime.js';
 
 const off = () => {};
 const SID = 'her-s1', INST = 'inst-a15-mount', DATE = '2026-12-20';
@@ -110,14 +110,25 @@ test('A15 挂载行为：真实 apply 建 runtime + 60s unref timer；tick 真�
   assert.equal(h.agent.calls.length, 1, 'dispose 后不再 followup');
 });
 
-test('A15 挂载行为：createUserMessage 拿不到 → 不伪造；tick skip host-unavailable，不领取不写账不发消息', async (t) => {
+test('A15 挂载行为：宿主没暴露 createUserMessage（rc.4 真机）→ 走同形冻结兜底消息，tick 照常领取并 followup', async (t) => {
   const h = await mount(t, { withFactory: false });
   const [timer] = [...h.clock.byId.values()];
   assert.equal(timer.ms, TICK_INTERVAL_MS);
   assert.doesNotThrow(() => timer.fn(), 'tick 回调不抛');
   await flush();
-  assert.equal(readEvents(h.file).length, 0, '没有消息工厂：不领取、不写任何事件');
-  assert.equal(h.agent.calls.length, 0, '不调 followup');
+  const events = readEvents(h.file);
+  assert.deepEqual(events.map((e) => e.type), ['wake-opportunity', 'wake-context-selected'], '兜底工厂下领取/上下文照常落账');
+  assert.equal(events.some((e) => /wake-outcome/.test(e.type)), false, '等待 whenIdle 落定前不写 outcome');
+  assert.equal(h.agent.calls.length, 1, 'followup 只发一次');
+  const msg = h.agent.calls[0];
+  assert.equal(msg.role, 'user');
+  assert.equal(typeof msg.id, 'string'); assert.ok(msg.id.length >= 16, '兜底消息有唯一 id');
+  assert.deepEqual(msg.content, [{ type: 'text', text: '这一轮是你自己的。' }]);
+  assert.deepEqual(msg.source, { kind: 'perch-wake' });
+  assert.equal(Object.isFrozen(msg) && Object.isFrozen(msg.content) && Object.isFrozen(msg.content[0]) && Object.isFrozen(msg.source), true, '兜底消息深冻结同宿主');
+  const m2 = createFallbackUserMessage({ content: [{ type: 'text', text: '二' }], source: { kind: 'perch-wake' } });
+  assert.notEqual(m2.id, msg.id, '每次新 id');
+  assert.equal(createFallbackUserMessage(null), null);
   h.dispose();
   assert.deepEqual(h.clock.cleared, [timer.id]);
 });

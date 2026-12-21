@@ -188,6 +188,16 @@ test('旧版迁移入口：预览坏行、二次确认丢弃、开始迁移、�
   assert.equal(btn(section(el, 'data'), '退回旧账本'), null, '退回后不再提供退回按钮');
 });
 
+test('旧版迁移入口：空数据根显示不用迁移，不显示读取失败与状态阶段', async () => {
+  const mf = mkFetch({ '/perch/api/migrate': () => J({ ok: true, emptyLegacy: true, sourceExists: false, ready: false, migrated: false, targetExists: false, badLines: [], unknownTypes: [], counts: {} }) });
+  const B = boot(mf.fetchImpl); const el = await B.enterSettings();
+  const dt = text(section(el, 'data'));
+  assert.ok(dt.includes('没有找到旧版账本，这里不用迁移。'), dt);
+  assert.equal(dt.includes('旧版迁移状态没读出来'), false);
+  assert.ok(!dt.includes('当前状态：'));
+  assert.equal(btn(section(el, 'data'), '开始迁移旧版数据'), null, '空根不显示迁移按钮');
+});
+
 test('主人纠正入口：别名带入/确认/拒绝；记录更正二次确认才追加', async () => {
   const aliasPosts = [], amendPosts = [];
   const mf = mkFetch({
