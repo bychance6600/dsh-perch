@@ -78,7 +78,7 @@ The ledger is the evidence layer. Memory is the replay result. Outbound text als
 
 ![Multi-model collaboration and acceptance](docs/promo/diagrams/collaboration.svg)
 
-This package records the real collaboration behind the promotion assets. Codex / astra 6.3 handled UI, visual work, and copy. The blueprint owner handled contract-setting, acceptance, and merge. S4 used independent tickets from gpt-6.3-astra and gemini-4-neon. The migration tool was exercised against two anonymous copies, with all five gate categories passing independently. This describes the delivery process. It does not claim broader host support or unfinished product capabilities.
+This package records the real collaboration behind the promotion assets. Codex / astra 6.3 handled UI, visual work, and copy. The blueprint owner handled contract-setting, acceptance, and merge. S4 used independent tickets from gpt-6.3-astra and gemini-4-neon. The five-class migration gate applies only to the migration calibration on two anonymous copies, not to every UI change; regular changes pass the gate plus dual-model S4 review. The migration tool was exercised against two anonymous copies, with all five gate categories passing independently. This describes the delivery process. It does not claim broader host support or unfinished product capabilities.
 
 ## 🔁 Migration and upgrade
 
@@ -102,7 +102,7 @@ Read [`docs/迁移指南.md`](docs/迁移指南.md) and [`docs/迁移-切换手�
 - [Long-form copy](docs/promo/promo-long.md) is for a product post or release note.
 - [Short-form copy](docs/promo/promo-short.md) is for a feed, forum, or changelog summary.
 - [Social card](docs/promo/social-card.svg) is for repository previews and sharing.
-- [Archify diagrams](docs/promo/diagrams/) contain the source JSON, HTML, SVG exports, and receipts.
+- [Archify diagrams](docs/promo/diagrams/) contain the source JSON, HTML, and SVG exports.
 
 ## 📚 Documentation
 
