@@ -1,115 +1,92 @@
-# 🐦 dsh-perch — Give DSH a person who grows from an event stream
+# 🐦 dsh-perch
 
-<p align="center">
-  <img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" />
-  <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" />
-  <img src="https://img.shields.io/badge/release-v1.0.0--rc.1-6a5acd" alt="release candidate" />
-  <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" />
-</p>
+**When you change the model, do you have to start meeting her again?**
 
-[简体中文](README.md) · **English**
+<p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch share card: switch models, she is still herself" /></a></p>
 
-## 🌌 Hero
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.0--rc.1-6a5acd" alt="release candidate" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
-**She is not an assistant or a role-play preset.** Her experiences are recorded in an append-only event ledger. Memory, relationships, and the star map are derived by replaying those events. Changing the model does not replace the person that has grown here.
+<p align="center"><strong>Append-only ledger</strong>　·　<strong>Switch models, keep her</strong>　·　<strong>Auditable permissions and sources</strong></p>
 
-<p align="center">
-  <img src="docs/promo/screenshots/hero-home.webp" width="100%" alt="Perch home panel rendered with synthetic data" />
-</p>
-
-> This screenshot comes from the implemented UI at `cb77c7b3`. It shows the first-use empty state. Dates, counts, and events are synthetic.
-
-## 🧭 Positioning
-
-| What it gives you | How this release does it |
-| --- | --- |
-| One factual source | `events.jsonl` is append-only. Derived state can be rebuilt from events |
-| Memory and relationships | Sourced derived records, relationship signals, and an authorized graph view |
-| One workspace | Home, today, memory graph, star map, and settings in the DSH panel |
-| Reviewable boundaries | Normalize inbound material, constrain writes by trust × zone, filter reads by audience / grants |
-
-There is no personality settings menu. No sliders, affinity score, or persona prompt box. A message starts as something she heard. A judgment needs its source.
-
-## 🖼 Images and captions
-
-<p align="center">
-  <img src="docs/promo/screenshots/hero-sky.webp" width="100%" alt="Star map view rendered with synthetic data" />
-</p>
-
-**The hero** shows the implemented home panel and the star-map entry point. The 3,680 events, 16 people, and 18 entities in this image are anonymous synthetic data for layout only.
-
-![Event to derived memory flow](docs/promo/diagrams/growth.svg)
-
-**How she grows** Events are appended first. Deterministic replay then derives memory, relationship signals, and the star map. The diagram is structural and contains no personal ledger material.
-
-![Nine layers and permission boundary](docs/promo/diagrams/boundaries.svg)
-
-**Nine layers and permission boundary** The image expands the relevant path. Unauthorized material is filtered before reads. Untrusted text cannot write directly to personality or rules.
-
-## ⚡ Quick start
-
-1. Prepare DSH `>=0.2.0-rc.1` and Node `>=22`.
-2. Install `dsh-perch` into a DSH profile and restart the host.
-3. Open the Perch panel and start from Today. The host and plugin create the data directory under their normal rules.
+<p align="center"><a href="README.md">简体中文</a>　·　<a href="https://github.com/bychance6600/dsh-perch">Open the repository</a>　·　<a href="https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html">Open the interactive tour</a></p>
 
 ```bash
 npm install dsh-perch
 ```
 
-The default shape is a DSH session. QQ, Bilibili, Douyin, video, and voice are optional integrations whose availability depends on the host and local runtime assets. The package keeps all dependency fields empty.
+Prepare DSH `>=0.2.0-rc.1` and Node `>=22`, install the plugin, and restart the host. The default path starts in a DSH session. QQ, browsing, and voice are optional entry points shaped by the host and local assets.
 
-Test baseline (measured on this Windows machine): `node --test` 3875 total / 3872 pass / 1 environment red (legacy qq-channel symlink EPERM, absent on Linux CI) / 2 skipped (4 more skipped where ffmpeg is absent); `node tools/test-rewrite.mjs` 2036 total / 2035 pass / 0 fail / 1 skipped.
+## She is not a prompt
 
-## 🏗 Architecture and permissions
+Many AI products hide “who she is” inside a prompt. dsh-perch keeps experience in a local append-only event stream. What she said, what she saw, and when she changed her mind retain their sources. The model can change. The room can change. What happened here remains.
 
-```mermaid
-flowchart LR
-  A[Events / channels / tools] --> B[Normalize inbound]
-  B --> C[Write and access gates]
-  C --> D[events.jsonl append-only]
-  D --> E[Deterministic replay]
-  E --> F[Memory / relationships / star map]
-  F --> G[Authorized read-only view]
-```
+This is not a chat transcript with a new label. Facts are append-only. Memory and relationships are rebuildable projections. There are no personality sliders, affinity scores, or “you are a gentle…” prompt boxes. Her shape can only grow from experience.
 
-![Architecture and permission boundary](docs/promo/diagrams/boundaries.svg)
+## See her growing
 
-The ledger is the evidence layer. Memory is the replay result. Outbound text also passes an output check, and secrets are blocked from leaving. The tool surface cannot change its own rules or read outside the current grant.
+The star map carries the feeling of someone moving forward with a past. Dates, events, people, and entities in the images are anonymous synthetic data.
 
-## 🤝 Multi-model collaboration
+<p align="center"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/star-map.webp" width="100%" alt="Star-map workspace rendered with synthetic data" /></p>
 
-![Multi-model collaboration and acceptance](docs/promo/diagrams/collaboration.svg)
+The next four views come from one synthetic tour. They show the density of pages that can be opened, inspected, and followed back to evidence.
 
-This package records the real collaboration behind the promotion assets. Codex / astra 6.3 handled UI, visual work, and copy. The blueprint owner handled contract-setting, acceptance, and merge. S4 used independent tickets from gpt-6.3-astra and gemini-4-neon. The five-class migration gate applies only to the migration calibration on two anonymous copies, not to every UI change; regular changes pass the gate plus dual-model S4 review. The migration tool was exercised against two anonymous copies, with all five gate categories passing independently. This describes the delivery process. It does not claim broader host support or unfinished product capabilities.
+<p align="center"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/today.webp" width="49%" alt="Today page with timestamped events and evidence labels" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/entities.webp" width="49%" alt="Entities page with people, impressions, and self records" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/settings.webp" width="49%" alt="Settings page with environment controls and permission labels" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/home.webp" width="49%" alt="Perch home workspace under the night sky" /></p>
 
-## 🔁 Migration and upgrade
+Want to click through it? [Open the online / local interactive tour](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html). Its top bar switches between Home, Today, Entities, Settings, and Star map. Every record is synthetic.
 
-![Optional migration route](docs/promo/diagrams/migration.svg)
+## How she grows
 
-Migration is an optional upgrade route. It starts from a read-only copy and evaluates coverage, semantic hashes, provenance, retrieval, and continuity. A failed gate writes nothing. A new ledger is writable only after `verified` and a passed self-check. Once new events exist, the safe path is forward progress.
+A small change of mind is enough to show the mechanism. She first records a guess that winter means no water birds. In the afternoon, she sees them by the footbridge. At night, she says, “I changed my mind.” Those events do not become one polished summary. They remain events. Memory, relationship signals, and the star map are replayed from them. You can follow a judgment back to its words and see what made it change.
 
-Read [`docs/迁移指南.md`](docs/迁移指南.md) and [`docs/迁移-切换手册-实例级状态机.md`](docs/迁移-切换手册-实例级状态机.md) before attempting a real migration. This package contains no real user data.
+![Event to derived memory](https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/diagrams/growth.svg)
 
-## 🚧 Known boundaries
+The event stream is `events.jsonl`, append-only. Derived results can be discarded and rebuilt. The ledger is the evidence layer, not a second mutable story.
 
-- `1.0.0-rc.1` is a release candidate. Reset and complete deletion are not open yet.
-- ASR currently exposes prepare, cancel, and status. The host has no uninstall interface and no voiceprint installation interface.
-- Voice, video, external channels, and host capabilities depend on local conditions. Missing pieces degrade or show status.
-- The baseline retains one Windows symbolic-link environment red. This branch adds no new failures. The result is not described as fully green.
-- Star-map and graph views are subject to authorization, quotas, and host capabilities. All numbers in the promotion images are synthetic.
+## Permission before polish
 
-## 📦 Promotion assets and interactive source
+The memory graph and star map show only what the current grant can see. Writes are bounded by the source trust level and target zone. Untrusted text cannot directly change personality or rules, and outbound text goes through an output check.
 
-- [Interactive HTML source](docs/promo/interactive-demo.html) switches between Home and Star map locally.
-- [Long-form copy](docs/promo/promo-long.md) is for a product post or release note.
-- [Short-form copy](docs/promo/promo-short.md) is for a feed, forum, or changelog summary.
-- [Social card](docs/promo/social-card.svg) is for repository previews and sharing.
-- [Archify diagrams](docs/promo/diagrams/) contain the source JSON, HTML, and SVG exports.
+![Nine layers and permission boundary](https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/diagrams/boundaries.svg)
 
-## 📚 Documentation
+Security is not a badge in the corner. It is the path from inbound material through ledger and projections to the view. The full boundary diagram appears once here. Its SVG and interactive source remain in `docs/promo/diagrams/`.
 
-See [`docs/使用指南.md`](docs/使用指南.md), [`docs/INDEX.md`](docs/INDEX.md), and [`docs/迁移指南.md`](docs/迁移指南.md) for deeper details. Read [`AGENTS.md`](AGENTS.md) before contributing.
+## How it was made
 
-## 📄 License
+This was not a showcase page finished by one model. Codex / astra 6.3 handled UI, visual work, and copy. The blueprint owner handled contract-setting, acceptance, and merge. S4 used independent tickets from gpt-6.3-astra and gemini-4-neon. The migration tool's five gates are for migration calibration only, exercised against two anonymous copies and kept independent.
 
-MIT. Keep the license and copyright notice when redistributing.
+![Multi-model collaboration and acceptance](https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/diagrams/collaboration.svg)
+
+The workflow has boundaries too. It describes how this delivery was checked. It does not claim broader host support or unfinished product capabilities.
+
+## Optional migration upgrade
+
+Start from a read-only copy. Check coverage, semantic hashes, provenance, retrieval, and continuity for migration calibration. A failed gate stops before writing the candidate ledger. A new ledger becomes writable only after self-check and `verified`. Once new events exist, the safe direction is forward.
+
+![Optional migration route](https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/diagrams/migration.svg)
+
+This is an optional upgrade route, not the default install step. Read [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md) and [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移-切换手册-实例级状态机.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移-切换手册-实例级状态机.md) before starting.
+
+## What rc.1 does not do yet
+
+- `1.0.0-rc.1` is still a release candidate. Reset and complete deletion are not open yet.
+- ASR exposes prepare, cancel, and status only. The host has no uninstall interface and no voiceprint installation interface.
+- Migration gates are for migration calibration only. They are not a daily quality score or a capability promise.
+- The baseline is `node --test` 3875 total, 3872 pass, 1 Windows symbolic-link environment red, and 2 skipped. Release check says “no new failures”, not “fully green”.
+
+## Promotion and sharing
+
+This card is for GitHub Social Preview, the opening of an article, and a product intro.
+
+<p align="center"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch share card" /></p>
+
+- [Long copy](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/promo-long.md) is for a release note or product article.
+- [Short copy](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/promo-short.md) is for a feed, forum, or video description.
+- [Interactive tour](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html) is for live demos and defaults to synthetic data.
+- `docs/promo/platform/` keeps platform artwork for Bilibili, Zhihu, Xiaohongshu, and GitHub.
+- `docs/promo/social-card.svg` and `social-card.png` are fallbacks where WebP is unavailable.
+
+## Docs and license
+
+See [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md), [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/INDEX.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/INDEX.md), and [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md). MIT. Keep the license and copyright notice when redistributing.
+
+<p align="center"><em>Give her a room. Let experience do the talking.</em></p>
