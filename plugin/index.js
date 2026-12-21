@@ -62,6 +62,7 @@ import { L2_WIRE_SECTIONS } from '../src/l2wirepresent.js';
 import { filterVisible } from '../src/visibility.js';
 import { queryPeriodFromConfig } from '../src/queryperiod.js';
 import { worldSettingsOf, localDayOf } from '../src/worldsettings.js';
+import { createWorldLook } from '../src/worldlook.js';
 export { runQueryPeriod, queryPeriodFromConfig } from '../src/queryperiod.js';
 export { loadVectorAsset } from '../src/vectorasset.js';
 import { AFFECT_TYPES } from '../src/affect.js';
@@ -738,6 +739,11 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
   try { world = worldSettingsOf(c); } catch { world = { ok: false, source: 'file', worldEnabled: false, lookQuota: 0, lookWindow: undefined, lookBlacklist: { keywords: [], uploaders: [] }, lookDayLocal: false }; }
   const worldFromSettings = world.source === 'file' || world.source === 'memory';
   const lookDay = typeof c.lookDay === 'string' ? c.lookDay : (worldFromSettings ? localDayOf(Date.now()) : new Date().toISOString().slice(0, 10));
+  // 看世界默认运行时：真实安装没有注入 look → 用只读采集器（B 站公开只读接口走全局 fetch；抖音待命，不冒充成功）。
+  let defaultLook = null;
+  try {
+    if (typeof c.look !== 'function') defaultLook = createWorldLook({ fetchImpl: typeof c.fetchImpl === 'function' ? c.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined) });
+  } catch { defaultLook = async () => ({ ok: false, why: 'not-configured' }); }
   return {
     file: c.ledgerFile,
     indexFile: c.indexFile ?? (c.ledgerFile ? c.ledgerFile + '.idem.jsonl' : ''),
@@ -775,7 +781,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
     onStickerUsed: typeof c.onStickerUsed === 'function' ? c.onStickerUsed : undefined,
     channelCaps: { sticker: c.capabilities?.sticker === true },
     recallTaintRefs: [],
-    look: fn('look', async () => ({ ok: false })),
+    look: fn('look', defaultLook ?? (async () => ({ ok: false, why: 'not-configured' }))),
     lookState: lookMemo ? lookMemo.state : c.lookState,
     lookDay,
     worldEnabled: world.worldEnabled === false ? false : undefined,
