@@ -747,6 +747,8 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   const hostIn = plainObj(c.host) ? c.host : {};
   const defaultHost = {};
   if (typeof hostIn.workspaceRoot !== 'string' && typeof c.workspaceRoot === 'string' && c.workspaceRoot !== '') defaultHost.workspaceRoot = ws;
+  // perch_hear 允许最多 25MB 的音频；默认 runtime 的 256KB 上限会把正常语音文件误判成读不出来。
+  if (typeof hostIn.maxBytes !== 'number' || !Number.isFinite(hostIn.maxBytes)) defaultHost.maxBytes = 25 * 1024 * 1024;
   if (typeof hostIn.fetchImpl !== 'function' && (c.capabilities?.web === true || typeof c.fetchImpl === 'function') && typeof (c.fetchImpl ?? globalThis.fetch) === 'function') defaultHost.fetchImpl = c.fetchImpl ?? globalThis.fetch;
   const rt = createToolRuntime({ host: { ...defaultHost, ...hostIn } });
   const pullForTool = async (url, opts) => {
