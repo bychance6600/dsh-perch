@@ -783,7 +783,8 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     workspaceRoot: ws,
     capabilities: { web: c.capabilities?.web === true, files: c.capabilities?.files === true },
     authorized: c.authorized !== false,
-    budgetOk: c.budgetOk === true,
+    // 看/听属高成本操作：真实安装里由世界设置的总闸作为预算许可；嵌入调用仍须显式 c.budgetOk===true。
+    budgetOk: c.budgetOk === true || (worldFromSettings && world.worldEnabled === true),
     send: typeof c.send === 'function' ? c.send : (payload) => hostSend(qqState, c, payload),
     pull: fn('pull', pullForTool),
     hear: fn('hear', (hostMedia && typeof hostMedia.hear === 'function') ? hostMedia.hear : rt.hear),
