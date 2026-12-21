@@ -709,9 +709,27 @@ function lookAudienceOf(c) {
 
 function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
   const c = config || {};
-  const ws = c.workspaceRoot ?? '.';
+  // workspaceRoot 兼容两种约定：数据根（工具按 <root>/workspace 判断越界，单测用）与真实配置里直接给 <root>/workspace 叶子目录。
+  const rawWs = c.workspaceRoot ?? '.';
+  const wsAbs = typeof rawWs === 'string' && rawWs !== '' ? path.resolve(rawWs) : null;
+  const wsLeaf = wsAbs !== null && path.basename(wsAbs) === 'workspace';
+  const ws = wsLeaf ? path.dirname(wsAbs) : rawWs; // 给 isInsideWorkspace / cursor 的根（其下应有 workspace/）
+  const wsBase = wsLeaf ? wsAbs : rawWs; // 相对路径基准：真实配置直接落在 workspace 叶子内
   const fn = (key, fallback) => (typeof c[key] === 'function' ? c[key] : fallback);
-  const rt = createToolRuntime({ host: c.host });
+  // 看世界·读文字/读文件默认运行时：真实安装的 config 通常只有 capabilities/workspaceRoot，没有显式 host。
+  // 这里用宿主全局 fetch + workspaceRoot 兜底（显式 c.host 优先）；视频/音频拉取仍只走显式注入，避免把网页 HTML 当视频字幕记成「看过」。
+  const hostIn = plainObj(c.host) ? c.host : {};
+  const defaultHost = {};
+  if (typeof hostIn.workspaceRoot !== 'string' && typeof c.workspaceRoot === 'string' && c.workspaceRoot !== '') defaultHost.workspaceRoot = ws;
+  if (typeof hostIn.fetchImpl !== 'function' && (c.capabilities?.web === true || typeof c.fetchImpl === 'function') && typeof (c.fetchImpl ?? globalThis.fetch) === 'function') defaultHost.fetchImpl = c.fetchImpl ?? globalThis.fetch;
+  const rt = createToolRuntime({ host: { ...defaultHost, ...hostIn } });
+  const pullForTool = async (url, opts) => {
+    try {
+      const op = opts && typeof opts.operation === 'string' ? opts.operation : 'text';
+      if (op !== 'text') return { ok: false, why: 'not-configured', message: '视频和音频拉取还没有接入' };
+      return await rt.pull(url, opts);
+    } catch { return { ok: false, why: 'pull-failed', message: '现在拉不了' }; }
+  };
   const reader = readerForRequest(null, c)?.reader ?? { viewer: 'guest', instanceId: 'dsh-perch' };
   return {
     file: c.ledgerFile,
@@ -725,13 +743,13 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
     authorized: c.authorized !== false,
     budgetOk: c.budgetOk === true,
     send: typeof c.send === 'function' ? c.send : (payload) => hostSend(qqState, c, payload),
-    pull: fn('pull', rt.pull),
+    pull: fn('pull', pullForTool),
     hear: fn('hear', rt.hear),
     readFile: fn('readFile', rt.readFile),
     readBytes: fn('readBytes', rt.readBytes),
     turnId: typeof c.turnId === 'string' ? c.turnId : undefined,
     audience: lookAudienceOf(c),
-    resolvePath: fn('resolvePath', (p) => path.resolve(ws, p)),
+    resolvePath: fn('resolvePath', (p) => path.resolve(wsBase, p)),
     ownerId: c.ownerId ?? null,
     channel: c.channel ?? 'default',
     accountId: c.accountId ?? qqState?.accountId,
