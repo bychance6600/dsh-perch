@@ -39,7 +39,7 @@ import { readHealth, restartChannel, readRestartStatus, readHelpSteps } from '..
 import { aboutInfo, buildDiagnosticPreview, exportDiagnosticBundle, issueNewUrl } from '../src/aboutfeedback.js';
 import { createLoginManager } from '../src/loginmanager.js';
 import { redactUrl } from '../src/sourcecollect.js';
-import { assetsStatus, listStickers, importSticker, deleteSticker, STICKER_RULES } from '../src/settingsapi.js';
+import { assetsStatus, speechAssetAction, listStickers, importSticker, deleteSticker, STICKER_RULES } from '../src/settingsapi.js';
 import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
 import { buildIdentityDoc } from '../src/capabilities.js';
 import { formatTimeLine } from '../src/timenow.js';
@@ -1385,9 +1385,17 @@ function stickerDeleteHandler(x) {
   const why = r && typeof r.why === 'string' ? r.why : 'io';
   return reply(why === 'not-found' ? 404 : why === 'io' ? 500 : 400, { ok: false, why });
 }
-function assetsStatusHandler(x) {
-  const c = cfgOf(x.config); const r = assetsStatus({ config: c, fsImpl: c.fsImpl });
+function assetsStatusHandler(x, speechService) {
+  const c = cfgOf(x.config); const r = assetsStatus({ config: c, fsImpl: c.fsImpl, speechService });
   return r && r.ok === true ? reply(200, r) : reply(500, { ok: false, why: 'io' });
+}
+function speechAssetHandler(x, speechService) {
+  const b = plainObj(x.body) ? x.body : {};
+  return speechAssetAction({ speechService, key: b.key, action: b.action }).then((r) => {
+    if (r && r.ok === true) return reply(200, r);
+    const why = r && typeof r.why === 'string' ? r.why : 'io';
+    return reply(why === 'bad-args' ? 400 : why === 'unsupported' || why === 'unavailable' ? 409 : 500, { ok: false, why });
+  });
 }
 const GOVERNANCE_COMPONENT = 'governance';
 
@@ -1708,7 +1716,10 @@ function mount(ctx, config = {}) {
     add(STICKERS_PATH, 'GET', stickersListHandler);
     add(STICKER_IMPORT_PATH, 'POST', stickerImportHandler);
     add(STICKER_DELETE_PATH, 'POST', stickerDeleteHandler);
-    add(ASSETS_STATUS_PATH, 'GET', assetsStatusHandler);
+    add(ASSETS_STATUS_PATH, 'GET, POST', (x) => {
+      let speechService = null; try { speechService = ctx.get?.('speechToText') ?? null; } catch { /* optional host service */ }
+      return x.req.method === 'POST' ? speechAssetHandler(x, speechService) : assetsStatusHandler(x, speechService);
+    });
   } catch { /* registration failure never propagates */ }
   let tools = null;
   try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }

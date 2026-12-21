@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { createLoginManager } from '../../src/loginmanager.js';
-import { assetsStatus, listStickers, importSticker, deleteSticker, STICKER_RULES } from '../../src/settingsapi.js';
+import { assetsStatus, speechAssetAction, listStickers, importSticker, deleteSticker, STICKER_RULES } from '../../src/settingsapi.js';
 import { removeSticker, loadStickerLibrary } from '../../src/stickerstore.js';
 import { apply } from '../../plugin/index.js';
 // core-207：设置页数据接口（loginmanager + settingsapi + removeSticker + 8 条 owner 路由）。
@@ -16,8 +16,9 @@ async function call(rt, method, body, peer) {
   return { s: res.statusCode, h: res.headers, t: res.body || '', j: res.body ? JSON.parse(res.body) : null };
 }
 const GUEST = { authenticated: true, viewer: 'guest', instanceId: 'g1' }, UNAUTH = { authenticated: false, viewer: 'owner', instanceId: 'x' };
-function host(config = {}) {
-  const routes = [], ctx = { webServer: { register(r) { routes.push(r); return () => {}; } }, effect(fn) { fn(); } };
+const OWNER = { authenticated: true, viewer: 'owner', instanceId: 'o1' };
+function host(config = {}, speechService = null) {
+  const routes = [], ctx = { webServer: { register(r) { routes.push(r); return () => {}; } }, effect(fn) { fn(); }, get: (name) => name === 'speechToText' ? speechService : null };
   apply(ctx, config);
   return { routes, m: Object.fromEntries(routes.map((r) => [r.path, r])) };
 }
@@ -109,11 +110,27 @@ test('assetsStatus：ffmpeg env/bundled/缺失、detail 无绝对路径；asr/vo
   const c = assetsStatus({ config: { env: { PATH: '', PATHEXT: '.EXE' }, appDir: path.join(dir, 'empty') } });
   assert.deepEqual([item(c, 'ffmpeg').available, item(c, 'ffmpeg').detail, 'source' in item(c, 'ffmpeg')], [false, '看视频用不了', false]); noLeak(c, dir, 'empty'); assert.equal(assetsStatus().ok, true);
 });
+test('speech assets：宿主快照反映 SenseVoice phase；prepare/cancel 只走宿主公开接口', async () => {
+  let phase = 'unprepared'; const calls = [];
+  const service = {
+    snapshot() { return { selection: { providerId: 'sensevoice-local' }, providers: [{ id: 'sensevoice-local', preparation: { phase } }] }; },
+    prepare(id) { calls.push(['prepare', id]); phase = 'downloading'; },
+    async cancelPreparation(id) { calls.push(['cancel', id]); phase = 'cancelled'; },
+  };
+  const before = assetsStatus({ speechService: service }), item = (r, k) => r.items.find((x) => x.key === k);
+  assert.deepEqual([item(before, 'asr').available, item(before, 'asr').phase, item(before, 'asr').installable, item(before, 'asr').removable], [false, 'unprepared', true, false]);
+  assert.deepEqual(await speechAssetAction({ speechService: service, key: 'asr', action: 'prepare' }), { ok: true, state: 'preparing' });
+  const pending = assetsStatus({ speechService: service }); assert.deepEqual([item(pending, 'asr').phase, item(pending, 'asr').detail], ['downloading', '语音模型正在准备']);
+  assert.deepEqual(await speechAssetAction({ speechService: service, key: 'asr', action: 'cancel' }), { ok: true, state: 'cancelled' });
+  phase = 'ready'; assert.equal(item(assetsStatus({ speechService: service }), 'asr').available, true);
+  assert.deepEqual(calls, [['prepare', 'sensevoice-local'], ['cancel', 'sensevoice-local']]);
+  assert.deepEqual(await speechAssetAction({ speechService: service, key: 'voiceprint', action: 'prepare' }), { ok: false, why: 'unsupported' });
+});
 const NEW_ROUTES = [
   ['/perch/api/login/status', 'GET', 'GET', 'POST'], ['/perch/api/login/bilibili/begin', 'POST', 'POST', 'GET'],
   ['/perch/api/login/bilibili/cancel', 'POST', 'POST', 'GET'], ['/perch/api/login/douyin/open', 'POST', 'POST', 'GET'],
   ['/perch/api/stickers', 'GET', 'GET', 'POST'], ['/perch/api/stickers/import', 'POST', 'POST', 'GET'],
-  ['/perch/api/stickers/delete', 'POST', 'POST', 'GET'], ['/perch/api/assets-status', 'GET', 'GET', 'POST'],
+  ['/perch/api/stickers/delete', 'POST', 'POST', 'GET'],
 ];
 test('路由：34 条；8 条 owner only 401/403、405+Allow、no-store；登录/表情/资产全链路无凭据无路径', async (t) => {
   const dir = tmp(t), { routes, m } = host({ settingsRoot: dir });
@@ -172,4 +189,13 @@ test('路由：34 条；8 条 owner only 401/403、405+Allow、no-store；登录
   assert.equal((await call(h.m[P], 'GET')).j.items.length, 0);
   const as = await call(h.m['/perch/api/assets-status'], 'GET');
   assert.equal(as.s, 200); assert.deepEqual(as.j.items.map((x) => x.key), ['ffmpeg', 'asr', 'voiceprint']); noLeak(as, dir);
+  let phase = 'unprepared'; const speech = { snapshot: () => ({ selection: { providerId: 'sensevoice-local' }, providers: [{ id: 'sensevoice-local', preparation: { phase } }] }), prepare() { phase = 'downloading'; }, cancelPreparation: async () => { phase = 'cancelled'; } };
+  const hs = host({ settingsRoot: dir }, speech), status = await call(hs.m['/perch/api/assets-status'], 'GET');
+  assert.deepEqual([status.j.items[1].phase, status.j.items[1].installable, status.j.items[1].removable], ['unprepared', true, false]);
+  assert.deepEqual((await call(hs.m['/perch/api/assets-status'], 'GET', undefined, GUEST)).j, { ok: false, reason: 'forbidden' });
+  assert.deepEqual((await call(hs.m['/perch/api/assets-status'], 'POST', { key: 'asr', action: 'prepare' }, GUEST)).j, { ok: false, reason: 'forbidden' });
+  const prep = await call(hs.m['/perch/api/assets-status'], 'POST', { key: 'asr', action: 'prepare' }, OWNER); assert.deepEqual([prep.s, prep.j], [200, { ok: true, state: 'preparing' }]);
+  const cancel = await call(hs.m['/perch/api/assets-status'], 'POST', { key: 'asr', action: 'cancel' }, OWNER); assert.deepEqual([cancel.s, cancel.j], [200, { ok: true, state: 'cancelled' }]);
+  const unsupported = await call(hs.m['/perch/api/assets-status'], 'POST', { key: 'voiceprint', action: 'prepare' }, OWNER); assert.deepEqual([unsupported.s, unsupported.j], [409, { ok: false, why: 'unsupported' }]);
+  const wrong = await call(hs.m['/perch/api/assets-status'], 'DELETE', undefined, OWNER); assert.deepEqual([wrong.s, wrong.h.allow], [405, 'GET, POST']);
 });

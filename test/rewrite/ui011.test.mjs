@@ -134,3 +134,24 @@ test('登录/QQ/表情/资产/数据/其它 + 设置页不再含自检区', asyn
   assert.ok(!mf.calls.some((c) => ['/perch/api/health', '/perch/api/restart', '/perch/api/restart-status', '/perch/api/help'].includes(c.url.split('?')[0])), '设置页不拉自检/重启/求助');
   assert.ok(!text(el).includes('评价'));
 });
+
+test('运行资产：ASR 准备调用宿主并刷新状态；不伪装卸载；声纹能力缺失时明确说明', async () => {
+  let phase = 'unprepared';
+  const assetRows = () => [
+    { key: 'ffmpeg', label: 'ffmpeg', available: true, detail: '随包' },
+    { key: 'asr', label: '语音转写', available: phase === 'ready', phase, installable: true, removable: false, detail: phase === 'ready' ? 'ok' : '听不了语音' },
+    { key: 'voiceprint', label: '声纹', available: false, installable: false, removable: false, detail: '认不出谁说的' },
+  ];
+  const mf = mkFetch({
+    '/perch/api/assets-status': (c) => {
+      if (c.method === 'POST') { assert.deepEqual(c.body, { key: 'asr', action: 'prepare' }); phase = 'ready'; return J({ ok: true, state: 'preparing' }); }
+      return J({ ok: true, items: assetRows() });
+    },
+  });
+  const B = boot(mf.fetchImpl); let el = await B.enterSettings();
+  assert.ok(text(section(el, 'assets')).includes('声纹模型安装或移除接口'));
+  btn(section(el, 'assets'), '准备 ASR').props.onClick(); el = B.render(); await B.settle(); el = B.render(); await B.settle(); el = B.render();
+  assert.ok(text(section(el, 'assets')).includes('语音转写：可用') && text(section(el, 'assets')).includes('ASR 已准备好'));
+  assert.ok(!btn(section(el, 'assets'), '移除 ASR'));
+  assert.ok(mf.calls.filter((c) => c.url === '/perch/api/assets-status').length >= 2, '动作后刷新资产状态');
+});

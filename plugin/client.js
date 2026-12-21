@@ -1600,7 +1600,7 @@
         h('div', { className: 'lt-control' }, field(f), h('span', { className: 'lt-unit' }, '至'), field(nf)));
     }
     function SettingsView(props) {
-      const alive = useRef(true), seq = useRef(0);
+      const alive = useRef(true), seq = useRef(0), assetTimer = useRef(null), assetPolls = useRef(0);
       const [st, setSt] = useState({ busy: true }), [form, setForm] = useState({}), [sec, setSec] = useState({}), [imp, setImp] = useState({ scope: 'owner' }), [saving, setSaving] = useState('');
       const put = (k, v) => setSec((s) => Object.assign({}, s, { [k]: v }));
       const patch = (k, p) => setSec((s) => Object.assign({}, s, { [k]: Object.assign({}, s[k] && typeof s[k] === 'object' ? s[k] : {}, p) }));
@@ -1620,6 +1620,37 @@
         });
       }
       function loadStickers() { ld('/perch/api/stickers', 'stickers', (d) => Array.isArray(d.items) ? { items: d.items, rules: d.rules && typeof d.rules === 'object' ? d.rules : {} } : { fail: true }); }
+      function speechAssetAction(action) {
+        const current = sec.assets && Array.isArray(sec.assets.items) ? sec.assets.items : [];
+        const asr = current.find((it) => it && it.key === 'asr');
+        if (!asr || asr.busy === true) return;
+        patch('assets', { actionBusy: action, actionMessage: '' });
+        postJson('/perch/api/assets-status', { key: 'asr', action }).then((r) => {
+          if (!alive.current) return;
+          if (deniedOf(r)) { denySt(); return; }
+          if (!r || r.ok !== true) {
+            patch('assets', { actionBusy: '', actionMessage: action === 'cancel' ? '没取消成，稍后再试' : '没开始准备，稍后再试' });
+            return;
+          }
+          const message = action === 'cancel' ? '已取消准备' : r.state === 'ready' ? 'ASR 已可用' : '已开始准备 ASR';
+          patch('assets', { actionBusy: '', actionMessage: message });
+          ld('/perch/api/assets-status', 'assets', (d) => Array.isArray(d.items) ? { items: d.items } : { fail: true });
+          if (action === 'prepare' && r.state !== 'ready') { assetPolls.current = 0; pollAssets(); }
+        });
+      }
+      function pollAssets() {
+        if (!alive.current || assetPolls.current >= 600) { patch('assets', { actionMessage: '准备仍在进行，可稍后重新打开本页查看状态' }); return; }
+        assetPolls.current += 1;
+        getJson('/perch/api/assets-status').then((d) => {
+          if (!alive.current) return;
+          if (deniedOf(d)) { denySt(); return; }
+          if (!d || d.ok !== true || !Array.isArray(d.items)) { patch('assets', { actionMessage: '状态读取失败，可稍后重新打开本页查看' }); return; }
+          const items = d.items, asr = items.find((it) => it && it.key === 'asr'), phase = asr && typeof asr.phase === 'string' ? asr.phase : '';
+          setSec((s) => Object.assign({}, s, { assets: Object.assign({}, s.assets || {}, { fail: false, items, actionMessage: asr && asr.available === true ? 'ASR 已准备好' : s.assets && s.assets.actionMessage || '' }) }));
+          if (['downloading', 'checking', 'loading', 'waking', 'cancelling'].includes(phase)) assetTimer.current = setTimeout(() => { assetTimer.current = null; pollAssets(); }, 1500);
+          else if (phase === 'failed') patch('assets', { actionMessage: 'ASR 准备失败，检查网络或空间后可重试' });
+        });
+      }
       function biliBegin() { postJson('/perch/api/login/bilibili/begin', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'pending', loggedIn: false }, url: typeof r.url === 'string' ? r.url : '', key: typeof r.key === 'string' ? r.key : '', msg: '' }); else patch('login', { msg: '扫码没开始，稍后再试' }); }); }
       function biliCancel() { postJson('/perch/api/login/bilibili/cancel', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: false }, url: '', key: '', msg: '' }); else patch('login', { msg: '没取消成，稍后再试' }); }); }
       function douyinOpen() { postJson('/perch/api/login/douyin/open', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) { patch('login', { msg: '已在默认浏览器打开，完成后刷新' }); loadLogin(); } else patch('login', { msg: '没打开浏览器，稍后再试' }); }); }
@@ -1675,7 +1706,7 @@
         ld('/perch/api/assets-status', 'assets', (d) => Array.isArray(d.items) ? { items: d.items } : { fail: true });
         ld('/perch/api/about', 'about', (d) => d.info && typeof d.info === 'object' ? { info: d.info } : { fail: true });
         loadStickers();
-        return () => { alive.current = false; };
+        return () => { alive.current = false; if (assetTimer.current !== null) { clearTimeout(assetTimer.current); assetTimer.current = null; } };
       }, []);
       function loginBlock() {
         const lg = sec.login;
@@ -1720,7 +1751,16 @@
         return h('ul', { className: 'perch-set-list perch-set-assets' }, items.map((it, i) => {
           if (!it || typeof it !== 'object') return null;
           const label = typeof it.label === 'string' && it.label !== '' ? it.label : String(it.key || ''), d = typeof it.detail === 'string' && it.detail !== '' ? it.detail : '', e = typeof it.effect === 'string' && it.effect !== '' && it.effect !== d ? it.effect : '';
-          return h('li', { key: String(it.key || i), className: 'perch-set-item' }, h('span', null, label + '：' + (it.available === true ? '可用' : '不可用')), d ? h('p', { className: 'perch-note' }, d) : null, e ? h('p', { className: 'perch-note' }, e) : null);
+          const speech = it.key === 'asr' || it.key === 'voiceprint', busy = as.actionBusy === 'prepare' || as.actionBusy === 'cancel', phase = typeof it.phase === 'string' ? it.phase : '';
+          const pending = ['downloading', 'checking', 'loading', 'waking', 'cancelling'].includes(phase);
+          const controls = it.key === 'asr' && it.installable === true
+            ? h('div', { className: 'perch-actions' }, it.available === true
+              ? h('span', { className: 'perch-note' }, '宿主当前不支持移除已安装模型')
+              : pending
+                ? h('button', { type: 'button', className: 'perch-btn', disabled: busy, onClick: () => speechAssetAction('cancel') }, as.actionBusy === 'cancel' ? '正在取消…' : '取消准备')
+                : h('button', { type: 'button', className: 'perch-btn', disabled: busy, onClick: () => speechAssetAction('prepare') }, as.actionBusy === 'prepare' ? '正在启动…' : '准备 ASR'))
+            : it.key === 'voiceprint' ? h('p', { className: 'perch-note' }, '宿主没有声纹模型安装或移除接口') : null;
+          return h('li', { key: String(it.key || i), className: 'perch-set-item' }, h('span', null, label + '：' + (it.available === true ? '可用' : pending ? '准备中' : '不可用')), d ? h('p', { className: 'perch-note' }, d) : null, e ? h('p', { className: 'perch-note' }, e) : null, speech && it.key === 'asr' && as.actionMessage ? h('p', { className: 'perch-note', role: 'status' }, as.actionMessage) : null, controls);
         }));
       }
       function otherBlock() {

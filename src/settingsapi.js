@@ -36,12 +36,65 @@ export function assetsStatus(opts = {}) {
     if (ok && typeof ff.source === 'string' && ff.source !== '') ffItem.source = ff.source;
     let sp = null;
     try { sp = speechAssets({ host: c.host ?? {} }); } catch { sp = null; }
+    const speech = speechSnapshot(o.speechService);
+    if (speech) {
+      const selected = speech.providers.find((p) => p.id === 'sensevoice-local') || speech.providers.find((p) => p.id === speech.selection.providerId) || speech.providers[0] || null;
+      const phase = selected && selected.preparation ? selected.preparation.phase : 'unavailable';
+      const available = phase === 'ready' || phase === 'standby';
+      sp = Object.assign({}, sp, { asr: { available, effect: available ? 'ok' : speechPhaseLabel(phase), phase, installable: !!o.speechService && typeof o.speechService.prepare === 'function', removable: false } });
+    }
     const part = (key, fallback) => {
       const a = sp && sp[key] ? sp[key] : null, effect = a && typeof a.effect === 'string' ? a.effect : fallback;
-      return { key, label: key, available: !!(a && a.available === true), detail: effect, effect, optional: true };
+      const item = { key, label: key, available: !!(a && a.available === true), detail: effect, effect, optional: true };
+      if (a && typeof a.phase === 'string') item.phase = a.phase;
+      if (a && typeof a.installable === 'boolean') item.installable = a.installable;
+      if (a && typeof a.removable === 'boolean') item.removable = a.removable;
+      return item;
     };
-    return { ok: true, items: [ffItem, part('asr', '听不了语音（收到语音/视频里的语音听不了），其它照常'), part('voiceprint', '认不出谁说的（voiceprint_state 未知），转写仍可用')] };
+    const voice = part('voiceprint', '宿主没有声纹模型安装能力（转写仍可用）');
+    voice.installable = false; voice.removable = false;
+    return { ok: true, items: [ffItem, part('asr', '听不了语音（收到语音/视频里的语音听不了），其它照常'), voice] };
   } catch { return { ok: true, items: [] }; }
+}
+
+const speechPhaseLabel = (phase) => phase === 'downloading' || phase === 'checking' || phase === 'loading' || phase === 'waking' || phase === 'cancelling'
+  ? '语音模型正在准备' : phase === 'failed' ? '语音模型准备失败' : phase === 'unavailable' ? '宿主暂不可用' : '听不了语音（收到语音/视频里的语音听不了），其它照常';
+
+function speechSnapshot(service) {
+  try {
+    if (!service || typeof service.snapshot !== 'function') return null;
+    const value = service.snapshot();
+    if (!value || !Array.isArray(value.providers)) return null;
+    const providers = value.providers.filter((p) => p && typeof p.id === 'string').map((p) => ({
+      id: p.id,
+      preparation: p.preparation && typeof p.preparation.phase === 'string' ? { phase: p.preparation.phase } : { phase: 'ready' },
+    }));
+    const selected = value.selection && typeof value.selection.providerId === 'string' ? value.selection.providerId : '';
+    return { providers, selection: { providerId: selected } };
+  } catch { return null; }
+}
+
+/** Start or cancel the Host-owned SenseVoice preparation. The public API has no installed-model removal operation. */
+export async function speechAssetAction(opts = {}) {
+  try {
+    const o = opts && typeof opts === 'object' ? opts : {}, service = o.speechService;
+    if (o.key !== 'asr' || !service || typeof service.snapshot !== 'function') return { ok: false, why: 'unsupported' };
+    const snap = speechSnapshot(service);
+    if (!snap || snap.providers.length === 0) return { ok: false, why: 'unavailable' };
+    const provider = snap.providers.find((p) => p.id === 'sensevoice-local') || snap.providers.find((p) => p.id === snap.selection.providerId) || snap.providers[0];
+    if (o.action === 'prepare') {
+      if (provider.preparation.phase === 'ready' || provider.preparation.phase === 'standby') return { ok: true, state: 'ready' };
+      if (typeof service.prepare !== 'function') return { ok: false, why: 'unsupported' };
+      service.prepare(provider.id);
+      return { ok: true, state: 'preparing' };
+    }
+    if (o.action === 'cancel') {
+      if (typeof service.cancelPreparation !== 'function') return { ok: false, why: 'unsupported' };
+      await service.cancelPreparation(provider.id);
+      return { ok: true, state: 'cancelled' };
+    }
+    return { ok: false, why: 'bad-args' };
+  } catch { return { ok: false, why: 'io' }; }
 }
 /** 表情清单：条目白名单字段（无 relPath/路径）；失败 io。永不抛。 */
 export function listStickers(opts = {}) {
