@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch share card: switch models, she is still herself" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.0-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.1-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>Append-only ledger</strong>　·　<strong>Switch models, keep her</strong>　·　<strong>Auditable permissions and sources</strong></p>
 
@@ -64,9 +64,9 @@ Old 0.6.x data can be migrated from Settings → Data: first review the preview 
 
 You can also call the owner-only `/perch/api/migrate` endpoint directly (GET preview; POST `preview` / `migrate` / `rollback`). See [`docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md).
 
-## What 1.0.0 does not do yet
+## What 1.0.1 does not do yet
 
-- `1.0.0` is released. Wake-up, QQ private-message inbound/wake/reply, busy-time queueing, restart pending replies, and outbound blocking were rechecked in an isolated real-machine environment; the real `~/.dsh-perch` and real legacy ledger were not touched. “Back up now” in Settings → Data writes a real backup under the data directory’s `backups/` (rolling last 3, no token).
+- `1.0.1` is released. Wake-up, QQ private-message inbound/wake/reply, busy-time queueing, restart pending replies, and outbound blocking were rechecked in an isolated real-machine environment; the real `~/.dsh-perch` and real legacy ledger were not touched. “Back up now” in Settings → Data writes a real backup under the data directory’s `backups/` (rolling last 3, no token).
 - Settings → Data now opens “Reset her” and “Complete deletion”: review the scope preview first, enter a reason for reset, type “完全删除” for deletion, and confirm with a second click; execution is polled. After reset, old epochs are hidden by default (owner endpoints can request `includeHistory`); after complete deletion only the root-level `deletion-audit.json` remains, interrupted deletion keeps a recovery marker and resumes on restart while wake and QQ stay held.
 - ASR exposes prepare, cancel, and status only. The host has no uninstall interface and no voiceprint installation interface.
 - QQ channel: after an inbound message is recorded, if her bound session and agent are available it wakes her; while she is busy messages queue until idle, multiple visible messages in one turn are merged and sent back to the same QQ target through the outbound gate, and pending reply targets are persisted for 5 minutes. Without a bound session, host message factory, or after timeout, the message is recorded only. Group chats still follow group rules for whether to wake her (mention-only by default); real group-chat tests and the over-5-minute expiry path remain unit-tested only.
