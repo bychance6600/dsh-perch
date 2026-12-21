@@ -1785,6 +1785,9 @@ function mount(ctx, config = {}) {
         add(ctx.on('tools/result', (exec, result) => {
           try {
             const c = config || {};
+            // 只把她绑定会话里成功的工具观察写进她的账本；其它 DSH 会话（lead/主人）的 read/web_search 不能混进她的经历。
+            const toolSid = execSessionKey(exec);
+            if (toolSid !== null && !isHerId(toolSid, c)) return;
             hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), now: () => new Date() });
           } catch { /* 观察者失败不抛 */ }
         }));
