@@ -35,6 +35,8 @@ export function makeRollout(opts = {}) {
     consecutiveFails: Number.isInteger(opts.consecutiveFails) && opts.consecutiveFails > 0 ? opts.consecutiveFails : 5,
   });
   let outcomes = []; let consecutive = 0; let openedAt = null;
+  const clock = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const nowMs = () => { try { const t = Number(clock()); return Number.isFinite(t) ? t : Date.now(); } catch { return Date.now(); } };
   const state = () => {
     const total = outcomes.length;
     const failures = outcomes.filter((o) => o === 'fail').length;
@@ -44,17 +46,17 @@ export function makeRollout(opts = {}) {
   };
   const record = (outcome) => {
     if (openedAt !== null) return state();
-    if (outcome === 'fail') { consecutive += 1; if (consecutive >= thresholds.consecutiveFails) openedAt = Date.now(); }
+    if (outcome === 'fail') { consecutive += 1; if (consecutive >= thresholds.consecutiveFails) openedAt = nowMs(); }
     else consecutive = 0;
     outcomes.push(outcome === 'fail' ? 'fail' : 'ok');
     if (outcomes.length > thresholds.windowSize) outcomes.shift();
     if (openedAt === null && outcomes.length >= thresholds.windowSize) {
       const s = state();
-      if (s.errorRate > thresholds.errorRate) openedAt = Date.now();
+      if (s.errorRate > thresholds.errorRate) openedAt = nowMs();
     }
     return state();
   };
-  const tryClose = (now = Date.now(), cooldownMs = 3600000) => {
+  const tryClose = (now = nowMs(), cooldownMs = 3600000) => {
     if (openedAt === null) return state();
     if (now - openedAt >= cooldownMs) { openedAt = null; outcomes = []; consecutive = 0; }
     return state();

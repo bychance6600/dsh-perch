@@ -1,5 +1,11 @@
 ## 未发布
 
+- **迁移器 v4 收尾·M8 灰度放量/限流/停止开关/版本级暂停最小策略（branch wire/mig-gaps，2026-12-21；库级+合成测试，不接真实宿主）**：
+  - 新 `src/migcontrol.js`：`ROLLOUT_STAGES=[1,5,25,100]`、`VERSION_KINDS=['legacyVersion','newVersion','converterVersion']`、`rolloutBucket(key)`（FNV-1a 稳定分桶 0..9999）、`createMigrationControl(opts)` → `{admit, record, promote, engageStop, releaseStop, pauseVersion, resumeVersion, state, exportState}`。`admit(req)` 顺序：停止开关 → 版本级暂停 → `compatibilityCheck` → 熔断 `makeRollout` → 灰度桶 → 令牌桶限流；只有全过才扣令牌；熔断开闸时拒绝放行且 `promote` 返回 `circuit-open`；限流超限 `{ok:false, why:'rate-limited', retryAfterMs}`；缺 `instanceId` 在 `<100%` 档 `missing-key`；未知/坏入参 `bad-request`；永不抛。`exportState()`/`opts.state` 恢复 stopped/stopReason/stage/paused（令牌桶与熔断窗口不持久化，如实）。
+  - `src/migcompat.js` 的 `makeRollout` 支持注入 `now`（缺省 `Date.now`，原行为不变），使冷却判断可用注入时钟测试/驱动。
+  - 测试：`test/rewrite/migcontrol.test.mjs` 6 条（分桶常量、放量台阶与稳定同侧、停止开关不扣令牌+快照跨重启、版本三维暂停+快照+不扣令牌、令牌桶补充/上限/时钟回拨、熔断联动+升档拒绝+冷却恢复+兼容闸+坏入参不抛）。
+  - 回写：`src/migcontrol.js`、`src/migcompat.js`、`test/rewrite/migcontrol.test.mjs`、`docs/迁移-切换手册-实例级状态机.md`、本 CHANGELOG。反向：回退 `src/migcontrol.js` → 新测试 6 条红；回退 `migcompat.js` 注入时钟 → 熔断冷却用例红。
+  - 未做（如实）：未接真实宿主/升级编排器/`tools/migrate-report.mjs`；无实机灰度证据。
 - **迁移器 v4 收尾·M3 3 倍空间预检 + TOCTOU 源账复核（branch wire/mig-gaps，2026-12-21；不改判据/阈值/题集、不碰正式数据）**：
   - 新 `src/migpreflight.js`：`SPACE_MULTIPLIER=3`、`estimateMigrationBytes`（`3 × (源账本字节 + 已存在目标字节)`）、`spacePreflight`（用 `fs.statfsSync` 查目标最近存在目录的可用空间；不够 → `ok:false, why:'insufficient-space'`；环境缺 statfs/不可算 → 不拦但 `checked:false` 并标原因）、`snapshotDigest`（`sha256:<hex>`）、`sourceUnchanged`（重读源账比摘要；不一致 `source-changed`、读不到 `source-unreadable`）。
   - `src/ledgerimport.js` 的 `applyLegacyImport`：gate 通过后、备份/临时文件/状态任何写入之前做空间预检（不够直接 `{ok:false, why:'insufficient-space', requiredBytes, availableBytes}`，目标与目录原样）；快照摘要写进 manifest `sourceDigest`；`fsync` 临时账本+临时 manifest 之后、rename 切换之前重读源账复核，变了/读不到 → 清理临时文件/临时 manifest，返回 `{ok:false, why:'source-changed'}`，目标不切换；成功结果多 `preflight` 字段。
