@@ -25,7 +25,10 @@ test('constants expose the frozen v1 lifecycle, transition, and deletion contrac
 
 test('resetEpoch is one plus the committed reset-completed v1 event count', () => {
   assert.deepEqual(resetEpoch([]), { ok: true, epoch: 1 });
-  assert.deepEqual(resetEpoch([{ type: 'reset-started' }, { type: 'reset-completed' }, { type: 'deletion-completed' }, { type: 'reset-completed' }]), { ok: true, epoch: 3 });
+  const valid = (id, type) => ({ seq: null, id, turn_id: 'lifecycle:test', type, ts: TS, recorded_at: TS, body: 'test', body_hash: null, refs: [], tags: [], fidelity: 'original', source: { kind: 'owner', person_id: null }, audience: { kind: 'owner', id: null }, inferred: false, taint: null, taint_refs: [], prev_hash: null, self_hash: null, action: 'do' });
+  assert.deepEqual(resetEpoch([valid('e1', 'reset-started'), valid('e2', 'reset-completed'), valid('e3', 'deletion-completed'), valid('e4', 'reset-completed')]), { ok: true, epoch: 3 });
+  assert.deepEqual(resetEpoch([{ type: 'reset-completed' }]), { ok: false, why: 'bad-input' });
+  assert.deepEqual(resetEpoch([valid('e1', 'reset-completed'), { ...valid('e2', 'reset-completed'), type: 'unknown-type' }]), { ok: false, why: 'bad-input' });
   assert.deepEqual(resetEpoch(null), { ok: false, why: 'bad-input' });
   assert.deepEqual(resetEpoch([null]), { ok: false, why: 'bad-input' });
 });
@@ -67,7 +70,7 @@ test('deletionCoverage plans recursive root removal while preserving exactly the
   assert.equal(plan.ok, true);
   assert.equal(plan.strategy, 'recursive-root-delete');
   assert.deepEqual(plan.preserve.map((p) => p.replaceAll('\\', '/').split('/').at(-1)), ['deletion-audit.json', 'deletion-in-progress.json']);
-  assert.equal(plan.auditPath.replaceAll('\\', '/').endsWith('/audit/lifecycle.jsonl'), true);
+  assert.equal(Object.hasOwn(plan, 'auditPath'), false, '完全删除会移除 audit/ 整目录');
   assert.deepEqual(deletionCoverage(''), { ok: false, why: 'bad-input' });
 });
 

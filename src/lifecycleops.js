@@ -4,7 +4,7 @@
  */
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { makeEvent } from './event.js';
+import { makeEvent, validateEvent } from './event.js';
 
 export const RESET_EVENT_TYPES = Object.freeze(['reset-started', 'reset-completed']);
 export const DELETE_EVENT_TYPES = Object.freeze(['deletion-requested', 'deletion-completed']);
@@ -31,7 +31,7 @@ export function resetEpoch(events) {
     if (!Array.isArray(events)) return fail('bad-input');
     let count = 0;
     for (const event of events) {
-      if (!isRecord(event)) return fail('bad-input');
+      if (!validateEvent(event).ok) return fail('bad-input');
       if (event.type === 'reset-completed') count += 1;
     }
     return { ok: true, epoch: count + 1 };
@@ -81,7 +81,6 @@ export function deletionCoverage(root) {
     root: normalizedRoot,
     strategy: 'recursive-root-delete',
     preserve: DELETION_PRESERVED_FILES.map((name) => path.join(normalizedRoot, name)),
-    auditPath: path.join(normalizedRoot, LIFECYCLE_AUDIT_RELATIVE_PATH),
   };
 }
 
