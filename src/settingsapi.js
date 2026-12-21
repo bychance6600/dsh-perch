@@ -85,7 +85,8 @@ export async function speechAssetAction(opts = {}) {
     if (o.action === 'prepare') {
       if (provider.preparation.phase === 'ready' || provider.preparation.phase === 'standby') return { ok: true, state: 'ready' };
       if (typeof service.prepare !== 'function') return { ok: false, why: 'unsupported' };
-      service.prepare(provider.id);
+      // 宿主 prepare 返回 Promise<void>：必须等到它 resolve 才报 preparing；reject 如实报 prepare-failed（不外泄原因，UI 显示「没开始准备，稍后再试」可重试）。
+      try { await service.prepare(provider.id); } catch { return { ok: false, why: 'prepare-failed' }; }
       return { ok: true, state: 'preparing' };
     }
     if (o.action === 'cancel') {

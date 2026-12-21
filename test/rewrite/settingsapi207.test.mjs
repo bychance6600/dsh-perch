@@ -126,6 +126,47 @@ test('speech assets：宿主快照反映 SenseVoice phase；prepare/cancel 只�
   assert.deepEqual(calls, [['prepare', 'sensevoice-local'], ['cancel', 'sensevoice-local']]);
   assert.deepEqual(await speechAssetAction({ speechService: service, key: 'voiceprint', action: 'prepare' }), { ok: false, why: 'unsupported' });
 });
+test('speech assets：prepare 异步拒绝报 prepare-failed 且无未处理拒绝；resolve 后才报 preparing；cancel 不变', async (t) => {
+  const unhandled = [], onRej = (e) => unhandled.push(e);
+  process.on('unhandledRejection', onRej); t.after(() => process.off('unhandledRejection', onRej));
+  let phase = 'unprepared', attempts = 0;
+  const snap = () => ({ selection: { providerId: 'sensevoice-local' }, providers: [{ id: 'sensevoice-local', preparation: { phase } }] });
+  const failing = {
+    snapshot: snap,
+    prepare(id) { attempts += 1; return Promise.reject(new Error('RAW_SECRET_FAIL ' + id)); },
+    async cancelPreparation() { phase = 'cancelled'; },
+  };
+  const r = await speechAssetAction({ speechService: failing, key: 'asr', action: 'prepare' });
+  assert.deepEqual(r, { ok: false, why: 'prepare-failed' });
+  assert.ok(!JSON.stringify(r).includes('RAW_SECRET_FAIL'), '拒绝原因不外泄');
+  await new Promise((res) => setTimeout(res, 30));
+  assert.deepEqual(unhandled, [], '不产生未处理拒绝');
+  assert.equal(attempts, 1); assert.equal(phase, 'unprepared');
+  // 失败后可重试：同一失败语义，不残留半成功状态
+  assert.deepEqual(await speechAssetAction({ speechService: failing, key: 'asr', action: 'prepare' }), { ok: false, why: 'prepare-failed' });
+  assert.equal(attempts, 2);
+  // 路由层：失败如实 500 + 白名单 why，不崩、不漏
+  const rr = await call(host({ settingsRoot: tmp(t) }, failing).m['/perch/api/assets-status'], 'POST', { key: 'asr', action: 'prepare' }, OWNER);
+  assert.deepEqual([rr.s, rr.j], [500, { ok: false, why: 'prepare-failed' }]); noLeak(rr.j, 'RAW_SECRET_FAIL');
+  // 成功：宿主返回延迟 resolve 的 Promise → 接口必须等它 resolve 之后才 ok preparing
+  let release = null, finished = false;
+  const slow = {
+    snapshot: snap,
+    prepare() { return new Promise((res) => { release = () => { phase = 'downloading'; res(); }; }); },
+    cancelPreparation: async () => { phase = 'cancelled'; },
+  };
+  const pending = speechAssetAction({ speechService: slow, key: 'asr', action: 'prepare' });
+  pending.then(() => { finished = true; });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(finished, false, 'prepare 未 resolve 前不得提前返回'); assert.equal(typeof release, 'function');
+  release();
+  assert.deepEqual(await pending, { ok: true, state: 'preparing' });
+  assert.equal(phase, 'downloading');
+  await new Promise((res) => setTimeout(res, 10));
+  assert.deepEqual(unhandled, []);
+  assert.deepEqual(await speechAssetAction({ speechService: slow, key: 'asr', action: 'cancel' }), { ok: true, state: 'cancelled' });
+  assert.equal(phase, 'cancelled');
+});
 const NEW_ROUTES = [
   ['/perch/api/login/status', 'GET', 'GET', 'POST'], ['/perch/api/login/bilibili/begin', 'POST', 'POST', 'GET'],
   ['/perch/api/login/bilibili/cancel', 'POST', 'POST', 'GET'], ['/perch/api/login/douyin/open', 'POST', 'POST', 'GET'],
