@@ -332,7 +332,8 @@ export function search(events, query, options = {}) {
     if (hits.length === 0 && parsed.negated !== '') {
       const rawHits = safeCall(() => rankL0(scoped, query, { limit: MAX, exactQuery: query }).results, []);
       if (safeIsArray(rawHits) && rawHits.length > 0 && typeof rawHits[0]?.score === 'number' && rawHits[0].score >= EXACT_BONUS) {
-        hits = rawHits;
+        // core-286：只有整句原文引用（score >= EXACT_BONUS）接管；rawHits 里的非精确尾命中不得借 exactTop 跳过否定过滤。
+        hits = rawHits.filter((h) => h && typeof h.score === 'number' && h.score >= EXACT_BONUS);
       }
     }
     // M10：整段 query 精确命中（score ≥ EXACT_BONUS）→ 跳过否定过滤：原文引用时否定词是原文的一部分，不是检索意图。
