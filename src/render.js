@@ -12,8 +12,8 @@
 import { selfStatements } from './selfpage.js';
 import { statementFade, visibleStatements } from './fade.js';
 import { fail } from './errors.js';
-
-export const WITHDRAW_TAG = 'withdraw';
+import { WITHDRAW_TAG } from './statementtags.js';
+export { WITHDRAW_TAG };
 const COLD_TEXT = '你还没说过多少关于自己的话。';
 const SUMMARY_PATTERN = /你是[^。\n]*的人/;
 const UNKNOWN_DATE = '日期不详';

@@ -9,7 +9,7 @@
  * - 纯函数：不读时钟、不碰 fs、不改入参；坏条目/稀疏/getter 抛错/撤销 Proxy 不抛。
  */
 import { selfStatements } from './selfpage.js';
-import { WITHDRAW_TAG } from './render.js';
+import { WITHDRAW_TAG } from './statementtags.js';
 import { textBigrams } from './recall.js';
 
 export const SUPERSEDE_TAG = 'superseded';
