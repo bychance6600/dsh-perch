@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { openLedger } from '../../src/ledger.js';
 import { isPerchError } from '../../src/errors.js';
 import { readEvents } from '../../src/snapshot.js';
+import { herSpeak } from '../../src/capture.js';
 import { writePhase, readPhase, migrationWriteGate, STATE_FILE } from '../../src/migrationstate.js';
 
 const cli = fileURLToPath(new URL('../../tools/migrate-legacy.mjs', import.meta.url));
@@ -94,6 +95,13 @@ test('openLedger.append：无状态文件照旧可写；未 verified 拒写且�
   assert.equal(err.context.guard, 'write-protected');
   assert.equal(err.context.phase, 'committed');
   assert.deepEqual(fs.readFileSync(file), afterFirst, '拒写时账本不得有任何字节变化');
+  // 2b) 现役工具写入口（capture.herSpeak → openLedger.append）同样被闸拦下，零字节变化
+  let toolErr = null;
+  try { herSpeak({ file, body: '她要说的一句话' }); } catch (e) { toolErr = e; }
+  assert.equal(toolErr?.code, 'E_LEDGER_APPEND');
+  assert.equal(toolErr?.context?.why, 'migration-write-protected');
+  assert.equal(toolErr?.context?.phase, 'committed');
+  assert.deepEqual(fs.readFileSync(file), afterFirst, '工具写入口拒写时也不得改账本');
   // 3) verified 但 selfCheckPassed 缺失：仍拒写
   const sf = path.join(dir, STATE_FILE);
   fs.writeFileSync(sf, JSON.stringify({ phase: 'verified' }), 'utf8');
