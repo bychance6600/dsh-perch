@@ -76,6 +76,83 @@ test('cleanupStaleMigrateTemps：判活抛错 → 保守保留；fs 能力缺失
   assert.equal(r2.skipped.find((s) => s.name === 'events.jsonl.tmp-migrate-31337')?.why, 'unlink-failed');
 });
 
+test('cleanupStaleMigrateTemps 默认判活（process.kill 注入）：只有 ESRCH 判不存活并删除；EPERM/EIO/EINVAL/无 code/非对象异常一律保守保留', (t) => {
+  const dir = tmp(t);
+  const name = 'events.jsonl.tmp-migrate-4242';
+  const f = path.join(dir, name);
+  let thrown = null;
+  t.mock.method(process, 'kill', () => { throw thrown; });
+  const cases = [
+    ['ESRCH', Object.assign(new Error('no such process'), { code: 'ESRCH' }), true],
+    ['EPERM', Object.assign(new Error('operation not permitted'), { code: 'EPERM' }), false],
+    ['EIO', Object.assign(new Error('i/o error'), { code: 'EIO' }), false],
+    ['EINVAL', Object.assign(new Error('invalid argument'), { code: 'EINVAL' }), false],
+    ['无 code 的 Error', new Error('plain'), false],
+    ['字符串异常', 'boom', false],
+    ['null 异常', null, false],
+  ];
+  for (const [label, val, shouldRemove] of cases) {
+    fs.writeFileSync(f, 'candidate', 'utf8');
+    thrown = val;
+    // 不传 isPidAlive：走模块默认实现 → process.kill（已被注入）
+    const res = cleanupStaleMigrateTemps(dir);
+    assert.equal(res.ok, true, label);
+    if (shouldRemove) {
+      assert.deepEqual(res.removed, [name], label);
+      assert.equal(fs.existsSync(f), false, `${label} → 删除`);
+    } else {
+      assert.deepEqual(res.removed, [], label);
+      assert.equal(res.skipped.find((s) => s.name === name)?.why, 'owner-alive', label);
+      assert.equal(fs.existsSync(f), true, `${label} → 保留`);
+      assert.equal(fs.readFileSync(f, 'utf8'), 'candidate', label);
+    }
+  }
+});
+
+test('cleanupStaleMigrateTemps 只认 lstatSync：fsImpl 只有 statSync 时记 unsupported-fs 不删任何东西；有 lstatSync 时普通文件照删、symlink 不删', (t) => {
+  const dir = tmp(t);
+  const plain = 'events.jsonl.tmp-migrate-4242';
+  const link = 'link.tmp-migrate-4242';
+  const target = 'target.txt';
+  fs.writeFileSync(path.join(dir, target), 'original', 'utf8');
+  fs.writeFileSync(path.join(dir, plain), 'candidate', 'utf8');
+  fs.writeFileSync(path.join(dir, link), 'symlink-placeholder', 'utf8');
+  // fsImpl 注入 symlink 语义（本机 Windows 可能无建真 symlink 权限，EPERM）：lstat 把 link 名报成符号链接；
+  // 若错误地回落到 statSync（跟随链接），link 名会被报成普通文件 → 被 unlinkSync 删掉（旧缺陷）。
+  const isLink = (p) => path.basename(String(p)) === link;
+  const lstatStub = (p) => (isLink(p) ? { isFile: () => false, isSymbolicLink: () => true } : fs.lstatSync(p));
+  const statStub = (p) => (isLink(p) ? { isFile: () => true, isSymbolicLink: () => false } : fs.statSync(p));
+
+  // ① fsImpl 只有 statSync、没有 lstatSync：保守跳过，不删任何文件、不调用 unlinkSync
+  const unlinkCalls1 = [];
+  const statOnly = {
+    readdirSync: (...a) => fs.readdirSync(...a),
+    statSync: statStub,
+    unlinkSync: (...a) => { unlinkCalls1.push(String(a[0])); return fs.unlinkSync(...a); },
+  };
+  assert.equal(Object.hasOwn(statOnly, 'lstatSync'), false);
+  const r1 = cleanupStaleMigrateTemps(dir, { fsImpl: statOnly, isPidAlive: () => false });
+  assert.equal(r1.ok, true, JSON.stringify(r1));
+  assert.deepEqual(r1.removed, []);
+  assert.deepEqual(unlinkCalls1, []);
+  assert.equal(r1.skipped.find((s) => s.name === plain)?.why, 'unsupported-fs');
+  assert.equal(r1.skipped.find((s) => s.name === link)?.why, 'unsupported-fs');
+  assert.deepEqual(fs.readdirSync(dir).sort(), [link, plain, target].sort());
+  assert.equal(fs.readFileSync(path.join(dir, target), 'utf8'), 'original');
+
+  // ② 有 lstatSync：普通文件照删；lstat 报为 symlink 的 link 不删、目标文件不动
+  const unlinkCalls2 = [];
+  const withLstat = { ...fs, lstatSync: lstatStub, unlinkSync: (...a) => { unlinkCalls2.push(path.basename(String(a[0]))); return fs.unlinkSync(...a); } };
+  const r2 = cleanupStaleMigrateTemps(dir, { fsImpl: withLstat, isPidAlive: () => false });
+  assert.equal(r2.ok, true, JSON.stringify(r2));
+  assert.deepEqual(r2.removed, [plain]);
+  assert.deepEqual(unlinkCalls2, [plain], 'symlink 不传给 unlinkSync');
+  assert.equal(fs.existsSync(path.join(dir, plain)), false);
+  assert.equal(fs.existsSync(path.join(dir, link)), true);
+  assert.equal(r2.skipped.find((s) => s.name === link)?.why, 'not-regular-file');
+  assert.equal(fs.readFileSync(path.join(dir, target), 'utf8'), 'original');
+});
+
 test('真实 pid：applyLegacyImport 入口清掉已退出进程的陈旧 tmp（含 manifest 临时名），活进程的保留；本次 apply 正常、无残留', { timeout: 60000 }, async (t) => {
   const root = tmp(t);
   const src = path.join(root, 'legacy.jsonl'); fs.writeFileSync(src, rawOf([legacy('ev_a'), legacy('ev_b')]), 'utf8');

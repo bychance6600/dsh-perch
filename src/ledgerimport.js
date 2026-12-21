@@ -223,14 +223,18 @@ function fsyncDir(fsImpl, dir) {
 }
 /** M5 临时文件命名口径：`<target>.tmp-migrate-<pid>` 与 `<target>.migration.json.tmp-migrate-<pid>`（pid 为十进制正整数）。 */
 const MIGRATE_TMP_RE = /\.tmp-migrate-(\d+)$/;
+/** core-280：只有 `cause?.code === 'ESRCH'` 才算「不存活」(false)；EPERM/EIO/EINVAL/非对象等一律保守视为存活/不确定 (true)。 */
 function defaultPidAlive(pid) {
-  try { process.kill(pid, 0); return true; } catch (cause) { return !!(cause && cause.code === 'EPERM'); }
+  try { process.kill(pid, 0); return true; } catch (cause) { return cause?.code !== 'ESRCH'; }
 }
 /**
  * M5：清理同目录陈旧迁移临时文件（`*.tmp-migrate-<pid>`）。applyLegacyImport 入口调用（每次 apply 先清一次）。
  * - 只有属主 pid 确认不存活才删；pid 存活、本进程自己、pid 非法（0/超大）→ 跳过；
- * - 只删普通文件（lstat；符号链接/目录一律跳过）；不匹配这个名字的（`.bak-migrate-*`、`.tmp-rollback-*`、非数字后缀…）不碰；
- * - 读目录/stat/unlink 失败都静默跳过，不挡住迁移；永不抛。返回 { ok, removed:[names], skipped:[{name,why}] }。
+ *   默认判活只认 ESRCH 为不存活，其它任何异常/返回值都保守当作存活（core-280）；
+ * - 只删普通文件（**只认 lstatSync**；符号链接/目录一律跳过）；fsImpl 缺 lstatSync 时不回落 statSync（它会跟随符号链接），
+ *   对该删的候选记 `unsupported-fs` 保守跳过，不删除任何东西（core-280）；不匹配这个名字的（`.bak-migrate-*`、`.tmp-rollback-*`、非数字后缀…）不碰；
+ * - 读目录/stat/unlink 失败都静默跳过，不挡住迁移；永不抛。返回 { ok, removed:[names], skipped:[{name,why}] }
+ *   （ok=true 表示清理流程跑完，不代表每个候选都被处理；未处理的在 skipped 里带 why）。
  * opts: { fsImpl, isPidAlive, pid }（isPidAlive 仅供测试注入；它抛错时保守当作存活=保留）。
  */
 export function cleanupStaleMigrateTemps(dir, { fsImpl = fs, isPidAlive = defaultPidAlive, pid = process.pid } = {}) {
@@ -239,7 +243,8 @@ export function cleanupStaleMigrateTemps(dir, { fsImpl = fs, isPidAlive = defaul
     if (!isNonEmpty(dir) || !isObj(fsImpl) || typeof fsImpl.readdirSync !== 'function') return { ok: false, removed, skipped, why: 'bad-args' };
     let names;
     try { names = fsImpl.readdirSync(dir); } catch (cause) { return { ok: false, removed, skipped, why: cause?.code === 'ENOENT' ? 'no-dir' : 'readdir-failed' }; }
-    const statOf = typeof fsImpl.lstatSync === 'function' ? fsImpl.lstatSync : typeof fsImpl.statSync === 'function' ? fsImpl.statSync : null;
+    // core-280：只认 lstatSync；缺它就保守跳过（statSync 会跟随符号链接，把指向普通文件的 symlink 误当普通文件删掉）。
+    const statOf = typeof fsImpl.lstatSync === 'function' ? (p) => fsImpl.lstatSync(p) : null;
     for (const name of names) {
       const m = MIGRATE_TMP_RE.exec(String(name));
       if (!m) continue;
