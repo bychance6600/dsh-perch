@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.1-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.1.0-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
@@ -62,17 +62,19 @@ npm install dsh-perch
 
 旧版 0.6.x 数据可以在设置 → 数据里迁移：先看预览和本机核对结果；坏行会逐条列出（第几行、为什么），要你确认丢弃后才继续；旧账只读不改，新账另写到 `<数据目录>/ledger/events.jsonl`。旧系统流水（`meta`）不进新账；旧派生看法放进只读的「旧版看法」参考件（标明可能不准、附原话和编号，只有主人会话能看，她可以用 `perch_recall` 的 `kind=legacy` 重新核对）；旧日记按日期成为日记事件，旧世界书启用条目成为知识事件。凭据不搬明文；旧 QQ 桥地址与令牌不写进设置（桥配置归宿主 `config.qq`），旧令牌只计数不搬。新账本写入新事件之前可以退回旧账，写过之后只能向前。
 
+迁移完成后，想让她自己把旧判断重新判断一遍：点 DSH 左侧「新会话」，在未绑定会话里按 [使用指南](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md) 的步骤发提示词，只用 `perch_recall(kind=legacy, category=judgment, offset, limit)` 翻旧判断、`perch_remember(kind=judgment, ...)` 自己写；不要在默认的「跟她说话」会话里做，否则聊天和宿主工具读取会自动记进账本。
+
 也可以直接调用 owner-only 接口 `/perch/api/migrate`（GET 预览；POST `preview` / `migrate` / `rollback`）。迁移口径见 [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md)。
 
 ## 现在还不能做什么
 
-- `1.0.1` 正式版已发布；已在隔离真机环境复测叫醒、QQ 私聊入站/唤醒/回发、忙时排队、重启 pending 回发与出站拦截，真实 `~/.dsh-perch` 未动、真实旧账未迁移；设置 → 数据里的「现在备份」会真实写到数据目录的 `backups/`（滚动保留最近 3 份，不含令牌）。
+- `1.1.0` 正式版已发布；新增旧判断重新判断入口（`perch_recall(kind=legacy)` 分页、按原始时间排序与旧时间显示）和操作说明，并统一 UI 视觉；已在隔离真机环境复测叫醒、QQ 私聊入站/唤醒/回发、忙时排队、重启 pending 回发与出站拦截，真实 `~/.dsh-perch` 未动、真实旧账未迁移；设置 → 数据里的「现在备份」会真实写到数据目录的 `backups/`（滚动保留最近 3 份，不含令牌）。
 - 设置 → 数据已开放「重置她」与「完全删除」：先看范围预览、重置需填原因、删除需输入「完全删除」，均需二次点击，执行后轮询状态；重置后旧 epoch 默认不可见（owner 接口可显式 `includeHistory`），完全删除后数据根只保留根级 `deletion-audit.json`，中断会留恢复标记并在重启后续删，期间不启动叫醒与 QQ。
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
 - QQ 渠道：入站消息落账后，如果她的绑定会话和 agent 可用，会唤醒她；她忙碌时先排队等空闲，同一轮多条可见回复会合并后经出站闸发回同一个 QQ 目标，待回发目标落盘保留 5 分钟。无绑定会话、无宿主消息工厂或超时只落账不回发。群聊仍按群规则决定是否唤醒（默认只接点名）；真实群聊与超过 5 分钟过期仅单测覆盖。
 - 设置 → 数据里还提供主人补录的「记录更正」和「别名确认 / 拒绝」入口（只追加纠错事件，原记录不动）；对应的 owner-only 接口是 `/perch/api/owner-amend` 与 `/perch/api/owner-alias`。
 - 关于与反馈页的 GitHub / QQ 群链接来自插件配置 links（repo / githubIssue / qqGroup），未配置时不显示；仓库不内置任何个人 token。
-- 测试基线：全量 `node --test` 3979 条（3976 过 / 1 红为既有 Windows 符号链接权限环境项 / 2 skip）；`node tools/test-rewrite.mjs` 2140 条（2139 过 / 0 红 / 1 skip）。
+- 测试基线：全量 `node --test` 3983 条（3980 过 / 1 红为既有 Windows 符号链接权限环境项 / 2 skip）；`node tools/test-rewrite.mjs` 2144 条（2143 过 / 0 红 / 1 skip）。
 
 ## 推广与分享
 

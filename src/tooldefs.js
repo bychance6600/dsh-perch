@@ -29,9 +29,9 @@ const SPEC = {
   }],
   perch_reflect: ['回头想一想最近的事，想明白了就写下来（text/refs）。', { text: STR, refs: ARR }],
   perch_replay: ['用现在的话重新讲以前的一件事（text/refs）。', { text: STR, refs: ARR }],
-  perch_recall: ['翻翻以前的事，找原话和细节（query/limit/kind/since/until）；kind=names 看自己现在的名字/爱称和主人叫过的证据；kind=legacy 翻旧版整理的可能不准的旧看法参考（只有主人会话能看）。', {
+  perch_recall: ['翻翻以前的事，找原话和细节（query/limit/kind/since/until）；kind=names 看自己现在的名字/爱称和主人叫过的证据；查旧版整理的旧看法必须用 kind=legacy（不是 kind=judgment；kind=judgment 只查新账里的判断且要 query）；kind=legacy 可加 category（如 category=judgment）并用 offset 分页（从 0 起，返回 total/nextOffset，nextOffset 为 null 表示翻完），每条带出处编号；旧判断按原时间从早到晚排，条目带旧版判断时间和旧版曾取代的原话；认不认、怎么改由你自己用 perch_remember 写 judgment，refs 填该条出处编号。只有主人会话能看，只读。', {
     query: STR, limit: INT, kind: ENUM('judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy'),
-    since: STR, until: STR,
+    since: STR, until: STR, offset: INT, category: ENUM('judgment', 'impression', 'note', 'boundary', 'self', 'initial', 'identity', 'name'),
   }],
   perch_diary: ['写想写的日记（text/date）。', { text: STR, date: STR }],
   perch_say: ['主动找谁说话；没在聊时对主人说（to=owner）就是留话（text/to/target/channel/refs）。refs 是说过的事的出处（账本里的事件 id）。', {

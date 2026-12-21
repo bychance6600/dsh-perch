@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch share card: switch models, she is still herself" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.0.1-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.1.0-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>Append-only ledger</strong>　·　<strong>Switch models, keep her</strong>　·　<strong>Auditable permissions and sources</strong></p>
 
@@ -62,17 +62,19 @@ The workflow has boundaries too. It describes how this delivery was checked. It 
 
 Old 0.6.x data can be migrated from Settings → Data: first review the preview and local check; bad lines are listed one by one (line and reason) and are discarded only after you confirm. The old ledger stays read-only and untouched, while the new ledger is written separately to `<data dir>/ledger/events.jsonl`. Old system `meta` rows do not enter the new ledger; old derived views go into a read-only “legacy view” reference (marked possibly inaccurate, with original quotes and ids, visible only in owner conversations, and she can review it with `perch_recall` `kind=legacy`); old diary files become diary events by date and enabled old worldbook entries become knowledge events. Credentials are never copied in plaintext; old QQ bridge URLs and tokens are not written into settings (bridge config lives in host `config.qq`), and old tokens are counted only. You can roll back to the old ledger before any new event is written; once the new ledger has new events, it only rolls forward.
 
+After migration, to have her re-judge the old judgments herself: click “新会话” on the left of DSH and use an unbound session, then send the prompt from the [User Guide](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md); she should use only `perch_recall(kind=legacy, category=judgment, offset, limit)` and `perch_remember(kind=judgment, ...)`. Do not do this in the default bound “跟她说话” chat, because chat messages and host tool reads there are auto-recorded into the ledger.
+
 You can also call the owner-only `/perch/api/migrate` endpoint directly (GET preview; POST `preview` / `migrate` / `rollback`). See [`docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md).
 
-## What 1.0.1 does not do yet
+## What 1.1.0 does not do yet
 
-- `1.0.1` is released. Wake-up, QQ private-message inbound/wake/reply, busy-time queueing, restart pending replies, and outbound blocking were rechecked in an isolated real-machine environment; the real `~/.dsh-perch` and real legacy ledger were not touched. “Back up now” in Settings → Data writes a real backup under the data directory’s `backups/` (rolling last 3, no token).
+- `1.1.0` is released. Legacy judgment re-judgment is now available (`perch_recall(kind=legacy)` paging, original-time ordering and old-time display), with a step-by-step guide, and the UI visuals are unified. Wake-up, QQ private-message inbound/wake/reply, busy-time queueing, restart pending replies, and outbound blocking were rechecked in an isolated real-machine environment; the real `~/.dsh-perch` and real legacy ledger were not touched. “Back up now” in Settings → Data writes a real backup under the data directory’s `backups/` (rolling last 3, no token).
 - Settings → Data now opens “Reset her” and “Complete deletion”: review the scope preview first, enter a reason for reset, type “完全删除” for deletion, and confirm with a second click; execution is polled. After reset, old epochs are hidden by default (owner endpoints can request `includeHistory`); after complete deletion only the root-level `deletion-audit.json` remains, interrupted deletion keeps a recovery marker and resumes on restart while wake and QQ stay held.
 - ASR exposes prepare, cancel, and status only. The host has no uninstall interface and no voiceprint installation interface.
 - QQ channel: after an inbound message is recorded, if her bound session and agent are available it wakes her; while she is busy messages queue until idle, multiple visible messages in one turn are merged and sent back to the same QQ target through the outbound gate, and pending reply targets are persisted for 5 minutes. Without a bound session, host message factory, or after timeout, the message is recorded only. Group chats still follow group rules for whether to wake her (mention-only by default); real group-chat tests and the over-5-minute expiry path remain unit-tested only.
 - Settings → Data also offers owner correction entry points: “Record correction” and “Alias confirm / reject” (append-only correction events; original records stay untouched). The owner-only endpoints are `/perch/api/owner-amend` and `/perch/api/owner-alias`.
 - GitHub and QQ group links on the About & Feedback page come from the plugin links config (repo / githubIssue / qqGroup); unset links stay hidden, and the repository contains no personal token.
-- Test baseline: full `node --test` 3979 total (3976 pass / 1 known Windows symbolic-link permission failure / 2 skipped); `node tools/test-rewrite.mjs` 2140 (2139 pass / 0 fail / 1 skipped).
+- Test baseline: full `node --test` 3983 total (3980 pass / 1 known Windows symbolic-link permission failure / 2 skipped); `node tools/test-rewrite.mjs` 2144 (2143 pass / 0 fail / 1 skipped).
 
 ## Promotion and sharing
 
