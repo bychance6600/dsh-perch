@@ -8,7 +8,7 @@
 
 <p align="center"><strong>Append-only ledger</strong>　·　<strong>Switch models, keep her</strong>　·　<strong>Auditable permissions and sources</strong></p>
 
-<p align="center"><a href="README.md">简体中文</a>　·　<a href="https://github.com/bychance6600/dsh-perch">Open the repository</a>　·　<a href="https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html">Open the interactive tour</a></p>
+<p align="center"><a href="README.md">简体中文</a>　·　<a href="https://github.com/bychance6600/dsh-perch">Open the repository</a>　·　<a href="https://raw.githack.com/bychance6600/dsh-perch/rewrite/docs/promo/interactive-demo.html">Open the interactive tour</a></p>
 
 ```bash
 npm install dsh-perch
@@ -32,7 +32,7 @@ The next four views come from one synthetic tour. They show the density of pages
 
 <p align="center"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/today.webp" width="49%" alt="Today page with timestamped events and evidence labels" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/entities.webp" width="49%" alt="Entities page with people, impressions, and self records" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/settings.webp" width="49%" alt="Settings page with environment controls and permission labels" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/home.webp" width="49%" alt="Perch home workspace under the night sky" /></p>
 
-Want to click through it? [Open the online / local interactive tour](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html). Its top bar switches between Home, Today, Entities, Settings, and Star map. Every record is synthetic.
+Want to click through it? [Open the online / local interactive tour](https://raw.githack.com/bychance6600/dsh-perch/rewrite/docs/promo/interactive-demo.html). Its top bar switches between Home, Today, Entities, Settings, and Star map. Every record is synthetic.
 
 ## How she grows
 
@@ -83,7 +83,7 @@ This card is for GitHub Social Preview, the opening of an article, and a product
 
 - [Long copy](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/promo-long.md) is for a release note or product article.
 - [Short copy](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/promo-short.md) is for a feed, forum, or video description.
-- [Interactive tour](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html) is for live demos and defaults to synthetic data.
+- [Interactive tour](https://raw.githack.com/bychance6600/dsh-perch/rewrite/docs/promo/interactive-demo.html) is for live demos and defaults to synthetic data.
 - `docs/promo/platform/` keeps platform artwork for Bilibili, Zhihu, Xiaohongshu, and GitHub.
 - `docs/promo/social-card.svg` and `social-card.png` are fallbacks where WebP is unavailable.
 

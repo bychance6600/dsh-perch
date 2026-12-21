@@ -8,7 +8,7 @@
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
-<p align="center"><a href="README.en.md">English</a>　·　<a href="https://github.com/bychance6600/dsh-perch">进入仓库</a>　·　<a href="https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html">打开交互导览</a></p>
+<p align="center"><a href="README.en.md">English</a>　·　<a href="https://github.com/bychance6600/dsh-perch">进入仓库</a>　·　<a href="https://raw.githack.com/bychance6600/dsh-perch/rewrite/docs/promo/interactive-demo.html">打开交互导览</a></p>
 
 ```bash
 npm install dsh-perch
@@ -32,7 +32,7 @@ npm install dsh-perch
 
 <p align="center"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/today.webp" width="49%" alt="今天页面中的带时间与证据标签的事件" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/entities.webp" width="49%" alt="实体页面中的人物、印象与她自己的记录" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/settings.webp" width="49%" alt="设置页面中的环境参数和权限标记" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/home.webp" width="49%" alt="Perch 首页的夜色工作台" /></p>
 
-想自己点一遍？[在线 / 本地打开交互导览](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html)。顶部可切换首页、今天、实体、设置和星图，所有内容都是合成数据。
+想自己点一遍？[在线 / 本地打开交互导览](https://raw.githack.com/bychance6600/dsh-perch/rewrite/docs/promo/interactive-demo.html)。顶部可切换首页、今天、实体、设置和星图，所有内容都是合成数据。
 
 ## 她怎么长
 
@@ -83,7 +83,7 @@ npm install dsh-perch
 
 - [长文](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/promo-long.md) 适合发布说明和产品文章。
 - [短文](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/promo-short.md) 适合动态、论坛和视频简介。
-- [交互导览](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/interactive-demo.html) 适合现场演示，默认只喂合成数据。
+- [交互导览](https://raw.githack.com/bychance6600/dsh-perch/rewrite/docs/promo/interactive-demo.html) 适合现场演示，默认只喂合成数据。
 - `docs/promo/platform/` 留着 B 站、知乎、小红书和 GitHub 的平台投放图。
 - `docs/promo/social-card.svg` 与 `social-card.png` 是不支持 WebP 的备用源稿。
 
