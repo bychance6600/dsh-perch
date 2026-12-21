@@ -1782,7 +1782,7 @@ window.__ModuleLoader__.load({
         if (g.id === 'world') return loginBlock();
         if (g.id === 'qq') return qqBlock();
         if (g.id === 'stickers') return stickersBlock();
-        if (g.id === 'data') return h('div', { className: 'perch-set-extra' }, note('重置与完全删除由单独的确认流程处理。'), h('button', { type: 'button', className: 'perch-btn perch-set-dm', onClick: props.onDm }, '主动查阅私聊'));
+        if (g.id === 'data') return h('div', { className: 'perch-set-extra' }, note('重置她 / 完全删除：候选版暂未开放，安全审计完成后在后续版本提供。'), h('button', { type: 'button', className: 'perch-btn perch-set-dm', onClick: props.onDm }, '主动查阅私聊'));
         if (g.id === 'assets') return assetsBlock();
         if (g.id === 'other') return otherBlock();
         return null;
