@@ -44,6 +44,18 @@ test('host: catalog/catalog-ref shapes for six kinds, unknown ref, bad-request, 
     for (const [id, kind, body] of [['im1', 'impression', 'imp'], ['st1', 'statement', 'stmt'], ['b1', 'boundary', 'no'], ['m1', 'milestone', 'grow']]) {
       const r = ref(' ' + id + ' '); assert.equal(r.ok, true); assert.equal(r.kind, kind); assert.equal(r.id, id); assert.equal(r.entry.body, body);
     }
+    // core-279 契约锁定：列表与详情同源同文——readCatalog 的列表项与 resolveCatalogRef 的详情 entry 是同一份 body（不截断不改写）。
+    // 前端「收起全文」的去重条件 entry.body === text 依赖它：同一 id 的列表正文与详情正文必须逐字相同。
+    let checkedBodies = 0;
+    for (const [list, kind] of [[cj.impressions, 'impression'], [cj.self.statements, 'statement'], [cj.self.boundaries, 'boundary'], [cj.self.milestones, 'milestone']]) {
+      for (const it of list) {
+        const d = ref(it.id);
+        assert.equal(d.ok, true, `${kind} ${it.id} 详情可取`); assert.equal(d.kind, kind); assert.equal(d.id, it.id);
+        assert.equal(typeof it.body, 'string'); assert.equal(d.entry.body, it.body, `${kind} ${it.id} 列表与详情同文`);
+        checkedBodies += 1;
+      }
+    }
+    assert.ok(checkedBodies >= 4, '四类正文条目（印象/陈述/边界/里程碑）都核过列表与详情同文');
     assert.deepEqual(ref('nope'), { ok: false, kind: null, id: null, entry: null });
     for (const q of ['', '?ref=', '?ref=%20%20']) { const j = J(ask(routes[CR], CR + q)); assert.equal(j.ok, false); assert.equal(j.reason, 'bad-request'); }
     const bad = path.join(f.dir, 'bad.jsonl'); writeFileSync(bad, '{broken\n');
@@ -273,19 +285,37 @@ test('实体：按时间分页，详情紧随选中项，翻页关闭且迟到�
   assert.equal(persons()[0].props['aria-expanded'], true);
   assert.ok(text(find(el, (e) => e.type === 'li' && e.props.className === 'perch-cat-row')).includes('正在读'));
   click(turn('下一页人物'));
+  // core-279 迟到回写回归（补盲区）：先翻回第一页、再让旧请求迟到返回——此刻原人物行就在眼前，若 dseq 失效机制坏了，
+  // 迟到的详情会直接把这一行重新展开。若在第二页等迟到返回后才翻回第一页，turn() 会顺手清掉错误驻留的 detail，反而掩盖回写缺陷。
+  click(turn('上一页人物'));
+  assert.equal(persons().length, 5);
+  assert.ok(text(persons()[0]).includes(when(people[17].lastTs)), '回到第一页，首行仍是原人物');
+  assert.equal(persons()[0].props['aria-expanded'], false);
   finish(resJ({ ok: true, kind: 'person', entry: people[17] }));
   await tick(); await tick(); el = r.render({ api: r.api });
+  // 迟到响应必须被丢弃：原人物 aria-expanded 仍为 false，行内详情未复现（无「正在读…」/「类型：人物」/「关联印象」）。
+  assert.equal(persons().length, 5);
+  assert.ok(text(persons()[0]).includes(when(people[17].lastTs)) && !text(persons()[0]).includes(when(people[12].lastTs)));
+  assert.equal(persons()[0].props['aria-expanded'], false, '迟到的旧人物详情不得回写（原人物不展开）');
+  assert.equal(find(el, (e) => e.props && e.props.className === 'perch-cat-detail'), null, '迟到的详情不得复现');
+  assert.ok(!text(el).includes('关联印象') && !text(el).includes('类型：人物') && !text(el).includes('正在读…'));
+  // 再翻到第二页：正常显示第二页人物（hidden-12 最新），无残留详情；原分页断言继续。
+  click(turn('下一页人物'));
   assert.ok(!text(el).includes('关联印象') && text(persons()[0]).includes(when(people[12].lastTs)));
   click(turn('下一页人物')); click(turn('下一页人物'));
   assert.equal(persons().length, 3);
   assert.equal(turn('下一页人物').props.disabled, true);
   click(turn('上一页人物')); assert.equal(persons().length, 5);
   click(byClassBtn(el, 'perch-cat-boundaries'));
+  assert.equal(byClassBtn(el, 'perch-cat-boundaries').props['aria-expanded'], true);
   await tick(); await tick(); el = r.render({ api: r.api });
   const prose = find(el, (e) => e.props && e.props.className === 'rd-cat-prose');
   assert.equal(text(prose), '边界正文');
   assert.equal(text(el).split('边界正文').length, 2);
+  // core-279 收起全文正向断言：展开成功（详情已到位）时该提示确实出现在本条按钮里；再点收起后消失。
+  assert.ok(text(byClassBtn(el, 'perch-cat-boundaries')).includes('收起全文'), '展开时出现「收起全文」提示');
   click(byClassBtn(el, 'perch-cat-boundaries'));
   assert.equal(byClassBtn(el, 'perch-cat-boundaries').props['aria-expanded'], false);
+  assert.ok(!text(byClassBtn(el, 'perch-cat-boundaries')).includes('收起全文'), '收起后「收起全文」消失');
   assert.ok(!text(el).includes('收起全文'));
 });

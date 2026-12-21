@@ -1,4 +1,4 @@
-﻿window.__ModuleLoader__.load({
+window.__ModuleLoader__.load({
   id: 'dsh-perch',
   factory(require) {
     const React = require('react');
@@ -894,6 +894,8 @@
           const key = kind + ':' + id, expanded = !!detail && detail.key === key;
           const when = rdWhen(ts), source = catRefs(refs, sources);
           const entry = expanded && detail.data && detail.data.entry;
+          // 同源同文契约：列表来自 readCatalog，详情 entry 是 resolveCatalogRef 对同一 catalog 列表项的浅拷贝（body 不截断不改写，账本只追加）→ entry.body 与列表 text 逐字相同。
+          // 「收起全文」只在展开成功且详情正文与列表完全同一份时出现（避免摘要 + 全文重复）；uientities.test 锁定该契约。
           const full = entry && entry.body === text;
           return h('li', { key, className: 'perch-cat-row' },
             h('button', { type: 'button', className: 'perch-cat-item perch-cat-' + kind, 'aria-expanded': expanded, onClick: () => open(id, key) },
