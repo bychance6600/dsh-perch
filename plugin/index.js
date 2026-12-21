@@ -63,6 +63,8 @@ import { filterVisible } from '../src/visibility.js';
 import { queryPeriodFromConfig } from '../src/queryperiod.js';
 import { worldSettingsOf, localDayOf } from '../src/worldsettings.js';
 import { createWorldLook } from '../src/worldlook.js';
+import { createWorldHear, createWorldPull } from '../src/worldmedia.js';
+import { fileURLToPath } from 'node:url';
 export { runQueryPeriod, queryPeriodFromConfig } from '../src/queryperiod.js';
 export { loadVectorAsset } from '../src/vectorasset.js';
 import { AFFECT_TYPES } from '../src/affect.js';
@@ -709,7 +711,7 @@ function lookAudienceOf(c) {
   return { kind: 'owner', id: null };
 }
 
-function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
+function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   const c = config || {};
   // workspaceRoot 兼容两种约定：数据根（工具按 <root>/workspace 判断越界，单测用）与真实配置里直接给 <root>/workspace 叶子目录。
   const rawWs = c.workspaceRoot ?? '.';
@@ -728,6 +730,11 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
   const pullForTool = async (url, opts) => {
     try {
       const op = opts && typeof opts.operation === 'string' ? opts.operation : 'text';
+      if (op === 'video') {
+        // world-runtime D：视频默认运行时只认真实 B 站视频（公开字幕轨 / 公开音轨转写）；其它来源明确失败，不拿 HTML 冒充看过。
+        if (hostMedia && typeof hostMedia.pullVideo === 'function') return await hostMedia.pullVideo(url, opts);
+        return { ok: false, why: 'not-configured', message: '视频拉取还没有接入' };
+      }
       if (op !== 'text') return { ok: false, why: 'not-configured', message: '视频和音频拉取还没有接入' };
       return await rt.pull(url, opts);
     } catch { return { ok: false, why: 'pull-failed', message: '现在拉不了' }; }
@@ -757,7 +764,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
     budgetOk: c.budgetOk === true,
     send: typeof c.send === 'function' ? c.send : (payload) => hostSend(qqState, c, payload),
     pull: fn('pull', pullForTool),
-    hear: fn('hear', rt.hear),
+    hear: fn('hear', (hostMedia && typeof hostMedia.hear === 'function') ? hostMedia.hear : rt.hear),
     readFile: fn('readFile', rt.readFile),
     readBytes: fn('readBytes', rt.readBytes),
     turnId: typeof c.turnId === 'string' ? c.turnId : undefined,
@@ -855,11 +862,11 @@ function rememberContextRefs(name, result, exec, refsMemo) {
   } catch { /* 上下文快照失败不影响工具结果 */ }
 }
 
-async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo) {
+async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo, hostMedia = null) {
   try {
     const callId = exec?.callId;
     if (typeof callId !== 'string' || callId.trim() === '') return { ok: false, why: 'internal', message: '现在不能这样做' };
-    const deps = toolDeps(config, exec, qqState, lookMemo, refsMemo);
+    const deps = toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia);
     let result;
     switch (name) {
       case 'perch_remember': result = await perchRemember(args, deps); break;
@@ -1678,6 +1685,22 @@ function mount(ctx, config = {}) {
   const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // A11：上下文 refs 快照（她的会话里流过的账本事件 id）；随本实例清理，不落盘。
   const refsMemo = new Map();
+  // world-runtime D：看/听真运行时（toolDeps 的 deps.hear / deps.pull(operation:'video') 默认实现；显式 config.hear/config.pull 优先）。
+  // ffmpeg 走 resolveFfmpeg（DSH_ROOST_FFMPEG → 自带 bin/<platform>-<arch> → PATH）；ASR 走宿主 ctx.get('speechToText') 服务（resolve/transcribe）。
+  let hostMedia = null;
+  try {
+    const hc = plainObj(config) ? config : {};
+    let speechSvc = null;
+    try { speechSvc = typeof ctx.get === 'function' ? ctx.get('speechToText') : null; } catch { speechSvc = null; }
+    if (!speechSvc) { try { speechSvc = ctx.speechToText ?? null; } catch { speechSvc = null; } }
+    const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const envObj = plainObj(hc.env) ? hc.env : process.env;
+    const appDir = typeof hc.appDir === 'string' && hc.appDir !== '' ? hc.appDir : pluginRoot;
+    const getFfmpegPath = () => { try { const r = resolveFfmpeg({ env: envObj, platform: process.platform, arch: process.arch, appDir, fsImpl: hc.fsImpl }); return r && r.ok === true ? r.path : null; } catch { return null; } };
+    const fetchImpl = typeof hc.fetchImpl === 'function' ? hc.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
+    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
+    hostMedia = { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
+  } catch { hostMedia = null; }
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };
   try {
@@ -1808,7 +1831,7 @@ function mount(ctx, config = {}) {
               return blocks;
             },
           },
-          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo),
+          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo, hostMedia),
         }));
       } catch { /* 单个注册失败不挡其它 */ }
     }
