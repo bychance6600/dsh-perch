@@ -159,6 +159,61 @@ function aclView(events, hits) {
 }
 
 /**
+ * 精确桶锚点优先（M10 后续，iter3，聚合之后调用）：EXACT_BONUS 把「正文含整段 query」的命中抬到同一档——
+ * 整段命中必含 query 的全部 bigram，纯词面分相同；rankL0 与 aggregateByEpisode 在桶内都只剩 ts↓、id↑。
+ * 同一句常见短话命中几十条时，正文以整段 query 开头（锚点）的那条更像这句话本身的出处；只在正文中间顺带
+ * 提及的同分句如果更新，会把它挤出 top limit。这里只把「无 episode 归属（episode === null）且 score ≥ EXACT_BONUS」
+ * 的命中槽位取出来：规范化后以整段 query 开头的一档排前，其余排后；档内保持原序（ts↓ → id↑）。
+ * 非 exact 命中、任何 episode 组（及其组内顺序）位置一律不动；分数、字段、条数不动；
+ * rankL0 / aggregateByEpisode 的排序契约不动。永不抛。
+ */
+function exactAnchorOrder(hits, events, query) {
+  try {
+    if (!safeIsArray(hits) || hits.length < 2) return hits;
+    const slots = [];
+    for (let i = 0; i < hits.length; i += 1) {
+      const hit = hits[i];
+      if (hit !== null && typeof hit === 'object' && typeof hit.score === 'number' && hit.score >= EXACT_BONUS && hit.episode === null) slots.push(i);
+    }
+    if (slots.length < 2) return hits;
+    const norm = (text) => (typeof text === 'string' ? text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim() : '');
+    const qNorm = norm(query);
+    if (qNorm === '') return hits;
+    const bySeq = new Map();
+    const byId = new Map();
+    if (safeIsArray(events)) {
+      for (let i = 0; i < events.length; i += 1) {
+        try {
+          const event = events[i];
+          if (event === null || typeof event !== 'object') continue;
+          const seq = event.seq;
+          if (seq !== undefined && seq !== null && !bySeq.has(seq)) bySeq.set(seq, event);
+          const id = event.id;
+          if (typeof id === 'string' && !byId.has(id)) byId.set(id, event);
+        } catch { /* 坏条目跳过 */ }
+      }
+    }
+    const anchored = (hit) => {
+      try {
+        let raw = null;
+        if (hit.seq !== undefined && hit.seq !== null && bySeq.has(hit.seq)) raw = bySeq.get(hit.seq);
+        else if (typeof hit.id === 'string' && byId.has(hit.id)) raw = byId.get(hit.id);
+        const body = raw === null || raw === undefined ? undefined : raw.body;
+        return norm(body).startsWith(qNorm);
+      } catch { return false; }
+    };
+    const head = [];
+    const tail = [];
+    for (const slot of slots) (anchored(hits[slot]) ? head : tail).push(slot);
+    if (head.length === 0 || tail.length === 0) return hits;
+    const order = [...head, ...tail];
+    const out = hits.slice();
+    for (let k = 0; k < slots.length; k += 1) out[slots[k]] = hits[order[k]];
+    return out;
+  } catch { return hits; }
+}
+
+/**
  * 出口统一处理（core-119）：
  * - readScopes 生效：对分支最终 results 调 acl.filterReadable（入口是 aclView 还原后的视图，
  *   返回可读索引映射回原 hit）；滤前非空、滤后为空 → acl-filtered（保留该分支原本的
@@ -289,7 +344,9 @@ export function search(events, query, options = {}) {
       () => aggregateByEpisode({ events: scoped, hits, bySeq: map, limit: MAX }).results,
       hits,
     );
-    const candidates = safeIsArray(agg) ? agg : [];
+    const aggList = safeIsArray(agg) ? agg : [];
+    // M10 后续：聚合之后让「以整段 query 开头」的孤立精确命中优先（档内保持原序），只重排、不改分。
+    const candidates = safeCall(() => exactAnchorOrder(aggList, scoped, query), aggList);
     let ordered = candidates;
     let l1Used = false;
     if (typeof embed === 'function') {
