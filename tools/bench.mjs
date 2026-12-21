@@ -22,7 +22,8 @@ import { performance } from 'node:perf_hooks'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { deriveSelf } from '../lib/derive.js'
 import { readModelMeta, writeSnapshot } from '../lib/snapshot.js'
@@ -342,4 +343,4 @@ async function main() {
   process.exit(failed ? 1 : 0)
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main()
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main()
