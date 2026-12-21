@@ -64,6 +64,7 @@ import { queryPeriodFromConfig } from '../src/queryperiod.js';
 import { worldSettingsOf, localDayOf } from '../src/worldsettings.js';
 import { createWorldLook } from '../src/worldlook.js';
 import { createWorldHear, createWorldPull } from '../src/worldmedia.js';
+import { createDouyinCollector } from '../src/worlddouyin.js';
 import { fileURLToPath } from 'node:url';
 export { runQueryPeriod, queryPeriodFromConfig } from '../src/queryperiod.js';
 export { loadVectorAsset } from '../src/vectorasset.js';
@@ -746,10 +747,23 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   try { world = worldSettingsOf(c); } catch { world = { ok: false, source: 'file', worldEnabled: false, lookQuota: 0, lookWindow: undefined, lookBlacklist: { keywords: [], uploaders: [] }, lookDayLocal: false }; }
   const worldFromSettings = world.source === 'file' || world.source === 'memory';
   const lookDay = typeof c.lookDay === 'string' ? c.lookDay : (worldFromSettings ? localDayOf(Date.now()) : new Date().toISOString().slice(0, 10));
-  // 看世界默认运行时：真实安装没有注入 look → 用只读采集器（B 站公开只读接口走全局 fetch；抖音待命，不冒充成功）。
+  // 看世界默认运行时：真实安装没有注入 look → 用只读采集器（B 站公开只读接口走全局 fetch；抖音走本机 headless Edge/Chromium + <root>/douyin-profile）。
+  // 抖音起不来/无 profile/未登录/验证码 → 采集器返回 {ok:false}（toollook → collect-failed），绝不冒充成功。
   let defaultLook = null;
   try {
-    if (typeof c.look !== 'function') defaultLook = createWorldLook({ fetchImpl: typeof c.fetchImpl === 'function' ? c.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined) });
+    if (typeof c.look !== 'function') {
+      const fetchImpl = typeof c.fetchImpl === 'function' ? c.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
+      const douyinRoot = herRootOf(c);
+      defaultLook = createWorldLook({
+        fetchImpl,
+        douyin: createDouyinCollector({
+          fetchImpl,
+          profileDir: douyinRoot ? path.join(douyinRoot, 'douyin-profile') : null,
+          browserPath: typeof c.douyinBrowserPath === 'string' ? c.douyinBrowserPath : '',
+          transportFactory: typeof c.douyinTransportFactory === 'function' ? c.douyinTransportFactory : undefined,
+        }),
+      });
+    }
   } catch { defaultLook = async () => ({ ok: false, why: 'not-configured' }); }
   return {
     file: c.ledgerFile,

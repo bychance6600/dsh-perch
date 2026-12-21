@@ -1,0 +1,189 @@
+// 抖音 perch_look 真采集（wire/world-runtime·C）：worlddouyin.js + plugin 默认接线。
+// 注入 fake transport/fetch 覆盖 home/search/video/comments/hot；验证/未登录/坏响应/浏览器起不来 → ok:false 不冒充；只读（无点赞评论，不带 cookie 的公开 fetch 仅热榜）。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { apply } from '../../plugin/index.js';
+import { createDouyinCollector, createDouyinTransport, findDouyinBrowser, awemeIdOf, normalizeDouyinFeed, normalizeDouyinSearch, normalizeDouyinHot, mapDouyinDetail, normalizeDouyinComments, feedScript, searchScript, itemScript, commentScript, FEED_HOME, HOT_URL, DOUYIN_UA } from '../../src/worlddouyin.js';
+import { writeSettingsStore } from '../../src/settingsstore.js';
+import { readEvents } from '../../src/snapshot.js';
+
+const TMP = (t) => { const d = mkdtempSync(join(tmpdir(), 'perch-worlddouyin-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
+const mkCtx = (reg) => ({ webServer: { register: () => () => {} }, effect(fn) { return fn(); }, tools: { register(tool) { reg.push(tool); return () => {}; }, guard: () => () => {}, restrict: () => () => {} } });
+const VID = '7300000000000000001';
+
+function fakeTransport(over = {}) {
+  const log = { nav: [], eval: [], closed: 0, started: 0 };
+  const transport = {
+    async start() { log.started += 1; return over.start ?? { ok: true }; },
+    async navigate(url) { log.nav.push(url); return over.nav ?? { ok: true }; },
+    async evaluate(expr, opts) {
+      log.eval.push({ expr, opts });
+      const e = String(expr);
+      if (e.includes('/aweme/v1/web/tab/feed/')) {
+        if (over.feed instanceof Error) throw over.feed;
+        return over.feed ?? { ok: true, value: JSON.stringify({ status_code: 0, aweme_list: [
+          { aweme_id: VID, desc: '推荐文案 屏蔽词', author: { nickname: '推荐作者' }, video: { duration: 37000 }, statistics: { digg_count: 456 } },
+          { aweme_id: '7300000000000000002', desc: '推荐第二条', author: { nickname: '作者二' }, video: { duration: 12000 }, statistics: { digg_count: 7 } },
+        ] }) };
+      }
+      if (e.includes('a[href*="/video/"]')) return over.search ?? { ok: true, value: JSON.stringify([{ href: '/video/7300000000000000003', txt: '合集 03:27 4.2万 一条搜索标题' }]) };
+      if (e.includes('og:description')) return over.item ?? { ok: true, value: JSON.stringify({ desc: '详情文案', author: '详情作者', src: 'https://v.example/x.mp4', dur: 37 }) };
+      if (e.includes('comment-item')) return over.comments ?? { ok: true, value: JSON.stringify([{ txt: '评论一', user: '甲' }, { txt: '评论二', user: '乙' }, { txt: '', user: '丙' }]) };
+      return { ok: false, why: 'page-script-error' };
+    },
+    async close() { log.closed += 1; },
+  };
+  return { transport, log };
+}
+
+test('抖音采集纯函数：作品号识别、推荐流/搜索/热榜/详情/评论归一；坏返回不冒充', () => {
+  assert.equal(awemeIdOf('7300000000000000001'), '7300000000000000001');
+  assert.equal(awemeIdOf('https://www.douyin.com/video/7300000000000000001?from=x'), '7300000000000000001');
+  assert.equal(awemeIdOf('https://www.douyin.com/?modal_id=7300000000000000001'), '7300000000000000001');
+  assert.equal(awemeIdOf('https://v.douyin.com/abc/'), null); assert.equal(awemeIdOf('123'), null); assert.equal(awemeIdOf(''), null); assert.equal(awemeIdOf(null), null);
+  const feed = normalizeDouyinFeed(JSON.stringify({ aweme_list: [{ aweme_id: VID, desc: '文案', author: { nickname: '甲' }, video: { duration: 37000 }, statistics: { digg_count: 456 } }, { aweme_id: 'bad' }, null] }));
+  assert.equal(feed.length, 1); assert.deepEqual([feed[0].id, feed[0].source, feed[0].url, feed[0].title, feed[0].author, feed[0].durationSec, feed[0].likes, feed[0].extra.likes], [VID, 'douyin', `https://www.douyin.com/video/${VID}`, '文案', '甲', 37, 456, 456]);
+  assert.equal(feed[0].cover, null, '不伪造封面');
+  assert.equal(normalizeDouyinFeed('<html>验证码</html>'), null); assert.equal(normalizeDouyinFeed({ status_code: 0 }), null); assert.equal(normalizeDouyinFeed({ aweme_list: [] }).length, 0); assert.equal(normalizeDouyinFeed(null), null);
+  const sr = normalizeDouyinSearch(JSON.stringify([{ href: '/video/7300000000000000003', txt: '合集 03:27 4.2万 一条搜索标题' }, { href: '/video/7300000000000000003', txt: '重复' }, { href: '/user/123', txt: '用户' }]));
+  assert.deepEqual(sr.map((x) => [x.id, x.title, x.author, x.durationSec]), [['7300000000000000003', '一条搜索标题', '', null]]);
+  assert.equal(normalizeDouyinSearch('not json'), null); assert.equal(normalizeDouyinSearch({}), null);
+  const hot = normalizeDouyinHot({ data: { word_list: [{ word: '热词一', hot_value: 123, position: 1 }, { word: '热词一' }, { word: '热词二' }] } });
+  assert.deepEqual(hot.map((x) => [x.id, x.title, x.extra.rank]), [['dy-hot:1', '热词一', 1], ['dy-hot:2', '热词二', 2]]);
+  assert.equal(hot[1].extra.hot, 0, '缺热度字段如实为 0，不编热度');
+  assert.deepEqual(normalizeDouyinHot({ word_list: [{ word: '老接口词' }] }).map((x) => x.title), ['老接口词']);
+  assert.equal(normalizeDouyinHot('<html>'), null); assert.equal(normalizeDouyinHot({}), null);
+  // 详情脚本：结构化（对象或 JSON 字符串）；空壳 → null
+  const det = mapDouyinDetail(JSON.stringify({ desc: ' 详 情 ', author: '作者', src: 'https://x/v.mp4', dur: 37.4 }), VID);
+  assert.deepEqual([det.id, det.title, det.author, det.durationSec, det.extra.hasVideoSrc], [VID, '详 情', '作者', 37, true]);
+  assert.equal(mapDouyinDetail({}, VID), null); assert.equal(mapDouyinDetail('bad', VID), null);
+  const cm = normalizeDouyinComments(JSON.stringify([{ txt: '评论一', user: '甲' }, { txt: '评论一', user: '甲' }, { txt: '  ', user: '乙' }]), VID);
+  assert.equal(cm.length, 2); assert.equal(cm[0].id, cm[1].id, '同一 user+txt 同一 id（去重）'); assert.ok(cm[0].id.startsWith(`dy-comment:${VID}:`)); assert.equal(cm[0].url, undefined, '评论不共用视频 URL');
+  assert.equal(normalizeDouyinComments('bad', VID), null); assert.equal(normalizeDouyinComments([], VID).length, 0);
+  assert.ok(feedScript(6).includes('/aweme/v1/web/tab/feed/') && feedScript(6).includes('credentials:\'include\'')); assert.ok(feedScript(6).includes('count=6'));
+  assert.ok(searchScript(4).includes('a[href*="/video/"]')); assert.ok(itemScript().includes('video-desc')); assert.ok(commentScript(3).includes('comment-item'));
+  assert.deepEqual(findDouyinBrowser('C:/definitely/not/here.exe', 'win32'), '');
+});
+
+test('抖音采集器：home/search/video/comments 走浏览器只读；hot 走公开 fetch；返回真实映射；每次关闭浏览器', async () => {
+  const { transport, log } = fakeTransport();
+  const collector = createDouyinCollector({ transport, sleep: async () => {}, waitMs: 0, searchRetryMs: 0 });
+  // home
+  let r = await collector({ source: 'douyin', what: 'home', limit: 5 });
+  assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => x.id), [VID, '7300000000000000002']);
+  assert.deepEqual([r.items[0].title, r.items[0].author, r.items[0].durationSec, r.items[0].likes, r.items[0].url, r.items[0].views], ['推荐文案 屏蔽词', '推荐作者', 37, 456, `https://www.douyin.com/video/${VID}`, undefined]);
+  assert.equal(log.nav.at(-1), FEED_HOME); assert.equal(log.eval.at(-1).opts.awaitPromise, true);
+  // search
+  r = await collector({ source: 'douyin', what: 'search', query: '猫', limit: 4 });
+  assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => [x.id, x.title]), [['7300000000000000003', '一条搜索标题']]);
+  assert.ok(log.nav.at(-1).startsWith('https://www.douyin.com/search/')); assert.ok(log.nav.at(-1).includes('type=video'));
+  // video
+  r = await collector({ source: 'douyin', what: 'video', id: 'https://www.douyin.com/video/7300000000000000004?x=1', limit: 3 });
+  assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => [x.id, x.title, x.author, x.durationSec, x.extra.hasVideoSrc]), [['7300000000000000004', '详情文案', '详情作者', 37, true]]);
+  assert.equal(log.nav.at(-1), 'https://www.douyin.com/video/7300000000000000004');
+  // comments
+  r = await collector({ source: 'douyin', what: 'comments', id: VID, limit: 5 });
+  assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => x.title), ['评论一', '评论二']); assert.equal(new Set(r.items.map((x) => x.id)).size, 2);
+  assert.ok(r.items[0].id.includes(VID)); assert.equal(r.items[0].url, undefined);
+  assert.equal(log.started, 4); assert.equal(log.closed, 4, '每次采集结束都关浏览器');
+  // hot：公开 fetch，不带 cookie，普通 UA + referer
+  const calls = [];
+  const hotFetch = async (url, init) => { calls.push({ url, headers: { ...(init.headers || {}) } }); if (String(url).startsWith(HOT_URL)) throw new Error('net'); return { ok: true, status: 200, text: async () => JSON.stringify({ word_list: [{ word: '老接口热词' }] }) }; };
+  r = await createDouyinCollector({ fetchImpl: hotFetch, sleep: async () => {}, waitMs: 0 })({ source: 'douyin', what: 'hot', limit: 4 });
+  assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => x.title), ['老接口热词']);
+  assert.equal(calls.length, 2, '第一个口失败 → 备用口'); assert.ok(calls.every((c) => c.headers['user-agent'] === DOUYIN_UA && c.headers.referer === 'https://www.douyin.com/' && !Object.keys(c.headers).some((k) => k.toLowerCase() === 'cookie')));
+});
+
+test('抖音采集器：搜索首屏空会等一会重试一次；浏览器起不来/验证码/未登录/空结果/页面失败/参数错 → ok:false 不冒充，且总会 close', async () => {
+  // 搜索重试：第一次空，第二次有结果
+  let n = 0; const log = { eval: 0, closed: 0 };
+  const retry = { async start() { return { ok: true }; }, async navigate() { return { ok: true }; }, async evaluate(expr) { log.eval += 1; if (!String(expr).includes('a[href*="/video/"]')) return { ok: false, why: 'unexpected' }; n += 1; if (n === 1) return { ok: true, value: '[]' }; return { ok: true, value: JSON.stringify([{ href: `/video/${VID}`, txt: '第二次出来' }]) }; }, async close() { log.closed += 1; } };
+  let r = await createDouyinCollector({ transport: retry, sleep: async () => {}, waitMs: 0, searchRetryMs: 1 })({ source: 'douyin', what: 'search', query: '猫' });
+  assert.deepEqual([r.ok, r.items.map((x) => x.title), log.eval, log.closed], [true, ['第二次出来'], 2, 1]);
+  // start 失败（没浏览器）→ 该 why 透传，不 navigate/evaluate，close 仍被调（若 transport 给了 close；这里我们只在 created 后 finally close）
+  let closed = 0;
+  const noBrowser = { async start() { return { ok: false, why: 'no-browser' }; }, async navigate() { throw new Error('不该导航'); }, async evaluate() { throw new Error('不该求值'); }, async close() { closed += 1; } };
+  r = await createDouyinCollector({ transport: noBrowser, sleep: async () => {} })({ source: 'douyin', what: 'home' });
+  assert.deepEqual([r.ok, r.why, closed], [false, 'no-browser', 1]);
+  // 验证码/未登录：feed 返回 HTML 或没有 aweme_list → verify-or-login
+  for (const value of ['<html>验证码</html>', JSON.stringify({ status_code: 0, data: {} }), JSON.stringify({ user_list: [] })]) {
+    const { transport, log: lg } = fakeTransport({ feed: { ok: true, value } });
+    r = await createDouyinCollector({ transport, sleep: async () => {}, waitMs: 0 })({ source: 'douyin', what: 'home' });
+    assert.deepEqual([r.ok, r.why, lg.closed], [false, 'verify-or-login', 1], value.slice(0, 30));
+  }
+  // 空推荐 → empty（ok:true items:[] 不冒充）
+  { const { transport } = fakeTransport({ feed: { ok: true, value: JSON.stringify({ aweme_list: [] }) } });
+    r = await createDouyinCollector({ transport, sleep: async () => {}, waitMs: 0 })({ source: 'douyin', what: 'home' });
+    assert.deepEqual([r.ok, r.why], [false, 'empty']); }
+  // evaluate 抛错/返回 ok:false → page-failed；navigate 失败 → navigate-failed
+  { const { transport, log: lg } = fakeTransport({ feed: new Error('eval boom') });
+    r = await createDouyinCollector({ transport, sleep: async () => {}, waitMs: 0 })({ source: 'douyin', what: 'home' });
+    assert.deepEqual([r.ok, r.why, lg.closed], [false, 'page-failed', 1]); }
+  { const { transport, log: lg } = fakeTransport({ feed: { ok: false, why: 'evaluate-failed' } });
+    r = await createDouyinCollector({ transport, sleep: async () => {}, waitMs: 0 })({ source: 'douyin', what: 'home' });
+    assert.deepEqual([r.ok, r.why, lg.closed], [false, 'page-failed', 1]); }
+  { const { transport, log: lg } = fakeTransport({ nav: { ok: false, why: 'navigate-failed' } });
+    r = await createDouyinCollector({ transport, sleep: async () => {}, waitMs: 0 })({ source: 'douyin', what: 'search', query: '猫' });
+    assert.deepEqual([r.ok, r.why, lg.closed, lg.eval.length], [false, 'navigate-failed', 1, 0]); }
+  // video DOM 空壳 → empty；comments 没有评论 → empty；search 重试后仍空 → empty
+  { const { transport } = fakeTransport({ item: { ok: true, value: JSON.stringify({ desc: '', author: '', src: '', dur: 0 }) } });
+    r = await createDouyinCollector({ transport, sleep: async () => {}, waitMs: 0 })({ source: 'douyin', what: 'video', id: VID });
+    assert.deepEqual([r.ok, r.why], [false, 'empty']); }
+  { const { transport } = fakeTransport({ comments: { ok: true, value: JSON.stringify([]) } });
+    r = await createDouyinCollector({ transport, sleep: async () => {}, waitMs: 0 })({ source: 'douyin', what: 'comments', id: VID });
+    assert.deepEqual([r.ok, r.why], [false, 'empty']); }
+  { const { transport } = fakeTransport({ search: { ok: true, value: '[]' } });
+    r = await createDouyinCollector({ transport, sleep: async () => {}, waitMs: 0, searchRetryMs: 0 })({ source: 'douyin', what: 'search', query: '猫' });
+    assert.deepEqual([r.ok, r.why], [false, 'empty']); }
+  // 参数错 / 无 profile / 无 transport
+  const { transport: t } = fakeTransport();
+  const c = createDouyinCollector({ transport: t, sleep: async () => {}, waitMs: 0, searchRetryMs: 0 });
+  assert.deepEqual([(await c({ source: 'douyin', what: 'rank' })).why, (await c({ source: 'douyin', what: 'search', query: ' ' })).why, (await c({ source: 'douyin', what: 'video', id: 'bad' })).why, (await c({ source: 'douyin', what: 'comments', id: 'x' })).why], ['bad-args', 'bad-args', 'bad-args', 'bad-args']);
+  assert.deepEqual((await createDouyinCollector({ fetchImpl: async () => ({ ok: false, status: 500 }), sleep: async () => {} })({ source: 'douyin', what: 'home' })).why, 'no-profile-dir');
+  assert.deepEqual((await createDouyinCollector({ profileDir: 'x', transportFactory: () => null })({ source: 'douyin', what: 'home' })).why, 'no-transport');
+  // 热榜两口都失败 → empty
+  assert.deepEqual((await createDouyinCollector({ fetchImpl: async () => ({ ok: true, status: 200, text: async () => '<html>' }), sleep: async () => {} })({ source: 'douyin', what: 'hot' })).why, 'empty');
+  // 真 transport：没浏览器/空 profile → 明确失败（不启动进程、不造假）
+  assert.deepEqual(await createDouyinTransport({ browserPath: 'C:/definitely/not/here.exe', profileDir: 'x' }).start(), { ok: false, why: 'no-browser' });
+  assert.deepEqual(await createDouyinTransport({ profileDir: '' }).start(), { ok: false, why: 'no-profile-dir' });
+});
+
+test('plugin 默认 look 接抖音采集器：home 成功经 lookintake 入账 see/see world+untrusted（黑名单生效）；start 失败 → collect-failed 不记账不扣配额', async (t) => {
+  const d = TMP(t); const file = join(d, 'events.jsonl');
+  assert.equal(writeSettingsStore({ root: d, patch: { world: { worldEnabled: true, dailyQuota: 6, windowStart: '00:00', windowEnd: '00:00', blacklistKeywords: ['屏蔽'] } } }).ok, true);
+  let mode = 'ok'; const log = { started: 0, closed: 0, nav: [] };
+  const factory = () => ({
+    async start() { log.started += 1; return mode === 'down' ? { ok: false, why: 'no-browser' } : { ok: true }; },
+    async navigate(url) { log.nav.push(url); return { ok: true }; },
+    async evaluate(expr) {
+      if (String(expr).includes('/aweme/v1/web/tab/feed/')) return { ok: true, value: JSON.stringify({ aweme_list: [
+        { aweme_id: VID, desc: '推荐文案 屏蔽词', author: { nickname: '推荐作者' }, video: { duration: 37000 }, statistics: { digg_count: 456 } },
+        { aweme_id: '7300000000000000002', desc: '抖音留下的一条', author: { nickname: '作者二' }, video: { duration: 120000 }, statistics: { digg_count: 7 } },
+      ] }) };
+      return { ok: false, why: 'page-script-error' };
+    },
+    async close() { log.closed += 1; },
+  });
+  const reg = [];
+  apply(mkCtx(reg), { settingsRoot: d, ledgerFile: file, capabilities: {}, lookState: { day: new Date().toLocaleDateString('en-CA'), used: 0, riskUntil: 0, riskHalved: false }, fetchImpl: async () => ({ ok: false, status: 500 }), douyinTransportFactory: factory });
+  const look = reg.find((x) => x.name === 'perch_look');
+  let r = await look.execute({ source: 'douyin', what: 'home', limit: 5 }, { callId: 'dy-1' });
+  assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => x.id), ['7300000000000000002'], '「屏蔽」关键词那条被滤掉');
+  assert.equal(r.state.used, 1); assert.equal(log.started, 1); assert.equal(log.closed, 1);
+  let evs = readEvents(file); assert.equal(evs.length, 1);
+  assert.deepEqual([evs[0].type, evs[0].action, evs[0].source, evs[0].taint], ['see', 'see', { kind: 'world', person_id: null }, 'untrusted']);
+  assert.ok(evs[0].tags.includes('host-see') && evs[0].tags.includes('look') && evs[0].tags.includes('untrusted'));
+  assert.ok(evs[0].body.startsWith('[look] source=douyin what=home n=1') && evs[0].body.includes('抖音留下的一条') && !evs[0].body.includes('屏蔽词'));
+  // 浏览器起不来 → collect-failed，不记账、不扣配额（used 仍 1）
+  mode = 'down';
+  r = await look.execute({ source: 'douyin', what: 'home' }, { callId: 'dy-2' });
+  assert.deepEqual([r.ok, r.why, r.state, readEvents(file).length], [false, 'collect-failed', undefined, 1]);
+  assert.equal(log.started, 2); assert.equal(log.closed, 2);
+  // 下一次成功（换一条新的）used=2
+  mode = 'ok';
+  r = await look.execute({ source: 'douyin', what: 'home', limit: 1 }, { callId: 'dy-3' });
+  assert.equal(r.ok, true); assert.equal(r.state.used, 2);
+});
