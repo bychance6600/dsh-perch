@@ -1,5 +1,6 @@
 import { continueEntry } from '../src/continueentry.js';
 import { readEvents } from '../src/snapshot.js';
+import { currentEpochEvents, historyEpochEvents } from '../src/epochview.js';
 import { readToday } from '../src/dayread.js';
 import { readBodies } from '../src/readbodies.js';
 import { readDiaries, DIARY_READ_MAX_LIMIT } from '../src/diaryread.js';
@@ -7,11 +8,11 @@ import { readOverview, readOverviewSearch, readRevisions, readSources, readMemor
 import { readCatalog, resolveCatalogRef } from '../src/catalogmap.js';
 import { readGraphDisplay } from '../src/graphdisplay.js';
 import path from 'node:path';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync, renameSync, unlinkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { aliasTable } from '../src/indexing.js';
 import { indexProposalProblems, proposalUsage, indexCorrections, aliasProposalEvents } from '../src/indexowner.js';
-import { ALLOWED_HOST_TOOLS, PERCH_TOOLS } from '../src/toolsurface.js';
+import { ALLOWED_HOST_TOOLS, PERCH_TOOLS, DEFAULT_CAPABILITIES, visibleHostTools } from '../src/toolsurface.js';
 import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
 import { perchSay, perchSticker, guardOutgoingText, reportOutboundAudit } from '../src/toolsay.js';
@@ -22,18 +23,23 @@ import { hostSeeRecord } from '../src/hostsee.js';
 import { dshMessageOf, recordDshMessage } from '../src/dshcapture.js';
 import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
+import { createQqWaker } from '../src/qqwake.js';
 import { scanHotEntities } from '../src/hot.js';
 import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
-import { openLedger } from '../src/ledger.js';
+import { openLedger, setLifecycleWriteFence } from '../src/ledger.js';
 import { correctEvent } from '../src/amend.js';
 import { validateEvent } from '../src/event.js';
 import { createToolRuntime } from '../src/toolruntime.js';
 import { interruptedClaims, schedulePolicyFromSettings } from '../src/schedulehost.js';
+import { buildWakeContextInput, buildSituationText } from '../src/wakecontext.js';
 import { createWakeRuntime, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
 import { ingestLookSeen } from '../src/lookintake.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
 import { readSettingsStore, writeSettingsStore, settingsFile } from '../src/settingsstore.js';
+import { backupRoll } from '../src/ledgerstore.js';
+import { previewMigration, applyMigration, rollbackMigration } from '../src/migrator.js';
+import { legacyViewFile as legacyViewFileOf } from '../src/legacyview.js';
 import { readOwnerNotes, markNoteRead, listReadNoteIds, notesReadFile } from '../src/ownernotes.js';
 import { readOwnerDm, filtersForAudit } from '../src/ownerdm.js';
 import { appendOwnerReadAudit, readOwnerReadAudit, deleteOwnerReadAudit, viewRecordsFile } from '../src/readaudit.js';
@@ -50,6 +56,7 @@ import { affectPresentation, presentLine } from '../src/affectpresent.js';
 import { replyFrame, HONEST_PREFIXES, LOW_CONFIDENCE_MAX, UNOPENED_HINT } from '../src/perceptionhonesty.js';
 // 运行治理接线（wire-gov）：只写自己的进程标记/日志/账本旁证锚点，只读报告自检与日志策略；不改路由/ACL/账本口径。
 import { markRunning, reportUnclean, markCleanExit } from '../src/lifecycle.js';
+import { createLifecycleManager } from '../src/lifecyclemanager.js';
 import { createLogger, LOG_ACTUALS } from '../src/log.js';
 import { runSelfCheck } from '../src/selfcheck.js';
 import { resolveLogPolicy } from '../src/logpolicy.js';
@@ -67,6 +74,8 @@ import { createWorldLook } from '../src/worldlook.js';
 import { createWorldHear, createWorldPull } from '../src/worldmedia.js';
 import { createDouyinCollector } from '../src/worlddouyin.js';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import { pathsFor, provisionHome } from '../src/home.js';
 export { runQueryPeriod, queryPeriodFromConfig } from '../src/queryperiod.js';
 export { loadVectorAsset } from '../src/vectorasset.js';
 import { AFFECT_TYPES } from '../src/affect.js';
@@ -254,7 +263,7 @@ function affectEventsOf(file) {
       affectEventsCache.delete(file); affectEventsCache.set(file, hit); // 命中即移到最近使用端
       return hit.events;
     }
-    const events = affectSubsetOf(readEvents(file));
+    const events = affectSubsetOf(currentEpochEvents(readEvents(file)));
     affectCacheSet(file, { bytes: tail.bytes, hash: tail.self_hash, events });
     return events;
   } catch { return null; }
@@ -269,7 +278,7 @@ function l2EventsOf(file) {
     if (tail.partial) return null;
     const hit = l2EventsCache.get(file);
     if (hit && hit.bytes === tail.bytes && hit.hash === tail.self_hash) { l2EventsCache.delete(file); l2EventsCache.set(file, hit); return hit.events; }
-    const events = readEvents(file);
+    const events = currentEpochEvents(readEvents(file));
     if (!Array.isArray(events)) return null;
     l2EventsCache.delete(file);
     l2EventsCache.set(file, { bytes: tail.bytes, hash: tail.self_hash, events });
@@ -362,10 +371,22 @@ function isHerId(id, config) {
   } catch { return false; }
 }
 
-/** 只对她的 agent：收窄工具面（ALLOWED_HOST_TOOLS ∪ PERCH_TOOLS）+ 在 agent scoped context 注册 harness:identity 空段；不碰全局、不碰别的 agent。 */
+/** 能力规范化：缺省（undefined）用 DEFAULT_CAPABILITIES（web/files/draw/meme/present/stickers 开，schedule 关）；显式给对象/空对象则只认严格 true。 */
+function capabilitiesOf(config) {
+  try {
+    const c = plainObj(config) ? config : {};
+    if (c.capabilities === undefined) return DEFAULT_CAPABILITIES;
+    return plainObj(c.capabilities) ? c.capabilities : {};
+  } catch { return {}; }
+}
+/** 按能力收窄后的可见宿主工具清单（只减不加）。 */
+function allowedHostToolsOf(config) {
+  try { return visibleHostTools({ capabilities: capabilitiesOf(config) }); } catch { return []; }
+}
+/** 只对她的 agent：收窄工具面（能力可见宿主工具 ∪ PERCH_TOOLS）+ 在 agent scoped context 注册 harness:identity 空段；不碰全局、不碰别的 agent。 */
 function restrictAgent(agent, config) {
   if (!agent || !isHerId(agent.id, config)) return false;
-  try { const t = agent.ctx && agent.ctx.tools; if (t && typeof t.restrict === 'function') t.restrict({ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] }); } catch { /* 单个 agent 收窄失败不影响 */ }
+  try { const t = agent.ctx && agent.ctx.tools; if (t && typeof t.restrict === 'function') t.restrict({ allow: [...allowedHostToolsOf(config), ...PERCH_TOOLS] }); } catch { /* 单个 agent 收窄失败不影响 */ }
   try {
     const sp = agent.ctx && agent.ctx.systemPrompt; // 仅 agent scoped context；无则跳过，不改全局
     if (sp && typeof sp.section === 'function') sp.section({ name: 'harness:identity', order: -1000, interpolate: false, text: '' });
@@ -405,8 +426,9 @@ function isHerToolGuardScope(execution, config = {}) {
 function toolGuard(execution, config = {}) {
   const name = execution?.name;
   if (typeof name !== 'string') return undefined;
-  if (OWN_TOOL_SET.has(name) || HOST_TOOL_SET.has(name)) return undefined;
-  // 只对她的会话生效（fail-closed 拒清单外工具）；其余会话（lead/D:\perch/主人）用宿主自己的工具面（fail-open）。
+  if (OWN_TOOL_SET.has(name)) return undefined; // 自有工具能力闸由工具执行器处理（capability-off）
+  if (HOST_TOOL_SET.has(name) && allowedHostToolsOf(config).includes(name)) return undefined; // 清单内且能力开启
+  // 只对她的会话生效（fail-closed 拒清单外/能力关闭工具）；其余会话（lead/主人）用宿主自己的工具面（fail-open）。
   if (!isHerToolGuardScope(execution, config)) {
     try { if (!(execution && execution.agent && execution.agent.id)) console.warn('perch: 工具守卫缺少 session id，按非她的会话放行'); } catch { /* 无 console 也不抛 */ }
     return undefined;
@@ -447,6 +469,22 @@ function settingsSpeechOf(c) {
     const strangerPrivate = readSettings({ speech: { strangerPrivate: sp.strangerPrivate } }).settings.speech.strangerPrivate;
     return { ...sp, strangerPrivate };
   } catch { return null; }
+}
+/** settings.speech → speechpolicy/groupDeliveryVerdict 可用的 policy 覆盖（冷却/静默/群每日上限/熟人开关/每轮上限）。 */
+function speechPolicyFromSettings(settings) {
+  const sp = plainObj(settings) && plainObj(settings.speech) ? settings.speech : null;
+  if (sp === null) return {};
+  const hourOf = (hhmm) => { const m = /^(\d{2}):(\d{2})$/.exec(typeof hhmm === 'string' ? hhmm : ''); return m ? Number(m[1]) : undefined; };
+  const out = {};
+  if (Number.isInteger(sp.ownerCooldownMin)) out.ownerCooldownMin = sp.ownerCooldownMin;
+  if (Number.isInteger(sp.othersCooldownMin)) out.othersCooldownMin = sp.othersCooldownMin;
+  if (Number.isInteger(sp.groupDailyLimit)) out.groupDailyMax = sp.groupDailyLimit;
+  if (Number.isInteger(sp.perRoundMax)) out.perRoundMax = sp.perRoundMax;
+  const qs = hourOf(sp.quietStart), qe = hourOf(sp.quietEnd);
+  if (qs !== undefined) out.quietStartHour = qs;
+  if (qe !== undefined) out.quietEndHour = qe;
+  if (typeof sp.acquaintanceEnabled === 'boolean') out.acquaintanceEnabled = sp.acquaintanceEnabled;
+  return out;
 }
 /** core-235 G0（A10）：settings.speech → createQqInboundHandler 的 deps 字段（纯读取、每次入站现算，保存设置后即生效）。
  * groupWhitelist 是唯一群准入名单：每个白名单群 → groupAccess[gid]={access,level}（quiet=只应 @ → mention-only；
@@ -583,6 +621,13 @@ export function createQqInboundHandler(config, qqState = null) {
         try { appendHotRecords(ledger, before, writtenNow); } catch { /* hot 失败不影响入站落账 */ }
         const after = ledger.tail();
         cache = { bytes: after.bytes, hash: after.self_hash, ids: before.ids, events: before.events };
+        // QQ 唤醒：只在这次真落了入站话音（wake:true）且宿主注入了 onWake 时叫醒她；不 await、失败不影响落账。
+        if (r && r.wake === true && typeof state.onWake === 'function') {
+          try {
+            const out = state.onWake({ records: writtenNow, result: r, event });
+            if (out && typeof out.catch === 'function') out.catch(() => {});
+          } catch { /* 唤醒失败不影响入站落账 */ }
+        }
       }
     } catch { /* 入站记账任何异常都不进 WS 回调 */ }
     return null;
@@ -680,7 +725,7 @@ export async function hostSend(qqState, config, payload) {
     }
     // core-235 G1：A1 放行后接出站链增量（跨人检测默认生效；payload 带了 refs 时走 outboundflow 全链）。失败关闭不发。
     let ledgerEvents = [];
-    try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = readEvents(c.ledgerFile); } catch { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'outbound-pool-unavailable' }; }
+    try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = currentEpochEvents(readEvents(c.ledgerFile)); } catch { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'outbound-pool-unavailable' }; }
     let nowMs = NaN; try { nowMs = typeof c.now === 'function' ? c.now() : Date.now(); } catch { nowMs = NaN; }
     const pool = outboundPoolOf(ledgerEvents, { now: nowMs, ownerId: c.ownerId });
     const adv = advanceOutgoing({ text: guarded.text, audienceKey: audienceKeyOf(aud, c.ownerId), pool, events: ledgerEvents, refs: payload.refs, target: targetOfAudience(aud, c.ownerId) });
@@ -749,7 +794,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   if (typeof hostIn.workspaceRoot !== 'string' && typeof c.workspaceRoot === 'string' && c.workspaceRoot !== '') defaultHost.workspaceRoot = ws;
   // perch_hear 允许最多 25MB 的音频；默认 runtime 的 256KB 上限会把正常语音文件误判成读不出来。
   if (typeof hostIn.maxBytes !== 'number' || !Number.isFinite(hostIn.maxBytes)) defaultHost.maxBytes = 25 * 1024 * 1024;
-  if (typeof hostIn.fetchImpl !== 'function' && (c.capabilities?.web === true || typeof c.fetchImpl === 'function') && typeof (c.fetchImpl ?? globalThis.fetch) === 'function') defaultHost.fetchImpl = c.fetchImpl ?? globalThis.fetch;
+  if (typeof hostIn.fetchImpl !== 'function' && (capabilitiesOf(c).web === true || typeof c.fetchImpl === 'function') && typeof (c.fetchImpl ?? globalThis.fetch) === 'function') defaultHost.fetchImpl = c.fetchImpl ?? globalThis.fetch;
   const rt = createToolRuntime({ host: { ...defaultHost, ...hostIn } });
   const pullForTool = async (url, opts) => {
     try {
@@ -764,6 +809,13 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     } catch { return { ok: false, why: 'pull-failed', message: '现在拉不了' }; }
   };
   const reader = readerForRequest(null, c)?.reader ?? { viewer: 'guest', instanceId: 'dsh-perch' };
+  // 说话策略：settings.speech（config.json / config.settings）映射成 speechpolicy/groupDeliveryVerdict 字段；显式 config.policy / groupPolicy 覆盖之。
+  let settingsSpeech = {};
+  try { const cur = currentSettingsOf(c); settingsSpeech = cur && cur.ok === true ? speechPolicyFromSettings(cur.settings) : {}; } catch { settingsSpeech = {}; }
+  const explicitPolicy = plainObj(c.policy) ? c.policy : null;
+  const speechPolicy = explicitPolicy !== null ? { ...settingsSpeech, ...explicitPolicy } : (Object.keys(settingsSpeech).length > 0 ? settingsSpeech : undefined);
+  const explicitGroupPolicy = plainObj(c.groupPolicy) ? c.groupPolicy : null;
+  const groupPolicy = explicitGroupPolicy !== null ? { ...settingsSpeech, ...explicitGroupPolicy } : (Object.keys(settingsSpeech).length > 0 ? settingsSpeech : undefined);
   // 看世界设置：真实安装读 <settingsRoot>/config.json 的 world 组（每次调用现读 → 保存后下一次调用生效；坏文件 fail-closed）。
   // 无 settingsRoot / settings.world 时保持旧口径：只有显式 c.worldEnabled === false 才关总闸，配额/时段/黑名单沿用调用方注入。
   let world;
@@ -775,15 +827,21 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   try {
     if (typeof c.look !== 'function') defaultLook = defaultWorldLookOf(c);
   } catch { defaultLook = async () => ({ ok: false, why: 'not-configured' }); }
+  let legacyViewFile;
+  try {
+    const sroot = typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '' ? c.settingsRoot : (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' && path.basename(path.dirname(c.ledgerFile)) === 'ledger' ? path.dirname(path.dirname(c.ledgerFile)) : '');
+    if (sroot !== '') legacyViewFile = legacyViewFileOf(sroot);
+  } catch { legacyViewFile = undefined; }
   return {
     file: c.ledgerFile,
     indexFile: c.indexFile ?? (c.ledgerFile ? c.ledgerFile + '.idem.jsonl' : ''),
+    legacyViewFile,
     toolUseId: String(exec?.callId ?? ''),
     now: () => new Date(),
     allowedScopes: toolScopesForConversation(c.conversation, reader.viewer),
     reader,
     workspaceRoot: ws,
-    capabilities: { web: c.capabilities?.web === true, files: c.capabilities?.files === true },
+    capabilities: (() => { const caps = capabilitiesOf(c); return { web: caps.web === true, files: caps.files === true }; })(),
     authorized: c.authorized !== false,
     // 看/听属高成本操作：真实安装里由世界设置的总闸作为预算许可；嵌入调用仍须显式 c.budgetOk===true。
     budgetOk: c.budgetOk === true || (worldFromSettings && world.worldEnabled === true),
@@ -805,13 +863,13 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     // toolsay→planDelivery/proactiveVerdict；缺省 undefined 仍走原口径（群 bad-input、熟人 switch-off → deferred）。
     // settings.speech→speechpolicy/群的按目标快照映射与真实会话态不在此硬造，挂 A4/B7。
     groupInput: c.groupInput,
-    groupPolicy: c.groupPolicy,
-    policy: c.policy,
+    groupPolicy,
+    policy: speechPolicy,
     stickerCatalog: Array.isArray(c.stickerCatalog) ? c.stickerCatalog : [],
     stickerLibrary: Array.isArray(c.stickerLibrary) ? c.stickerLibrary : undefined,
     stickerScope: typeof c.stickerScope === 'string' ? c.stickerScope : undefined,
     onStickerUsed: typeof c.onStickerUsed === 'function' ? c.onStickerUsed : undefined,
-    channelCaps: { sticker: c.capabilities?.sticker === true },
+    channelCaps: { sticker: capabilitiesOf(c).sticker === true },
     recallTaintRefs: [],
     look: fn('look', defaultLook ?? (async () => ({ ok: false, why: 'not-configured' }))),
     lookState: lookMemo ? lookMemo.state : c.lookState,
@@ -887,6 +945,40 @@ function rememberContextRefs(name, result, exec, refsMemo) {
   } catch { /* 上下文快照失败不影响工具结果 */ }
 }
 
+/** 看世界配额/已见状态的落盘文件：数据根下的 look-state.json（优先 settingsRoot → root → ledgerFile 所在根）。 */
+function lookRootOf(config) {
+  try {
+    const c = config && typeof config === 'object' ? config : {};
+    if (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '') return path.resolve(c.settingsRoot);
+    if (typeof c.root === 'string' && c.root.trim() !== '') return path.resolve(c.root);
+    if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') {
+      const dir = path.dirname(path.resolve(c.ledgerFile));
+      return path.basename(dir) === 'ledger' ? path.dirname(dir) : dir;
+    }
+  } catch { /* 忽略 */ }
+  return null;
+}
+function lookStateFileOf(config) {
+  const root = lookRootOf(config);
+  return root === null ? null : path.join(root, 'look-state.json');
+}
+function readLookStateFile(file) {
+  try {
+    if (typeof file !== 'string' || file === '') return undefined;
+    const o = JSON.parse(readFileSync(file, 'utf8'));
+    return o !== null && typeof o === 'object' && !Array.isArray(o) ? o : undefined;
+  } catch { return undefined; }
+}
+function saveLookStateFile(file, state) {
+  try {
+    if (typeof file !== 'string' || file === '' || state === null || typeof state !== 'object' || Array.isArray(state)) return;
+    mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
+    renameSync(tmp, file);
+  } catch { try { if (typeof file === 'string' && file !== '') unlinkSync(`${file}.tmp-${process.pid}`); } catch { /* 忽略 */ } }
+}
+
 async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo, hostMedia = null) {
   try {
     const callId = exec?.callId;
@@ -906,7 +998,10 @@ async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMem
       case 'perch_hear': result = await perchHear(args, deps); break;
       case 'perch_look': {
         const r = await perchLook(args, deps);
-        if (lookMemo && r && typeof r === 'object') { if (r.state && typeof r.state === 'object') lookMemo.state = r.state; if (Array.isArray(r.seenIds)) lookMemo.seen = r.seenIds; }
+        if (lookMemo && r && typeof r === 'object') {
+          if (r.state && typeof r.state === 'object') { lookMemo.state = r.state; saveLookStateFile(lookMemo.stateFile, r.state); }
+          if (Array.isArray(r.seenIds)) lookMemo.seen = r.seenIds;
+        }
         try {
           const c = config || {};
           if (c.lookIntake !== false && r && r.ok === true && Array.isArray(r.items)) ingestLookSeen({ items: r.items, source: r.source, what: r.what, deps, toolUseId: deps.toolUseId });
@@ -937,6 +1032,8 @@ const HELP_PATH = '/perch/api/help', ABOUT_PATH = '/perch/api/about', HOST_COMPA
 const DIAG_PREVIEW_PATH = '/perch/api/diagnostic-preview', DIAG_EXPORT_PATH = '/perch/api/diagnostic-export', ISSUE_URL_PATH = '/perch/api/issue-url';
 const LOGIN_STATUS_PATH = '/perch/api/login/status', BILI_BEGIN_PATH = '/perch/api/login/bilibili/begin', BILI_CANCEL_PATH = '/perch/api/login/bilibili/cancel', DOUYIN_OPEN_PATH = '/perch/api/login/douyin/open';
 const STICKERS_PATH = '/perch/api/stickers', STICKER_IMPORT_PATH = '/perch/api/stickers/import', STICKER_DELETE_PATH = '/perch/api/stickers/delete', ASSETS_STATUS_PATH = '/perch/api/assets-status';
+const LIFECYCLE_PATH = '/perch/api/lifecycle';
+const MIGRATE_PATH = '/perch/api/migrate';
 const MAX_BODY = 64 * 1024;
 const ASSET_NAMES = new Set(['dawn.webp', 'day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp']);
 const ASSET_TYPES = { webp: 'image/webp', svg: 'image/svg+xml' };
@@ -996,7 +1093,7 @@ export function clearReadEventsCache(file) {
 export function readEventsCacheStats() {
   return { size: readEventsCache.size, max: READ_EVENTS_CACHE_MAX, hits: readEventsCacheHits, misses: readEventsCacheMisses };
 }
-function cachedReadEvents(file) {
+function cachedReadEvents(file, includeHistory = false) {
   let stat = null, usable = true;
   try { stat = statSync(file); } catch (cause) { if (!cause || cause.code !== 'ENOENT') usable = false; stat = null; }
   let tail = null;
@@ -1008,20 +1105,22 @@ function cachedReadEvents(file) {
     if (hit && hit.bytes === tail.bytes && hit.hash === tail.self_hash && statSame) {
       readEventsCacheHits += 1;
       readEventsCache.delete(file); readEventsCache.set(file, hit); // 命中即移到最近使用端
-      return hit.events;
+      return includeHistory ? historyEpochEvents(hit.events) : hit.visible;
     }
   }
   const events = readEvents(file); // 唯一的全量重读入口：未命中 / partial / stat|tail 读不出来都走原口径（返回或抛）
-  if (!usable || tail === null || tail.partial || !Array.isArray(events)) return events; // 失败或半截状态不入缓存
+  if (!usable || tail === null || tail.partial || !Array.isArray(events)) return includeHistory ? historyEpochEvents(events) : currentEpochEvents(events); // 失败或半截状态不入缓存
   readEventsCacheMisses += 1;
   readEventsCache.delete(file);
-  readEventsCache.set(file, { bytes: tail.bytes, hash: tail.self_hash, stat: stat === null ? null : { size: stat.size, mtimeMs: stat.mtimeMs }, events });
+  readEventsCache.set(file, { bytes: tail.bytes, hash: tail.self_hash, stat: stat === null ? null : { size: stat.size, mtimeMs: stat.mtimeMs }, events, visible: currentEpochEvents(events) });
   while (readEventsCache.size > READ_EVENTS_CACHE_MAX) readEventsCache.delete(readEventsCache.keys().next().value);
-  return events;
+  return includeHistory ? historyEpochEvents(events) : currentEpochEvents(events);
 }
-function eventsOf(config) {
-  try { if (!config || typeof config.ledgerFile !== 'string' || config.ledgerFile === '') return { ok: false }; return { ok: true, events: cachedReadEvents(config.ledgerFile) }; } catch { return { ok: false }; }
+function eventsOf(config, includeHistory = false) {
+  try { if (!config || typeof config.ledgerFile !== 'string' || config.ledgerFile === '') return { ok: false }; return { ok: true, events: cachedReadEvents(config.ledgerFile, includeHistory) }; } catch { return { ok: false }; }
 }
+/** owner 显式历史读开关：只有 owner 带 includeHistory=1/true 才读旧 epoch（带 epoch 标记）。 */
+function historyOf(q, reader) { try { const v = q.get('includeHistory'); return !!(reader && reader.viewer === 'owner' && (v === '1' || v === 'true')); } catch { return false; } }
 function grantsOf(config) { try { return Array.isArray(config.grants) ? config.grants : []; } catch { return []; } }
 function getOnly(run) {
   return function handler(req, res, peer) {
@@ -1038,7 +1137,7 @@ function todayHandler(config) {
     if (!acc) return UNAUTH;
     const q = new URL(req.url, 'http://x').searchParams;
     const opts = { date: q.get('date'), timeZone: q.get('tz') || 'UTC', grants: grantsOf(config), now: Date.now() };
-    const ev = eventsOf(config);
+    const ev = eventsOf(config, historyOf(q, acc.reader));
     const r = readToday(ev.ok ? ev.events : [], acc.reader, opts);
     if (ev.ok && r && r.ok === true) return r;
     const why = r && r.ok === false && (r.reason || r.state);
@@ -1055,7 +1154,7 @@ function bodiesHandler(config) {
     if (q.has('maxLen')) { maxLen = Number(q.get('maxLen')); if (!Number.isInteger(maxLen) || maxLen <= 0) return { ok: false, reason: 'bad-request' }; }
     const raw = q.get('ids');
     const ids = raw ? raw.split(',').map((s) => s.trim()).filter((s) => s !== '') : [];
-    const ev = eventsOf(config);
+    const ev = eventsOf(config, historyOf(q, acc.reader));
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
     const opts = { grants: grantsOf(config), now: Date.now() };
     if (maxLen !== undefined) opts.maxLen = maxLen;
@@ -1074,7 +1173,7 @@ function diariesHandler(x) {
     limit = Number(raw);
     if (!Number.isInteger(limit) || limit < 1 || limit > DIARY_READ_MAX_LIMIT) return reply(400, { ok: false, reason: 'bad-request' });
   }
-  const ev = eventsOf(c);
+  const ev = eventsOf(c, historyOf(q, x.reader));
   if (!ev.ok) return reply(500, { ok: false, reason: 'read-failed' });
   const opts = { grants: grantsOf(c), now: Date.now() };
   if (limit !== undefined) opts.limit = limit;
@@ -1088,7 +1187,7 @@ function overviewHandler(config) {
     const acc = readerForRequest(peer, config);
     if (!acc) return UNAUTH;
     const url = new URL(req.url, 'http://x');
-    const ev = eventsOf(config);
+    const ev = eventsOf(config, historyOf(url.searchParams, acc.reader));
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
     const opts = { grants: grantsOf(config), now: Date.now() };
     if (url.searchParams.has('q')) {
@@ -1104,8 +1203,7 @@ function revisionsHandler(config) {
   return getOnly((req, peer) => {
     const acc = readerForRequest(peer, config);
     if (!acc) return UNAUTH;
-    void req.url;
-    const ev = eventsOf(config);
+    const ev = eventsOf(config, historyOf(new URL(req.url, 'http://x').searchParams, acc.reader));
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
     const r = readRevisions(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
@@ -1121,7 +1219,7 @@ function sourcesHandler(config) {
     const ids = []; const seen = new Set();
     if (raw) for (const part of raw.split(',')) { const s = part.trim(); if (s !== '' && !seen.has(s)) { seen.add(s); ids.push(s); } }
     if (ids.length > 50) return { ok: false, reason: 'bad-request' };
-    const ev = eventsOf(config);
+    const ev = eventsOf(config, historyOf(q, acc.reader));
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
     const r = readSources(ev.events, ids, acc.reader, { grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
@@ -1132,8 +1230,7 @@ function memoryStatusHandler(config) {
   return getOnly((req, peer) => {
     const acc = readerForRequest(peer, config);
     if (!acc) return UNAUTH;
-    void req.url;
-    const ev = eventsOf(config);
+    const ev = eventsOf(config, historyOf(new URL(req.url, 'http://x').searchParams, acc.reader));
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
     const r = readMemoryStatus(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
@@ -1144,8 +1241,7 @@ function catalogHandler(config) {
   return getOnly((req, peer) => {
     const acc = readerForRequest(peer, config);
     if (!acc) return UNAUTH;
-    void req.url;
-    const ev = eventsOf(config);
+    const ev = eventsOf(config, historyOf(new URL(req.url, 'http://x').searchParams, acc.reader));
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
     const r = readCatalog(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
@@ -1159,7 +1255,7 @@ function catalogRefHandler(config) {
     const q = new URL(req.url, 'http://x').searchParams;
     const ref = (q.get('ref') || '').trim();
     if (ref === '') return { ok: false, reason: 'bad-request' };
-    const ev = eventsOf(config);
+    const ev = eventsOf(config, historyOf(q, acc.reader));
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
     const cat = readCatalog(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
     if (!cat || cat.ok !== true) return { ok: false, reason: 'read-failed' };
@@ -1175,7 +1271,7 @@ function graphHandler(config) {
     const date = (q.get('date') || '').trim();
     if (date === '') return { ok: false, reason: 'bad-request' };
     const tz = q.get('tz') || 'UTC';
-    const ev = eventsOf(config);
+    const ev = eventsOf(config, historyOf(q, acc.reader));
     if (!ev.ok) return { ok: false, reason: 'read-failed' };
     const r = readGraphDisplay(ev.events, acc.reader, { date, timeZone: tz, grants: grantsOf(config), now: Date.now() });
     return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
@@ -1241,15 +1337,23 @@ function settingsHandler(config) {
 }
 const reply = (status, body) => ({ status, body });
 const rootOf = (c) => (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '' ? c.settingsRoot : '');
-const ledgerEvents = (c) => (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? cachedReadEvents(c.ledgerFile) : []);
-/** owner-only 路由统一壳：先鉴权（401/403）再判方法（405+Allow），POST/DELETE 走 readBody ≤64KB；响应 no-store。 */
-function ownerRoute(config, allow, run, emptyBody = false) {
+const ledgerEvents = (c, includeHistory = false) => (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? cachedReadEvents(c.ledgerFile, includeHistory) : []);
+/** owner-only 路由统一壳：先鉴权（401/403）再判方法（405+Allow），POST/DELETE 走 readBody ≤64KB；响应 no-store。
+ * guard 可选：路由自带的身份校验（如 lifecycle 的 owner-only 校验），在方法与 body 解析之前执行，
+ * 不满足时由它直接返回 { status, body } 拒绝；通过后才会走方法/body 解析并进入 run。 */
+function ownerRoute(config, allow, run, emptyBody = false, guard = null) {
   const methods = allow.split(', ');
   return async function handler(req, res, peer) {
     try {
       const acc = readerForRequest(peer, config);
-      if (!acc) { sendJson(res, 401, { ok: false, reason: 'unauthenticated' }); return; }
-      if (!acc.reader || acc.reader.viewer !== 'owner') { sendJson(res, 403, { ok: false, reason: 'forbidden' }); return; }
+      const identity = acc && acc.reader ? { authenticated: true, viewer: acc.reader.viewer, instanceId: acc.reader.instanceId } : null;
+      if (typeof guard === 'function') {
+        const denied = await guard({ identity, reader: acc ? acc.reader : null, peer, config });
+        if (denied) { sendJson(res, denied.status, denied.body); return; }
+      } else {
+        if (!acc) { sendJson(res, 401, { ok: false, reason: 'unauthenticated' }); return; }
+        if (!acc.reader || acc.reader.viewer !== 'owner') { sendJson(res, 403, { ok: false, reason: 'forbidden' }); return; }
+      }
       const method = req && req.method;
       if (!methods.includes(method)) { res.statusCode = 405; res.setHeader('Allow', allow); res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify({ ok: false, reason: 'method-not-allowed' })); return; }
       let body = {};
@@ -1269,7 +1373,7 @@ function ownerRoute(config, allow, run, emptyBody = false) {
           else { try { body = JSON.parse(b.raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
         }
       }
-      const out = await run({ req, url: new URL(req.url, 'http://x'), reader: acc.reader, body, config });
+      const out = await run({ req, url: new URL(req.url, 'http://x'), reader: acc ? acc.reader : null, identity, peer, body, config });
       if (out) sendJson(res, out.status, out.body); else fail(res);
     } catch { fail(res); }
   };
@@ -1278,7 +1382,7 @@ const cfgOf = (c) => (plainObj(c) ? c : {});
 function notesHandler(x) {
   const c = cfgOf(x.config); const q = x.url.searchParams;
   const limit = q.has('limit') ? Number(q.get('limit')) : undefined;
-  const r = readOwnerNotes({ events: ledgerEvents(c), reader: x.reader, allowedScopes: ['public', 'owner'], limit });
+  const r = readOwnerNotes({ events: ledgerEvents(c, historyOf(q, x.reader)), reader: x.reader, allowedScopes: ['public', 'owner'], limit });
   if (!r || r.ok !== true) return reply(r && r.why === 'forbidden' ? 403 : 400, { ok: false, reason: r && r.why === 'forbidden' ? 'forbidden' : 'bad-args' });
   const root = rootOf(c);
   return reply(200, { ok: true, notes: r.items, read: root ? listReadNoteIds({ file: notesReadFile(root), fsImpl: c.fsImpl }) : [] });
@@ -1297,7 +1401,7 @@ function ownerDmHandler(x) {
   const cur = q.get('cursor');
   if (cur !== null && cur !== '') filters.cursor = cur;
   const now = new Date().toISOString();
-  const r = readOwnerDm({ events: ledgerEvents(c), reader: x.reader, filters, now });
+  const r = readOwnerDm({ events: ledgerEvents(c, historyOf(q, x.reader)), reader: x.reader, filters, now });
   if (!r || r.ok !== true) { const why = r && typeof r.why === 'string' ? r.why : 'forbidden'; return reply(why === 'forbidden' ? 403 : 400, { ok: false, reason: why }); }
   if (!filters.cursor) {
     const root = rootOf(c);
@@ -1353,7 +1457,7 @@ function ownerAmendHandler(x) {
 function ownerAliasHandler(x) {
   const c = cfgOf(x.config);
   if (x.req && x.req.method === 'GET') {
-    const events = filterVisible(x.reader, ledgerEvents(c), { grants: grantsOf(c), now: Date.now() });
+    const events = filterVisible(x.reader, ledgerEvents(c, historyOf(x.url.searchParams, x.reader)), { grants: grantsOf(c), now: Date.now() });
     return reply(200, {
       ok: true, aliases: aliasTable(events).aliases,
       proposals: aliasProposalEvents(events).items, corrections: indexCorrections(events).items,
@@ -1399,6 +1503,75 @@ function ownerAliasHandler(x) {
     const written = openLedger({ file: c.ledgerFile }).append(draft);
     return reply(200, { ok: true, eventId: written.id, seq: written.seq, status, usage });
   } catch { return reply(500, { ok: false, reason: 'io' }); }
+}
+/** 数据生命周期备份入口（owner-only）：备份现在真接 ledgerstore.backupRoll（滚动保留最近 3 份，不复制 secrets）。
+ *  重置/完全删除改走 /perch/api/lifecycle/{reset,delete}/prepare 与 execute（需要 confirmToken）；此旧入口对 reset/delete 返回 400 bad-args，不假装成功。响应不回绝对路径。 */
+function lifecycleHandler(x) {
+  try {
+    const c = cfgOf(x.config);
+    if (x.req && x.req.method === 'GET') return reply(200, { ok: true, actions: { backup: true, reset: true, delete: true } });
+    const b = plainObj(x.body) ? x.body : {};
+    if (b.action === 'backup') {
+      const root = rootOf(c);
+      if (!root) return reply(400, { ok: false, reason: 'no-store' });
+      const r = backupRoll({ root, now: () => new Date(), keep: 3, fsImpl: c.fsImpl });
+      if (r && r.ok === true) return reply(200, { ok: true, action: 'backup', kept: Array.isArray(r.backups) ? r.backups.length : 0, pruned: Array.isArray(r.pruned) ? r.pruned.length : 0 });
+      return reply(500, { ok: false, reason: 'backup-failed' });
+    }
+    if (b.action === 'reset' || b.action === 'delete') return reply(400, { ok: false, reason: 'bad-args' });
+    return reply(400, { ok: false, reason: 'bad-args' });
+  } catch { return reply(500, { ok: false, reason: 'backup-failed' }); }
+}
+/** 旧账迁移路由（owner-only）：GET 预览/状态；POST preview / migrate / rollback。真实入口走这里，不在副本里演练。 */
+function migrationRootsOf(c) {
+  const roots = plainObj(c.migrationRoots) ? c.migrationRoots : {};
+  let root = typeof roots.root === 'string' && roots.root.trim() !== '' ? roots.root : rootOf(c);
+  if (!root && typeof c.ledgerFile === 'string' && c.ledgerFile !== '') {
+    const dir = path.dirname(path.resolve(c.ledgerFile));
+    root = path.basename(dir) === 'ledger' ? path.dirname(dir) : dir;
+  }
+  if (!root) return null;
+  return {
+    root,
+    oldRoot: typeof roots.oldRoot === 'string' && roots.oldRoot.trim() !== '' ? roots.oldRoot : undefined,
+    newRoot: typeof roots.newRoot === 'string' && roots.newRoot.trim() !== '' ? roots.newRoot : undefined,
+  };
+}
+function migrateHandler(x) {
+  try {
+    const c = cfgOf(x.config);
+    const roots = migrationRootsOf(c);
+    if (!roots) return reply(400, { ok: false, reason: 'no-store' });
+    const opts = { ...roots, fsImpl: c.fsImpl, now: new Date() };
+    if (x.req && x.req.method === 'GET') {
+      const p = previewMigration(opts);
+      if (!p || p.ok !== true) return reply(400, { ok: false, reason: (p && p.why) || 'bad-request' });
+      return reply(200, p);
+    }
+    const b = plainObj(x.body) ? x.body : {};
+    if (b.action === 'preview') {
+      const p = previewMigration(opts);
+      if (!p || p.ok !== true) return reply(400, { ok: false, reason: (p && p.why) || 'bad-request' });
+      return reply(200, p);
+    }
+    if (b.action === 'migrate' || b.action === 'apply') {
+      const discard = b.discardBadLines === undefined ? [] : b.discardBadLines;
+      if (!Array.isArray(discard) || !discard.every((n) => Number.isInteger(n) && n > 0)) return reply(400, { ok: false, reason: 'bad-args' });
+      const res = applyMigration({ ...opts, discardBadLines: discard });
+      if (res && res.ok === true) return reply(200, res);
+      const why = (res && res.why) || 'migrate-failed';
+      const status = ['bad-lines-unconfirmed', 'unsupported-types', 'selfcheck-failed', 'target-exists', 'already-migrated', 'source-changed'].includes(why) ? 409 : (['bad-args', 'no-legacy-ledger'].includes(why) ? 400 : 500);
+      return reply(status, { ok: false, reason: why, badLines: res && res.badLines, unknownTypes: res && res.unknownTypes, selfCheck: res && res.selfCheck, counts: res && res.counts });
+    }
+    if (b.action === 'rollback') {
+      const res = rollbackMigration(opts);
+      if (res && res.ok === true) return reply(200, res);
+      const why = (res && res.why) || 'rollback-failed';
+      const status = why === 'new-events-exist' ? 409 : (why === 'bad-args' ? 400 : 409);
+      return reply(status, { ok: false, reason: why, phase: res && res.phase });
+    }
+    return reply(400, { ok: false, reason: 'bad-args' });
+  } catch { return reply(500, { ok: false, reason: 'migrate-failed' }); }
 }
 function healthHandler(x) {
   const c = cfgOf(x.config);
@@ -1626,6 +1799,36 @@ export function stopGovernance(state) {
   } catch { return false; }
 }
 
+/** 把宿主 config 补全成可用配置（纯读、不改入参）：
+ * - 只有「真实 Cordis 宿主（ctx.get 是函数）且完全没给 root/settingsRoot/ledgerFile/workspaceRoot」的干净安装，
+ *   才用默认根 DSH_PERCH_HOME / DSH_ROOST_HOME / ~/.dsh-perch 并推导 pathsFor(root) 的各路径、补 capabilities/instanceId，同时标记 provision；
+ * - 其它显式配置/嵌入调用原样返回同一个 config 对象（保留旧口径：不补路径、不建目录、调用方后续改 cfg 仍可见）。 */
+export function resolvePluginConfig(ctx, config = {}) {
+  let c;
+  try { c = plainObj(config) ? config : {}; } catch { return { config, root: '', provision: false, defaulted: false }; }
+  const safeStr = (k) => { try { const v = c[k]; return typeof v === 'string' && v.trim() !== '' ? v : ''; } catch { return ''; } };
+  const rootGiven = safeStr('root'), settingsGiven = safeStr('settingsRoot'), ledgerGiven = safeStr('ledgerFile'), wsGiven = safeStr('workspaceRoot');
+  if (rootGiven !== '' || settingsGiven !== '' || ledgerGiven !== '' || wsGiven !== '') {
+    return { config, root: rootGiven || settingsGiven, provision: false, defaulted: false };
+  }
+  const hostCtx = !!(ctx && typeof ctx === 'object' && typeof ctx.get === 'function');
+  if (!hostCtx) return { config, root: '', provision: false, defaulted: false };
+  let envRoot = '';
+  try { envRoot = String(process.env.DSH_PERCH_HOME || process.env.DSH_ROOST_HOME || ''); } catch { envRoot = ''; }
+  const root = envRoot.trim() !== '' ? path.resolve(envRoot.trim()) : path.join(homedir(), '.dsh-perch');
+  let paths; try { paths = pathsFor(root); } catch { return { config, root: '', provision: false, defaulted: false }; }
+  let out;
+  try { out = { ...c }; } catch { return { config, root: '', provision: false, defaulted: false }; }
+  out.root = paths.root;
+  out.settingsRoot = paths.root;
+  out.ledgerFile = paths.events;
+  out.workspaceRoot = paths.workspace;
+  let iid; try { iid = c.instanceId; } catch { iid = undefined; }
+  if (typeof iid !== 'string' || iid.trim() === '') out.instanceId = 'dsh-perch';
+  let caps; try { caps = c.capabilities; } catch { caps = undefined; }
+  if (caps === undefined) out.capabilities = { ...DEFAULT_CAPABILITIES };
+  return { config: out, root: paths.root, provision: true, defaulted: true };
+}
 export function apply(ctx, config = {}) {
   try {
     const compat = checkHostCompatibility(ctx);
@@ -1633,7 +1836,9 @@ export function apply(ctx, config = {}) {
       try { console.warn('perch: ' + compat.message); } catch { /* 无 console 也不抛 */ }
       return;
     }
-    mount(ctx, config);
+    const resolved = resolvePluginConfig(ctx, config);
+    if (resolved.provision && resolved.root !== '') { try { provisionHome({ root: resolved.root }); } catch { /* 建目录失败不拦挂载；后续读写各自报错 */ } }
+    mount(ctx, resolved.config);
   } catch {
     try { console.warn('perch: 初始化遇到问题，部分能力已跳过'); } catch { /* 无 console 也不抛 */ }
   }
@@ -1652,39 +1857,58 @@ function mount(ctx, config = {}) {
   // policy 每次现读设置（schedulePolicyFromSettings，坏/缺设置回落默认）；createUserMessage 只认显式注入（config.createUserMessage 或宿主 ctx.createUserMessage），
   // 拿不到就是 undefined —— runtime 自己 skip host-unavailable，不硬造 UserMessage。清理并进既有 bootstrap effect 的 disposer（不新增 effect）。
   // 看世界共享内存态（配额/已见）：perch_look 工具与背景自主 collectWorld 共用同一份；配额由 wakeruntime 的 settleWorldScreen 统一 +1 后落回这里。
-  const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
+  const lookStateFile = lookStateFileOf(config);
+  const initialLookState = config?.lookState !== undefined ? config.lookState : readLookStateFile(lookStateFile);
+  const lookMemo = { state: initialLookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [], stateFile: lookStateFile };
   let wake = null, wakeTimer = null;
-  try {
-    const wakeCfg = plainObj(config) ? config : {};
-    const wakeFile = typeof wakeCfg.ledgerFile === 'string' && wakeCfg.ledgerFile !== '' ? wakeCfg.ledgerFile : null;
-    const wakeLedger = wakeFile === null ? null : openLedger({ file: wakeFile });
-    let createUserMessage;
-    if (typeof wakeCfg.createUserMessage === 'function') createUserMessage = wakeCfg.createUserMessage;
-    else { try { if (typeof ctx.createUserMessage === 'function') createUserMessage = ctx.createUserMessage; } catch { /* 宿主没给 */ } }
-    wake = createWakeRuntime({
-      now: () => Date.now(),
-      readEvents: () => (wakeFile === null ? null : readEvents(wakeFile)),
-      append: (event) => { if (wakeLedger === null) throw new Error('wake: no ledger'); return wakeLedger.append(event); },
-      instanceId: typeof wakeCfg.instanceId === 'string' && wakeCfg.instanceId !== '' ? wakeCfg.instanceId : undefined,
-      tzOffsetMin: wakeTzOffsetMin(wakeCfg),
-      policy: () => { const cur = currentSettingsOf(wakeCfg); return schedulePolicyFromSettings(cur && cur.ok === true ? cur.settings : undefined); },
-      agent: () => { const sid = herActiveBinding(herRootOf(wakeCfg))?.sessionId; if (!sid) return null; try { return ctx.get?.('agents')?.get(sid) ?? null; } catch { return null; } },
-      createUserMessage,
-      // world-runtime E：背景自主看世界（每次 tick 现读世界设置；只有真实设置且总闸开/时段内/配额未满才采集；
-      // 成功 items 经 lookintake 写 see（world/untrusted），配额由 runtime 的 settleWorldScreen 全成功才 +1；失败不改配额不写成功）。
-      collectWorld: createWorldAutoCollector({
-        config: wakeCfg, lookMemo,
-        look: typeof wakeCfg.look === 'function' ? wakeCfg.look : (() => { try { return defaultWorldLookOf(wakeCfg); } catch { return async () => ({ ok: false, why: 'not-configured' }); } })(),
-      }),
-      worldState: () => lookMemo.state,
-      saveWorldState: (s) => { lookMemo.state = s; },
-    });
-    wakeTimer = setInterval(() => { void wake.tick(); }, TICK_INTERVAL_MS);
-    wakeTimer?.unref?.();
-  } catch {
-    try { if (wakeTimer !== null) clearInterval(wakeTimer); wakeTimer = null; if (wake) wake.stop(); } catch { /* 清理不抛 */ }
-    wake = null;
-  }
+  const earlyLifecycleRoot = typeof config?.settingsRoot === 'string' ? config.settingsRoot : '';
+  let runtimeHeldForLifecycle = earlyLifecycleRoot !== '' && (existsSync(path.join(earlyLifecycleRoot, 'deletion-audit.json')) || existsSync(path.join(earlyLifecycleRoot, 'deletion-in-progress.json')));
+  let lifecycleRecoveryComplete = false;
+  const startWake = () => {
+    try {
+      if (runtimeHeldForLifecycle || !lifecycleRecoveryComplete) return true;
+      if (wake !== null) return true;
+      const wakeCfg = plainObj(config) ? config : {};
+      const wakeFile = typeof wakeCfg.ledgerFile === 'string' && wakeCfg.ledgerFile !== '' ? wakeCfg.ledgerFile : null;
+      const wakeLedger = wakeFile === null ? null : openLedger({ file: wakeFile });
+      let createUserMessage;
+      if (typeof wakeCfg.createUserMessage === 'function') createUserMessage = wakeCfg.createUserMessage;
+      else { try { if (typeof ctx.createUserMessage === 'function') createUserMessage = ctx.createUserMessage; } catch { /* 宿主没给 */ } }
+      wake = createWakeRuntime({
+        now: () => Date.now(),
+        readEvents: () => (wakeFile === null ? null : currentEpochEvents(readEvents(wakeFile))),
+        append: (event) => { if (wakeLedger === null) throw new Error('wake: no ledger'); return wakeLedger.append(event); },
+        instanceId: typeof wakeCfg.instanceId === 'string' && wakeCfg.instanceId !== '' ? wakeCfg.instanceId : undefined,
+        tzOffsetMin: wakeTzOffsetMin(wakeCfg),
+        policy: () => { const cur = currentSettingsOf(wakeCfg); return schedulePolicyFromSettings(cur && cur.ok === true ? cur.settings : undefined); },
+        agent: () => { const sid = herActiveBinding(herRootOf(wakeCfg))?.sessionId; if (!sid) return null; try { return ctx.get?.('agents')?.get(sid) ?? null; } catch { return null; } },
+        createUserMessage,
+        // world-runtime E：背景自主看世界（每次 tick 现读世界设置；只有真实设置且总闸开/时段内/配额未满才采集；
+        // 成功 items 经 lookintake 写 see（world/untrusted），配额由 runtime 的 settleWorldScreen 全成功才 +1；失败不改配额不写成功）。
+        collectWorld: createWorldAutoCollector({
+          config: wakeCfg, lookMemo,
+          look: typeof wakeCfg.look === 'function' ? wakeCfg.look : (() => { try { return defaultWorldLookOf(wakeCfg); } catch { return async () => ({ ok: false, why: 'not-configured' }); } })(),
+        }),
+        worldState: () => lookMemo.state,
+        saveWorldState: (s) => { lookMemo.state = s; saveLookStateFile(lookStateFile, s); },
+        // 叫醒上下文与处境：从账本现算未结束的意愿/兴趣/计划与还没合上的问题；处境只念选中条目的原文与编号，不造话题。
+        context: async ({ events, nowMs }) => buildWakeContextInput({ events, nowMs }),
+        situation: async ({ selected }) => {
+          try { return buildSituationText({ selected, events: wakeFile === null ? [] : currentEpochEvents(readEvents(wakeFile)) }); } catch { return undefined; }
+        },
+      });
+      wakeTimer = setInterval(() => { void wake.tick(); }, TICK_INTERVAL_MS);
+      wakeTimer?.unref?.();
+      return true;
+    } catch {
+      try { if (wakeTimer !== null) clearInterval(wakeTimer); wakeTimer = null; if (wake) wake.stop(); } catch { /* 清理不抛 */ }
+      wake = null;
+      return false;
+    }
+  };
+  const stopWake = () => {
+    try { if (wakeTimer !== null) clearInterval(wakeTimer); wakeTimer = null; if (wake) wake.stop(); wake = null; return true; } catch { return false; }
+  };
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
   registerTimePrompt(ctx, config);
@@ -1736,20 +1960,110 @@ function mount(ctx, config = {}) {
     hostMedia = { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
   } catch { hostMedia = null; }
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
-  let qqState = { client: null, accountId: null };
+  let qqState = { client: null, accountId: null }, qqClient = null;
   try {
     const qq = qqConfig(config);
     if (qq) {
       const state = { client: null, accountId: qq.accountId ?? null };
-      // A3：只记账——onEvent 收 adapter event 交 inboundflow 入账本；不叫模型、不回发、不改 qqclient 连接/重连/状态语义。
+      // QQ 入站唤醒 + 自动回发：入站落账后把消息作为不可信素材递给她当前会话；
+      // 她这轮可见回复（session/event assistant 消息）由 waker 按 pending 对回同一 QQ 目标，经 hostSend（outgate + 出站链）发送。
+      let qqCreateUserMessage;
+      if (typeof config?.createUserMessage === 'function') qqCreateUserMessage = config.createUserMessage;
+      else { try { if (typeof ctx.createUserMessage === 'function') qqCreateUserMessage = ctx.createUserMessage; } catch { /* 宿主没给 */ } }
+      const qqSessionId = () => { try { return herActiveBinding(herRootOf(config))?.sessionId ?? null; } catch { return null; } };
+      // pending 回发目标落盘到派生目录（跨重启 5 分钟内仍能对回目标；重置时清空）。
+      const qqWakeRoot = typeof config?.settingsRoot === 'string' && config.settingsRoot.trim() !== '' ? config.settingsRoot : (typeof config?.ledgerFile === 'string' && config.ledgerFile !== '' ? path.dirname(config.ledgerFile) : '');
+      const qqWakePendingFile = qqWakeRoot !== '' ? path.join(qqWakeRoot, 'derived', 'qq-wake-pending.json') : '';
+      const loadWakePending = () => { if (qqWakePendingFile === '') return null; try { return JSON.parse(readFileSync(qqWakePendingFile, 'utf8')); } catch { return null; } };
+      const saveWakePending = (data) => { if (qqWakePendingFile === '') return; let tmp = null; try { mkdirSync(path.dirname(qqWakePendingFile), { recursive: true }); tmp = `${qqWakePendingFile}.tmp-${process.pid}-${randomUUID()}`; writeFileSync(tmp, `${JSON.stringify(data)}\n`, { encoding: 'utf8', mode: 0o600 }); renameSync(tmp, qqWakePendingFile); } catch { if (tmp) { try { unlinkSync(tmp); } catch { /* 忽略 */ } } } };
+      const qqWaker = createQqWaker({
+        config,
+        now: () => Date.now(),
+        getSessionId: qqSessionId,
+        getAgent: () => { const sid = qqSessionId(); if (!sid) return null; try { return ctx.get?.('agents')?.get(sid) ?? null; } catch { return null; } },
+        createUserMessage: qqCreateUserMessage,
+        send: async (payload) => hostSend(qqState, config, payload),
+        loadPending: loadWakePending,
+        savePending: saveWakePending,
+        setTimer: (fn, ms) => setTimeout(fn, ms),
+        clearTimer: (id) => clearTimeout(id),
+      });
+      state.waker = qqWaker;
+      state.wakePendingFile = qqWakePendingFile;
+      state.onWake = (info) => qqWaker.wakeFromInbound(info);
+      // A3：入站交 inboundflow 入账本；wake:true 时再接上面的 onWake（无宿主 agent/会话时 waker 自己 skip）。
       const onEvent = createQqInboundHandler(config, state);
       const client = createOneBotClient({ ...qq, expectedAccountId: qq.expectedAccountId ?? qq.accountId, onEvent });
       state.client = client;
+      qqClient = client;
       qqState = state;
-      try { client.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ }
-      effect(() => () => { try { client.stop(); } catch { /* 清理不抛 */ } }, 'perch: qq client');
+      effect(() => () => { try { client.stop(); } catch { /* 清理不抛 */ } try { state.waker?.dispose?.(); } catch { /* 清理不抛 */ } }, 'perch: qq client');
     }
   } catch { /* qq 配置异常按未连接处理 */ }
+  // 生命周期运行时（重置/完全删除）：从 Card C 分支接入；任何删除标记或恢复失败都保持停运行时与写入栅栏，绝不先启动服务。
+  const lifecycleConfig = cfgOf(config);
+  const lifecycleRoot = typeof lifecycleConfig.settingsRoot === 'string' ? lifecycleConfig.settingsRoot : '';
+  const lifecycleOwnerIdRaw = lifecycleConfig.ownerId ?? (plainObj(lifecycleConfig.qq) ? lifecycleConfig.qq.ownerId : undefined);
+  const lifecycleOwnerId = typeof lifecycleOwnerIdRaw === 'string' || typeof lifecycleOwnerIdRaw === 'number' ? String(lifecycleOwnerIdRaw) : '';
+  const lifecycleInstanceId = typeof lifecycleConfig.instanceId === 'string' ? lifecycleConfig.instanceId : '';
+  const lifecycleManager = createLifecycleManager({
+    root: lifecycleRoot, ledgerFile: lifecycleConfig.ledgerFile, ownerId: lifecycleOwnerId, instanceId: lifecycleInstanceId, fsImpl: lifecycleConfig.fsImpl,
+    stopForLifecycle() {
+      const wasHeld = runtimeHeldForLifecycle;
+      runtimeHeldForLifecycle = true;
+      const wakeStopped = stopWake();
+      try {
+        const stopped = qqClient?.stop();
+        const ok = wakeStopped && (!qqClient || (stopped && stopped.ok === true));
+        if (!ok) {
+          runtimeHeldForLifecycle = wasHeld;
+          if (!wasHeld && lifecycleRecoveryComplete) { startWake(); try { qqClient?.start(); } catch { /* best effort rollback */ } }
+        }
+        return ok;
+      } catch {
+        runtimeHeldForLifecycle = wasHeld;
+        if (!wasHeld && lifecycleRecoveryComplete) { startWake(); try { qqClient?.start(); } catch { /* best effort rollback */ } }
+        return false;
+      }
+    },
+    resumeAfterLifecycle() {
+      if (!lifecycleRecoveryComplete) return false;
+      runtimeHeldForLifecycle = false;
+      const wakeStarted = startWake();
+      try {
+        const started = qqClient?.start();
+        return wakeStarted && (!qqClient || (started && started.ok === true));
+      } catch { return false; }
+    },
+    clearDerived() {
+      if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); }
+      refsMemo.clear();
+      try { qqState && qqState.waker && qqState.waker.clear(); } catch { /* 清理不抛 */ }
+      try {
+        const root = lifecycleRoot !== '' ? lifecycleRoot : (typeof lifecycleConfig.ledgerFile === 'string' && lifecycleConfig.ledgerFile !== '' ? path.dirname(lifecycleConfig.ledgerFile) : '');
+        if (root !== '') rmSync(path.join(root, 'derived'), { recursive: true, force: true });
+      } catch { /* 派生目录清不掉不影响重置主流程 */ }
+    },
+  });
+  try { lifecycleManager.recoverDelete(); } catch { /* interrupted deletion is reported by status */ }
+  const hasDeletionMarker = () => lifecycleRoot !== '' && (existsSync(path.join(lifecycleRoot, 'deletion-audit.json')) || existsSync(path.join(lifecycleRoot, 'deletion-in-progress.json')));
+  runtimeHeldForLifecycle = hasDeletionMarker();
+  if (runtimeHeldForLifecycle) setLifecycleWriteFence(lifecycleConfig.ledgerFile, true);
+  else {
+    lifecycleRecoveryComplete = true;
+    try { lifecycleManager.recoverReset(); } catch { /* restart recovery remains visible as failed */ }
+  }
+  if (hasDeletionMarker()) {
+    runtimeHeldForLifecycle = true;
+    lifecycleManager.stopForLifecycle();
+    runtimeHeldForLifecycle = true;
+    setLifecycleWriteFence(lifecycleConfig.ledgerFile, true);
+  } else {
+    lifecycleRecoveryComplete = true;
+    runtimeHeldForLifecycle = false;
+    startWake();
+    try { qqClient?.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ }
+  }
   try {
     const route = {
       kind: 'exact',
@@ -1803,6 +2117,39 @@ function mount(ctx, config = {}) {
     add(OWNER_AMEND_PATH, 'POST', ownerAmendHandler);
     add(OWNER_ALIAS_PATH, 'GET, POST', ownerAliasHandler); // wire/7a：owner-only 别名纠错（路由 35→36，disposer 37→38）
     add(DIARIES_PATH, 'GET', diariesHandler); // R1：owner-only 只读日记清单（路由 36→37，disposer 38→39）
+    add(LIFECYCLE_PATH, 'GET, POST', lifecycleHandler); // 生命周期备份入口（重置/删除走下面 5 条 prepare/execute/status 路由）
+    add(MIGRATE_PATH, 'GET, POST', migrateHandler); // 旧账迁移：预览/迁移/退回（owner-only）
+    // 生命周期运行时（重置/完全删除）：每条路由入口自己校验身份，不依赖外围壳的默认鉴权。
+    const lifecycleOwnerDenied = (x) => {
+      const identity = x && x.identity;
+      if (!identity || identity.authenticated !== true) return reply(401, { ok: false, reason: 'unauthenticated' });
+      if (identity.viewer !== 'owner') return reply(403, { ok: false, reason: 'not-owner' });
+      if (lifecycleInstanceId === '' || identity.instanceId !== lifecycleInstanceId) return reply(403, { ok: false, reason: 'not-owner' });
+      return null;
+    };
+    const addLifecycle = (path, allow, run) => effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, false, (x) => lifecycleOwnerDenied(x)) }), `perch: ${path.slice(11)} route`);
+    const lifecyclePrepare = (action) => (x) => {
+      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
+      const b = plainObj(x.body) ? x.body : {};
+      const out = lifecycleManager.prepare(action, b.opId);
+      return out.ok === true ? reply(200, out) : reply(out.reason === 'bad-request' ? 400 : ['already-deleted', 'deletion-in-progress', 'runtime-busy'].includes(out.reason) ? 409 : 500, out);
+    };
+    const lifecycleExecute = (action) => async (x) => {
+      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
+      const out = await lifecycleManager.execute(action, x.body);
+      const status = out.ok === true ? 202 : ['bad-request', 'confirm-invalid', 'confirm-expired', 'confirm-consumed'].includes(out.reason) ? 400
+        : ['runtime-busy', 'already-deleted', 'deletion-in-progress', 'partial'].includes(out.reason) ? 409 : 500;
+      return reply(status, out.ok === true ? { ok: true, opId: out.opId, status: 'stopping' } : out);
+    };
+    addLifecycle('/perch/api/lifecycle/reset/prepare', 'POST', lifecyclePrepare('reset'));
+    addLifecycle('/perch/api/lifecycle/reset', 'POST', lifecycleExecute('reset'));
+    addLifecycle('/perch/api/lifecycle/delete/prepare', 'POST', lifecyclePrepare('delete'));
+    addLifecycle('/perch/api/lifecycle/delete', 'POST', lifecycleExecute('delete'));
+    addLifecycle('/perch/api/lifecycle/status', 'GET', (x) => {
+      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
+      const out = lifecycleManager.status(x.url.searchParams.get('opId'));
+      return reply(out.ok === true ? 200 : 400, out);
+    });
     add(HEALTH_PATH, 'GET', healthHandler);
     add(RESTART_PATH, 'POST', restartHandler);
     add(RESTART_STATUS_PATH, 'GET', restartStatusHandler);
@@ -1874,9 +2221,9 @@ function mount(ctx, config = {}) {
         add(ctx.on('tools/result', (exec, result) => {
           try {
             const c = config || {};
-            // 只把她绑定会话里成功的工具观察写进她的账本；其它 DSH 会话（lead/主人）的 read/web_search 不能混进她的经历。
+            // 只把她绑定会话里成功的工具观察写进她的账本；缺会话 id 或其它 DSH 会话（lead/主人）的 read/web_search 都不能混进她的经历（fail-closed）。
             const toolSid = execSessionKey(exec);
-            if (toolSid !== null && !isHerId(toolSid, c)) return;
+            if (toolSid === null || !isHerId(toolSid, c)) return;
             hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), now: () => new Date() });
           } catch { /* 观察者失败不抛 */ }
         }));
@@ -1888,12 +2235,30 @@ function mount(ctx, config = {}) {
         try { const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : ''; if (lf !== '') for (const e of readEvents(lf)) { if (e && typeof e.id === 'string') dshSeen.add(e.id); } } catch { /* 旧账/坏账本不挡挂载 */ }
         add(ctx.on('session/event', (session, sessionEvent) => {
           try {
+            const sid = session && typeof session.id === 'string' ? session.id : '';
+            // 一轮结束：把这一轮里她的可见回复合并发回 QQ（没有 QQ 或没有 pending 时 no-op）。
+            if (sid !== '' && isHerId(sid, config) && sessionEvent && sessionEvent.type === 'turn/end') {
+              if (qqState && qqState.waker && typeof qqState.waker.onTurnEnd === 'function') {
+                try {
+                  const out = qqState.waker.onTurnEnd({ sessionId: sid });
+                  if (out && typeof out.catch === 'function') out.catch(() => {});
+                } catch { /* 回发失败不影响宿主 */ }
+              }
+              return;
+            }
             const m = dshMessageOf(session, sessionEvent);
             if (!m) return;
             if (!isHerId(m.sessionId, config)) return;
             const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : '';
             if (lf === '') return;
-            recordDshMessage({ file: lf, message: m, seen: dshSeen });
+            const written = recordDshMessage({ file: lf, message: m, seen: dshSeen });
+            // QQ 自动回发：只把刚入账的她的可见回复（去重后）交 qqState.waker；没有 QQ 或没有 pending 时它是 no-op。
+            if (written && m.role === 'her' && qqState && qqState.waker && typeof qqState.waker.onAssistantMessage === 'function') {
+              try {
+                const out = qqState.waker.onAssistantMessage({ sessionId: m.sessionId, body: m.body });
+                if (out && typeof out.catch === 'function') out.catch(() => {});
+              } catch { /* 回发失败不影响入账 */ }
+            }
           } catch { /* 单个会话事件入账失败不影响宿主 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }

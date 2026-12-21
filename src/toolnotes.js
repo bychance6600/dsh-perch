@@ -3,7 +3,8 @@
  * 只做参数校验、引用校验（存在、可见、未删、非派生、非日记）与委派已有写入/检索函数；
  * 不注册工具、不写幂等索引、不外发。所有函数永不抛：失败 {ok:false, why, message}。
  */
-import { isPerchError } from './errors.js'; import { readEvents } from './snapshot.js'; import { filterVisible } from './visibility.js';
+import { isPerchError } from './errors.js'; import { readEvents } from './snapshot.js';
+import { currentEpochEvents } from './epochview.js'; import { filterVisible } from './visibility.js';
 import { filterAccessible } from './hostaccess.js';
 import { search, isPerceptionEvent } from './search.js';
 import { isDiary, writeDiary, writeNote, writeWill } from './capture.js'; import { maybeWriteReflection, writeReplay } from './reflect-entry.js';
@@ -15,23 +16,29 @@ import { renderSelfTestimony } from './render.js';
 import { visibleStatements } from './fade.js';
 import { ruleGates, revisionHistory } from './stance.js';
 import { willState } from './will.js';
+import { deriveNameState, nameEvidenceIds, NAME_RESPONSE_KINDS } from './names.js';
+import { legacyViewItems, readLegacyViewFile } from './legacyview.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
-export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay']);
+export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy']);
 export const RECALL_KIND_MAP = Object.freeze({
   judgment: 'type:judgment', revise: 'type:revise', refusal: 'type:refusal', reunion: 'type:reunion', see: 'type:see',
-  self: 'tag:self-statement', diary: 'tag:diary', reflect: 'tag:reflect', replay: 'tag:replay',
+  self: 'tag:self-statement', diary: 'tag:diary', reflect: 'tag:reflect', replay: 'tag:replay', names: 'tag:names', legacy: 'tag:legacy',
 });
 export const RECALL_LIMIT_DEFAULT = 10;
 export const RECALL_LIMIT_MAX = 50;
 export const RECALL_MAX_CHARS = 4000;
 export const TEXT_MAX = 2000;
-const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion'];
+const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion', 'impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change'];
 const STANCES = ['hold', 'adopt', 'doubt', 'reject', 'withdraw'];
 const VERDICTS = ['refuted', 'refined', 'confirmed'];
 const KIND_FIELDS = {
-  judgment: ['stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty'], self: ['unsure'], revise: ['verdict'], refusal: [], reunion: [],
+  judgment: ['stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty', 'contradicts'], self: ['unsure'], revise: ['verdict'], refusal: [], reunion: [],
+  impression: ['about'], promise: [], question: [], relation: ['about', 'scope', 'permit', 'survived'], milestone: [],
+  'promise-fulfilled': [], 'promise-dropped': [], 'question-answered': [], 'question-dropped': [],
+  'name-accept': [], 'name-reject': [], 'name-change': [],
 };
-const NOTE_FIELDS = ['unsure', 'verdict', 'stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty'];
+const NOTE_FIELDS = ['unsure', 'verdict', 'stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty', 'about', 'permit', 'survived', 'contradicts'];
+const CLOSE_KINDS = ['promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped'];
 // wire/7a：perch_remember 也承载她的长期意愿 / 兴趣 / 计划——kind 直接取 will.STATUS_BY_TYPE 的 13 个事件类型（与账本 type 一一对应）。
 const WILL_TYPES = Object.keys(STATUS_BY_TYPE);
 const WILL_CREATE_TYPES = ['intention-created', 'interest-noted', 'plan-proposed'];
@@ -52,7 +59,7 @@ function depsOf(deps) {
   if (!isObj(deps)) return { err: fail('denied', '现在不能写') };
   let raw;
   // selfTestimonyImpl 仅供测试注入 render/visible 实现，用来证明证词管线的 fail-closed（生产调用不传）。
-  try { raw = { file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants, allowedScopes: deps.allowedScopes, selfTestimonyImpl: deps.selfTestimonyImpl }; }
+  try { raw = { file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants, allowedScopes: deps.allowedScopes, selfTestimonyImpl: deps.selfTestimonyImpl, legacyViewFile: deps.legacyViewFile }; }
   catch { return { err: fail('internal', INTERNAL_MSG) }; }
   if (typeof raw.file !== 'string' || raw.file === '') return { err: fail('internal', INTERNAL_MSG) };
   if (!readerOk(raw.reader)) return { err: fail('denied', '现在不能写') };
@@ -60,7 +67,7 @@ function depsOf(deps) {
   if (typeof now !== 'function') return { err: fail('internal', INTERNAL_MSG) };
   const tu = raw.toolUseId;
   return {
-    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], allowedScopes: raw.allowedScopes, recallTaintRefs: raw.recallTaintRefs, selfTestimonyImpl: raw.selfTestimonyImpl,
+    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], allowedScopes: raw.allowedScopes, recallTaintRefs: raw.recallTaintRefs, selfTestimonyImpl: raw.selfTestimonyImpl, legacyViewFile: raw.legacyViewFile,
     id: typeof tu === 'string' && tu.trim() !== '' ? `${tu}:result` : undefined,
   };
 }
@@ -71,6 +78,12 @@ function memoryZoneAllows(d) {
   try { return writeVerdict(d.reader.viewer, 'memory').ok === true; } catch { return false; }
 }
 const memoryWriteDenied = () => fail('denied', '现在不能写');
+/** 同一 toolUseId 重放：事件 id（<toolUseId>:result）已在账本 → 不重复写，按原成功返回。 */
+function alreadyWritten(d) {
+  if (typeof d.id !== 'string' || d.id === '') return false;
+  const evs = currentEpochEvents(readEvents(d.file));
+  return evs.some((e) => e && typeof e === 'object' && e.id === d.id);
+}
 
 /** 统一外壳：args 快照（getter 抛 → bad-args）；外层捕获 PerchError，永不抛。 */
 function wrap(args, keys, deps, body) {
@@ -96,7 +109,7 @@ function visibleEventsFor(d, events) {
 }
 /** 读账本并计算可见事件。 */
 function contextOf(d) {
-  const events = readEvents(d.file);
+  const events = currentEpochEvents(readEvents(d.file));
   return { events, visible: visibleEventsFor(d, events) };
 }
 
@@ -127,7 +140,7 @@ function checkRefs(ctx, ids, revise = false, replay = false) {
  *  will 类型：只用 text/kind/refs/review_after（review_after 仅 plan-proposed）；更新类 refs 必填且须指到一条可见、同类、未结束的条目。
  *  可选 hazards（wire/7a）：只对 writeNote 的 kind 生效，封闭 8 类 id → `hazard:<id>` 标签（写在新事件自己身上，不改旧事件）。 */
 export function perchRemember(args, deps) {
-  const keys = ['text', 'kind', 'refs', 'unsure', 'verdict', 'stance', 'scope',
+  const keys = ['text', 'kind', 'refs', 'unsure', 'verdict', 'stance', 'scope', 'about', 'permit', 'survived', 'contradicts',
     'evidence_refs', 'counterevidence_refs', 'uncertainty', 'happened_at', 'review_after', 'hazards'];
   return wrap(args, keys, deps, (a, d) => {
     const kind = a.kind;
@@ -165,6 +178,7 @@ export function perchRemember(args, deps) {
         if (willKindOf(kind) !== target.kind || TERMINAL_STATUSES.includes(target.status)) return bad();
       }
       if (!memoryZoneAllows(d)) return memoryWriteDenied();
+      if (alreadyWritten(d)) return { ok: true, written: true, eventId: d.id, duplicate: true };
       const event = writeWill({
         file: d.file, type: kind, body: a.text, refs, review_after: a.review_after,
         now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
@@ -174,9 +188,12 @@ export function perchRemember(args, deps) {
     if (a.review_after !== undefined) return bad();
     for (const f of NOTE_FIELDS) if (a[f] !== undefined && !KIND_FIELDS[kind].includes(f)) return bad();
     let evRefs; let ceRefs;
+    const aboutOk = (v) => typeof v === 'string' && v.trim() !== '' && v.trim().length <= 120;
     if (kind === 'judgment') {
       if (a.stance !== undefined && !STANCES.includes(a.stance)) return bad();
       for (const v of [a.scope, a.uncertainty]) if (v !== undefined && (typeof v !== 'string' || v.trim() === '')) return bad();
+      if (a.contradicts !== undefined && typeof a.contradicts !== 'boolean') return bad();
+      if (a.contradicts === true && refs.length === 0) return bad();
       if (a.evidence_refs !== undefined && !isStrArr(a.evidence_refs)) return bad();
       if (a.counterevidence_refs !== undefined && !isStrArr(a.counterevidence_refs)) return bad();
       evRefs = uniq(a.evidence_refs ?? []); ceRefs = uniq(a.counterevidence_refs ?? []);
@@ -186,15 +203,29 @@ export function perchRemember(args, deps) {
       if (refs.length === 0) return bad();
     } else if (kind === 'revise') {
       if (!VERDICTS.includes(a.verdict) || refs.length === 0) return bad();
+    } else if (kind === 'impression') {
+      if (!aboutOk(a.about) || refs.length === 0) return bad();
+    } else if (kind === 'relation') {
+      if (!aboutOk(a.about)) return bad();
+      for (const v of [a.scope, a.permit, a.survived]) if (v !== undefined && (typeof v !== 'string' || v.trim() === '')) return bad();
+      if (a.scope === undefined && a.permit === undefined && a.survived === undefined) return bad();
+    } else if (CLOSE_KINDS.includes(kind) || NAME_RESPONSE_KINDS.includes(kind)) {
+      if (refs.length === 0) return bad();
     }
     const ctx = contextOf(d);
     if (!checkRefs(ctx, refs, kind === 'revise') || !checkRefs(ctx, [...(evRefs ?? []), ...(ceRefs ?? [])])) {
       return fail('bad-refs', REF_MSG);
     }
+    if (NAME_RESPONSE_KINDS.includes(kind)) {
+      const evidence = nameEvidenceIds(ctx.visible);
+      if (!refs.some((id) => evidence.has(id))) return fail('bad-refs', REF_MSG);
+    }
     if (!memoryZoneAllows(d)) return memoryWriteDenied(); // A13：传入校验之后、落账之前过 writeguard 记忆区闸
+    if (alreadyWritten(d)) return { ok: true, written: true, eventId: d.id, duplicate: true };
     const event = writeNote({
       file: d.file, kind, body: a.text, refs, unsure: a.unsure, verdict: a.verdict, stance: a.stance,
-      scope: a.scope, evidence_refs: evRefs, counterevidence_refs: ceRefs, uncertainty: a.uncertainty,
+      scope: a.scope, about: a.about, permit: a.permit, survived: a.survived, contradicts: a.contradicts,
+      evidence_refs: evRefs, counterevidence_refs: ceRefs, uncertainty: a.uncertainty,
       happened_at: a.happened_at, tags: hazardTags, now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
     });
     return { ok: true, written: true, eventId: event.id };
@@ -211,6 +242,7 @@ export function perchReflect(args, deps) {
     const ctx = contextOf(d);
     if (refs.length > 0 && !checkRefs(ctx, refs)) return fail('bad-refs', REF_MSG);
     if (!memoryZoneAllows(d)) return memoryWriteDenied(); // A13：writeguard 记忆区闸（guest 不可写）
+    if (alreadyWritten(d)) return { ok: true, written: true, eventId: d.id, duplicate: true };
     const res = maybeWriteReflection({
       events: ctx.events, file: d.file, body: a.text, refs, unsure: refs.length === 0, tags: ['reflect'],
       now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
@@ -229,6 +261,7 @@ export function perchReplay(args, deps) {
     const ctx = contextOf(d);
     if (!checkRefs(ctx, refs, false, true)) return fail('bad-refs', REF_MSG);
     if (!memoryZoneAllows(d)) return memoryWriteDenied(); // A13：writeguard 记忆区闸（guest 不可写）
+    if (alreadyWritten(d)) return { ok: true, written: true, eventId: d.id, duplicate: true };
     const event = writeReplay({ file: d.file, body: a.text, refs, tags: ['replay'], now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs });
     return { ok: true, written: true, eventId: event.id };
   });
@@ -328,15 +361,44 @@ export function selfTestimonyOf(visible, query, impl = null) {
 /** 翻旧事：先取足量 50 → 默认排除 diary / 感知事件（H08） / kind / 日期过滤 → 截 limit → 预算 4000 组装 items。 */
 export function perchRecall(args, deps) {
   return wrap(args, ['query', 'limit', 'kind', 'since', 'until'], deps, (a, d) => {
-    if (typeof a.query !== 'string' || a.query.trim() === '') return bad();
-    const limit = a.limit === undefined ? RECALL_LIMIT_DEFAULT : a.limit;
-    if (!Number.isInteger(limit) || limit < 1 || limit > RECALL_LIMIT_MAX) return bad();
     const kind = a.kind;
     if (kind !== undefined && !RECALL_KINDS.includes(kind)) return bad();
+    const queryFree = kind === 'names' || kind === 'legacy';
+    if (queryFree) { if (a.query !== undefined && typeof a.query !== 'string') return bad(); }
+    else if (typeof a.query !== 'string' || a.query.trim() === '') return bad();
+    const limit = a.limit === undefined ? RECALL_LIMIT_DEFAULT : a.limit;
+    if (!Number.isInteger(limit) || limit < 1 || limit > RECALL_LIMIT_MAX) return bad();
     if (a.since !== undefined && !dayOk(a.since)) return bad();
     if (a.until !== undefined && !dayOk(a.until)) return bad();
     if (a.since !== undefined && a.until !== undefined && a.since > a.until) return bad();
-    const events = readEvents(d.file);
+    const events = currentEpochEvents(readEvents(d.file));
+    // 名字：原生名字机制状态（主人给的命名/爱称、她的回应）；旧账 named 标 legacy。只读、不写账。
+    if (kind === 'names') {
+      const visibleAll = visibleEventsFor(d, events);
+      const st = deriveNameState(visibleAll);
+      const lines = [];
+      const add = (text) => { if (typeof text === 'string' && text.trim() !== '') lines.push(text); };
+      if (st.currentName !== null) add(`你现在的名字是「${st.currentName}」。`);
+      else add('现在还没有主人给的名字。');
+      for (const n of st.names) {
+        const ev = n.evidence.map((x) => x.via || x.text).filter((x) => typeof x === 'string' && x.trim() !== '').slice(0, 2).join(' / ');
+        add(`${n.kind === 'name' ? '名字' : '爱称'}「${n.name}」（${n.givenBy === 'legacy' ? '旧账记录' : '主人给的'}；${n.status}）${ev ? '：' + ev : ''}`);
+      }
+      if (st.currentAliases.length > 0) add(`主人现在叫你的爱称：${st.currentAliases.join('、')}。`);
+      const items = []; let budget = RECALL_MAX_CHARS;
+      for (let i = 0; i < lines.length && items.length < limit; i += 1) {
+        const text = lines[i].slice(0, budget); if (text.length === 0) break; budget -= text.length;
+        items.push({ id: `name:${i + 1}`, text, truncated: text.length < lines[i].length, citable: false });
+      }
+      return { ok: true, items };
+    }
+    // 旧版看法参考件：owner-only；每条标明旧版整理可能不准，能追原话的附原话和编号。
+    if (kind === 'legacy') {
+      if (!d.reader || d.reader.viewer !== 'owner') return { ok: true, items: [] };
+      const view = readLegacyViewFile(d.legacyViewFile);
+      if (!view) return { ok: true, items: [] };
+      return { ok: true, items: legacyViewItems(view, { limit, maxChars: RECALL_MAX_CHARS }) };
+    }
     // core-199：感知事件（host-see/look/notice*）不入普通检索，不参与计数与预算。
     const visible = visibleEventsFor(d, events).filter((e) => !isPerceptionEvent(e));
     // core-183：search 默认排除日记，只有 kind==='diary' 显式放进检索；其后过滤 / citable:false 不变。
@@ -409,6 +471,7 @@ export function perchDiary(args, deps) {
       if (a.date > nowDate.toISOString().slice(0, 10)) return bad();
     }
     if (!memoryZoneAllows(d)) return memoryWriteDenied(); // A13：writeguard 记忆区闸（guest 不可写）
+    if (alreadyWritten(d)) return { ok: true, written: true, eventId: d.id, duplicate: true };
     const now = a.date === undefined ? d.now : () => new Date(`${a.date}T12:00:00.000Z`);
     const event = writeDiary({ file: d.file, body: a.text, now, id: d.id, recallTaintRefs: d.recallTaintRefs });
     return { ok: true, written: true, eventId: event.id };

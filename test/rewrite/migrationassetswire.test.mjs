@@ -60,8 +60,9 @@ test('migrateAssets：附件字节一致+哈希+权限继承；config 白名单�
     const cfg = JSON.parse(fs.readFileSync(path.join(w.newRoot, 'config.json'), 'utf8'));
     assert.equal(cfg.day.wakesPerDay, 3);
     assert.equal(cfg.day.windowStart, '08:00');
-    assert.equal(cfg.qq.bridgeUrl, 'ws://127.0.0.1:8080');
-    assert.equal(cfg.qq.accessToken, 'tok-secret-xyz');
+    assert.equal((cfg.qq || {}).bridgeUrl, undefined, '旧 QQ 桥地址归宿主 config.qq，不写设置');
+    assert.equal((cfg.qq || {}).accessToken, undefined, '旧 QQ 令牌不写设置明文');
+    assert.equal(res.config.dropped.includes('channels.qq.wsUrl'), true);
     assert.equal(cfg.stageSpanDays, undefined);
     assert.equal(res.config.secrets, 1);
     assert.deepEqual(res.config.unknown, ['channels', 'stageSpanDays']);

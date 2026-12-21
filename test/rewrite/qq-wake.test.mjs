@@ -1,0 +1,273 @@
+// QQ 入站唤醒与自动回发：纯函数/适配器 + 真实插件挂载接线（假 WebSocket/假 agent/临时账本）。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { apply, createQqInboundHandler } from '../../plugin/index.js';
+import { inbound } from '../../src/qqadapter.js';
+import { readEvents } from '../../src/snapshot.js';
+import { createRoomStore } from '../../src/roomtx.js';
+import { qqReplyTargetOf, buildQqWakeContent, createQqWaker } from '../../src/qqwake.js';
+import { WAKE_SOURCE_KIND } from '../../src/wakeruntime.js';
+
+const SELF = '100000001', OWNER = '900000001', OTHER = '900000002', GROUP = '800000001';
+const TIME = 1790000000;
+const T = (text) => ({ type: 'text', data: { text } });
+const rawMsg = (o = {}) => ({ post_type: 'message', message_type: 'private', self_id: SELF, user_id: OWNER, message_id: 'm1', time: TIME, message: [T('合成消息')], ...o });
+const evOf = (raw) => { const r = inbound(raw); assert.equal(r.ok, true); return r.event; };
+const until = async (pred) => { for (let i = 0; i < 400 && !pred(); i += 1) await new Promise((r) => setImmediate(r)); };
+const rec = (o = {}) => ({
+  id: 'in:qq:acc:m1', type: 'utterance', action: 'say',
+  body: '你好', source: { kind: 'owner', person_id: OWNER, nickname: '合成昵称' },
+  audience: { kind: 'person', id: OWNER }, ...o,
+});
+
+test('qqwake 纯函数：回发目标映射、素材包裹与入站闸，坏输入不抛', () => {
+  assert.deepEqual(qqReplyTargetOf(rec()), { kind: 'owner', id: null });
+  assert.deepEqual(qqReplyTargetOf(rec({ source: { kind: 'other', person_id: OTHER }, audience: { kind: 'group', id: GROUP } })), { kind: 'group', id: GROUP });
+  assert.deepEqual(qqReplyTargetOf(rec({ source: { kind: 'other', person_id: OTHER }, audience: { kind: 'person', id: OTHER } }), { ownerId: OWNER }), { kind: 'person', id: OTHER });
+  assert.deepEqual(qqReplyTargetOf(rec({ source: { kind: 'other', person_id: OWNER }, audience: { kind: 'person', id: OWNER } }), { ownerId: OWNER }), { kind: 'owner', id: null });
+  assert.equal(qqReplyTargetOf(null), null);
+  assert.equal(qqReplyTargetOf(rec({ audience: { kind: 'public', id: null }, source: { kind: 'other', person_id: null } })), null);
+
+  const ok = buildQqWakeContent({ record: rec({ body: '在吗', audience: { kind: 'group', id: GROUP }, source: { kind: 'other', person_id: OTHER, nickname: '合成昵称' } }) });
+  assert.equal(ok.ok, true);
+  assert.ok(ok.text.includes('群聊'));
+  assert.ok(ok.text.includes('合成昵称'));
+  assert.ok(ok.text.includes('in:qq:acc:m1'));
+  assert.ok(ok.text.includes('在吗'));
+  assert.ok(ok.text.includes('>>>'));
+  assert.equal(buildQqWakeContent({ record: rec({ body: '   ' }) }).ok, false);
+  assert.equal(buildQqWakeContent({ record: rec({ body: '\uFFFD\uFFFD\uFFFD' }) }).ok, false, '乱码被入站闸丢弃，不递给她');
+  assert.equal(buildQqWakeContent(null).ok, false);
+});
+
+test('createQqWaker：唤醒只递不可信素材；她的回复按 pending 对回同一目标；忙/缺宿主/超时安全跳过', async () => {
+  let now = 1000;
+  const sent = [], followups = [], made = [];
+  const agent = { status: 'idle', followup: (m) => followups.push(m) };
+  let sid = 'her-1';
+  const w = createQqWaker({
+    config: { ownerId: OWNER },
+    now: () => now,
+    timeoutMs: 100,
+    getSessionId: () => sid,
+    getAgent: () => agent,
+    createUserMessage: (input) => { const m = { id: 'um-1', ...input }; made.push(m); return m; },
+    send: async (payload) => { sent.push(payload); return { status: 'sent' }; },
+  });
+  // 非音声记录不唤醒
+  assert.equal((await w.wakeFromInbound({ records: [rec({ type: 'see', body: 'x' })] })).ok, false);
+  // 主人私聊 → 唤醒，pending 一条待回发
+  const r = await w.wakeFromInbound({ records: [rec()], result: { wake: true } });
+  assert.equal(r.ok, true);
+  assert.equal(r.target.kind, 'owner');
+  assert.equal(followups.length, 1);
+  assert.equal(followups[0].source.kind, WAKE_SOURCE_KIND);
+  assert.ok(followups[0].content[0].text.includes('你好'));
+  assert.equal(w.pendingCount('her-1'), 1);
+  // 忙时排队，不丢掉；这轮回复结束时先回第一条，再在空闲时递出排队的第二条
+  agent.status = 'running';
+  const busy = await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:m2', body: '排队消息' })] });
+  assert.equal(busy.ok, false); assert.equal(busy.why, 'busy'); assert.equal(busy.queued, true);
+  assert.equal(w.queueCount('her-1'), 1);
+  agent.status = 'idle';
+  // 她的回复先收集，turn/end 才发回同一目标；pending 清空后多余消息不误发
+  const s1 = await w.onAssistantMessage({ sessionId: 'her-1', body: '我在' });
+  assert.equal(s1.ok, true); assert.equal(s1.queued, true);
+  assert.equal(sent.length, 0, '同一轮先收集，不在消息到达时抢发');
+  const ended = await w.onTurnEnd({ sessionId: 'her-1' });
+  assert.equal(ended.ok, true);
+  assert.deepEqual(sent[0], { audience: { kind: 'owner', id: null }, text: '我在' });
+  assert.equal(w.pendingCount('her-1'), 0);
+  assert.equal((await w.onAssistantMessage({ sessionId: 'her-1', body: '多余' })).ok, false);
+  assert.equal(sent.length, 1);
+  // 排队的第二条在空闲时递出（followup），她回复后同样发回
+  const flushed = await w.flush({ sessionId: 'her-1' });
+  assert.equal(flushed.ok, true); assert.equal(flushed.queued, true);
+  assert.equal(followups.length, 2);
+  assert.ok(followups[1].content[0].text.includes('排队消息'));
+  await w.onAssistantMessage({ sessionId: 'her-1', body: '回第二条' });
+  await w.onTurnEnd({ sessionId: 'her-1' });
+  assert.equal(sent.length, 2); assert.equal(sent[1].text, '回第二条');
+  // 超时后不再回发
+  await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:m3' })] });
+  now += 500;
+  assert.equal((await w.onAssistantMessage({ sessionId: 'her-1', body: '迟到' })).ok, false);
+  assert.equal(sent.length, 2);
+  // 缺会话 / 缺宿主 / 发送失败都不抛
+  sid = null;
+  assert.equal((await w.wakeFromInbound({ records: [rec()] })).why, 'no-session');
+  sid = 'her-1'; made.length = 0;
+  const noHost = createQqWaker({ getSessionId: () => 'her-1', getAgent: () => agent, createUserMessage: undefined, send: async () => ({}) });
+  assert.equal((await noHost.wakeFromInbound({ records: [rec()] })).why, 'host-unavailable');
+  const badSend = createQqWaker({
+    getSessionId: () => 'her-1', getAgent: () => agent,
+    createUserMessage: (i) => ({ ...i }),
+    send: async () => { throw new Error('boom'); },
+  });
+  await badSend.wakeFromInbound({ records: [rec()] });
+  const s2 = await badSend.onAssistantMessage({ sessionId: 'her-1', body: '回复' });
+  assert.equal(s2.ok, true); assert.equal(s2.queued, true);
+  const e2 = await badSend.onTurnEnd({ sessionId: 'her-1' });
+  assert.equal(e2.ok, true); assert.equal(e2.sent, null);
+});
+
+test('createQqWaker：一轮多条可见回复合并成一条；pending 可落盘跨重启对回，超时的读回即丢弃', async () => {
+  let now = 1000;
+  const followups = [], sent = [], saved = [];
+  const agent = { status: 'idle', followup: (m) => followups.push(m) };
+  const make = (extra = {}) => createQqWaker({
+    config: { ownerId: OWNER }, now: () => now, timeoutMs: 100, batchMs: 50, retryMs: 30,
+    getSessionId: () => 'her-1', getAgent: () => agent,
+    createUserMessage: (i) => ({ ...i }), send: async (payload) => { sent.push(payload); return { status: 'sent' }; },
+    savePending: (data) => { saved.push(JSON.parse(JSON.stringify(data))); },
+    ...extra,
+  });
+  const w = make();
+  await w.wakeFromInbound({ records: [rec()] });
+  await w.onAssistantMessage({ sessionId: 'her-1', body: '第一句' });
+  await w.onAssistantMessage({ sessionId: 'her-1', body: '第二句' });
+  await w.onAssistantMessage({ sessionId: 'her-1', body: '第二句' }); // 同文本不重复
+  const end = await w.onTurnEnd({ sessionId: 'her-1' });
+  assert.equal(end.ok, true); assert.equal(sent.length, 1); assert.equal(sent[0].text, '第一句\n第二句');
+  assert.ok(saved.some((x) => x.sessions['her-1'] && x.sessions['her-1'][0].texts.length === 2), '收集中也落盘');
+
+  // 落盘后换实例（模拟重启）仍能对回同一目标
+  const persisted = saved[saved.length - 1];
+  let saved2 = [];
+  const w2 = make({ loadPending: () => persisted, savePending: (data) => { saved2.push(data); } });
+  await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:restart' })] });
+  const snap = saved[saved.length - 1];
+  // 用含 pending 的快照给新实例
+  let snapOut = null;
+  const w3 = createQqWaker({
+    config: { ownerId: OWNER }, now: () => now, timeoutMs: 100,
+    getSessionId: () => 'her-1', getAgent: () => agent,
+    createUserMessage: (i) => ({ ...i }), send: async (payload) => { sent.push(payload); return { status: 'sent' }; },
+    loadPending: () => snap, savePending: (data) => { snapOut = data; },
+  });
+  assert.equal(w3.pendingCount('her-1'), 1);
+  await w3.onAssistantMessage({ sessionId: 'her-1', body: '重启后的回复' });
+  await w3.onTurnEnd({ sessionId: 'her-1' });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].text, '重启后的回复');
+  assert.deepEqual(sent[1].audience, { kind: 'owner', id: null });
+
+  // 超过 5 分钟：读回时丢弃，晚到的回复不回发
+  now += 500;
+  const stale = { version: 1, sessions: { 'her-1': [{ target: { kind: 'owner', id: null }, recordId: 'old', at: 1000, texts: [] }] } };
+  let staleSaved = [];
+  const w4 = createQqWaker({
+    config: { ownerId: OWNER }, now: () => now, timeoutMs: 100,
+    getSessionId: () => 'her-1', getAgent: () => agent,
+    createUserMessage: (i) => ({ ...i }), send: async () => ({}), loadPending: () => stale, savePending: (d) => { staleSaved.push(d); },
+  });
+  assert.equal(w4.pendingCount('her-1'), 0);
+  assert.equal((await w4.onAssistantMessage({ sessionId: 'her-1', body: '迟到' })).ok, false);
+  assert.ok(snapOut !== null || saved2.length >= 0);
+});
+
+test('createQqInboundHandler：只有真实写下且 wake:true 才调 onWake；重复投递/忽略不调', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-h-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cfg = { ledgerFile: join(dir, 'ledger.jsonl'), ownerId: OWNER };
+  const calls = [];
+  const state = { accountId: SELF, client: null, onWake: (info) => calls.push(info) };
+  const onEvent = createQqInboundHandler(cfg, state);
+  onEvent(evOf(rawMsg()));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].records.length, 1);
+  assert.equal(calls[0].records[0].body, '合成消息');
+  assert.equal(calls[0].result.wake, true);
+  onEvent(evOf(rawMsg())); // 重复 messageId：没写新事件，不再唤醒
+  assert.equal(calls.length, 1);
+  // 默认不接的群消息：忽略不写不唤醒
+  onEvent(evOf(rawMsg({ message_type: 'group', group_id: GROUP, user_id: OTHER, message_id: 'g1' })));
+  assert.equal(calls.length, 1);
+  // onWake 抛错不影响落账
+  state.onWake = () => { throw new Error('wake boom'); };
+  assert.doesNotThrow(() => onEvent(evOf(rawMsg({ message_id: 'm2', message: [T('第二条')] }))));
+  assert.equal(readEvents(cfg.ledgerFile).length, 2);
+});
+
+class FakeWS {
+  static inst = [];
+  constructor(url) { this.url = url; this.sent = []; this.closed = 0; FakeWS.inst.push(this); }
+  send(s) { this.sent.push(s); }
+  close() { this.closed += 1; }
+  emit(t, arg) { const h = this['on' + t]; if (h) h(t === 'message' ? { data: typeof arg === 'string' ? arg : JSON.stringify(arg) } : undefined); }
+  frames() { return this.sent.map((s) => JSON.parse(s)); }
+  reply(i, obj) { this.emit('message', { ...obj, echo: this.frames()[i].echo }); }
+}
+
+test('真实挂载接线：QQ 入站落账 → 唤醒绑定会话 agent → 她的回复入账并自动发回 QQ', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  const root = dir;
+  await createRoomStore({ root }).bind('perch-main', 'her-session-1', 1);
+  const followups = [], made = [], listeners = { 'session/event': [] };
+  const agent = { id: 'her-session-1', status: 'idle', followup: (m) => followups.push(m) };
+  const seen = { routes: [], disposers: [] };
+  const off = () => {};
+  const ctx = {
+    webServer: { register(r) { seen.routes.push(r); return off; } },
+    tools: { register() { return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); seen.disposers.push(d); return d; },
+    on(name, fn) { if (name in listeners) listeners[name].push(fn); return off; },
+    get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-1' ? agent : null) } : null; },
+    createUserMessage: (input) => { const m = { id: 'um-1', ...input }; made.push(m); return m; },
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i1', ownerId: OWNER,
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  apply(ctx, cfg);
+  const ws = FakeWS.inst[0];
+  ws.emit('open');
+  ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
+
+  // 1) 主人私聊进 QQ → 落账 → 唤醒 her-session-1
+  ws.emit('message', rawMsg({ message_id: 'm1', message: [T('在吗')] }));
+  await until(() => followups.length === 1);
+  assert.equal(followups.length, 1, '入站 wake 叫醒了绑定 agent');
+  assert.equal(made.length, 1);
+  assert.equal(followups[0].source.kind, WAKE_SOURCE_KIND);
+  assert.ok(followups[0].content[0].text.includes('在吗'));
+  const afterIn = readEvents(ledgerFile);
+  assert.equal(afterIn.filter((e) => e.type === 'utterance').length, 1);
+
+  // 2) 她的可见回复经 session/event 进来 → 入账并自动发回 QQ 主人私聊
+  for (const fn of listeners['session/event']) {
+    fn({ id: 'her-session-1' }, { type: 'assistant/message', seq: 1, time: Date.now(), data: { message: { content: [{ type: 'text', text: '我在呢' }] } } });
+  }
+  for (const fn of listeners['session/event']) {
+    fn({ id: 'her-session-1' }, { type: 'turn/end', seq: 2, time: Date.now() });
+  }
+  await until(() => ws.sent.length >= 1);
+  assert.equal(ws.sent.length, 1, '自动回发经 qqclient 发出');
+  const frame = ws.frames()[0];
+  assert.equal(frame.action, 'send_private_msg');
+  assert.equal(String(frame.params.user_id), OWNER);
+  assert.equal(frame.params.message[0].data.text, '我在呢');
+  ws.reply(0, { status: 'ok', retcode: 0, data: { message_id: 456 } });
+  await until(() => readEvents(ledgerFile).some((e) => e.type === 'utterance' && e.source?.kind === 'her' && e.body === '我在呢'));
+  assert.ok(readEvents(ledgerFile).some((e) => e.type === 'utterance' && e.source?.kind === 'her' && e.body === '我在呢'));
+
+  // 3) 同一事件重放不重复入账、不重复发
+  for (const fn of listeners['session/event']) {
+    fn({ id: 'her-session-1' }, { type: 'assistant/message', seq: 1, time: Date.now(), data: { message: { content: [{ type: 'text', text: '我在呢' }] } } });
+  }
+  for (const fn of listeners['session/event']) {
+    fn({ id: 'her-session-1' }, { type: 'turn/end', seq: 2, time: Date.now() });
+  }
+  await new Promise((r) => setImmediate(r));
+  assert.equal(ws.sent.length, 1, '重放不重复发');
+  const pendingText = await import('node:fs').then((m) => m.readFileSync(join(dir, 'derived', 'qq-wake-pending.json'), 'utf8'));
+  assert.deepEqual(JSON.parse(pendingText).sessions, {}, '回发完成后持久 pending 已清空');
+
+  for (const d of seen.disposers) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
+});

@@ -10,8 +10,24 @@ import { closeSync, fstatSync, fsyncSync, openSync, readSync, writeSync } from '
 import { canonicalize, makeEvent, validateEvent } from './event.js';
 import { fail, isPerchError } from './errors.js';
 import { withLedgerAppendLock } from './ledgerlock.js';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { migrationWriteGate, bumpNewEventsCount, revertNewEventsCount, STATE_FILE } from './migrationstate.js';
+
+// In-process lifecycle fence. Every openLedger instance for a fenced file observes it,
+// including QQ inbound and tools holding their own ledger object.
+const lifecycleFences = new Set();
+const fenceKey = (file) => { try { return resolve(file); } catch { return file; } };
+export function setLifecycleWriteFence(file, blocked) {
+  try {
+    if (typeof file !== 'string' || file === '') return false;
+    const key = fenceKey(file);
+    if (blocked === true) lifecycleFences.add(key); else lifecycleFences.delete(key);
+    return true;
+  } catch { return false; }
+}
+export function isLifecycleWriteFenced(file) {
+  try { return typeof file === 'string' && file !== '' && lifecycleFences.has(fenceKey(file)); } catch { return false; }
+}
 
 const NL = 0x0a;
 const TAIL_CHUNK = 8 * 1024; // tail 的读块：只从尾部往前扩，不读全量
@@ -89,7 +105,7 @@ function* iterateLines(fd) {
  *    - 递增失败 → fail-closed：抛 E_LEDGER_APPEND（context.why='migration-count-sync-failed'），事件一字节不写；
  *    - 事件写入失败 → 回退刚加的计数（best-effort）；回退失败或进程在两步之间崩溃 → 计数只会偏高（保守：禁回滚只能前滚），绝不会偏低；
  *    - 事件账本本身不加任何字段；append 的返回/错误语义除上面新增的拒写原因外不变。 */
-export function openLedger({ file, lockOptions, migrationGuard, migrationStateFs } = {}) {
+export function openLedger({ file, lockOptions, migrationGuard, migrationStateFs, lifecyclePermit = false } = {}) {
   if (typeof file !== 'string' || file === '') fail('E_BAD_ARGUMENT', 'openLedger：file 必须是账本文件的路径');
   const lockOpts = lockOptions !== null && typeof lockOptions === 'object' ? lockOptions : {};
   /** 写闸结果；永不抛（异常 → 拒写）。 */
@@ -167,6 +183,9 @@ export function openLedger({ file, lockOptions, migrationGuard, migrationStateFs
    *  fn 里已有的 PerchError（E_BAD_ARGUMENT / E_LEDGER_PARSE / E_LEDGER_APPEND）原样往外抛。 */
   function append(input) {
     try {
+      if (lifecyclePermit !== true && lifecycleFences.has(fenceKey(file))) {
+        fail('E_LEDGER_APPEND', '账本当前暂停写入（lifecycle-busy）', { context: { why: 'lifecycle-busy' } });
+      }
       return withLedgerAppendLock(file, () => appendLocked(input), lockOpts);
     } catch (cause) {
       if (isPerchError(cause)) throw cause;

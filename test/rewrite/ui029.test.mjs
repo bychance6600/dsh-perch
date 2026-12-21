@@ -225,7 +225,7 @@ test('dawn.webp：白名单只追加一项、SHA-256 与资源路由回归（GET
   assert.ok(idx.includes("const ASSET_TYPES = { webp: 'image/webp', svg: 'image/svg+xml' };"));
   const seen = { routes: [], disposers: [] };
   apply({ webServer: { register(r) { seen.routes.push(r); return () => {}; } }, effect(fn) { seen.disposers.push(fn()); return fn; } }, {});
-  const route = seen.routes.find((r) => r.path === A); assert.equal(seen.routes.length, 37); assert.equal(route.kind, 'exact');
+  const route = seen.routes.find((r) => r.path === A); assert.equal(seen.routes.length, 44); assert.equal(route.kind, 'exact');
   const ask = (url, method = 'GET') => { const res = { statusCode: null, headers: {}, body: undefined, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(c) { if (c !== undefined) this.body = Buffer.isBuffer(c) ? c : String(c); } }; route.handler({ method, url }, res); return res; };
   for (const n of ['dawn.webp', 'day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp']) {
     const r = ask(A + '?name=' + encodeURIComponent(n));

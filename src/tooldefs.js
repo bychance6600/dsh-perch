@@ -12,21 +12,25 @@ const INT = { type: 'integer' };
 const ENUM = (...v) => ({ type: 'string', enum: v });
 
 const SPEC = {
-  perch_remember: ['记下此刻的想法：判断、自述、改口、拒绝或重逢；也记下自己的意愿、兴趣或计划（text/kind/refs/verdict/stance/review_after/hazards）。', {
+  perch_remember: ['记下此刻的想法：判断（可带 stance/refs/contradicts）、自述、改口、拒绝或重逢；对某人的印象（kind=impression 带 about 和非空 refs）；承诺/问题（kind=promise/question）及了结（promise-fulfilled/promise-dropped/question-answered/question-dropped，带 refs）；和某人的关系线索（kind=relation 带 about 与 scope/permit/survived 至少一项）；里程碑（kind=milestone）；回应主人给的名字/爱称（kind=name-accept/name-reject/name-change，refs 指回主人命名或叫法那条）；也记下自己的意愿、兴趣或计划（review_after 仅 plan-proposed）。', {
     text: STR, kind: ENUM(
       'judgment', 'self', 'revise', 'refusal', 'reunion',
+      'impression', 'promise', 'question', 'relation', 'milestone',
+      'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped',
+      'name-accept', 'name-reject', 'name-change',
       'intention-created', 'intention-updated', 'intention-suspended', 'intention-resumed', 'intention-withdrawn',
       'interest-noted', 'interest-revisited', 'interest-paused', 'interest-ended',
       'plan-proposed', 'plan-step-observed', 'plan-revised', 'plan-abandoned',
     ), refs: ARR, unsure: BOOL,
     verdict: ENUM('refuted', 'refined', 'confirmed'), stance: ENUM('hold', 'adopt', 'doubt', 'reject', 'withdraw'),
-    scope: STR, evidence_refs: ARR, counterevidence_refs: ARR, uncertainty: STR, happened_at: STR,
+    scope: STR, about: STR, permit: STR, survived: STR, contradicts: BOOL,
+    evidence_refs: ARR, counterevidence_refs: ARR, uncertainty: STR, happened_at: STR,
     review_after: STR, hazards: ARR,
   }],
   perch_reflect: ['回头想一想最近的事，想明白了就写下来（text/refs）。', { text: STR, refs: ARR }],
   perch_replay: ['用现在的话重新讲以前的一件事（text/refs）。', { text: STR, refs: ARR }],
-  perch_recall: ['翻翻以前的事，找原话和细节（query/limit/kind/since/until）。', {
-    query: STR, limit: INT, kind: ENUM('judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay'),
+  perch_recall: ['翻翻以前的事，找原话和细节（query/limit/kind/since/until）；kind=names 看自己现在的名字/爱称和主人叫过的证据；kind=legacy 翻旧版整理的可能不准的旧看法参考（只有主人会话能看）。', {
+    query: STR, limit: INT, kind: ENUM('judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy'),
     since: STR, until: STR,
   }],
   perch_diary: ['写想写的日记（text/date）。', { text: STR, date: STR }],
@@ -36,7 +40,7 @@ const SPEC = {
   perch_read: ['读一段文字：网页、文件或原文（source_type/url/path/text/limit）。', {
     source_type: ENUM('url', 'path', 'text'), url: STR, path: STR, text: STR, limit: INT,
   }],
-  perch_watch: ['看一段视频：关键画面和字幕（url/frames/max_minutes/transcript_only）。', {
+  perch_watch: ['看一段视频：读公开字幕或语音转写（url/max_minutes/transcript_only）。目前只拉字幕/音频转写，不抽画面；frames 参数仅为兼容保留。', {
     url: STR, frames: INT, max_minutes: INT, transcript_only: BOOL,
   }],
   perch_sticker: ['在聊天回复里发一个表情（name）。', { name: STR }],

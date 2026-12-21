@@ -10,6 +10,7 @@ import { fail, isPerchError } from './errors.js';
 import { indexTagProblems } from './indexing.js';
 import { openLedger } from './ledger.js';
 import { readEvents } from './snapshot.js';
+import { currentEpochEvents } from './epochview.js';
 import { computeWriteTaint, EPISODE_BOUNDARY_TYPE } from './taintwrite.js';
 import { STATUS_BY_TYPE, makeIntentionEvent } from './will.js';
 
@@ -19,15 +20,19 @@ const AUDIENCE_KINDS = ['owner', 'person', 'group', 'public'];
 const OBSERVE_KINDS = ['owner', 'other', 'world', 'system'];
 const FIDELITIES = ['original', 'transcript', 'summary'];
 const CAPTURE_TURN = 'capture';
-const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion'];
+const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion', 'impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change'];
+const UTTERANCE_NOTE_KINDS = ['impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change'];
 const STANCES = ['hold', 'adopt', 'doubt', 'reject', 'withdraw'];
 const VERDICTS = ['refuted', 'refined', 'confirmed'];
 const HAPPENED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/;
 const MAX_BODY = 2000; const MAX_REFS = 20;
-const NOTE_FIELDS = ['unsure', 'verdict', 'stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty'];
+const NOTE_FIELDS = ['unsure', 'verdict', 'stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty', 'about', 'permit', 'survived', 'contradicts'];
 const KIND_FIELDS = {
-  judgment: ['stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty'],
+  judgment: ['stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty', 'contradicts'],
   self: ['unsure'], revise: ['verdict'], refusal: [], reunion: [],
+  impression: ['about'], promise: [], question: [], relation: ['about', 'scope', 'permit', 'survived'], milestone: [],
+  'promise-fulfilled': [], 'promise-dropped': [], 'question-answered': [], 'question-dropped': [],
+  'name-accept': [], 'name-reject': [], 'name-change': [],
 };
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isStringArray = (value) => {
@@ -168,7 +173,7 @@ export function herSpeak(args = {}) {
   }
   checkTagVocab('herSpeak', finalTags);
   const time = nowIso('herSpeak', now);
-  const computed = computeWriteTaint({ events: readEvents(snap.file), kind: 'herSpeak', refs: snap.refs, recallTaintRefs });
+  const computed = computeWriteTaint({ events: currentEpochEvents(readEvents(snap.file)), kind: 'herSpeak', refs: snap.refs, recallTaintRefs });
   const merged = unionRefs(snap.taint_refs, computed.taint_refs);
   return openLedger({ file: snap.file }).append({
     id: finalId, turn_id: CAPTURE_TURN, type: 'utterance', action: 'say',
@@ -234,7 +239,7 @@ export function writeDiary(args = {}) {
   const tags = [DIARY_TAG];
   checkTagVocab('writeDiary', tags);
   const time = nowIso('writeDiary', now);
-  const computed = computeWriteTaint({ events: readEvents(file), kind: 'writeDiary', refs: [], recallTaintRefs });
+  const computed = computeWriteTaint({ events: currentEpochEvents(readEvents(file)), kind: 'writeDiary', refs: [], recallTaintRefs });
   return openLedger({ file }).append({
     id: finalId, turn_id: CAPTURE_TURN, type: 'think', action: 'think',
     ts: time, recorded_at: time, body, refs: [], tags, fidelity: 'original',
@@ -248,21 +253,25 @@ export function writeDiary(args = {}) {
 export function writeNote(args = {}) {
   return guarded('writeNote', () => {
     const { file, kind, body, refs = [], unsure, verdict, stance, scope, evidence_refs, counterevidence_refs,
-      uncertainty, happened_at, tags = [], entities, audience = { kind: 'owner', id: null },
+      uncertainty, happened_at, tags = [], entities, audience = { kind: 'owner', id: null }, about, permit, survived, contradicts,
       now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
     rejectSource('writeNote', extra);
     const snap = { file, body, refs: snapArray(refs), tags: snapArray(tags), audience: snapAudience(audience),
       taint: null, taint_refs: [], fidelity: 'original' };
     checkCommon('writeNote', snap);
     if (snap.body.length > MAX_BODY) fail('E_BAD_ARGUMENT', `writeNote：body 不能超过 ${MAX_BODY} 字`, { context: { field: 'body' } });
-    if (!NOTE_KINDS.includes(kind)) fail('E_BAD_ARGUMENT', 'writeNote：kind 必须是 judgment | self | revise | refusal | reunion 之一', { context: { field: 'kind' } });
+    if (!NOTE_KINDS.includes(kind)) fail('E_BAD_ARGUMENT', 'writeNote：kind 不对', { context: { field: 'kind' } });
     const finalId = checkId('writeNote', id);
     const finalRefs = dedupeStrings('writeNote', 'refs', snap.refs);
     if (finalRefs.length > MAX_REFS) fail('E_BAD_ARGUMENT', `writeNote：refs 去重后不能超过 ${MAX_REFS} 个`, { context: { field: 'refs' } });
-    const given = { unsure, verdict, stance, scope, evidence_refs, counterevidence_refs, uncertainty };
+    const given = { unsure, verdict, stance, scope, evidence_refs, counterevidence_refs, uncertainty, about, permit, survived, contradicts };
     const badField = NOTE_FIELDS.find((name) => given[name] !== undefined && !KIND_FIELDS[kind].includes(name));
     if (badField !== undefined) fail('E_BAD_ARGUMENT', `writeNote：${kind} 不接受 ${badField}`, { context: { field: badField } });
-    const kindTags = []; let evRefs = []; let ceRefs = [];
+    const kindTags = []; let evRefs = []; let ceRefs = []; let sourcePersonId = null;
+    const needAbout = () => {
+      if (typeof about !== 'string' || about.trim() === '' || about.trim().length > 120) fail('E_BAD_ARGUMENT', `writeNote：${kind} 需要非空 about（人名/人物 id）`, { context: { field: 'about' } });
+      return about.trim();
+    };
     if (kind === 'judgment') {
       if (stance !== undefined && !STANCES.includes(stance)) fail('E_BAD_ARGUMENT', 'writeNote：stance 值不合法', { context: { field: 'stance' } });
       if (stance !== undefined) kindTags.push(`stance:${stance}`);
@@ -270,6 +279,13 @@ export function writeNote(args = {}) {
         if (value === undefined) continue;
         if (typeof value !== 'string' || value.trim() === '') fail('E_BAD_ARGUMENT', `writeNote：${field} 必须是非空字符串`, { context: { field } });
         kindTags.push(`${field}:${value}`);
+      }
+      if (contradicts !== undefined) {
+        if (typeof contradicts !== 'boolean') fail('E_BAD_ARGUMENT', 'writeNote：contradicts 必须是 boolean', { context: { field: 'contradicts' } });
+        if (contradicts === true) {
+          if (finalRefs.length === 0) fail('E_BAD_ARGUMENT', 'writeNote：contradicts 需要 refs 指回被矛盾的旧事件', { context: { field: 'refs' } });
+          kindTags.push('contradicts');
+        }
       }
       if (evidence_refs !== undefined) evRefs = dedupeStrings('writeNote', 'evidence_refs', evidence_refs);
       if (counterevidence_refs !== undefined) ceRefs = dedupeStrings('writeNote', 'counterevidence_refs', counterevidence_refs);
@@ -283,6 +299,30 @@ export function writeNote(args = {}) {
         if (!VERDICTS.includes(verdict)) fail('E_BAD_ARGUMENT', 'writeNote：revise 的 verdict 必须是 refuted | refined | confirmed 之一', { context: { field: 'verdict' } });
         kindTags.push(verdict);
       }
+    } else if (kind === 'impression') {
+      const who = needAbout();
+      if (finalRefs.length === 0) fail('E_BAD_ARGUMENT', 'writeNote：impression 的 refs 必填非空', { context: { field: 'refs' } });
+      kindTags.push('impression', `impression:${who}`); sourcePersonId = who;
+    } else if (kind === 'relation') {
+      const who = needAbout();
+      let any = false;
+      for (const [field, value] of [['scope', scope], ['permit', permit], ['survived', survived]]) {
+        if (value === undefined) continue;
+        if (typeof value !== 'string' || value.trim() === '') fail('E_BAD_ARGUMENT', `writeNote：relation 的 ${field} 必须是非空字符串`, { context: { field } });
+        kindTags.push(`${field}:${value.trim()}`); any = true;
+      }
+      if (!any) fail('E_BAD_ARGUMENT', 'writeNote：relation 至少需要 scope / permit / survived 之一', { context: { field: 'scope' } });
+      kindTags.unshift('counts'); sourcePersonId = who;
+    } else if (kind === 'milestone') {
+      kindTags.push('milestone');
+    } else if (kind === 'promise' || kind === 'question') {
+      kindTags.push(kind);
+    } else if (kind === 'promise-fulfilled' || kind === 'promise-dropped' || kind === 'question-answered' || kind === 'question-dropped') {
+      if (finalRefs.length === 0) fail('E_BAD_ARGUMENT', `writeNote：${kind} 的 refs 必填非空`, { context: { field: 'refs' } });
+      kindTags.push(kind);
+    } else if (kind === 'name-accept' || kind === 'name-reject' || kind === 'name-change') {
+      if (finalRefs.length === 0) fail('E_BAD_ARGUMENT', `writeNote：${kind} 的 refs 必填非空（指回主人的命名/叫法）`, { context: { field: 'refs' } });
+      kindTags.push(kind);
     }
     const orderedTags = unionRefs(snap.tags, kindTags);
     if (orderedTags.includes(DIARY_TAG)) fail('E_BAD_ARGUMENT', 'writeNote：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
@@ -293,7 +333,7 @@ export function writeNote(args = {}) {
       if (typeof happened_at !== 'string' || !HAPPENED_AT.test(happened_at) || Number.isNaN(Date.parse(happened_at))) fail('E_BAD_ARGUMENT', 'writeNote：happened_at 必须是带时区的 ISO 8601 时间', { context: { field: 'happened_at' } });
       if (Date.parse(happened_at) > Date.parse(recorded)) fail('E_BAD_ARGUMENT', 'writeNote：happened_at 不能晚于现在', { context: { field: 'happened_at' } });
     }
-    const events = readEvents(snap.file);
+    const events = currentEpochEvents(readEvents(snap.file));
     if (happened_at !== undefined) {
       const split = events.findLast((event) => isPlainObject(event) && event.type === EPISODE_BOUNDARY_TYPE);
       const splitTs = split === undefined ? NaN : Date.parse(split.ts);
@@ -302,10 +342,11 @@ export function writeNote(args = {}) {
     }
     const refsForTaint = kind === 'self' ? [] : unionRefs(finalRefs, evRefs, ceRefs);
     const computed = computeWriteTaint({ events, kind, refs: refsForTaint, recallTaintRefs });
+    const asUtterance = UTTERANCE_NOTE_KINDS.includes(kind);
     return openLedger({ file: snap.file }).append({
-      id: finalId, turn_id: CAPTURE_TURN, type: kind === 'self' ? 'think' : kind, action: 'think',
+      id: finalId, turn_id: CAPTURE_TURN, type: asUtterance ? 'utterance' : (kind === 'self' ? 'think' : kind), action: asUtterance ? 'say' : 'think',
       ts, recorded_at: recorded, body: snap.body, refs: finalRefs, tags: finalTags, fidelity: 'original',
-      source: { kind: 'her', person_id: null }, audience: snap.audience, taint: computed.taint,
+      source: { kind: 'her', person_id: sourcePersonId }, audience: snap.audience, taint: computed.taint,
       taint_refs: unionRefs(computed.taint_refs),
     });
   });
@@ -340,7 +381,7 @@ export function writeWill(args = {}) {
     if (made.event.review_after !== null) tags.push(`review_after:${made.event.review_after}`);
     checkTagVocab('writeWill', tags);
     const time = nowIso('writeWill', now);
-    const computed = computeWriteTaint({ events: readEvents(snap.file), kind: type, refs: finalRefs, recallTaintRefs });
+    const computed = computeWriteTaint({ events: currentEpochEvents(readEvents(snap.file)), kind: type, refs: finalRefs, recallTaintRefs });
     return openLedger({ file: snap.file }).append({
       id: finalId, turn_id: CAPTURE_TURN, type, action: 'think',
       ts: time, recorded_at: time, body: made.event.text, refs: finalRefs, tags, fidelity: 'original',

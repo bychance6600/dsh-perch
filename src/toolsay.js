@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { openLedger } from './ledger.js'; import { readEvents } from './snapshot.js';
+import { currentEpochEvents } from './epochview.js';
 import { computeWriteTaint } from './taintwrite.js';
 import { proactiveVerdict, SPEECH_OUTCOMES } from './speechpolicy.js';
 import { speechOutcomeOfDelivery } from './adaptercontract.js';
@@ -134,7 +135,7 @@ function timeMs(deps) {
   return t;
 }
 function appendSpeech(deps, { id, type, body, tags = [], audience }) {
-  const events = readEvents(deps.file);
+  const events = currentEpochEvents(readEvents(deps.file));
   const c = computeWriteTaint({ events, kind: type, refs: [], recallTaintRefs: deps.recallTaintRefs ?? [] });
   const ts = new Date(timeMs(deps)).toISOString();
   const tagList = Array.isArray(tags) ? tags.slice() : [];
@@ -148,7 +149,7 @@ function appendSpeech(deps, { id, type, body, tags = [], audience }) {
 const sameAud = (a, b) => !!a && a.kind === b.kind && (a.id ?? null) === (b.id ?? null);
 function stickerQuotaCount(deps, nowMs) {
   let evs = Array.isArray(deps.events) ? deps.events : null;
-  if (!evs && str(deps.file)) { try { evs = readEvents(deps.file); } catch { evs = null; } }
+  if (!evs && str(deps.file)) { try { evs = currentEpochEvents(readEvents(deps.file)); } catch { evs = null; } }
   return Array.isArray(evs) ? stickerHourlySent(evs, { nowMs }) : null;
 }
 const ACCOUNT_EVENT_TYPES = ['speech-intent', 'delivery-attempt', 'delivery-result', 'speech-suppressed'];
@@ -223,7 +224,7 @@ export async function perchSay(args, deps) {
     const done = (extra) => { if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', ...extra })) throw new Error('idem'); };
     const doneRes = (e) => e.queued === true ? { ok: true, queued: true, intentId: e.intentId ?? intentId } : { ok: true, outcome: e.outcome ?? 'delivery_unknown' };
     if (aud.kind === 'owner' && ac === null) {
-      const leaveEvs = readEvents(file);
+      const leaveEvs = currentEpochEvents(readEvents(file));
       if (accountConflict(leaveEvs, deps)) return DENIED();
       const look = lookupIdem(indexFile, toolUseId, fp);
       if (look.state === 'conflict') return BAD();
@@ -253,7 +254,7 @@ export async function perchSay(args, deps) {
     }
     return await withOutboundGate(async () => {
       let tk = null; try {
-        const evs = readEvents(file);
+        const evs = currentEpochEvents(readEvents(file));
         if (accountConflict(evs, deps)) return DENIED();
         const look = lookupIdem(indexFile, toolUseId, fp);
         if (look.state === 'conflict') return BAD();
@@ -366,10 +367,10 @@ export async function perchSticker(args, deps) {
           if (look.state === 'conflict') return BAD();
           if (look.state === 'done') return { ok: true };
           if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
-          if (!readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) {
+          if (!currentEpochEvents(readEvents(file)).some((e) => e.id === intentId && e.type === 'speech-intent')) {
             if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
             const nowMs = timeMs(deps), sentCount = stickerQuotaCount(deps, nowMs);
-            const count = sentCount !== null ? sentCount : readEvents(file).filter((e) => e.type === 'speech-intent' && Array.isArray(e.tags) && e.tags.includes('sticker') && ((t) => t <= nowMs && t > nowMs - STICKER_WINDOW_MS)(Date.parse(e.ts))).length;
+            const count = sentCount !== null ? sentCount : currentEpochEvents(readEvents(file)).filter((e) => e.type === 'speech-intent' && Array.isArray(e.tags) && e.tags.includes('sticker') && ((t) => t <= nowMs && t > nowMs - STICKER_WINDOW_MS)(Date.parse(e.ts))).length;
             if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
             appendSpeech(deps, { id: intentId, type: 'speech-intent', body: name, tags: ['sticker'], audience: aud });
           }
@@ -425,10 +426,10 @@ export async function perchSticker(args, deps) {
         if (look.state === 'done') return okRes;
         if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
         let wrote = false;
-        if (!readEvents(file).some((e) => e.id === intentId && e.type === 'speech-intent')) {
+        if (!currentEpochEvents(readEvents(file)).some((e) => e.id === intentId && e.type === 'speech-intent')) {
           if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
           const nowMs = timeMs(deps), sentCount = stickerQuotaCount(deps, nowMs);
-          const count = sentCount !== null ? sentCount : readEvents(file).filter((e) => e.type === 'speech-intent' && Array.isArray(e.tags) && e.tags.includes('sticker') && ((t) => t <= nowMs && t > nowMs - STICKER_WINDOW_MS)(Date.parse(e.ts))).length;
+          const count = sentCount !== null ? sentCount : currentEpochEvents(readEvents(file)).filter((e) => e.type === 'speech-intent' && Array.isArray(e.tags) && e.tags.includes('sticker') && ((t) => t <= nowMs && t > nowMs - STICKER_WINDOW_MS)(Date.parse(e.ts))).length;
           if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
           appendSpeech(deps, { id: intentId, type: 'speech-intent', body, tags, audience: aud });
           wrote = true;

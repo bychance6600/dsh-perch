@@ -45,7 +45,7 @@ export function resetEpoch(events) {
 export function lifecycleEvent(input, { now = () => new Date(), id = randomUUID } = {}) {
   try {
     if (!isRecord(input)) return { ok: false, event: null, audit: null, why: 'bad-input' };
-    const { action, phase, opId, ownerId, instanceId, ts, epoch, scopes, refs } = input;
+    const { action, phase, opId, ownerId, instanceId, ts, epoch, scopes, refs, reason } = input;
     if (!LIFECYCLE_ACTIONS.includes(action)) return { ok: false, event: null, audit: null, why: 'bad-action' };
     const phases = action === 'reset' ? RESET_EVENT_TYPES : DELETE_EVENT_TYPES;
     if (!phases.includes(phase)) return { ok: false, event: null, audit: null, why: 'bad-state' };
@@ -58,9 +58,14 @@ export function lifecycleEvent(input, { now = () => new Date(), id = randomUUID 
       `lifecycle-op:${opId}`, `lifecycle-owner:${ownerId}`, `lifecycle-instance:${instanceId}`,
       `lifecycle-epoch:${epoch}`, ...[...new Set(scopes)].map((scope) => `lifecycle-scope:${scope}`),
     ];
+    let body = action === 'reset' ? `主人请求重置，范围：${[...new Set(scopes)].join('、')}` : `主人请求完全删除，范围：${[...new Set(scopes)].join('、')}`;
+    if (action === 'reset' && typeof reason === 'string') {
+      const clean = reason.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200);
+      if (clean !== '') body += `；原因：${clean}`;
+    }
     const event = makeEvent({
       id: eventId, turn_id: `lifecycle:${opId}`, type: phase, ts,
-      body: action === 'reset' ? `主人请求重置，范围：${[...new Set(scopes)].join('、')}` : `主人请求完全删除，范围：${[...new Set(scopes)].join('、')}`,
+      body,
       refs: refs === undefined ? [] : [...refs], tags, fidelity: 'original', action: 'do',
       source: { kind: 'owner', person_id: null }, audience: { kind: 'owner', id: ownerId },
     }, { now });

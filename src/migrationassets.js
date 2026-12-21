@@ -64,8 +64,9 @@ export function assetPlan(oldRoot, newRoot) {
 export const CONFIG_KEY_MAP = Object.freeze({
   wakesPerDay: { to: 'day.wakesPerDay', tr: (v) => (Number.isInteger(v) && v >= 0 && v <= 4 ? v : null) },
   window: { to: null, tr: (v) => (Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x)) ? { 'day.windowStart': v[0], 'day.windowEnd': v[1] } : null) },
-  'channels.qq.wsUrl': { to: 'qq.bridgeUrl', tr: (v) => (isStr(v) && /^wss?:\/\/\S+$/.test(v) ? v : null) },
-  'channels.qq.accessToken': { to: 'qq.accessToken', tr: (v) => (isNonEmpty(v) ? v : null), secret: true },
+  // QQ 桥地址/令牌归宿主插件 config.qq 管理：不写进设置（旧令牌只计数，不搬明文）。
+  'channels.qq.wsUrl': { to: null, tr: () => null, reason: 'QQ 桥配置改由宿主 config.qq 管理' },
+  'channels.qq.accessToken': { to: null, tr: (v) => (isNonEmpty(v) ? true : null), secret: true },
   'channels.qq.qq': { to: null, tr: () => null, reason: '旧 QQ 号配置不搬（桥接管）' },
 });
 

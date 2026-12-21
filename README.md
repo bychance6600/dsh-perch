@@ -58,22 +58,21 @@ npm install dsh-perch
 
 这说明交付怎样被反复验收，不表示宿主现在支持更多模型，也不把未完成能力写成已可用。
 
-## 可选的迁移升级
+## 关于旧数据迁移
 
-从只读副本开始。先对覆盖、语义哈希、出处、检索和连续性做迁移校准，失败就停在 gate，不写候选账本。新账只有完成自检并进入 `verified` 才放行写入，有新增事件后只能前滚。
+旧版 0.6.x 数据可以在设置 → 数据里迁移：先看预览和本机核对结果；坏行会逐条列出（第几行、为什么），要你确认丢弃后才继续；旧账只读不改，新账另写到 `<数据目录>/ledger/events.jsonl`。旧系统流水（`meta`）不进新账；旧派生看法放进只读的「旧版看法」参考件（标明可能不准、附原话和编号，只有主人会话能看，她可以用 `perch_recall` 的 `kind=legacy` 重新核对）；旧日记按日期成为日记事件，旧世界书启用条目成为知识事件。凭据不搬明文；旧 QQ 桥地址与令牌不写进设置（桥配置归宿主 `config.qq`），旧令牌只计数不搬。新账本写入新事件之前可以退回旧账，写过之后只能向前。
 
-![可选迁移路线](https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/diagrams/migration.svg)
-
-这是一条可选升级路线，不是默认安装步骤。开始前请读 [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md) 与 [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移-切换手册-实例级状态机.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移-切换手册-实例级状态机.md)。
+也可以直接调用 owner-only 接口 `/perch/api/migrate`（GET 预览；POST `preview` / `migrate` / `rollback`）。迁移口径见 [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md)。
 
 ## 现在还不能做什么
 
-- `1.0.0-rc.3` 仍是候选版，重置她与完全删除暂未开放。
+- `1.0.0-rc.3` 仍是候选版，尚未做真机回归；设置 → 数据里的「现在备份」会真实写到数据目录的 `backups/`（滚动保留最近 3 份，不含令牌）。
+- 设置 → 数据已开放「重置她」与「完全删除」：先看范围预览、重置需填原因、删除需输入「完全删除」，均需二次点击，执行后轮询状态；重置后旧 epoch 默认不可见（owner 接口可显式 `includeHistory`），完全删除后数据根只保留根级 `deletion-audit.json`，中断会留恢复标记并在重启后续删，期间不启动叫醒与 QQ。
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
-- 迁移 gate 仅用于迁移校准，不能理解成日常质量分或能力承诺。
-- QQ 渠道当前只做入站落账，不自动唤醒模型、不回发 QQ 消息；冷却、群每日上限、静默时段、主动熟人等群发言设置尚未接入，改设置暂不生效。
+- QQ 渠道：入站消息落账后，如果她的绑定会话和 agent 可用，会唤醒她；她忙碌时先排队等空闲，同一轮多条可见回复会合并后经出站闸发回同一个 QQ 目标，待回发目标落盘保留 5 分钟。无绑定会话、无宿主消息工厂或超时只落账不回发。群聊仍按群规则决定是否唤醒（默认只接点名）。
+- 设置 → 数据里还提供主人补录的「记录更正」和「别名确认 / 拒绝」入口（只追加纠错事件，原记录不动）；对应的 owner-only 接口是 `/perch/api/owner-amend` 与 `/perch/api/owner-alias`。
 - 关于与反馈页的 GitHub / QQ 群链接来自插件配置 links（repo / githubIssue / qqGroup），未配置时不显示；仓库不内置任何个人 token。
-- 测试基线是 `node --test` 3886 条、3883 过、1 条 Windows 符号链接环境红、2 skip。发布检查写的是“无新增失败”，不是“全绿”。
+- 测试基线以 `node tools/test-rewrite.mjs` 与全量 `node --test` 实跑结果为准（全量在 Windows 上仍有 1 条符号链接权限环境红）。
 
 ## 推广与分享
 

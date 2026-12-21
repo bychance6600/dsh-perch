@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { fail, isPerchError } from './errors.js';
 import { openLedger } from './ledger.js';
 import { readEvents } from './snapshot.js';
+import { currentEpochEvents } from './epochview.js';
 import { computeWriteTaint } from './taintwrite.js';
 import { isDiary } from './capture.js';
 
@@ -75,7 +76,7 @@ function appendThink({ fn, file, body, refs, tags, audience, now, id, recallTain
   if (!isStringArray(tags)) fail('E_BAD_ARGUMENT', `${fn}：tags 必须是字符串数组`, { context: { field: 'tags' } });
   const finalId = checkId(fn, id);
   const time = nowIso(now);
-  const computed = computeWriteTaint({ events: readEvents(file), kind: fn, refs: [...refs], recallTaintRefs });
+  const computed = computeWriteTaint({ events: currentEpochEvents(readEvents(file)), kind: fn, refs: [...refs], recallTaintRefs });
   return openLedger({ file }).append({
     id: finalId, turn_id: 'reflection', type: 'think', action: 'think',
     ts: time, recorded_at: time, body, refs: [...refs], tags: [...tags],

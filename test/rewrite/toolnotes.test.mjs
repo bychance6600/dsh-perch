@@ -144,7 +144,7 @@ test('diary：日期/未来/非法/随机 id；失败形状/不抛/常量冻结'
   const f2 = fresh(t); writeFileSync(f2.file, '{"seq":1,"broken"\n', 'utf8');
   for (const [fn, a] of [[perchRecall, { query: 'x' }], [perchRemember, { text: 'x', kind: 'judgment' }], [perchReflect, { text: 'x' }], [perchReplay, { text: 'x', refs: ['a'] }], [perchDiary, { text: 'x' }]]) why(fn(a, f2.deps()), 'internal');
   assert.deepEqual([...TOOL_WHY], ['bad-args', 'bad-refs', 'denied', 'internal']);
-  assert.deepEqual([...RECALL_KINDS], ['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay']);
+  assert.deepEqual([...RECALL_KINDS], ['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy']);
   assert.ok(Object.isFrozen(TOOL_WHY) && Object.isFrozen(RECALL_KINDS) && Object.isFrozen(RECALL_KIND_MAP));
   assert.deepEqual([RECALL_LIMIT_DEFAULT, RECALL_LIMIT_MAX, RECALL_MAX_CHARS, TEXT_MAX], [10, 50, 4000, 2000]);
   assert.throws(() => TOOL_WHY.push('x'), TypeError);

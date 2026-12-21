@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
+import { createRoomStore } from '../../src/roomtx.js';
 import { readEvents } from '../../src/snapshot.js';
 import { HOST_PERCEIVE_TOOLS, HOST_SEE_MAX_CHARS, hostSeeRecord } from '../../src/hostsee.js';
 
@@ -209,35 +210,40 @@ function makeCtx(opts = {}) {
   return { ctx, seen };
 }
 
-test('plugin 接线：tools/result 监听器存在，read 成功入账，perch_read/isError/缺 callId 不写，disposer 清理', (t) => {
-  const file = join(dirOf(t), 'ledger.jsonl');
+test('plugin 接线：tools/result 监听器存在，read 成功入账，perch_read/isError/缺 callId 不写，disposer 清理', async (t) => {
+  const root = dirOf(t), file = join(root, 'ledger.jsonl');
+  await createRoomStore({ root }).bind('perch-main', 'her-session-1', 1);
   const { ctx, seen } = makeCtx();
   apply(ctx, { ledgerFile: file });
   assert.equal(typeof seen.listeners['tools/result'], 'function');
   assert.equal(seen.registered.length, 11);
-  assert.equal(seen.routes.length, 37);
+  assert.equal(seen.routes.length, 44);
   // 2026-12-18 真机 bug：restrict 是 scope 级掩码会污染宿主 → 不再调用
   assert.equal(seen.order.includes('restrict'), false);
   assert.ok(seen.order.includes('guard'));
   const fire = seen.listeners['tools/result'];
-  fire({ name: 'read', callId: 'c1', arguments: { path: 'a.txt' } }, result({ value: '内容' }));
+  const her = (exec) => ({ ...exec, agent: { id: 'her-session-1' } });
+  fire({ name: 'read', callId: 'c0', arguments: { path: 'no-session' } }, result({ value: '无会话不记' }));
+  fire({ name: 'read', callId: 'c0b', arguments: {}, agent: { id: 'other' } }, result({ value: '别会话不记' }));
+  assert.equal(sees(file).length, 0, '缺会话 id 或非她的会话 fail-closed');
+  fire(her({ name: 'read', callId: 'c1', arguments: { path: 'a.txt' } }), result({ value: '内容' }));
   let all = sees(file);
   assert.equal(all.length, 1);
   assert.equal(all[0].body, '[read] {"path":"a.txt"}\n内容');
   assert.equal(all[0].source.kind, 'world');
-  fire({ name: 'perch_read', callId: 'c2', arguments: {} }, result({ value: '不记' }));
-  fire({ name: 'read', callId: 'c3', arguments: {} }, { isError: true, error: { message: 'x' } });
-  fire({ name: 'read', callId: '', arguments: {} }, result({ value: '不记' }));
-  fire({ name: 'read', get callId() { throw new Error('boom'); }, arguments: {} }, result({ value: '不记' }));
+  fire(her({ name: 'perch_read', callId: 'c2', arguments: {} }), result({ value: '不记' }));
+  fire(her({ name: 'read', callId: 'c3', arguments: {} }), { isError: true, error: { message: 'x' } });
+  fire(her({ name: 'read', callId: '', arguments: {} }), result({ value: '不记' }));
+  fire({ name: 'read', arguments: {}, agent: { id: 'her-session-1' }, get callId() { throw new Error('boom'); } }, result({ value: '不记' }));
   assert.equal(sees(file).length, 1);
-  fire({ name: 'web_search', callId: 'c4', arguments: { q: 'x' } }, result({ value: '外' }));
+  fire(her({ name: 'web_search', callId: 'c4', arguments: { q: 'x' } }), result({ value: '外' }));
   all = sees(file);
   assert.equal(all.length, 2);
   assert.equal(all[1].taint, 'untrusted');
   assert.deepEqual(all[1].taint_refs, ['c4:host-source']);
   for (const d of seen.disposers) if (typeof d === 'function') d();
   assert.equal(seen.onOff, 3, 'tools/result + session/event（DSH 对话自动入账）+ agent/created');
-  assert.equal(seen.disposed, 37 + 1 + 11);
+  assert.equal(seen.disposed, 44 + 1 + 11);
 });
 
 test('plugin：ctx.on 缺失不抛、工具仍注册 11；ctx.tools 缺失 → 无监听器不抛', (t) => {
@@ -245,14 +251,14 @@ test('plugin：ctx.on 缺失不抛、工具仍注册 11；ctx.tools 缺失 → �
   const a = makeCtx({ noOn: true });
   assert.doesNotThrow(() => apply(a.ctx, { ledgerFile: file }));
   assert.equal(a.seen.registered.length, 11);
-  assert.equal(a.seen.routes.length, 37);
+  assert.equal(a.seen.routes.length, 44);
   assert.equal(a.seen.disposed, 0);
   for (const d of a.seen.disposers) if (typeof d === 'function') d();
-  assert.equal(a.seen.disposed, 37 + 11 + 1);
+  assert.equal(a.seen.disposed, 44 + 11 + 1);
   const b = makeCtx({ noTools: true });
   assert.doesNotThrow(() => apply(b.ctx, { ledgerFile: file }));
   assert.equal(b.seen.listeners['tools/result'], undefined);
-  assert.equal(b.seen.routes.length, 37);
+  assert.equal(b.seen.routes.length, 44);
   assert.equal(b.seen.registered.length, 0);
 });
 

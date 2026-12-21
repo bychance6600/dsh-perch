@@ -1,3 +1,20 @@
+## 未发布 · 体检收尾批（生命周期重置/删除、QQ 配置统一与回发边界、epoch 读过滤、指南重写，2026-12-21，工作区未提交）
+
+- **重置她 / 完全删除（Card C 移植 + Card D UI）**：接入 `src/lifecyclemanager.js` 与 `src/ledger.js` 写栅栏；`/perch/api/lifecycle/{reset,delete}/prepare`、`/reset`、`/delete`、`/status` 五条 owner-only 路由（prepare 预览、execute 202 异步、一次性 confirmToken、reason 必填、失败/恢复状态）；启动遇删除标记或恢复失败保持 held + 写栅栏、不启动 wake/QQ；重置清缓存与 derived 并在新 epoch 恢复运行时；`.dsh-perch` 删除只留根级 `deletion-audit.json` 与恢复期 `deletion-in-progress.json`。设置 → 数据加入「重置她 / 完全删除」入口：范围预览、重置原因+勾选、删除需输入「完全删除」、二次点击才执行、状态轮询、失败/恢复提示。新增 `test/rewrite/lifecycle-runtime.test.mjs` 31 条与 ui011 交互测试。
+- **重置后默认只读当前 epoch**：新增 `src/epochview.js`（最新 `reset-completed` 起为当前 epoch；owner 显式 `includeHistory=1/true` 才读全部并标 epoch）；插件读路由（today/bodies/overview/revisions/sources/memory-status/catalog/graph/diaries/owner-notes/owner-dm/owner-alias GET）、affect/L2 呈现、wake 上下文与工具读路径接入；原始读仍用于账本校验/迁移/幂等/写 taint；新增 `test/rewrite/epochview.test.mjs`。
+- **QQ 桥配置统一**：设置 schema 移除 `qq.bridgeUrl/accessToken/tokenConfigured` 死字段，QQ 组只读显示连接状态，桥配置唯一来源为宿主 `config.qq`；`settingsstore` 不再写 secrets；迁移器与 `configMigrate` 不再把旧 `channels.qq.wsUrl` 写进设置、不再把旧令牌搬进设置明文（只计数），迁移报告标出 `qqBridgeNotMigrated`。
+- **QQ 唤醒/回发边界**：忙时入站不丢，先落账排队（最多 20 条，等空闲/回复后递出）；pending 回发目标经 `derived/qq-wake-pending.json` 落盘，重启 5 分钟内仍可对回、读回即清过期；同一轮多条可见回复先收集、`turn/end` 或兜底定时合并成一条发送；重置清空 pending 与 derived。
+- **文档**：重写 `docs/使用指南.md` 为 1.0 候选版口径（去掉 0.6.x 成长页/四道门/瓶颈说明）；更新 README/README.en、迁移指南、渠道-换桥的 QQ 配置来源与重置/删除状态。
+- **验证**：`node tools/test-rewrite.mjs` 2137 项（2136 过 / 0 红 / 1 skip）；全量 `node --test` 3976 项（3973 过 / 1 红为既有 Windows 出站软链接 EPERM 环境项 / 2 skip）。真实 `~/.dsh-perch` 未动、真实旧账迁移未执行、真机未回归、未提交/推送。
+
+## 未发布 · 体检第三批（QQ 唤醒回发 / 主人纠正 UI，2026-12-21，工作区未提交）
+
+- **QQ 入站唤醒与自动回发接线**：新增 `src/qqwake.js`（目标映射/入站闸素材包裹/pending 队列）；`plugin/index.js` 在入站落账且 `wake:true` 时经 `createUserMessage` + `agent.followup` 唤醒绑定会话（仅 agent idle 且有绑定会话），`session/event` 里刚入账的 her 可见回复自动经 `hostSend` 过 outgate 后发回同一 QQ 目标；无会话/宿主工厂/忙/失败只落账不唤醒不回发。测试 `test/rewrite/qq-wake.test.mjs` 4 条含真实 apply 挂载 fake WS/agent 全链路与重放不重发。
+- **设置 → 数据补主人纠正入口**：别名确认/拒绝（带入提案、GET 审计读、POST confirm/reject）与记录更正（二次确认 + 必填缘由后 POST owner-amend）；ui011 新增交互测试并补默认 mock。
+- **文档**：README/README.en/使用指南更新 QQ 唤醒回发与纠正入口、QQ 桥配置来源（宿主 `config.qq`，设置页只显示状态）、重置/更正说明与 `perch_recall` 工具名。
+- **重置/完全删除**：评估后仍保持关闭（409 not-available，无假按钮）；需要宿主停机/重启协调与归档语义，未冒然实现破坏性流程。
+- **实测**：`node tools/test-rewrite.mjs` 2102/2101 过/0 红/1 skip；全量 `node --test` 3941/3938 过/1 红（既有 Windows 出站软链接 EPERM）/2 skip。仍未真机验证：默认根、叫醒、QQ 桥真实连接自动回发、watch/hear、peer 认证；真实 `~/.dsh-perch` 未动。
+
 ## 未发布 · 看世界运行时接线（wire/world-runtime，2026-12-21，基线 24b94ff）
 
 - **A 世界设置真正生效（86f6d9f）**：新增 `src/worldsettings.js`——`worldSettingsOf(c)` 每次调用现读 `settingsRoot/config.json` 的 world 组（`readSettingsStore`；缺文件→schema 默认；坏 JSON/读失败→fail-closed：`worldEnabled=false`、quota 0）；无 settingsRoot / settings.world 时保持旧口径（只有显式 `c.worldEnabled===false` 才关总闸，配额/时段/黑名单沿用调用方注入，既有嵌入测试不受默认 08:00–23:00 时段影响）。`plugin/index.js` toolDeps 映射：`worldEnabled`、`dailyQuota→lookQuota`、`windowStart/End→lookWindow`（`src/sourcepolicy.js` 新增 `windowAllowsAt(what, minute, window)` 分钟精度、跨午夜、左闭右开、start===end 全天；原 `windowAllowed` 整点口径不动）、`blacklistKeywords/Uploaders→lookBlacklist`；`src/toollook.js` 总闸关→`{ok:false,why:'world-off',message:'现在不上网'}`（不采集、不结算、不进 see）；`src/toolread.js` 的 `perch_watch/perch_hear`（`worldEnabled` 进 DEP_KEYS）总闸关→`denied('现在不上网')`（不拉流、不解码、不转写、不写 see）。设置保存后下一次调用生效。测试 `test/rewrite/worldsettings.test.mjs` 5 条：总闸关三工具全拒且不采集不记账（含直调执行器）、quota=0/时段外拒、黑名单关键词/UP 主/太短(60s) 实际过滤、保存后下一次调用生效、坏 JSON fail-closed、缺省默认值；账本只追加 see(source=world, taint=untrusted, tags host-see/look)。

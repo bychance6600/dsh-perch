@@ -7,6 +7,7 @@
  * - 不掺和 perch_recall 的 4 键条目形状：这里的结果由调用方另行附带，不往 items 里塞字段。
  */
 import { readEvents } from './snapshot.js';
+import { currentEpochEvents } from './epochview.js';
 import { filterVisible } from './visibility.js';
 import { filterAccessible, readerForRequest, toolScopesForConversation } from './hostaccess.js';
 import { nameSearch } from './namesearch.js';
@@ -171,7 +172,7 @@ export function queryPeriodFromConfig(config, term, options = {}) {
     if (typeof ledgerFile !== 'string' || ledgerFile === '') return null;
     const acc = readerForRequest(null, config);
     if (!acc || !acc.reader) return null;
-    const events = readEvents(ledgerFile);
+    const events = currentEpochEvents(readEvents(ledgerFile));
     if (!Array.isArray(events)) return null;
     const merged = { ...(options === null || typeof options !== 'object' ? {} : options) };
     merged.allowedScopes = toolScopesForConversation(config.conversation, acc.reader.viewer);

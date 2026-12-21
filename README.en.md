@@ -58,22 +58,21 @@ This was not a showcase page finished by one model. Codex / astra 6.3 handled UI
 
 The workflow has boundaries too. It describes how this delivery was checked. It does not claim broader host support or unfinished product capabilities.
 
-## Optional migration upgrade
+## About migrating old data
 
-Start from a read-only copy. Check coverage, semantic hashes, provenance, retrieval, and continuity for migration calibration. A failed gate stops before writing the candidate ledger. A new ledger becomes writable only after self-check and `verified`. Once new events exist, the safe direction is forward.
+Old 0.6.x data can be migrated from Settings → Data: first review the preview and local check; bad lines are listed one by one (line and reason) and are discarded only after you confirm. The old ledger stays read-only and untouched, while the new ledger is written separately to `<data dir>/ledger/events.jsonl`. Old system `meta` rows do not enter the new ledger; old derived views go into a read-only “legacy view” reference (marked possibly inaccurate, with original quotes and ids, visible only in owner conversations, and she can review it with `perch_recall` `kind=legacy`); old diary files become diary events by date and enabled old worldbook entries become knowledge events. Credentials are never copied in plaintext; old QQ bridge URLs and tokens are not written into settings (bridge config lives in host `config.qq`), and old tokens are counted only. You can roll back to the old ledger before any new event is written; once the new ledger has new events, it only rolls forward.
 
-![Optional migration route](https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/diagrams/migration.svg)
-
-This is an optional upgrade route, not the default install step. Read [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md) and [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移-切换手册-实例级状态机.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移-切换手册-实例级状态机.md) before starting.
+You can also call the owner-only `/perch/api/migrate` endpoint directly (GET preview; POST `preview` / `migrate` / `rollback`). See [`docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md).
 
 ## What rc.3 does not do yet
 
-- `1.0.0-rc.3` is still a release candidate. Reset and complete deletion are not open yet.
+- `1.0.0-rc.3` is still a release candidate and has not yet had a real-machine regression pass. “Back up now” in Settings → Data writes a real backup under the data directory’s `backups/` (rolling last 3, no token).
+- Settings → Data now opens “Reset her” and “Complete deletion”: review the scope preview first, enter a reason for reset, type “完全删除” for deletion, and confirm with a second click; execution is polled. After reset, old epochs are hidden by default (owner endpoints can request `includeHistory`); after complete deletion only the root-level `deletion-audit.json` remains, interrupted deletion keeps a recovery marker and resumes on restart while wake and QQ stay held.
 - ASR exposes prepare, cancel, and status only. The host has no uninstall interface and no voiceprint installation interface.
-- Migration gates are for migration calibration only. They are not a daily quality score or a capability promise.
-- The QQ channel currently records inbound events only: it does not wake the model or send QQ replies automatically. Cooldowns, daily group limits, quiet hours, and proactive-acquaintance settings are not connected yet, so changing them has no runtime effect.
+- QQ channel: after an inbound message is recorded, if her bound session and agent are available it wakes her; while she is busy messages queue until idle, multiple visible messages in one turn are merged and sent back to the same QQ target through the outbound gate, and pending reply targets are persisted for 5 minutes. Without a bound session, host message factory, or after timeout, the message is recorded only. Group chats still follow group rules for whether to wake her (mention-only by default).
+- Settings → Data also offers owner correction entry points: “Record correction” and “Alias confirm / reject” (append-only correction events; original records stay untouched). The owner-only endpoints are `/perch/api/owner-amend` and `/perch/api/owner-alias`.
 - GitHub and QQ group links on the About & Feedback page come from the plugin links config (repo / githubIssue / qqGroup); unset links stay hidden, and the repository contains no personal token.
-- The baseline is `node --test` 3886 total, 3883 pass, 1 Windows symbolic-link environment red, and 2 skipped. Release check says “no new failures”, not “fully green”.
+- The baseline is whatever `node tools/test-rewrite.mjs` and the full `node --test` run report (one Windows symbolic-link permission failure remains in the full suite).
 
 ## Promotion and sharing
 

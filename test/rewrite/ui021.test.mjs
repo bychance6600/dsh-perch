@@ -98,7 +98,7 @@ test('静态：LATE_CSS 单 style 注入、全部根限定、700px 窄屏；禁�
   for (const s of ['.perch-app.ph-late .lt-banner{display:flex', '.perch-app.ph-late .lt-badge-warn{', '.perch-app.ph-late .lt-badge-fail{', '.perch-app.ph-late .lt-badge-unknown{', '.perch-app.ph-late .lt-danger{', '.perch-app.ph-late .lt-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))', '.perch-app.ph-late .lt-inline-actions{', '.perch-app.ph-late .lt-diag-log{', '@container perchpage (max-width:700px){.perch-app.ph-late .lt-banner{flex-wrap:wrap', '.perch-app.ph-late .lt-two{grid-template-columns:minmax(0,1fr);gap:10px}', '@media (prefers-reduced-motion:reduce){.perch-app.ph-late .perch-btn']) assert.ok(css.includes(s), s);
   const flat = css.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\}\s*)*\}/g, '').replace(/@(?:media|container)[^{]*\{/g, '');
   for (const rule of flat.split('}').map((x) => x.trim()).filter(Boolean)) { const sel = rule.slice(0, rule.indexOf('{')).trim(); assert.ok(sel.split(',').every((y) => y.trim().startsWith('.perch-app')), sel); }
-  for (const bad of ['他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场', 'innerHTML', 'localStorage', 'window.open', 'http://', 'https://', '未读', '备份']) assert.ok(!client.includes(bad), bad);
+  for (const bad of ['他', '四道门', '三道门', '好感度', '阶段', '瓶颈', '立场', 'innerHTML', 'localStorage', 'window.open', 'http://', 'https://', '未读']) assert.ok(!client.includes(bad), bad);
   assert.ok(!client.includes('perch-set-health') , '设置自检区实现已移除');
 });
 test('维护页正常态：页头/四行徽标/无红条/重启不可用/其它无需重启/求助不自动请求', async () => { const calls = [], B = boot(mk({}, calls)); const el = await enterMaint(B), t = text(el), hs = byC(el, 'lt-selfcheck')[0], rc = byC(el, 'lt-recover')[0], hc = byC(el, 'lt-help')[0];

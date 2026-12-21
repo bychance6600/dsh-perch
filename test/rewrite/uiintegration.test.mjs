@@ -7,11 +7,12 @@ import { herSpeak, observe, writeDiary, writeNote } from '../../src/capture.js';
 import { tombstoneEvent } from '../../src/amend.js';
 import { readEvents } from '../../src/snapshot.js';
 import { PERCH_TOOLS } from '../../src/toolsurface.js';
+import { createRoomStore } from '../../src/roomtx.js';
 
 // 第 7 层端到端联调：真实 plugin/index.js + 假 ctx + 真实临时账本（只走真实路由 handler / 工具 execute）。
 const PATHS = ['/perch/api/entry', '/perch/api/host-compat', '/perch/api/today', '/perch/api/bodies', '/perch/api/overview', '/perch/api/revisions',
   '/perch/api/sources', '/perch/api/memory-status', '/perch/api/catalog', '/perch/api/catalog-ref', '/perch/api/graph', '/perch/api/qq-status', '/perch/assets', '/perch/api/settings',
-  '/perch/api/owner-notes', '/perch/api/owner-notes/read', '/perch/api/owner-dm', '/perch/api/owner-dm/audit', '/perch/api/owner-amend', '/perch/api/owner-alias', '/perch/api/diaries', '/perch/api/health', '/perch/api/restart', '/perch/api/restart-status',
+  '/perch/api/owner-notes', '/perch/api/owner-notes/read', '/perch/api/owner-dm', '/perch/api/owner-dm/audit', '/perch/api/owner-amend', '/perch/api/owner-alias', '/perch/api/diaries', '/perch/api/lifecycle', '/perch/api/migrate', '/perch/api/lifecycle/reset/prepare', '/perch/api/lifecycle/reset', '/perch/api/lifecycle/delete/prepare', '/perch/api/lifecycle/delete', '/perch/api/lifecycle/status', '/perch/api/health', '/perch/api/restart', '/perch/api/restart-status',
   '/perch/api/help', '/perch/api/about', '/perch/api/diagnostic-preview', '/perch/api/diagnostic-export', '/perch/api/issue-url',
   '/perch/api/login/status', '/perch/api/login/bilibili/begin', '/perch/api/login/bilibili/cancel', '/perch/api/login/douyin/open',
   '/perch/api/stickers', '/perch/api/stickers/import', '/perch/api/stickers/delete', '/perch/api/assets-status'];
@@ -49,7 +50,7 @@ test('装配：假 ctx 上 34 条路由 + 工具/监听器，空账本 entry fir
   const { seen, routes, get } = host(file, dir);
   assert.equal(existsSync(file), false, '路由注册阶段不建账本');
   assert.deepEqual(seen.routes.map((r) => r.path), PATHS);
-  assert.equal(seen.routes.length, 37);
+  assert.equal(seen.routes.length, 44);
   for (const r of seen.routes) { assert.equal(r.kind, 'exact'); assert.notEqual(r.auth, 'anonymous'); assert.equal(typeof r.handler, 'function'); }
   const entry = get('/perch/api/entry');
   assert.deepEqual(entry, { ok: true, mode: 'first', show: true, reason: 'no-binding', target: null, openSession: null, stop: null });
@@ -60,9 +61,9 @@ test('装配：假 ctx 上 34 条路由 + 工具/监听器，空账本 entry fir
   assert.equal(typeof seen.listeners['tools/result'], 'function');
   assert.equal(typeof seen.listeners['agent/created'], 'function');
   assert.equal(typeof seen.listeners['session/event'], 'function', 'DSH 绑定会话消息自动入账监听器');
-  assert.equal(seen.disposers.length, 39);
+  assert.equal(seen.disposers.length, 46);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 52, '37 路由（含 wire/7a owner-alias + R1 diaries）+ guard + 11 工具 + tools/result + session/event + agent/created 监听器（ctx.on 的 off 不挂 disposers 数组，但清理计数含它们；core-229 bootstrap 重试 effect 的清理不计入这些 off）');
+  assert.equal(seen.disposed, 59, '44 路由（含 wire/7a owner-alias + R1 diaries + lifecycle + migrate + lifecycle 5 条）+ guard + 11 工具 + tools/result + session/event + agent/created 监听器（ctx.on 的 off 不挂 disposers 数组，但清理计数含它们；core-229 bootstrap 重试 effect 的清理不计入这些 off）');
   assert.equal(existsSync(file), false, '只读路由不写账本');
 });
 
@@ -226,14 +227,18 @@ test('批读限：bodies ids 50 个 → ok:true；51 个 → {ok:false, reason:b
   assert.equal(r50real.ok, true); assert.equal(r50real.items.length, 1); assert.equal(r50real.items[0].id, 'ev-say');
 });
 
-test('宿主感知：ctx.on 收集的 tools/result 监听器收到 read 成功结果 → 写 see，overview +1', (t) => {
+test('宿主感知：ctx.on 收集的 tools/result 监听器收到 read 成功结果 → 写 see，overview +1', async (t) => {
   const dir = tmpDir(t), file = path.join(dir, 'events.jsonl');
   const h = host(file, dir);
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-1', 1);
   herSpeak({ file, body: PUB, id: 'ev-say', now: NOW });
   const fire = h.seen.listeners['tools/result'];
   assert.equal(typeof fire, 'function');
   const before = h.get('/perch/api/overview').overview;
-  fire({ name: 'read', callId: 'host-r1', arguments: { path: 'a.txt' } }, { isError: false, value: 'HOST_CONTENT_9' });
+  fire({ name: 'read', callId: 'host-r0', arguments: { path: 'a.txt' } }, { isError: false, value: 'NO_SESSION' });
+  fire({ name: 'read', callId: 'host-r0b', arguments: { path: 'a.txt' }, agent: { id: 'other-session' } }, { isError: false, value: 'OTHER_SESSION' });
+  assert.equal(h.get('/perch/api/overview').overview.events, before.events, '缺会话 id 或非她的会话不记');
+  fire({ name: 'read', callId: 'host-r1', arguments: { path: 'a.txt' }, agent: { id: 'her-session-1' } }, { isError: false, value: 'HOST_CONTENT_9' });
   const after = h.get('/perch/api/overview').overview;
   assert.equal(after.events, before.events + 1);
   assert.equal(after.byAction.see, before.byAction.see + 1);

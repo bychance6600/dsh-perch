@@ -32,12 +32,15 @@ test('assetPlan：未知项与 bak/参考文件默认 keep', () => {
 test('configMigrate：白名单键语义映射，未知键进报告，secret 不回显', () => {
   const r = configMigrate({ wakesPerDay: 3, window: ['08:00', '23:00'], channels: { qq: { wsUrl: 'ws://127.0.0.1:8080', accessToken: 'tok-123' } }, stageSpanDays: 30, browse: { enabled: true } });
   assert.equal(r.ok, true);
-  assert.deepEqual(r.settings, { 'day.wakesPerDay': 3, 'day.windowStart': '08:00', 'day.windowEnd': '23:00', 'qq.bridgeUrl': 'ws://127.0.0.1:8080', 'qq.accessToken': 'tok-123' });
+  assert.deepEqual(r.settings, { 'day.wakesPerDay': 3, 'day.windowStart': '08:00', 'day.windowEnd': '23:00' });
   assert.equal(r.secrets, 1);
   assert.equal(r.migrated.includes('wakesPerDay'), true);
+  assert.equal(r.migrated.includes('channels.qq.wsUrl'), false, 'QQ 桥地址归宿主 config.qq，不写设置');
+  assert.equal(r.dropped.includes('channels.qq.wsUrl'), true);
   assert.equal(r.unknown.includes('stageSpanDays'), true);
   assert.equal(r.unknown.includes('browse'), true);
-  assert.equal(r.settings['qq.accessToken'], 'tok-123');
+  assert.equal('qq.accessToken' in r.settings, false, '旧令牌不进设置明文');
+  assert.ok(!JSON.stringify(r).includes('tok-123'));
 });
 
 test('configMigrate：非法值 drop 不搬', () => {
@@ -72,7 +75,7 @@ test('F3 接线：migrate-legacy dry-run 带出 M2 资产/配置/附件核对（
   assert.equal(d.assets.ok, true); assert.equal(d.assets.unknownDefault, 'keep');
   assert.equal(d.assets.config.ok, true); assert.equal(d.assets.config.secrets, 1);
   assert.equal(d.assets.config.migrated.includes('wakesPerDay'), true);
-  assert.equal(d.assets.config.migrated.includes('channels.qq.accessToken'), true);
+  assert.equal(d.assets.config.migrated.includes('channels.qq.accessToken'), false); assert.equal(d.assets.config.dropped.includes('channels.qq.wsUrl'), true);
   assert.equal(d.assets.config.unknown.includes('stageSpanDays'), true);
   assert.deepEqual(d.assets.media, { ok: true, total: 2, checkedCount: 1, missingCount: 1 });
   assert.equal(r.stdout.includes('SECRET-TOKEN-VALUE'), false);

@@ -1,18 +1,10 @@
 /** 集成层 · 设置落盘（core-201）：<root>/config.json（0600 原子写，只存非 secret）+ <root>/secrets.json（AES-GCM）；永不抛。 */
 import fs from 'node:fs'; import path from 'node:path'; import { randomUUID } from 'node:crypto';
-import { readSecretsFile, writeSecretsFile, secretsFile } from './ledgerstore.js';
 import { SETTINGS_GROUPS, readSettings, updateSettings } from './settingsschema.js';
 const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
 const fsOf = (f) => (f && typeof f === 'object' ? f : fs);
 /** config.json 路径。 */
 export const settingsFile = (root) => path.join(String(root ?? ''), 'config.json');
-function tokenState(root, fsImpl, secretKey) {
-  if (secretKey === undefined || secretKey === null || secretKey === '') return { hasAccessToken: false, secretReadable: false };
-  const r = readSecretsFile({ file: secretsFile(root), key: secretKey, fsImpl });
-  if (r && r.ok === false) return { hasAccessToken: false, secretReadable: r.why === 'not-found' };
-  const t = isObj(r) ? r.accessToken : null;
-  return { hasAccessToken: typeof t === 'string' && t.trim() !== '', secretReadable: true };
-}
 /** 读设置：文件不存在 → 全默认；坏 JSON/非对象 → corrupt（不静默覆盖）；缺 key/读 secrets 失败 → secretReadable:false。永不抛。 */
 export function readSettingsStore(a = {}) {
   try {
@@ -22,37 +14,19 @@ export function readSettingsStore(a = {}) {
     try { raw = fsi.readFileSync(file, 'utf8'); } catch (e) { if (e?.code !== 'ENOENT') return { ok: false, why: 'io' }; }
     let obj = {};
     if (raw !== null) { try { obj = JSON.parse(raw); } catch { return { ok: false, why: 'corrupt' }; } if (!isObj(obj)) return { ok: false, why: 'corrupt' }; }
-    const t = tokenState(root, fsi, secretKey); const settings = readSettings(obj).settings;
-    settings.qq.hasAccessToken = t.hasAccessToken; settings.qq.tokenConfigured = t.hasAccessToken;
-    return { ok: true, settings, hasAccessToken: t.hasAccessToken, secretReadable: t.secretReadable };
+    const settings = readSettings(obj).settings;
+    return { ok: true, settings, hasAccessToken: false, secretReadable: false };
   } catch { return { ok: false, why: 'corrupt' }; }
 }
-function tokenPatchOf(patch) {
-  if (Object.prototype.hasOwnProperty.call(patch, 'qq.accessToken')) return { given: true, value: patch['qq.accessToken'] };
-  if (Object.prototype.hasOwnProperty.call(patch, 'accessToken')) return { given: true, value: patch.accessToken };
-  if (isObj(patch.qq) && Object.prototype.hasOwnProperty.call(patch.qq, 'accessToken')) return { given: true, value: patch.qq.accessToken };
-  return { given: false, value: undefined };
-}
-/** 写设置：先全量校验；accessToken 非空 → 加密写 secrets（缺 key → no-key，不写 config、不落明文）；未给/空串不碰 secrets；config.json 原子写 0600。永不抛。 */
+/** 写设置：先全量校验；QQ 桥配置归宿主 config.qq，不写任何 secret；config.json 原子写 0600。永不抛。 */
 export function writeSettingsStore(a = {}) {
   try {
-    const { root, patch, fsImpl, secretKey } = isObj(a) ? a : {};
+    const { root, patch, fsImpl } = isObj(a) ? a : {};
     if (typeof root !== 'string' || root.trim() === '') return { ok: false, why: 'bad-args' };
-    const fsi = fsOf(fsImpl); const cur = readSettingsStore({ root, fsImpl: fsi, secretKey });
+    const fsi = fsOf(fsImpl); const cur = readSettingsStore({ root, fsImpl: fsi });
     if (!cur.ok) return { ok: false, why: cur.why };
-    const up = updateSettings({ current: cur.settings, patch, hasAccessToken: cur.hasAccessToken });
+    const up = updateSettings({ current: cur.settings, patch, hasAccessToken: false });
     if (!up.ok) return up;
-    let hasAccessToken = up.settings.qq.hasAccessToken === true;
-    const tok = tokenPatchOf(patch);
-    if (tok.given && typeof tok.value === 'string' && tok.value !== '') {
-      if (secretKey === undefined || secretKey === null || secretKey === '') return { ok: false, why: 'no-key' };
-      const old = readSecretsFile({ file: secretsFile(root), key: secretKey, fsImpl: fsi });
-      if (old && old.ok === false) { if (old.why !== 'not-found') return { ok: false, why: 'secret-locked' }; } else if (!isObj(old)) return { ok: false, why: 'secret-locked' };
-      const data = old && old.ok !== false && isObj(old) ? { ...old } : {}; data.accessToken = tok.value;
-      const ws = writeSecretsFile({ file: secretsFile(root), data, key: secretKey, fsImpl: fsi });
-      if (!ws.ok) return { ok: false, why: ws.why === 'no-key' ? 'no-key' : 'io' };
-      hasAccessToken = true;
-    }
     const file = settingsFile(root); let existing = {};
     try { const p = JSON.parse(fsi.readFileSync(file, 'utf8')); if (isObj(p)) existing = p; } catch { existing = {}; }
     const payload = {};
@@ -65,8 +39,6 @@ export function writeSettingsStore(a = {}) {
       try { fsi.chmodSync(tmp, 0o600); } catch { /* Windows 可忽略 */ }
       fsi.renameSync(tmp, file);
     } catch { try { fsi.unlinkSync(tmp); } catch { /* 忽略 */ } return { ok: false, why: 'io' }; }
-    const settings = up.settings;
-    settings.qq.hasAccessToken = hasAccessToken; settings.qq.tokenConfigured = hasAccessToken;
-    return { ok: true, settings, hasAccessToken };
+    return { ok: true, settings: up.settings, hasAccessToken: false };
   } catch { return { ok: false, why: 'io' }; }
 }
