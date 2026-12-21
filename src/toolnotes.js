@@ -391,7 +391,6 @@ export function perchRecall(args, deps) {
         budget -= textBody.length;
         item.truncated = textBody.length < shown.length;
       }
-      if (Array.isArray(hit.ids) && hit.ids.length > 1) item.ids = [...hit.ids];
       items.push(item);
     }
     return { ok: true, items };

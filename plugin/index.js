@@ -799,7 +799,6 @@ function rememberContextRefs(name, result, exec, refsMemo) {
       for (const item of result.items) {
         if (!item || typeof item !== 'object' || item.citable === false) continue;
         if (typeof item.id === 'string' && item.id !== '') add.push(item.id);
-        if (Array.isArray(item.ids)) for (const id of item.ids) if (typeof id === 'string' && id !== '') add.push(id);
       }
     } else if (name === 'perch_remember' || name === 'perch_reflect' || name === 'perch_replay' || name === 'perch_diary') {
       if (typeof result.eventId === 'string' && result.eventId !== '') add.push(result.eventId);

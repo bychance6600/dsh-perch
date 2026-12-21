@@ -373,13 +373,15 @@ test('TH-263-04 group 透传：带上下文 refs（有效）的群发言仍走 p
 // 说明（TH-263-04 剩余两点，行为不可达，只能做源码锁）：
 // - 单会话 50 条窗口：outputCheck 对 refs 的唯一可观察投影是「窗口里是否至少有一个存在于账本的 id」；窗口里的 id 都是真实账本事件，
 //   挤出最旧的一条后仍非空 → 外部行为与未挤出相同。要让 50 真正可断言需在 plugin/index.js 加测试缝（本卡禁改该文件）。
-// - recall 合并 item.ids：全仓 src 里没有任何 hit.ids 生产者（仅 src/toolnotes.js:394 消费判空）→ 该分支现役不可达。
-test('TH-263-04 源码锁（行为不可观察的边界）：plugin/index.js 的上下文窗口常量仍是 50 / 16，且有裁尾与按会话淘汰循环、recall 仍读取 item.ids', () => {
+// - recall 合并 item.ids：全仓无 hit.ids 生产者 → core-281 已删除 toolnotes 的 hit.ids 拷贝与 plugin 的 item.ids 收集两处死分支；此处锁住它们不再回来。
+test('TH-263-04 源码锁（行为不可观察的边界）：plugin/index.js 的上下文窗口常量仍是 50 / 16，且有裁尾与按会话淘汰循环；item.ids/hit.ids 死分支已删', () => {
   const src = readFileSync(new URL('../../plugin/index.js', import.meta.url), 'utf8');
   assert.ok(src.includes('const CONTEXT_REFS_MAX = 50;'), '单会话上下文窗口上限断言为 50');
   assert.ok(src.includes('const CONTEXT_REFS_SESSIONS_MAX = 16;'), '会话上下文快照上限断言为 16');
   assert.ok(src.includes('while (next.length > CONTEXT_REFS_MAX) next.shift();'), '超出 50 时裁掉最旧（shift）');
   assert.ok(src.includes('while (refsMemo.size > CONTEXT_REFS_SESSIONS_MAX) refsMemo.delete(refsMemo.keys().next().value);'), '超出 16 个会话时淘汰最久未用的（Map 头）');
   assert.ok(src.includes("name === 'perch_recall' && Array.isArray(result.items)"), 'recall 命中条目进入上下文的入口仍在');
-  assert.ok(src.includes('if (Array.isArray(item.ids)) for (const id of item.ids)'), '合并命中的 item.ids 仍被逐个纳入上下文');
+  assert.ok(!src.includes('item.ids'), 'item.ids 死分支不再被读取');
+  const tn = readFileSync(new URL('../../src/toolnotes.js', import.meta.url), 'utf8');
+  assert.ok(!tn.includes('hit.ids'), 'hit.ids 无生产者的拷贝分支已删除');
 });
