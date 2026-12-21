@@ -102,6 +102,11 @@ for (const [label, target] of exportTargets) {
 if (/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(String(pkg.version))) pass('version.format', `package.json version = ${pkg.version}`);
 else fail('version.format', `package.json version 不是合法 semver：${pkg.version}`);
 
+function badgeVersionOf(text) {
+  const m = String(text).match(/badge\/release-v([0-9A-Za-z.\-]+?)-[0-9a-fA-F]{3,8}(?:[?#)"']|$)/);
+  return m ? m[1].replace(/--/g, '-') : null;
+}
+
 const changelog = readText('CHANGELOG.md');
 const headings = [...changelog.matchAll(/^##\s+(.+?)\s*$/gm)].map((m) => ({ title: m[1].trim(), start: m.index, contentStart: m.index + m[0].length }));
 let unreleasedBullets = 0;
@@ -117,7 +122,7 @@ if (headings.length && headings[0].title === '未发布') {
   const end0 = headings.length > 1 ? headings[1].start : changelog.length;
   const body0 = headings.length ? changelog.slice(headings[0].contentStart, end0) : '';
   const nb = body0.split(/\r?\n/).filter((l) => /^\s*[-*]\s+\S/.test(l)).length;
-  const bt = (readText('README.md').match(/badge\/release-v(\d+\.\d+\.\d+)/) || [])[1];
+  const bt = badgeVersionOf(readText('README.md'));
   if (h0v && h0v === pkg.version && bt && pkg.version === bt && nb > 0) pass('changelog.unreleased', '已 bump 到目标版本：CHANGELOG 顶层为版本标题 ' + pkg.version + '，含 ' + nb + ' 条 → 允许');
   else fail('changelog.unreleased', 'CHANGELOG 顶层既不是「## 未发布」也不是当前版本标题：发版前须有未发布汇总，bump 后须为版本标题且有条目');
 }
@@ -129,8 +134,7 @@ if (released.length) {
 
 const badges = {};
 for (const f of ['README.md', 'README.en.md']) {
-  const m = readText(f).match(/badge\/release-v(\d+\.\d+\.\d+)/);
-  badges[f] = m ? m[1] : null;
+  badges[f] = badgeVersionOf(readText(f));
 }
 const badgeVals = Object.values(badges).filter(Boolean);
 const badgeAgree = badgeVals.length === 2 && badgeVals[0] === badgeVals[1];

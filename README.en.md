@@ -58,6 +58,8 @@ npm install dsh-perch
 
 The default shape is a DSH session. QQ, Bilibili, Douyin, video, and voice are optional integrations whose availability depends on the host and local runtime assets. The package keeps all dependency fields empty.
 
+Test baseline (measured on this Windows machine): `node --test` 3875 total / 3872 pass / 1 environment red (legacy qq-channel symlink EPERM, absent on Linux CI) / 2 skipped (4 more skipped where ffmpeg is absent); `node tools/test-rewrite.mjs` 2036 total / 2035 pass / 0 fail / 1 skipped.
+
 ## 🏗 Architecture and permissions
 
 ```mermaid

@@ -58,6 +58,8 @@ npm install dsh-perch
 
 默认形态是纯 DSH 会话。QQ、B 站、抖音、视频或语音属于可选集成，是否可用取决于宿主与本机运行时资产。零依赖字段保持为空对象。
 
+测试基线（本机 Windows 实测）：`node --test` 3875 条 / 3872 过 / 1 环境红（旧 qq-channel 的符号链接 EPERM，Linux CI 无此红）/ 2 skip（无 ffmpeg 环境另有 4 条跳过）；`node tools/test-rewrite.mjs` 2036 条 / 2035 过 / 0 红 / 1 skip。
+
 ## 🏗 架构与权限
 
 ```mermaid
