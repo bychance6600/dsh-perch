@@ -89,14 +89,15 @@ if (stateDir) {
         if (!ok) why = 'selfcheck-mismatch';
       } catch { ok = false; why = 'selfcheck-error'; }
       if (ok) {
-        writePhase(stateFile, fs, 'verified', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 });
+        const w = writePhase(stateFile, fs, 'verified', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0, selfCheckPassed: true });
+        if (!w.ok) return { res: { ok: false, why: 'state-write-failed', phase: 'committed', written }, code: 1 };
         return { res: { ok: true, phase: 'verified', written }, code: 0 };
       }
       // 自检失败 → 恢复旧账；恢复成功进 rollback-done，否则 failed 交人工。
       const rb = rollbackImport({ targetFile: opts.target, copyRoot: opts.copyRoot, fsImpl: fs });
-      if (rb.ok) { writePhase(stateFile, fs, 'rollback-done', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 }); return { res: { ok: false, why, recovered: true, phase: 'rollback-done' }, code: 1 }; }
-      writePhase(stateFile, fs, 'failed', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 });
-      return { res: { ok: false, why, recovered: false, phase: 'failed' }, code: 1 };
+      if (rb.ok) { const w1 = writePhase(stateFile, fs, 'rollback-done', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 }); if (!w1.ok) return { res: { ok: false, why: 'state-write-failed', recovered: true, phase: st.phase }, code: 1 }; return { res: { ok: false, why, recovered: true, phase: 'rollback-done' }, code: 1 }; }
+      const w2 = writePhase(stateFile, fs, 'failed', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 });
+      return { res: { ok: false, why: w2.ok ? why : 'state-write-failed', recovered: false, phase: w2.ok ? 'failed' : st.phase }, code: 1 };
     });
   }
   if (opts.mode === 'apply') {
@@ -104,9 +105,11 @@ if (stateDir) {
       const st = readPhase(stateFile, fs);
       if (!st.ok) return { res: { ok: false, why: st.why, phase: st.phase }, code: 1 };
       if (st.phase !== 'idle' && st.phase !== 'failed' && st.phase !== 'rollback-done') return { res: { ok: false, why: 'bad-phase', phase: st.phase }, code: 1 };
-      writePhase(stateFile, fs, 'preparing', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 });
+      const wp = writePhase(stateFile, fs, 'preparing', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 });
+      if (!wp.ok) return { res: { ok: false, why: 'state-write-failed' }, code: 1 };
       const res = applyLegacyImport({ sourceFile: opts.source, targetFile: opts.target, copyRoot: opts.copyRoot, evaluations, waiveLines });
-      writePhase(stateFile, fs, res.ok ? 'committed' : 'failed', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 });
+      const wc = writePhase(stateFile, fs, res.ok ? 'committed' : 'failed', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 });
+      if (!wc.ok) return { res: { ok: false, why: 'state-write-failed', applied: res.ok === true, detail: res }, code: 1 };
       return { res, code: res.ok ? 0 : res.why === 'outside-copy' ? 3 : 1 };
     });
   }
@@ -117,7 +120,7 @@ if (stateDir) {
     const gate = canRollback(st.raw);
     if (!gate.ok) return { res: { ok: false, why: 'rollback-forbidden', detail: gate.why }, code: 1 };
     const res = rollbackImport({ targetFile: opts.target, manifestFile: opts.manifest, copyRoot: opts.copyRoot });
-    if (res.ok) writePhase(stateFile, fs, 'rollback-done', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 });
+    if (res.ok) { const wr = writePhase(stateFile, fs, 'rollback-done', { converterVersion: LEDGER_CONVERTER_VERSION, newEventsCount: 0 }); if (!wr.ok) return { res: { ok: false, why: 'state-write-failed', detail: res }, code: 1 }; }
     return { res, code: res.ok ? 0 : res.why === 'outside-copy' ? 3 : 1 };
   });
 }

@@ -56,10 +56,12 @@ export function mcnemarExact(pairs) {
       for (let i = 0; i <= k; i += 1) { if (i > 0) comb = (comb * (m - i + 1)) / i; sum += comb; }
       tail = sum / twoPow;
     } else {
-      let logFact = 0; for (let i = 2; i <= m; i += 1) logFact += Math.log(i);
-      let logFactK = 0; for (let i = 2; i <= k; i += 1) logFactK += Math.log(i);
-      let logFactMK = 0; for (let i = 2; i <= m - k; i += 1) logFactMK += Math.log(i);
-      tail = Math.exp(logFact - logFactK - logFactMK + k * Math.log(0.5) + (m - k) * Math.log(0.5));
+      // m > 1000：逐项递推 log P(X=i) 并累加 i=0..k 的尾部（避免溢出；对称情形 p≈1）。
+      let sum = 0;
+      let logP = -m * Math.log(2);
+      sum += Math.exp(logP);
+      for (let i = 1; i <= k; i += 1) { logP += Math.log(m - i + 1) - Math.log(i); sum += Math.exp(logP); }
+      tail = sum;
     }
     const pValue = Math.min(1, 2 * tail);
     return { ok: true, n: list.length, both, b, c, neither, discordant: m, pValue, method: 'mcnemar-exact-binomial-two-sided' };

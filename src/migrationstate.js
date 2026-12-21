@@ -1,4 +1,4 @@
-/**
+﻿/**
  * M3 · 迁移状态机（方案 v4 §9）：终态、迁移锁（租约）、幂等相位、前滚/回滚资格。
  * 纯函数 + fsImpl 注入；永不抛；不改账本数据，只管迁移过程状态。
  */
@@ -19,18 +19,26 @@ export const PHASE_RULES = Object.freeze({
   'rollback-done': { writable: false, next: 'preparing', desc: '已回滚：旧账权威' },
 });
 
-/** 切换后写保护：只有 verified 相位可写。接受相位字符串或状态对象；永不抛。 */
+/** 是否允许写入新账：仅「已切换且启动自检通过」的 verified 相位（对象须带 selfCheckPassed===true）；其余一律拒写。永不抛。 */
 export function isWritable(state) {
   try {
-    const phase = isStr(state) ? state : isObj(state) ? state.phase : null;
-    return isObj(PHASE_RULES[phase]) ? PHASE_RULES[phase].writable === true : false;
+    if (!isObj(state) || state.phase !== 'verified' || state.selfCheckPassed !== true) return false;
+    return PHASE_RULES[state.phase]?.writable === true;
   } catch { return false; }
 }
-/** 写入闸：{ok:true} 仅当 verified；否则 {ok:false, why:'write-protected', phase}。永不抛。 */
+/** 写保护闸（接线方在写入新账前调用）：非 verified 返回 {ok:false, why:'not-writable', phase}。永不抛。 */
+export function assertWritable(state) {
+  try {
+    if (isWritable(state)) return { ok: true, why: null, phase: state.phase };
+    return { ok: false, why: isObj(state) ? 'not-writable' : 'bad-state', phase: isObj(state) && isStr(state.phase) ? state.phase : null };
+  } catch { return { ok: false, why: 'bad-state', phase: null }; }
+}
+/** 写入闸（兼容旧名）：同 assertWritable，失败 why 用 'write-protected'。永不抛。 */
 export function guardWrite(state) {
   try {
-    const phase = isStr(state) ? state : isObj(state) ? state.phase : null;
-    return isWritable(phase) ? { ok: true } : { ok: false, why: 'write-protected', phase: isStr(phase) ? phase : null };
+    if (isWritable(state)) return { ok: true };
+    const phase = isStr(state) ? state : isObj(state) && isStr(state.phase) ? state.phase : null;
+    return { ok: false, why: 'write-protected', phase };
   } catch { return { ok: false, why: 'write-protected', phase: null }; }
 }
 
@@ -53,9 +61,15 @@ export function writePhase(stateFile, fsImpl, phase, info = {}) {
   try {
     if (!isNonEmpty(stateFile) || !fsImpl || typeof fsImpl.writeFileSync !== 'function') return { ok: false, why: 'bad-args' };
     if (!MIGRATION_PHASES.includes(phase)) return { ok: false, why: 'bad-phase' };
+    const cur = readPhase(stateFile, fsImpl);
+    if (!cur.ok) return { ok: false, why: 'bad-current-state' };
+    const from = cur.phase;
+    const ALLOWED = { idle: ['preparing', 'failed'], preparing: ['committing', 'committed', 'failed', 'rollback-done'], committing: ['committed', 'failed', 'rollback-done'], committed: ['verified', 'failed', 'rollback-done'], verified: ['verified', 'failed', 'rollback-done'], failed: ['preparing', 'failed'], 'rollback-done': ['preparing', 'rollback-done'] };
+    if (phase !== from && !(ALLOWED[from] || []).includes(phase)) return { ok: false, why: 'illegal-transition', from, to: phase };
+    if (phase === 'verified' && info.selfCheckPassed !== true) return { ok: false, why: 'self-check-required' };
     const at = typeof info.now === 'function' ? info.now() : info.now ?? new Date();
     const ts = at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : new Date().toISOString();
-    const o = { phase, at: ts, converterVersion: isStr(info.converterVersion) ? info.converterVersion : null, newEventsCount: Number.isInteger(info.newEventsCount) ? info.newEventsCount : 0 };
+    const o = { phase, at: ts, converterVersion: isStr(info.converterVersion) ? info.converterVersion : null, newEventsCount: Number.isInteger(info.newEventsCount) ? info.newEventsCount : 0, selfCheckPassed: phase === 'verified' && info.selfCheckPassed === true };
     fsImpl.writeFileSync(stateFile, JSON.stringify(o), 'utf8');
     return { ok: true, state: o };
   } catch { return { ok: false, why: 'state-write-failed' }; }
@@ -132,7 +146,7 @@ export function decideNext(stateFile, fsImpl, candidateExists, targetExists, old
       return { action: 'human-repair', why: 'committing-ambiguous' };
     }
     if (phase === 'committed') return { action: 'resume-verify' };
-    if (phase === 'verified') return { action: 'ready' };
+    if (phase === 'verified') return isWritable(st.raw) ? { action: 'ready' } : { action: 'human-repair', why: 'self-check-flag-mismatch' };
     if (phase === 'failed') return { action: 'retry', why: 'failed' };
     if (phase === 'rollback-done') return { action: 'start' };
     return { action: 'human-repair', why: 'unknown-phase' };
