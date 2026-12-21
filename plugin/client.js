@@ -1777,7 +1777,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn', onClick: douyinOpen }, '抖音用默认浏览器登录')),
           lg.msg ? h('p', { className: 'perch-note' }, lg.msg) : null);
       }
-      function qqBlock() { const q = sec.qq; if (!q) return note('正在读 QQ 状态…'); if (q.fail) return fail(); const s = q.status || {}; return h('div', { className: 'perch-set-qq' }, SET_QQ.map(([k, l]) => h('p', { key: k, className: 'perch-note' }, l + '：' + (s[k] === true ? '是' : '否')))); }
+      function qqBlock() { const q = sec.qq; if (!q) return note('正在读 QQ 状态…'); if (q.fail) return fail(); const s = q.status || {}; return h('div', { className: 'perch-set-qq' }, note('QQ 桥的地址、令牌与是否启用由宿主插件配置（config.qq）管理，这里只显示连接状态；当前请勿在本页更改桥配置。'), SET_QQ.map(([k, l]) => h('p', { key: k, className: 'perch-note' }, l + '：' + (s[k] === true ? '是' : '否')))); }
       function stickersBlock() {
         const sk = sec.stickers; let body;
         if (!sk) body = note('正在读表情库…');
@@ -1854,6 +1854,8 @@ window.__ModuleLoader__.load({
           const meta = SET_META[g.id] || [two(gi + 1), ''], fs = Array.isArray(g.fields) ? g.fields : [], fnodes = [], open = (x) => x && x.fixed !== true && x.readOnly !== true && x.secret !== true;
           for (let fi = 0; fi < fs.length; fi += 1) {
             const f = fs[fi], nf = fs[fi + 1];
+            // QQ 桥地址/令牌由宿主的 config.qq（wsUrl/accessToken/enabled）管理；设置页里这两个历史字段是死设置，隐藏不再提供编辑，避免两套配置打架。
+            if (g.id === 'qq' && f && (f.key === 'bridgeUrl' || f.key === 'accessToken')) continue;
             if (open(f) && open(nf) && f.type === 'hhmm' && nf.type === 'hhmm' && typeof f.label === 'string' && typeof nf.label === 'string') {
               const base = f.label.replace(/(开始|起始)$/, '');
               if (base !== f.label && base !== '' && nf.label.indexOf(base) === 0) { fnodes.push(setPairNode(g, f, nf, form, change, base)); fi += 1; continue; }
@@ -1863,7 +1865,7 @@ window.__ModuleLoader__.load({
           return h('section', { key: g.id, className: 'perch-set-group perch-set-' + g.id },
             h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-set-h' }, typeof g.label === 'string' && g.label !== '' ? g.label : g.id), meta[1] ? h('p', { className: 'lt-sub' }, meta[1]) : null), h('span', { className: 'lt-group-tag' }, meta[0])),
             fnodes,
-            fs.some(open) ? h('div', { className: 'lt-save-row' }, h('button', { type: 'button', className: 'perch-btn perch-set-save lt-primary', disabled: saving === g.id, onClick: () => saveGroup(g) }, saving === g.id ? '正在保存…' : '保存'), sec.saved === g.id ? h('span', { className: 'perch-set-ok lt-saved' }, '已保存') : null) : null,
+            fs.some((f) => open(f) && !(g.id === 'qq' && f && (f.key === 'bridgeUrl' || f.key === 'accessToken'))) ? h('div', { className: 'lt-save-row' }, h('button', { type: 'button', className: 'perch-btn perch-set-save lt-primary', disabled: saving === g.id, onClick: () => saveGroup(g) }, saving === g.id ? '正在保存…' : '保存'), sec.saved === g.id ? h('span', { className: 'perch-set-ok lt-saved' }, '已保存') : null) : null,
             err ? h('p', { className: 'perch-note perch-error lt-err', role: 'alert' }, err) : null, extraOf(g));
         });
       }

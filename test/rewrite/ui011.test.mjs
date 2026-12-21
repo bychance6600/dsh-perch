@@ -77,29 +77,26 @@ test('八组 schema/控件/固定只读无输入/保存点号全键/secret 只�
   const mf = mkFetch(), B = boot(mf.fetchImpl); let el = await B.enterSettings();
   assert.equal(text(find(el, (e) => e.type === 'h1')), '设置'); assert.deepEqual(GROUPS(el).map((s) => text(find(s, (e) => e.type === 'h2'))), SCHEMA.groups.map((g) => g.label));
   for (const k of ['speech.perRoundMax', 'speech.neverProactiveStrangers', 'world.shortVideoSeconds', 'stickers.libraryLimit', 'stickers.idleDays', 'other.updateMode']) assert.equal(named(el, k), null, '固定项无输入 ' + k);
-  for (const k of ['qq.tokenConfigured', 'data.allowBackup', 'data.allowReset', 'data.allowDelete', 'assets.ffmpegBundled', 'assets.asrInstalled', 'assets.voiceprintInstalled', 'other.version']) assert.equal(named(el, k), null, '只读项无输入 ' + k);
+  for (const k of ['qq.tokenConfigured', 'qq.bridgeUrl', 'qq.accessToken', 'data.allowBackup', 'data.allowReset', 'data.allowDelete', 'assets.ffmpegBundled', 'assets.asrInstalled', 'assets.voiceprintInstalled', 'other.version']) assert.equal(named(el, k), null, '只读/废弃项无输入 ' + k);
   const perms = cls(el, 'perm').map((e) => text(e)); assert.ok(perms.includes('可改') && perms.includes('固定') && perms.includes('只读'), '行内权限徽标');
   assert.ok(cls(el, 'lt-switch').length > 0 && cls(el, 'perch-set-save').every((b) => cls(b, 'lt-primary').length === 1), '紧凑开关与主保存按钮'); assert.equal(named(el, 'day.windowStart').props.placeholder, 'HH:MM'); assert.equal(named(el, 'day.windowStart').props.value, '09:00');
   const wakes = named(el, 'day.wakesPerDay'); assert.equal(wakes.props.type, 'number'); assert.equal(wakes.props.min, 0); assert.equal(wakes.props.max, 4); assert.equal(wakes.props.value, '4');
   const boolDay = ctl(el, 'day.eveningSummary'); assert.equal(boolDay.type, 'button'); assert.equal(boolDay.props.role, 'switch'); assert.equal(boolDay.props['aria-checked'], 'true'); assert.equal(boolDay.props['aria-label'], '晚间总结');
-  assert.equal(named(el, 'speech.groupLevels').type, 'textarea'); assert.equal(named(el, 'speech.groupLevels').props.value, 'g1:quiet'); assert.equal(named(el, 'speech.groupWhitelist').props.value, 'g1'); assert.equal(named(el, 'qq.bridgeUrl').props.placeholder, 'wss://…');
-  const tok = named(el, 'qq.accessToken'); assert.equal(tok.props.type, 'password'); assert.equal(tok.props.placeholder, '已配置'); assert.equal(tok.props.value, ''); assert.ok(!text(el).includes('TOP-SECRET') && !B.css().includes('TOP-SECRET'));
+  assert.equal(named(el, 'speech.groupLevels').type, 'textarea'); assert.equal(named(el, 'speech.groupLevels').props.value, 'g1:quiet'); assert.equal(named(el, 'speech.groupWhitelist').props.value, 'g1');
+  const qt = text(section(el, 'qq')); assert.ok(qt.includes('QQ 桥的地址、令牌与是否启用由宿主插件配置'), 'QQ 桥死字段不再提供编辑，只显示来源说明与连接状态'); assert.ok(!text(el).includes('TOP-SECRET') && !B.css().includes('TOP-SECRET'));
   named(el, 'speech.ownerCooldownMin').props.onChange({ target: { value: '20' } }); ctl(el, 'speech.strangerPrivate').props.onClick(); el = B.render();
   named(el, 'speech.groupWhitelist').props.onChange({ target: { value: 'g1, g2\n g3' } }); named(el, 'speech.groupLevels').props.onChange({ target: { value: 'g1:quiet\ng2:balanced' } }); named(el, 'speech.quietStart').props.onChange({ target: { value: '24:00' } });
   el = B.render(); btn(section(el, 'speech'), '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   let post = mf.calls.filter((c) => c.url === '/perch/api/settings' && c.method === 'POST').pop();
   assert.deepEqual(Object.keys(post.body).sort(), ['speech.acquaintanceEnabled', 'speech.groupDailyLimit', 'speech.groupLevels', 'speech.groupWhitelist', 'speech.othersCooldownMin', 'speech.ownerCooldownMin', 'speech.quietEnd', 'speech.quietStart', 'speech.sisterIds', 'speech.strangerPrivate']);
   assert.equal(post.body['speech.ownerCooldownMin'], 20); assert.equal(post.body['speech.strangerPrivate'], false); assert.equal(post.body['speech.quietStart'], '24:00'); assert.deepEqual(post.body['speech.groupWhitelist'], ['g1', 'g2', 'g3']); assert.deepEqual(post.body['speech.groupLevels'], { g1: 'quiet', g2: 'balanced' }); assert.ok(text(section(el, 'speech')).includes('已保存'));
-  btn(section(el, 'qq'), '保存').props.onClick(); await B.settle(); el = B.render();
-  post = mf.calls.filter((c) => c.url === '/perch/api/settings' && c.method === 'POST').pop(); assert.ok(!('qq.accessToken' in post.body), '空串不提交'); assert.equal(post.body['qq.bridgeUrl'], 'wss://bridge');
-  const n = mf.calls.length; named(el, 'qq.accessToken').props.onChange({ target: { value: 'NEW-TOKEN' } }); el = B.render(); btn(section(el, 'qq'), '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();
-  post = mf.calls.slice(n).filter((c) => c.url === '/perch/api/settings' && c.method === 'POST').pop(); assert.equal(post.body['qq.accessToken'], 'NEW-TOKEN'); assert.equal(named(el, 'qq.accessToken').props.value, '', '保存后清空'); assert.ok(!text(el).includes('NEW-TOKEN'));
+  assert.equal(btn(section(el, 'qq'), '保存'), null, 'QQ 组无可改项（桥配置归宿主），不显示保存按钮'); assert.equal(named(el, 'qq.bridgeUrl'), null); assert.equal(named(el, 'qq.accessToken'), null);
 });
 
 test('保存 400 映射用户文案；读失败通用文案；未配置占位', async () => {
   const bad = { ok: false, why: 'fixed-field', errors: [{ field: 'speech.perRoundMax', why: 'fixed-field' }, { field: 'day.wakesPerDay', why: 'invalid' }] };
   const mf = mkFetch({ '/perch/api/settings': (c) => c.method === 'POST' ? J(bad, false) : J({ ok: true, schema: SCHEMA, settings: SETTINGS, hasAccessToken: false }) }), B = boot(mf.fetchImpl); let el = await B.enterSettings();
-  assert.equal(named(el, 'qq.accessToken').props.placeholder, '未配置'); btn(section(el, 'day'), '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  assert.equal(named(el, 'qq.accessToken'), null, 'QQ 桥令牌不由设置页编辑'); btn(section(el, 'day'), '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   const dayText = text(section(el, 'day')); assert.ok(dayText.includes('固定项不能改') && dayText.includes('每天最多醒几次：格式或范围不对'), dayText); assert.ok(!dayText.includes('fixed-field') && !dayText.includes('invalid') && !dayText.includes('stack'));
   const el2 = await boot(mkFetch({ '/perch/api/settings': () => J({ ok: false }, false) }).fetchImpl).enterSettings(); assert.ok(text(el2).includes('没读出来，稍后再试')); assert.equal(GROUPS(el2).length, 0);
 });
