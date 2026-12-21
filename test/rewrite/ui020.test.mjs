@@ -159,7 +159,10 @@ test('关于与反馈：大引文/反馈通道与「不会自动发送」/QQ 与
   assert.ok(dgt.includes('反馈通道') && dgt.includes('不会自动发送') && btn(dg, '预览') && btn(dg, '导出到本地').props.disabled === true, '通道默认不可导出');
   const fa = (d) => all(d, (e) => e.type === 'a' && hasC(e, 'lt-linkbtn'));
   assert.deepEqual(fa(dg).map((a) => [text(a), a.props.href, a.props.target, a.props.rel]), [['打开 QQ 群', LINKS.qqGroup, '_blank', 'noreferrer'], ['准备 issue', LINKS.githubIssue, '_blank', 'noreferrer']]);
-  const info = find(el, (e) => e.props && e.props.className === 'perch-about-card perch-about-info-card'); assert.equal(all(info, (e) => e.type === 'a').length, 3, '版本与链接仍由配置驱动');
+  const info = find(el, (e) => e.props && e.props.className === 'perch-about-card perch-about-info-card'); assert.equal(all(info, (e) => e.type === 'a').length, 4, '版本与链接仍由配置驱动，另有 GitHub Star 入口');
+  const star = all(info, (e) => e.type === 'a').find((a) => text(a).includes('Star'));
+  assert.ok(star && star.props.href === 'https://github.com/acme/perch' && star.props.target === '_blank' && star.props.rel === 'noreferrer');
+  assert.ok(!calls.some((c) => /api\.github|githubusercontent/.test(c.url)), 'Star 入口不联网拉取数据');
   btn(dg, '预览').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.ok(calls.some((c) => c.path === '/perch/api/diagnostic-preview' && c.method === 'GET') && !calls.some((c) => c.path === '/perch/api/diagnostic-export'), '预览只读、不自动导出');
   const dg2 = find(el, (e) => e.props && e.props.className === 'perch-about-card perch-about-dg'); assert.ok(text(dg2).includes('诊断包') && text(dg2).includes('排除项：账本') && text(dg2).includes('先预览') === false && btn(dg2, '导出到本地').props.disabled === false);

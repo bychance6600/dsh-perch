@@ -43,7 +43,7 @@ function host() {
 }
 test('路由：GET /perch/assets 6 个完整文件名 → 200 + MIME/cache/nosniff；exact 注册进 effect（34 条，清理）', () => {
   const { seen, route } = host();
-  assert.equal(seen.routes.length, 36);
+  assert.equal(seen.routes.length, 37);
   assert.equal(route.kind, 'exact'); assert.equal(typeof route.handler, 'function');
   for (const n of ASSETS) {
     const res = ask(route, A + '?name=' + encodeURIComponent(n));
@@ -54,7 +54,7 @@ test('路由：GET /perch/assets 6 个完整文件名 → 200 + MIME/cache/nosni
     assert.ok(Buffer.isBuffer(res.body) && res.body.equals(readBuf('../../plugin/assets/' + n)), n + ' 内容即随包文件');
   }
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 36);
+  assert.equal(seen.disposed, 37);
 });
 test('路由：缺失/未知/旧名/遍历 name → 400 bad-asset；非 GET → 405 Allow GET；异常 → 500 不抛；读失败分支 404', () => {
   const { route } = host();

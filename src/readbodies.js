@@ -1,5 +1,6 @@
 /** 第 2 层只读查询补卡：按可见 id 批量读正文（截断/字段白名单/epistemic 三级/missing 合流）。永不抛、纯函数、只读、不改入参、不读时钟、无分数键。 */
 import { filterVisible } from './visibility.js';
+import { isDiary } from './capture.js';
 
 export const READ_BODIES_MAX_IDS = 50;
 export const READ_BODIES_DEFAULT_MAXLEN = 2000;
@@ -69,9 +70,11 @@ export function readBodies(events, ids, reader, options = {}) {
       const source = shallowCopyPlain(readProp(event, 'source'));
       const inferred = readProp(event, 'inferred') === true;
       const epistemic = inferred ? 'inference' : ((source !== null && source.kind === 'other') || type === 'heard') ? 'relay' : 'fact';
+      // R1：只多一个只读布尔（isDiary：tags 含 diary + 来源 her + audience owner）；tags 本身不外泄；坏 getter 按 false。
+      let diary = false; try { diary = isDiary(event) === true; } catch { diary = false; }
       items.push({ id, body: truncated ? body.slice(0, maxLen) : body, truncated,
         ts: ts === undefined ? null : ts, type: type === undefined ? null : type, action: action === undefined ? null : action,
-        source, refs: refsVisible(readProp(event, 'refs'), visibleIds), epistemic });
+        source, refs: refsVisible(readProp(event, 'refs'), visibleIds), epistemic, diary });
     }
     return { ok: true, items, missing };
   } catch { return fail(); }

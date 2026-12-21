@@ -2,6 +2,7 @@ import { continueEntry } from '../src/continueentry.js';
 import { readEvents } from '../src/snapshot.js';
 import { readToday } from '../src/dayread.js';
 import { readBodies } from '../src/readbodies.js';
+import { readDiaries, DIARY_READ_MAX_LIMIT } from '../src/diaryread.js';
 import { readOverview, readOverviewSearch, readRevisions, readSources, readMemoryStatus } from '../src/readquery.js';
 import { readCatalog, resolveCatalogRef } from '../src/catalogmap.js';
 import { readGraphDisplay } from '../src/graphdisplay.js';
@@ -854,7 +855,7 @@ async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMem
   } catch { return { ok: false, why: 'internal', message: TOOL_INTERNAL }; }
 }
 
-const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_PATH = '/perch/api/bodies', OVERVIEW_PATH = '/perch/api/overview';
+const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_PATH = '/perch/api/bodies', OVERVIEW_PATH = '/perch/api/overview', DIARIES_PATH = '/perch/api/diaries';
 const REVISIONS_PATH = '/perch/api/revisions', SOURCES_PATH = '/perch/api/sources', MEMORY_PATH = '/perch/api/memory-status';
 const CATALOG_PATH = '/perch/api/catalog', CATALOG_REF_PATH = '/perch/api/catalog-ref', GRAPH_PATH = '/perch/api/graph';
 const QQ_STATUS_PATH = '/perch/api/qq-status';
@@ -996,6 +997,25 @@ function bodiesHandler(config) {
     const r = readBodies(ev.events, ids, acc.reader, opts);
     return r && r.ok === true ? r : { ok: false, reason: 'bad-request' };
   });
+}
+
+/** R1：她的日记（owner-only 只读清单）；limit 只收 1..200 整数，坏参 400 bad-request；坏账本/未配账本 500 read-failed。 */
+function diariesHandler(x) {
+  const c = cfgOf(x.config); const q = x.url.searchParams;
+  let limit;
+  if (q.has('limit')) {
+    const raw = q.get('limit');
+    if (!/^\d+$/.test(raw)) return reply(400, { ok: false, reason: 'bad-request' });
+    limit = Number(raw);
+    if (!Number.isInteger(limit) || limit < 1 || limit > DIARY_READ_MAX_LIMIT) return reply(400, { ok: false, reason: 'bad-request' });
+  }
+  const ev = eventsOf(c);
+  if (!ev.ok) return reply(500, { ok: false, reason: 'read-failed' });
+  const opts = { grants: grantsOf(c), now: Date.now() };
+  if (limit !== undefined) opts.limit = limit;
+  const r = readDiaries(ev.events, x.reader, opts);
+  if (r && r.ok === true) return reply(200, { ok: true, items: r.items });
+  return reply(r && r.why === 'forbidden' ? 403 : 400, { ok: false, reason: r && r.why === 'forbidden' ? 'forbidden' : 'bad-request' });
 }
 
 function overviewHandler(config) {
@@ -1692,6 +1712,7 @@ function mount(ctx, config = {}) {
     add(OWNER_DM_AUDIT_PATH, 'GET, DELETE', (x) => (x.req.method === 'DELETE' ? ownerDmAuditDeleteHandler(x) : ownerDmAuditHandler(x)));
     add(OWNER_AMEND_PATH, 'POST', ownerAmendHandler);
     add(OWNER_ALIAS_PATH, 'GET, POST', ownerAliasHandler); // wire/7a：owner-only 别名纠错（路由 35→36，disposer 37→38）
+    add(DIARIES_PATH, 'GET', diariesHandler); // R1：owner-only 只读日记清单（路由 36→37，disposer 38→39）
     add(HEALTH_PATH, 'GET', healthHandler);
     add(RESTART_PATH, 'POST', restartHandler);
     add(RESTART_STATUS_PATH, 'GET', restartStatusHandler);

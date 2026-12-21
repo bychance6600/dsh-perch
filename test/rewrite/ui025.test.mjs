@@ -340,7 +340,7 @@ test('关于与反馈：已配置链接可点击、诊断预览/禁用流程与�
   const links = all(dg, (e) => e.type === 'a' && hasC(e, 'lt-linkbtn'));
   assert.deepEqual(links.map((a) => [text(a), a.props.href, a.props.target, a.props.rel]), [['打开 QQ 群', LINKS.qqGroup, '_blank', 'noreferrer'], ['准备 issue', LINKS.githubIssue, '_blank', 'noreferrer']]);
   const info = find(el, (e) => e.props && e.props.className === 'perch-about-card perch-about-info-card'); assert.ok(info);
-  assert.deepEqual(all(info, (e) => e.type === 'a').map((a) => [text(a), a.props.href]), [['查看更新', LINKS.repo], ['GitHub 反馈', LINKS.githubIssue], ['QQ 群', LINKS.qqGroup]]);
+  assert.deepEqual(all(info, (e) => e.type === 'a').map((a) => [text(a), a.props.href]), [['查看更新', LINKS.repo], ['GitHub 反馈', LINKS.githubIssue], ['QQ 群', LINKS.qqGroup], ['去 GitHub 给 perch 点个 Star', 'https://github.com/acme/perch']]);
   assert.equal(btn(dg, '导出到本地').props.disabled, true, '未预览仍禁用导出');
   btn(dg, '预览').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   dg = find(el, (e) => e.props && e.props.className === dgCls);

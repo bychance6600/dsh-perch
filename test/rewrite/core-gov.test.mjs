@@ -100,14 +100,14 @@ test('apply 真挂载：写 running.json 与 perch.log；selfcheck 真写 logs.p
   assert.match(asset.msg, /看视频用不了/);
   assert.ok(lines.some((l) => l.event === 'start.ready'));
   // 对外契约不变：34 条路由、其中 3 条匿名 / 无 peer；她的自有工具 11 个（独立清单，不是与生产共享的常量）。
-  assert.equal(h.routes.length, 36);
+  assert.equal(h.routes.length, 37);
   assert.equal(EXPECTED_ANON_ROUTES.length, 3);
   const registeredPaths = new Set(h.routes.map((r) => r.path));
   for (const p of EXPECTED_ANON_ROUTES) assert.ok(registeredPaths.has(p), `匿名/无 peer 路由 ${p} 仍在注册表里`);
   assert.equal(h.tools.length, 11, '自有工具数独立锁死 11');
   assert.deepEqual(h.tools.map((x) => x.name), EXPECTED_PERCH_TOOLS);
   assert.deepEqual([...PERCH_TOOLS], EXPECTED_PERCH_TOOLS, '生产工具面与独立清单一致');
-  assert.equal(h.disposers.length, 38, 'effect 注册数与挂载前口径一致（治理清理挂在既有 bootstrap 清理上）');
+  assert.equal(h.disposers.length, 39, 'effect 注册数与挂载前口径一致（治理清理挂在既有 bootstrap 清理上）');
 
   h.dispose();
   assert.equal(existsSync(markerPath(root)), false, '干净退出删掉 running.json');
@@ -117,7 +117,7 @@ test('apply 真挂载：写 running.json 与 perch.log；selfcheck 真写 logs.p
 test('无数据根（config 为空/怪值）：治理不启用、不抛、路由仍 34', (t) => {
   for (const config of [{}, undefined, { root: 42 }]) {
     const h = harness(t, config);
-    assert.equal(h.routes.length, 36);
+    assert.equal(h.routes.length, 37);
   }
   // 直接调也永不抛
   assert.doesNotThrow(() => { const s = startGovernance(null); assert.equal(s.root, null); assert.equal(stopGovernance(s), true); });
@@ -268,7 +268,7 @@ test('selfcheck 只报事实不拦启动：<root>/config.json 坏 JSON → confi
   assert.equal(sc.ctx.ok, false);
   assert.equal(sc.ctx.checks, 'data-dir:ok | config:E_CONFIG | logs:ok');
   assert.equal(existsSync(markerPath(root)), true);
-  assert.equal(h.routes.length, 36);
+  assert.equal(h.routes.length, 37);
 });
 
 test('selfcheck/logs 写不进去：只报事实，apply 与清理都不抛；路由 34 照常注册；不留 running.json', (t) => {
@@ -280,7 +280,7 @@ test('selfcheck/logs 写不进去：只报事实，apply 与清理都不抛；�
   try {
     let h;
     assert.doesNotThrow(() => { h = harness(t, govCfg(root)); });
-    assert.equal(h.routes.length, 36);
+    assert.equal(h.routes.length, 37);
     assert.equal(existsSync(markerPath(root)), false);
     assert.ok(noise.some((s) => s.includes('[log] write failed')), 'log.js 写失败走 softFail，不抛');
     assert.doesNotThrow(() => h.dispose());
@@ -349,7 +349,7 @@ test('anchor 校验失败只告警不硬接：账本被截尾 → warn 含 trunc
   assert.match(warn.ctx.problems, /truncated/);
   assert.equal(readFileSync(anchorFile, 'utf8'), anchorBefore, '校验失败不得覆盖旧锚点');
   assert.equal(readFileSync(ledgerFile, 'utf8'), truncatedText, '检测器不修账本');
-  assert.equal(h.routes.length, 36, '校验失败不拦启动');
+  assert.equal(h.routes.length, 37, '校验失败不拦启动');
   h.dispose();
 });
 
@@ -635,17 +635,17 @@ test('TH-245-05 同步屏障逐轮观测：writer 每写一次新标记，持旧
   assert.equal(existsSync(`${markerPath(root)}.lock.reap`), false, '回收守卫不残留');
 });
 
-test('TH-245-06 匿名面实测：显式未认证 peer 下只有 entry/host-compat/qq-status 三条匿名路由仍返回 200 业务体；其余 32 条 API 全部按 unauthenticated 拒绝（不执行）', async (t) => {
+test('TH-245-06 匿名面实测：显式未认证 peer 下只有 entry/host-compat/qq-status 三条匿名路由仍返回 200 业务体；其余 33 条 API 全部按 unauthenticated 拒绝（不执行）', async (t) => {
   const root = tmpRoot(t);
   const h = harness(t, govCfg(root));
   const paths = h.routes.map((r) => String(r.path));
   assert.equal(new Set(paths).size, paths.length, '注册路由路径唯一');
   for (const r of h.routes) assert.equal(r.kind, 'exact', `${r.path} 必须是 exact 路由`);
   const apiPaths = paths.filter((p) => p.startsWith('/perch/api/'));
-  assert.equal(apiPaths.length, 35, '35 条 API 路由 = 3 条匿名 + 32 条非匿名');
+  assert.equal(apiPaths.length, 36, '36 条 API 路由 = 3 条匿名 + 33 条非匿名（含 R1 diaries）');
   assert.deepEqual(paths.filter((p) => !apiPaths.includes(p)), ['/perch/assets'], '唯一不是 API 的注册路由是静态资产路由');
   const nonAnonApi = apiPaths.filter((p) => !EXPECTED_ANON_ROUTES.includes(p));
-  assert.equal(nonAnonApi.length, 32);
+  assert.equal(nonAnonApi.length, 33);
   // 独立锁死「匿名」清单（不来自生产）：除这三条外没有任何 API 对未认证请求给出业务成功体。
   assert.deepEqual([...EXPECTED_ANON_ROUTES].sort(), ['/perch/api/entry', '/perch/api/host-compat', '/perch/api/qq-status']);
 
