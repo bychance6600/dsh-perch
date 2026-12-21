@@ -1,8 +1,12 @@
 /** 集成层 · 账本/索引写锁（core-193，H12）：同进程队列 + AsyncLocalStorage 重入计数；跨进程锁文件 wx 原子创建 {pid,ts,token}；
  * 锁只罩 fn 区间（调用方只在读末行 + append 里用，不罩网络/模型）。Promise 只 resolve，永不 reject。 */
 import fs from 'node:fs'; import path from 'node:path'; import { AsyncLocalStorage } from 'node:async_hooks'; import { randomUUID } from 'node:crypto';
+import { acquireGuard, releaseGuard, guardHeld } from './lockguard.js';
 const als = new AsyncLocalStorage(); const reg = new Map(); const owned = new Map(); const isStr = (v) => typeof v === 'string' && v.length > 0; // reg: key -> {busy,waiters} | owned: token -> {lockFile,fsi}
 function defaultAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } }
+function syncSleep(ms) { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* 忽略 */ } }
+/** 守卫取参（harden-th）：与 ledgerlock/lifecycle 共用 lockguard；回收与释放都只在守卫内 unlink 主锁。 */
+function guardOpts(o) { return { pid: o.pid, now: o.now, staleMs: o.staleMs, pollMs: Math.min(o.pollMs, 10), sleep: syncSleep, isPidAlive: o.isPidAlive }; }
 async function waitLocal(key, deadline, o) {
   let s = reg.get(key); if (!s) { s = { busy: false, waiters: [] }; reg.set(key, s); }
   if (!s.busy) { s.busy = true; return true; }
@@ -28,22 +32,36 @@ async function acquireFile(lockFile, token, deadline, o) {
   for (;;) {
     if (tryCreate(o.fsi, lockFile, { pid: o.pid, ts: o.now(), token }) === 'ok') { owned.set(token, { lockFile, fsi: o.fsi }); return { ok: true }; }
     const got = readLock(o.fsi, lockFile); if (got.gone) continue;
-    if (!got.lock || o.now() - got.lock.ts > o.staleMs || o.isPidAlive(got.lock.pid) === false) { // 只清与刚读到内容一致的旧锁
-      let again = null; try { again = o.fsi.readFileSync(lockFile, 'utf8'); } catch { continue; }
-      if (again !== got.raw) continue;
-      try { o.fsi.unlinkSync(lockFile); } catch { /* 忽略 */ } continue;
+    if (!got.lock || o.now() - got.lock.ts > o.staleMs || o.isPidAlive(got.lock.pid) === false) { // 只清与刚读到内容一致的旧锁（且在回收守卫内）
+      const guard = acquireGuard(o.fsi, lockFile, guardOpts(o), Math.min(deadline, o.now() + o.timeoutMs));
+      if (guard !== null) {
+        try {
+          const again = readLock(o.fsi, lockFile); // 守卫内重读：仍是最初读到的那份旧锁、仍判陈旧、守卫仍归自己才删
+          const stillStale = again.lock ? (o.now() - again.lock.ts > o.staleMs || o.isPidAlive(again.lock.pid) === false) : true;
+          if (again.raw !== undefined && again.raw === got.raw && stillStale && guardHeld(o.fsi, lockFile, guard)) {
+            try { o.fsi.unlinkSync(lockFile); } catch { /* 忽略 */ }
+          }
+        } finally { releaseGuard(o.fsi, lockFile, guard); }
+      }
+      continue;
     }
     if (o.now() >= deadline) return { ok: false, why: 'busy' };
     await o.sleep(o.pollMs);
   }
 }
-function releaseFile(token) {
+function releaseFile(token, o) {
   const ent = owned.get(token); owned.delete(token); if (!ent) return;
-  const got = readLock(ent.fsi, ent.lockFile);
-  if (got.lock && got.lock.token === token) { try { ent.fsi.unlinkSync(ent.lockFile); } catch { /* 忽略 */ } }
+  // 释放也走守卫：读到 token 匹配之后、unlink 之前，并发回收者不能把旧锁换成新锁。
+  const g = o ?? { pid: process.pid, now: () => Date.now(), staleMs: 60000, pollMs: 5, isPidAlive: defaultAlive };
+  const guard = acquireGuard(ent.fsi, ent.lockFile, guardOpts(g), g.now() + 1000);
+  if (guard === null) return; // 拿不到守卫就不删；残留锁按陈旧口径回收
+  try {
+    const got = readLock(ent.fsi, ent.lockFile);
+    if (got.lock && got.lock.token === token && guardHeld(ent.fsi, ent.lockFile, guard)) { try { ent.fsi.unlinkSync(ent.lockFile); } catch { /* 忽略 */ } }
+  } finally { releaseGuard(ent.fsi, ent.lockFile, guard); }
 }
 export function releaseAllLocks() { // 卸载释放：删自己持有的锁文件、放掉等待者并清注册表
-  for (const [token, { lockFile, fsi }] of [...owned]) { owned.delete(token); const got = readLock(fsi, lockFile); if (got.lock && got.lock.token === token) { try { fsi.unlinkSync(lockFile); } catch { /* 忽略 */ } } }
+  for (const [token] of [...owned]) releaseFile(token);
   for (const s of reg.values()) { for (const w of s.waiters) w.aborted = true; s.waiters.length = 0; }
   reg.clear(); return true;
 }
@@ -55,7 +73,7 @@ export function isFileLockHeld(lockFile) {
   return false;
 }
 export async function withLedgerLock(lockFile, fn, options = {}) {
-  let local = false; let got = null; let token = null; let key = null;
+  let local = false; let got = null; let token = null; let key = null; let relOpts = null;
   try {
     if (!isStr(lockFile) || typeof fn !== 'function') return { ok: false, why: 'bad-args' };
     const src = options && typeof options === 'object' ? options : {}; key = path.resolve(lockFile);
@@ -70,10 +88,10 @@ export async function withLedgerLock(lockFile, fn, options = {}) {
     }
     const deadline = o.now() + o.timeoutMs;
     local = await waitLocal(key, deadline, o); if (!local) return { ok: false, why: 'busy' };
-    token = randomUUID(); got = await acquireFile(key, token, deadline, o); if (!got.ok) return got;
+    token = randomUUID(); got = await acquireFile(key, token, deadline, o); if (!got.ok) return got; relOpts = o;
     const cur = als.getStore(); const ctx = new Map(cur instanceof Map ? cur : []); ctx.set(key, (ctx.get(key) || 0) + 1); // 拷贝外层已持锁集合（A→B→A 保留 A）
     const drop = () => { const n = (ctx.get(key) || 0) - 1; if (n > 0) ctx.set(key, n); else ctx.delete(key); }; // 释放后迟到 promise 不再命中重入
     try { return { ok: true, value: await als.run(ctx, async () => { try { return await fn(); } finally { drop(); } }) }; } catch (error) { return { ok: false, why: 'io', error }; }
   } catch (error) { return { ok: false, why: 'io', error }; }
-  finally { if (got?.ok) releaseFile(token); if (local) releaseLocal(key); }
+  finally { if (got?.ok) releaseFile(token, relOpts ?? undefined); if (local) releaseLocal(key); }
 }

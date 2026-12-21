@@ -5,8 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { isPerchError } from '../../src/errors.js';
+import { spawn } from 'node:child_process';
 import { createLogger } from '../../src/log.js';
 import { detectPreviousRun, markCleanExit, markRunning, reportUnclean } from '../../src/lifecycle.js';
+
+const LIFECYCLE_URL = new URL('../../src/lifecycle.js', import.meta.url).href;
 
 const tmp = (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-life-'));
@@ -163,4 +166,68 @@ test('reportUnclean 接真 logger 时，那行 warn 真的落进 perch.log', (t)
   assert.equal(line.event, 'start.unclean');
   assert.equal(line.code, 'E_CRASH');
   assert.equal(line.ctx.previousPid, 555);
+});
+
+// ── harden-th（TH-245-01）：运行标记锁的陈旧回收 / 释放同样走回收守卫（`${lock}.reap` 目录） ──────────────
+
+test('TH-245-01 陈旧锁与陈旧守卫回收：死 pid 的旧锁 + 超龄的残留守卫都能被回收，之后正常建标记、两把锁都不残留', (t) => {
+  const root = tmp(t);
+  fs.mkdirSync(logsDir(root), { recursive: true });
+  const lock = `${markerOf(root)}.lock`;
+  const reap = `${lock}.reap`;
+  // 别人崩溃留下的旧锁（死 pid）：不变量=旧锁不删掉新锁、守卫残留能自愈。
+  fs.writeFileSync(lock, JSON.stringify({ pid: 999999, at: Date.now() - 60_000, token: 'dead-old' }));
+  fs.mkdirSync(reap);
+  fs.writeFileSync(path.join(reap, 'owner'), JSON.stringify({ pid: 999998, ts: Date.now() - 60_000, token: 'stale-guard' }));
+  const written = markRunning({ root, now: NOW, pid: 1234 });
+  assert.equal(fs.existsSync(markerOf(root)), true);
+  assert.equal(JSON.parse(fs.readFileSync(markerOf(root), 'utf8')).instanceId, written.instanceId);
+  assert.equal(fs.existsSync(lock), false, '主锁不残留');
+  assert.equal(fs.existsSync(reap), false, '回收守卫不残留');
+  assert.equal(markCleanExit({ root, expect: written }), true);
+  assert.equal(fs.existsSync(markerOf(root)), false);
+});
+
+test('TH-245-01 并发：6 个子进程各 12 轮同时 markRunning / markCleanExit 同一个 root —— 不超时、不误删别人的新锁，结束后锁与守卫都不残留', async (t) => {
+  const root = tmp(t);
+  const code = [
+    `import { markRunning, markCleanExit } from ${JSON.stringify(LIFECYCLE_URL)};`,
+    'const root = process.env.LC_ROOT;',
+    'const rounds = Number(process.env.LC_ROUNDS);',
+    'const startAt = Number(process.env.LC_START || 0);',
+    'while (Date.now() < startAt) { /* 墙钟对齐：同一时刻冲锁 */ }',
+    'for (let i = 0; i < rounds; i += 1) {',
+    '  const mine = markRunning({ root });',
+    '  markCleanExit({ root, expect: mine });',
+    '}',
+  ].join('\n');
+  const workers = 6;
+  const rounds = 12;
+  const startAt = Date.now() + 500;
+  const jobs = Array.from({ length: workers }, (_, i) => new Promise((resolve) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
+      env: { ...process.env, LC_ROOT: root, LC_ROUNDS: String(rounds), LC_START: String(startAt) },
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
+    });
+    let err = '';
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => { err += chunk; });
+    t.after(() => { if (child.exitCode === null) { try { child.kill(); } catch { /* 已退出 */ } } });
+    child.on('close', (exitCode, signal) => resolve({ i, exitCode, signal, err }));
+  }));
+  const results = await Promise.all(jobs);
+  for (const r of results) assert.equal(r.exitCode, 0, `子进程 ${r.i} 失败：${r.err}`);
+  const lock = `${markerOf(root)}.lock`;
+  assert.equal(fs.existsSync(lock), false, '运行标记互斥锁不残留');
+  assert.equal(fs.existsSync(`${lock}.reap`), false, '回收守卫不残留');
+  const marker = markerOf(root);
+  if (fs.existsSync(marker)) {
+    // 并发交错下最后可能留下某个实例的标记（它还没来得及退出）：必须是完整、可解析的一份，不能是半截。
+    const rec = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    assert.equal(typeof rec.instanceId, 'string');
+    assert.equal(typeof rec.pid, 'number');
+    assert.ok(Number.isFinite(Date.parse(rec.startedAt)));
+  }
+  assert.equal(fs.existsSync(`${marker}.lock.tmp`), false);
 });

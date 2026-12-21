@@ -4,12 +4,15 @@
  * 同进程重入：本模块正持有，或 storelock 的跨进程锁正由本进程持有（appendEventHardened 的外层锁）→ 直接进临界区、
  * 不重复建锁。JS 单线程下同步临界区本身不会被同进程的其它任务打断；重入只是避免自己等自己。
  * 拿不到锁抛普通 Error（超时 code=ELOCKTIMEOUT / 原生 IO 错），由调用方转成既有 E_LEDGER_APPEND（不新增错误码）。
- * 陈旧判定与 storelock 一致：坏内容 / ts 超过 staleMs / 持锁 pid 不存活 → 核对内容未变后清掉重试；只删自己的 token。 */
+ * 陈旧判定与 storelock 一致：坏内容 / ts 超过 staleMs / 持锁 pid 不存活 → 核对内容未变后清掉重试；只删自己的 token。
+ * TH-261-01：陈旧回收与释放都要先拿守卫目录 `${lockFile}.reap`（见 lockguard.js），守卫内重读、fencing 复查后再 unlink，
+ * 并发回收者之间不再互删新锁。 */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isFileLockHeld } from './storelock.js';
+import { acquireGuard, releaseGuard, guardHeld } from './lockguard.js';
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_POLL_MS = 10;
@@ -82,12 +85,19 @@ function acquire(fsi, lockFile, o, deadline, token) {
           stale = o.now() - got.lock.ts > o.staleMs || o.isPidAlive(got.lock.pid) === false;
         }
         if (stale) {
-          let again = null;
-          try { again = fsi.readFileSync(lockFile, 'utf8'); } catch (cause) { if (cause?.code === 'ENOENT') retryNow = true; }
-          if (again !== null && again === got.raw) { // 只清与刚读到内容一致的旧锁
-            try { fsi.unlinkSync(lockFile); } catch { /* 忽略 */ }
-            retryNow = true;
-          } else if (again !== null) retryNow = true; // 内容换了：重新读，不删
+          // 只在拿到回收守卫后才删：守卫内重读，仍是同一份陈旧内容且守卫仍归自己（fencing）才 unlink。
+          const guard = acquireGuard(fsi, lockFile, o, deadline);
+          if (guard !== null) {
+            try {
+              const again = readLock(fsi, lockFile);
+              if (again.gone) retryNow = true;
+              else if (!again.unreadable && again.raw === got.raw && guardHeld(fsi, lockFile, guard)) {
+                // 守卫内只有本进程能 unlink 主锁 → 刚才读到的旧锁仍是路径上那一把，删的不会是新锁。
+                try { fsi.unlinkSync(lockFile); } catch { /* 删不动：按等待期限处理 */ }
+                retryNow = true;
+              } else if (!again.unreadable && again.raw !== got.raw) retryNow = true; // 内容换了：重新读，不删
+            } finally { releaseGuard(fsi, lockFile, guard); }
+          }
         }
       }
     }
@@ -101,9 +111,17 @@ function acquire(fsi, lockFile, o, deadline, token) {
   }
 }
 
-function release(fsi, lockFile, token) {
-  const got = readLock(fsi, lockFile);
-  if (got.lock && got.lock.token === token) { try { fsi.unlinkSync(lockFile); } catch { /* 忽略 */ } }
+function release(fsi, lockFile, token, o) {
+  // 释放也要在守卫内做：读到 token 匹配之后、unlink 之前，回收者不能把旧锁换成新锁。
+  // 拿不到守卫（极端繁忙 / 异常）就不删：锁会按陈旧口径被下一个来者回收，绝不冒险误删换主的新锁。
+  const guard = acquireGuard(fsi, lockFile, o, o.now() + o.timeoutMs);
+  if (guard === null) return;
+  try {
+    const got = readLock(fsi, lockFile);
+    if (got.lock && got.lock.token === token && guardHeld(fsi, lockFile, guard)) {
+      try { fsi.unlinkSync(lockFile); } catch { /* 忽略 */ }
+    }
+  } finally { releaseGuard(fsi, lockFile, guard); }
 }
 
 /**
@@ -137,5 +155,5 @@ export function withLedgerAppendLock(ledgerFile, fn, options = {}) {
   const token = randomUUID();
   acquire(o.fsi, lockFile, o, deadline, token);
   held.set(key, 1);
-  try { return fn(); } finally { held.delete(key); release(o.fsi, lockFile, token); }
+  try { return fn(); } finally { held.delete(key); release(o.fsi, lockFile, token, o); }
 }

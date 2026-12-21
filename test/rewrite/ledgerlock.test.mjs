@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { isPerchError } from '../../src/errors.js';
 import { openLedger } from '../../src/ledger.js';
@@ -39,20 +39,28 @@ const linesOf = (file) => readFileSync(file, 'utf8').split('\n').filter((line) =
 
 const LEDGER_MODULE_URL = new URL('../../src/ledger.js', import.meta.url).href;
 
-/** 真子进程：import 现役 ledger.js → 打印 ready → 往同一账本 append count 条 → 退出。 */
-function spawnAppend(t, file, worker, count) {
+/** 真子进程：import 现役 ledger.js → 打印 ready →（可选等到 A6_START 墙钟时刻）→ 往同一账本 append count 条 → 退出。 */
+function spawnAppend(t, file, worker, count, { startAt = 0, timeoutMs = 5000, pollMs = 10, slowMs = 0, staleToken = 'stale-before-storm' } = {}) {
   const code = [
     `import { openLedger } from ${JSON.stringify(LEDGER_MODULE_URL)};`,
-    'const ledger = openLedger({ file: process.env.A6_FILE });',
+    'import fs from "node:fs";',
+    'const file = process.env.A6_FILE;',
+    // 慢回收者注入（只给并发回归用）：读主锁读到预置的陈旧内容时计数；第二次读（回收者在判定之后的重读）后同步睡一小段，
+    // 模拟「回收者刚比对完就被调度挂起」，把 read→unlink 的竞态窗口放大成确定可复现。
+    'let staleHits = 0;',
+    'const fsImpl = Number(process.env.A6_SLOW_MS) > 0 ? { ...fs, readFileSync(p, ...rest) { const value = fs.readFileSync(p, ...rest); if (String(p) === file + ".lock") { let stale = false; try { stale = String(value).includes(process.env.A6_STALE_TOKEN); } catch { /* 非文本 */ } if (stale) { staleHits += 1; if (staleHits === 2) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.A6_SLOW_MS)); } } } return value; } } : undefined;',
+    'const ledger = openLedger({ file, lockOptions: { timeoutMs: Number(process.env.A6_TIMEOUT), pollMs: Number(process.env.A6_POLL), ...(fsImpl ? { fsImpl } : {}) } });',
     'process.stdout.write("ready\\n");',
     'const worker = Number(process.env.A6_WORKER);',
     'const count = Number(process.env.A6_COUNT);',
+    'const startAt = Number(process.env.A6_START || 0);',
+    'while (Date.now() < startAt) { /* 墙钟对齐：让所有子进程同一时刻冲向锁 */ }',
     'for (let i = 0; i < count; i += 1) {',
     '  ledger.append({ id: "a6-w" + worker + "-" + i, turn_id: "turn-a6", type: "utterance", ts: "2026-12-14T16:00:00+08:00", body: "合成 " + worker + "-" + i, source: { kind: "her", person_id: null }, audience: { kind: "owner", id: null } });',
     '}',
   ].join('\n');
   const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
-    env: { ...process.env, A6_FILE: file, A6_WORKER: String(worker), A6_COUNT: String(count) },
+    env: { ...process.env, A6_FILE: file, A6_WORKER: String(worker), A6_COUNT: String(count), A6_START: String(startAt), A6_TIMEOUT: String(timeoutMs), A6_POLL: String(pollMs), A6_SLOW_MS: String(slowMs), A6_STALE_TOKEN: staleToken },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -264,4 +272,94 @@ test('与 storelock.withLedgerLock 共用 `${file}.lock`：持锁期间子进程
   assert.deepEqual(lines.map((line) => JSON.parse(line).seq), [1, 2]);
   assert.deepEqual(openLedger({ file }).verifyChain(), { ok: true, entries: 2, problems: [] });
   assert.equal(existsSync(lockFile), false);
+});
+
+// ── harden-th（TH-261-01）：陈旧锁回收/释放的守卫目录（`${lockFile}.reap`） ─────────────────────────────
+
+test('TH-261-01 回收守卫：活守卫被占时不删旧锁、到期 ELOCKTIMEOUT；陈旧/死 pid 守卫可被原子接管；主锁 unlink 只发生在守卫内', (t) => {
+  const { file } = tempFile(t);
+  const lockFile = `${file}.lock`;
+  const reapDir = `${lockFile}.reap`;
+  const ownerOf = join(reapDir, 'owner');
+  const staleRaw = JSON.stringify({ pid: 999999, ts: Date.now() - 10 * 60 * 1000, token: 'stale-old' });
+
+  // ① 活守卫（另一进程正在回收/释放，pid 活着、owner 新鲜）：不得强抢，更不得绕过守卫删主锁。
+  writeFileSync(lockFile, staleRaw, 'utf8');
+  mkdirSync(reapDir);
+  writeFileSync(ownerOf, JSON.stringify({ pid: process.pid, ts: Date.now(), token: 'live-guard' }), 'utf8');
+  assert.throws(() => withLedgerAppendLock(file, () => 'never', { timeoutMs: 40, pollMs: 5, isPidAlive: () => true }), (error) => error.code === 'ELOCKTIMEOUT');
+  assert.equal(readFileSync(lockFile, 'utf8'), staleRaw, '拿不到守卫时旧锁原样留着，不在守卫外删');
+  assert.match(readFileSync(ownerOf, 'utf8'), /live-guard/, '活守卫原样留着');
+  rmSync(reapDir, { recursive: true, force: true });
+
+  // ② 残留守卫（owner 超龄）：rename 到私有名核对后才清除，之后正常回收旧锁并拿到锁。
+  mkdirSync(reapDir);
+  writeFileSync(ownerOf, JSON.stringify({ pid: 999999, ts: Date.now() - 10 * 60 * 1000, token: 'stale-guard' }), 'utf8');
+  assert.equal(withLedgerAppendLock(file, () => 'reclaimed-after-stale-guard', { timeoutMs: 300, pollMs: 5, isPidAlive: () => false }), 'reclaimed-after-stale-guard');
+  assert.equal(existsSync(lockFile), false, '自己的锁释放后不残留');
+  assert.equal(existsSync(reapDir), false, '守卫释放后不残留');
+
+  // ③ 残留守卫（pid 已死但 owner 还新鲜）：同样可接管。
+  writeFileSync(lockFile, staleRaw, 'utf8');
+  mkdirSync(reapDir);
+  writeFileSync(ownerOf, JSON.stringify({ pid: 999999, ts: Date.now(), token: 'dead-guard' }), 'utf8');
+  assert.equal(withLedgerAppendLock(file, () => 'reclaimed-after-dead-guard', { timeoutMs: 300, pollMs: 5, isPidAlive: () => false }), 'reclaimed-after-dead-guard');
+  assert.equal(existsSync(lockFile), false);
+  assert.equal(existsSync(reapDir), false);
+
+  // ④ 操作顺序（确定性）：回收旧锁的 unlink 之前必先建守卫、且在守卫内重读过主锁；释放自己的锁同样在守卫内。
+  writeFileSync(lockFile, staleRaw, 'utf8');
+  const ops = [];
+  const spyFs = {
+    ...fs,
+    mkdirSync(...a) { if (String(a[0]) === reapDir) ops.push('guard+'); return fs.mkdirSync(...a); },
+    readFileSync(...a) { if (String(a[0]) === lockFile) ops.push('read-lock'); return fs.readFileSync(...a); },
+    unlinkSync(...a) {
+      const p = String(a[0]);
+      if (p === lockFile) ops.push('unlink-lock');
+      else if (p === ownerOf) ops.push('guard-owner-');
+      return fs.unlinkSync(...a);
+    },
+    rmdirSync(...a) { if (String(a[0]) === reapDir) ops.push('guard-'); return fs.rmdirSync(...a); },
+  };
+  assert.equal(withLedgerAppendLock(file, () => { ops.push('fn'); return 'ordered'; }, { fsImpl: spyFs, isPidAlive: () => false }), 'ordered');
+  assert.equal(existsSync(lockFile), false);
+  assert.equal(existsSync(reapDir), false);
+  const unlinkIdx = ops.map((x, i) => (x === 'unlink-lock' ? i : -1)).filter((i) => i >= 0);
+  assert.equal(unlinkIdx.length, 2, '一次回收旧锁 + 一次释放自己的锁');
+  for (const i of unlinkIdx) {
+    const before = ops.slice(0, i);
+    const lastGuardOpen = before.lastIndexOf('guard+');
+    const lastGuardClose = Math.max(before.lastIndexOf('guard-'), before.lastIndexOf('guard-owner-'));
+    assert.ok(lastGuardOpen >= 0 && lastGuardOpen > lastGuardClose, `unlink-lock#${i} 必须发生在持有守卫期间：${ops.join(' ')}`);
+    const readsInGuard = before.slice(lastGuardOpen).filter((x) => x === 'read-lock').length;
+    assert.ok(readsInGuard >= 1, `unlink-lock#${i} 之前守卫内必须重读主锁：${ops.join(' ')}`);
+  }
+  const fnIdx = ops.indexOf('fn');
+  assert.ok(unlinkIdx[0] < fnIdx && fnIdx < unlinkIdx[1], `回收在前、进临界区在中、释放在后：${ops.join(' ')}`);
+});
+
+test('TH-261-01 并发回收回归：6 个子进程同一时刻冲向同一把陈旧锁（回收读者在读后被挂起 40ms），seq 连续无重复、链自证、主锁与守卫都不残留', async (t) => {
+  const { file } = tempFile(t);
+  const pre = openLedger({ file });
+  assert.equal(pre.append(sample()).seq, 1);
+  assert.equal(pre.append(sample()).seq, 2);
+  // 预置别人留下的陈旧锁（超龄 + 死 pid）：6 个子进程会同时判定它陈旧、同时尝试回收。
+  // 每个回收者「比对完旧内容后」被挂起 40ms（slowMs）——旧实现在这段里被别人删旧建新，醒来后把新锁删掉。
+  writeFileSync(`${file}.lock`, JSON.stringify({ pid: 999999, ts: Date.now() - 10 * 60 * 1000, token: 'stale-before-storm' }), 'utf8');
+  const workers = 6;
+  const each = 5;
+  const startAt = Date.now() + 700;
+  const jobs = Array.from({ length: workers }, (_, i) => spawnAppend(t, file, i, each, { startAt, timeoutMs: 20000, pollMs: 2, slowMs: 40 }));
+  const results = await Promise.all(jobs.map((job) => job.done));
+  for (let i = 0; i < results.length; i += 1) assert.equal(results[i].code, 0, `子进程 ${i} 失败：${results[i].err}`);
+
+  const events = linesOf(file).map((line) => JSON.parse(line));
+  const total = 2 + workers * each;
+  assert.equal(events.length, total);
+  assert.deepEqual(events.map((e) => e.seq), Array.from({ length: total }, (_, i) => i + 1), 'seq 必须严格连续、无重复');
+  assert.equal(new Set(events.map((e) => e.id)).size, total, '事件 id 不重复');
+  assert.deepEqual(openLedger({ file }).verifyChain(), { ok: true, entries: total, problems: [] });
+  assert.equal(existsSync(`${file}.lock`), false, '主锁不残留');
+  assert.equal(existsSync(`${file}.lock.reap`), false, '回收守卫不残留');
 });

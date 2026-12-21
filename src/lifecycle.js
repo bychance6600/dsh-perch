@@ -16,6 +16,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import { ERROR_CODES, fail } from './errors.js';
+import { acquireGuard, releaseGuard, guardHeld } from './lockguard.js';
 
 /** 临界区只有几次同步 fs 调用；锁文件超过这个时长没有更新，视为持锁进程已经死掉。 */
 const LOCK_STALE_MS = 10_000;
@@ -54,6 +55,23 @@ function lockIsStale(lockFile) {
   return false;
 }
 
+/** 守卫（`${lockFile}.reap`）的取参：沿用 lifecycle 自己的一套时钟 / 等待 / 陈旧口径。 */
+function guardOptions() {
+  return { pid: process.pid, now: () => Date.now(), staleMs: LOCK_STALE_MS, pollMs: LOCK_RETRY_MS, sleep: sleepSync, isPidAlive: pidAlive };
+}
+
+/** 陈旧锁回收（TH-245-01 / TH-261-01）：必须在回收守卫里做——拿到守卫后重新判陈旧、fencing 复查、再删。 */
+function reclaimStale(lockFile, deadline) {
+  const guard = acquireGuard(fs, lockFile, guardOptions(), deadline);
+  if (guard === null) return;
+  try {
+    // 守卫内只有本进程能删主锁：这里看到的若不是陈旧锁（已换主 / 被释放），就不删。
+    if (lockIsStale(lockFile) && guardHeld(fs, lockFile, guard)) {
+      try { fs.rmSync(lockFile, { force: true }); } catch { /* 删不动：按等待期限处理 */ }
+    }
+  } finally { releaseGuard(fs, lockFile, guard); }
+}
+
 /** 跨进程互斥：`open(..., 'wx')` 建锁；同步等待（临界区是毫秒级同步 fs）。拿不到锁抛 ELOCKTIMEOUT。返回本次锁的 token。 */
 function acquireLock(lockFile) {
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
@@ -69,9 +87,7 @@ function acquireLock(lockFile) {
       // EEXIST：锁在别人手里。Windows 上锁文件刚被释放时 open 还可能瞬时 EPERM/EBUSY（删除挂起），同样按「再等一会儿」处理。
       const busy = cause && (cause.code === 'EPERM' || cause.code === 'EBUSY' || cause.code === 'EACCES');
       if (!cause || (cause.code !== 'EEXIST' && !busy)) throw cause;
-      if (cause.code === 'EEXIST' && lockIsStale(lockFile)) {
-        try { fs.rmSync(lockFile, { force: true }); } catch { /* 别人先删了 / 删不动：按等待期限处理 */ }
-      }
+      if (cause.code === 'EEXIST' && lockIsStale(lockFile)) reclaimStale(lockFile, deadline);
       // 无论删没删成，都不得绕过等待期限（锁持续删不掉时以 ELOCKTIMEOUT 退出，不占死启动线程）
       if (Date.now() >= deadline) {
         const err = new Error('运行标记的互斥锁等待超时');
@@ -83,12 +99,14 @@ function acquireLock(lockFile) {
   }
 }
 
-/** 只删自己 token 的锁：绝不按路径无条件删（防删除已经换主的新锁）。 */
+/** 只删自己 token 的锁：绝不按路径无条件删（防删除已经换主的新锁）。释放同样在守卫里做（读→比对→删 不被并发回收打断）。 */
 function releaseLock(lockFile, token) {
+  const guard = acquireGuard(fs, lockFile, guardOptions(), Date.now() + LOCK_WAIT_MS);
+  if (guard === null) return; // 拿不到守卫就不删：残留锁按陈旧口径回收，绝不冒险误删换主的新锁
   try {
     const holder = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
-    if (holder && holder.token === token) fs.rmSync(lockFile, { force: true });
-  } catch { /* 锁已不在 / 读不懂：不删 */ }
+    if (holder && holder.token === token && guardHeld(fs, lockFile, guard)) fs.rmSync(lockFile, { force: true });
+  } catch { /* 锁已不在 / 读不懂：不删 */ } finally { releaseGuard(fs, lockFile, guard); }
 }
 
 function withMarkerLock(file, fn) {
