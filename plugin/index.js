@@ -719,14 +719,17 @@ function defaultWorldLookOf(c) {
   const cfg = plainObj(c) ? c : {};
   const fetchImpl = typeof cfg.fetchImpl === 'function' ? cfg.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
   const douyinRoot = herRootOf(cfg);
+  // 抖音真采集只在真实世界设置（settingsRoot/config.json 或 settings.world）下启用：无设置的嵌入调用/旧单测保持旧口径（douyin → 采集失败），不意外拉本机浏览器。
+  let realSettings = false;
+  try { const w = worldSettingsOf(cfg); realSettings = w.source === 'file' || w.source === 'memory'; } catch { realSettings = false; }
   return createWorldLook({
     fetchImpl,
-    douyin: createDouyinCollector({
+    douyin: realSettings ? createDouyinCollector({
       fetchImpl,
       profileDir: douyinRoot ? path.join(douyinRoot, 'douyin-profile') : null,
       browserPath: typeof cfg.douyinBrowserPath === 'string' ? cfg.douyinBrowserPath : '',
       transportFactory: typeof cfg.douyinTransportFactory === 'function' ? cfg.douyinTransportFactory : undefined,
-    }),
+    }) : undefined,
   });
 }
 
