@@ -58,13 +58,25 @@ export function readPhase(stateFile, fsImpl) {
   } catch { return { ok: false, phase: 'failed', raw: null, why: 'state-read-failed' }; }
 }
 
+/** 运行时写闸里的「旧账权威」相位（lead 2026-12-21 裁定）：这些相位旧账可用/重试/已回滚，写账本放行（不被自己的状态文件锁死）；新账写保护只针对切换中、已切换未自检。 */
+export const OLD_AUTHORITATIVE_PHASES = Object.freeze(['idle', 'failed', 'rollback-done']);
+
+/** 该状态是否「旧账权威」（运行时写闸放行写的相位）：idle/failed/rollback-done → true；其余（preparing/committing/committed/verified 等）→ false。永不抛。 */
+export function isOldAuthoritativePhase(state) {
+  try {
+    const phase = isStr(state) ? state : isObj(state) && isStr(state.phase) ? state.phase : null;
+    return OLD_AUTHORITATIVE_PHASES.includes(phase);
+  } catch { return false; }
+}
 /**
- * M3 运行时写闸（账本 append 前调用）：这个目录若写了 migration-state.json，新账只有 verified + selfCheckPassed===true 才可写。
+ * M3 运行时写闸（账本 append 前调用）：这个目录若写了 migration-state.json——
+ * - 旧账权威相位（idle / failed / rollback-done）→ 放行写 {ok:true, enforced:false, phase, why:'old-authoritative'}；
+ * - 新账 verified 且 selfCheckPassed===true → 放行写 {ok:true, enforced:true, phase:'verified', why:null}；
+ * - preparing / committing / committed（自检前）、verified 缺自检标志、坏文件、读失败 → 拒写（fail-closed）。
  * opts: { stateFile?, fsImpl?, enabled? }
- * - enabled===false / stateFile===null → {ok:true, enforced:false}（显式关闭：迁移器自己的候选写入、测试）
+ * - enabled===false / stateFile===null → {ok:true, enforced:false, phase:null, why:null}（显式关闭：迁移器自己的候选写入、测试）
  * - stateFile 缺省 = dirname(ledgerFile)/migration-state.json
- * - 状态文件不存在 → {ok:true, enforced:false}：没在迁移，运行时写路径保持旧行为
- * - 状态文件存在 → 走 readPhase + guardWrite；其余相位（idle/preparing/committing/committed/failed/rollback-done）、坏文件、读失败一律拒写（fail-closed）。
+ * - 状态文件不存在 → {ok:true, enforced:false, phase:null, why:null}：没在迁移，运行时写路径保持旧行为
  * 返回 { ok, enforced, phase, why }；永不抛。
  */
 export function migrationWriteGate(ledgerFile, opts = {}) {
@@ -84,6 +96,9 @@ export function migrationWriteGate(ledgerFile, opts = {}) {
     if (!exists) return { ok: true, enforced: false, phase: null, why: null };
     const st = readPhase(stateFile, fsImpl);
     if (!st.ok) return { ok: false, enforced: true, phase: st.phase ?? null, why: st.why || 'state-unreadable' };
+    // 旧账权威相位放行（lead 裁定 2026-12-21）：回滚后/失败重试/未开始写的是旧账，不能因同目录状态文件被锁死。
+    if (OLD_AUTHORITATIVE_PHASES.includes(st.phase)) return { ok: true, enforced: false, phase: st.phase, why: 'old-authoritative' };
+    if (st.phase !== 'verified') return { ok: false, enforced: true, phase: st.phase, why: 'write-protected' };
     const g = guardWrite(st.raw);
     if (g.ok !== true) return { ok: false, enforced: true, phase: g.phase ?? st.phase ?? null, why: g.why || 'write-protected' };
     return { ok: true, enforced: true, phase: st.phase, why: null };

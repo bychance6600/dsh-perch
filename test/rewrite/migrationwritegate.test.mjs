@@ -10,7 +10,7 @@ import { openLedger } from '../../src/ledger.js';
 import { isPerchError } from '../../src/errors.js';
 import { readEvents } from '../../src/snapshot.js';
 import { herSpeak } from '../../src/capture.js';
-import { writePhase, readPhase, migrationWriteGate, STATE_FILE } from '../../src/migrationstate.js';
+import { writePhase, readPhase, migrationWriteGate, OLD_AUTHORITATIVE_PHASES, isOldAuthoritativePhase, STATE_FILE } from '../../src/migrationstate.js';
 
 const cli = fileURLToPath(new URL('../../tools/migrate-legacy.mjs', import.meta.url));
 const EVAL = { retrieval: { retrievalMeetsThreshold: true, keyEventCoverageMeets: true }, selfRelation: { selfEvidence: true, relationEvidence: true }, continuity: { pairedDiffs: [{ category: 'c', lowerBound: -0.02 }] } };
@@ -39,7 +39,7 @@ function reach(dir, target) {
   return p;
 }
 
-test('migrationWriteGate：无状态文件 → 未启用（旧行为）；其余相位/坏文件 → 拒写；verified+自检通过 → 放行', (t) => {
+test('migrationWriteGate：无状态文件 → 未启用（旧行为）；旧账权威相位 idle/failed/rollback-done → 放行；preparing/committing/committed 与坏文件 → 拒写；verified+自检通过 → 放行', (t) => {
   const dir = tmp(t);
   const ledger = path.join(dir, 'events.jsonl');
   const none = migrationWriteGate(ledger);
@@ -47,6 +47,17 @@ test('migrationWriteGate：无状态文件 → 未启用（旧行为）；其余
   assert.deepEqual(migrationWriteGate(ledger, { enabled: false }), { ok: true, enforced: false, phase: null, why: null });
   assert.deepEqual(migrationWriteGate(ledger, { stateFile: null }), { ok: true, enforced: false, phase: null, why: null });
   const stateFile = path.join(dir, STATE_FILE);
+  // 旧账权威相位（lead 裁定 2026-12-21）：状态文件存在也放行写（enforced:false + why:'old-authoritative'）
+  assert.deepEqual([...OLD_AUTHORITATIVE_PHASES], ['idle', 'failed', 'rollback-done']);
+  for (const phase of ['idle', 'failed', 'rollback-done']) assert.equal(isOldAuthoritativePhase({ phase }), true, phase);
+  for (const phase of ['preparing', 'committing', 'committed', 'verified']) assert.equal(isOldAuthoritativePhase({ phase }), false, phase);
+  assert.equal(isOldAuthoritativePhase(null), false);
+  for (const phase of ['idle', 'failed', 'rollback-done']) {
+    fs.writeFileSync(stateFile, JSON.stringify({ phase }), 'utf8');
+    assert.deepEqual(migrationWriteGate(ledger), { ok: true, enforced: false, phase, why: 'old-authoritative' }, phase);
+  }
+  // 未自检的新账 / 切换中：拒写（fail-closed）
+  fs.unlinkSync(stateFile);
   for (const phase of ['preparing', 'committing', 'committed']) {
     writePhase(stateFile, fs, phase, { converterVersion: 'legacy-6.2-to-v1:1', newEventsCount: 0 });
     const g = migrationWriteGate(ledger);
@@ -65,7 +76,7 @@ test('migrationWriteGate：无状态文件 → 未启用（旧行为）；其余
   assert.equal(writePhase(stateFile, fs, 'verified', { converterVersion: 'v1', newEventsCount: 0 }).ok, false);
   assert.equal(writePhase(stateFile, fs, 'verified', { converterVersion: 'v1', newEventsCount: 0, selfCheckPassed: true }).ok, true);
   const ok = migrationWriteGate(ledger);
-  assert.equal(ok.ok, true); assert.equal(ok.enforced, true); assert.equal(ok.phase, 'verified');
+  assert.deepEqual(ok, { ok: true, enforced: true, phase: 'verified', why: null });
   // 坏 JSON → fail-closed
   fs.writeFileSync(stateFile, '{bad json', 'utf8');
   const bad = migrationWriteGate(ledger);
@@ -78,24 +89,40 @@ test('migrationWriteGate：无状态文件 → 未启用（旧行为）；其余
   assert.equal(migrationWriteGate(ledger, { stateFile: other }).ok, false);
 });
 
-test('openLedger.append：无状态文件照旧可写；未 verified 拒写且一个字节不落；verified+自检通过放行并续链', (t) => {
+test('openLedger.append：无状态文件照旧可写；preparing/committing/committed 拒写且一个字节不落；verified+自检通过放行并续链', (t) => {
   const dir = tmp(t);
   const file = path.join(dir, 'events.jsonl');
+  const sf = path.join(dir, STATE_FILE);
   // 1) 无 migration-state.json：旧行为，首次 append 直接可用
   const e1 = openLedger({ file }).append(sample('ev-1'));
   assert.equal(e1.seq, 1);
   const afterFirst = fs.readFileSync(file);
-  // 2) committed：拒写（不抛原始错误码丢失：E_LEDGER_APPEND + context 标明写保护）
-  reach(dir, 'committed');
+  // 2) preparing：拒写（E_LEDGER_APPEND + context 标明写保护）
+  reach(dir, 'preparing');
   let err = null;
   try { openLedger({ file }).append(sample('ev-2')); } catch (e) { err = e; }
   assert.equal(isPerchError(err), true);
   assert.equal(err.code, 'E_LEDGER_APPEND');
   assert.equal(err.context.why, 'migration-write-protected');
   assert.equal(err.context.guard, 'write-protected');
+  assert.equal(err.context.phase, 'preparing');
+  assert.deepEqual(fs.readFileSync(file), afterFirst, 'preparing 拒写时账本不得有任何字节变化');
+  // 2b) committing：拒写
+  assert.equal(writePhase(sf, fs, 'committing', { converterVersion: 'legacy-6.2-to-v1:1', newEventsCount: 0 }).ok, true);
+  err = null;
+  try { openLedger({ file }).append(sample('ev-2')); } catch (e) { err = e; }
+  assert.equal(err?.code, 'E_LEDGER_APPEND');
+  assert.equal(err.context.guard, 'write-protected');
+  assert.equal(err.context.phase, 'committing');
+  assert.deepEqual(fs.readFileSync(file), afterFirst, 'committing 拒写时账本不得有任何字节变化');
+  // 2c) committed（自检前）：拒写 + 现役工具写入口（capture.herSpeak → openLedger.append）同样被拦下，零字节变化
+  assert.equal(writePhase(sf, fs, 'committed', { converterVersion: 'legacy-6.2-to-v1:1', newEventsCount: 0 }).ok, true);
+  err = null;
+  try { openLedger({ file }).append(sample('ev-2')); } catch (e) { err = e; }
+  assert.equal(err?.code, 'E_LEDGER_APPEND');
+  assert.equal(err.context.guard, 'write-protected');
   assert.equal(err.context.phase, 'committed');
-  assert.deepEqual(fs.readFileSync(file), afterFirst, '拒写时账本不得有任何字节变化');
-  // 2b) 现役工具写入口（capture.herSpeak → openLedger.append）同样被闸拦下，零字节变化
+  assert.deepEqual(fs.readFileSync(file), afterFirst, 'committed 拒写时账本不得有任何字节变化');
   let toolErr = null;
   try { herSpeak({ file, body: '她要说的一句话' }); } catch (e) { toolErr = e; }
   assert.equal(toolErr?.code, 'E_LEDGER_APPEND');
@@ -103,7 +130,6 @@ test('openLedger.append：无状态文件照旧可写；未 verified 拒写且�
   assert.equal(toolErr?.context?.phase, 'committed');
   assert.deepEqual(fs.readFileSync(file), afterFirst, '工具写入口拒写时也不得改账本');
   // 3) verified 但 selfCheckPassed 缺失：仍拒写
-  const sf = path.join(dir, STATE_FILE);
   fs.writeFileSync(sf, JSON.stringify({ phase: 'verified' }), 'utf8');
   err = null;
   try { openLedger({ file }).append(sample('ev-2')); } catch (e) { err = e; }
@@ -119,12 +145,44 @@ test('openLedger.append：无状态文件照旧可写；未 verified 拒写且�
   const chain = openLedger({ file }).verifyChain();
   assert.equal(chain.ok, true, JSON.stringify(chain.problems));
   assert.equal(readEvents(file).length, 2);
-  // 5) 再退回 committed（如人工改回）→ 又拒写
+  // 5) 再退回 preparing/committed（如人工改回）→ 又拒写
   fs.writeFileSync(sf, JSON.stringify({ phase: 'committed' }), 'utf8');
   err = null;
   try { openLedger({ file }).append(sample('ev-3')); } catch (e) { err = e; }
   assert.equal(err?.code, 'E_LEDGER_APPEND');
   assert.deepEqual(fs.readFileSync(file), afterSecond);
+});
+
+test('旧账权威相位（idle/failed/rollback-done）放行写入：账本同目录有状态文件也不锁死旧账；切到 preparing 起立刻恢复拒写', (t) => {
+  const dir = tmp(t);
+  const file = path.join(dir, 'events.jsonl');
+  const sf = path.join(dir, STATE_FILE);
+  assert.equal(openLedger({ file }).append(sample('ev-none')).seq, 1);
+  let expectSeq = 1;
+  for (const phase of ['idle', 'failed', 'rollback-done']) {
+    fs.writeFileSync(sf, JSON.stringify({ phase }), 'utf8');
+    assert.deepEqual(migrationWriteGate(file), { ok: true, enforced: false, phase, why: 'old-authoritative' }, phase);
+    expectSeq += 1;
+    const ev = openLedger({ file }).append(sample(`ev-${phase}`));
+    assert.equal(ev.seq, expectSeq, phase);
+    assert.equal(readEvents(file).length, expectSeq, phase);
+    assert.equal(openLedger({ file }).verifyChain().ok, true, phase);
+  }
+  // 工具写入口在 rollback-done（旧账权威）也放行
+  fs.writeFileSync(sf, JSON.stringify({ phase: 'rollback-done' }), 'utf8');
+  const spoken = herSpeak({ file, body: '回滚后旧账还能写。' });
+  assert.equal(spoken.type, 'utterance');
+  expectSeq += 1;
+  assert.equal(readEvents(file).length, expectSeq);
+  const before = fs.readFileSync(file);
+  // 进入切换中：立刻恢复写保护（零字节）
+  fs.writeFileSync(sf, JSON.stringify({ phase: 'preparing' }), 'utf8');
+  let err = null;
+  try { openLedger({ file }).append(sample('ev-blocked')); } catch (e) { err = e; }
+  assert.equal(err?.code, 'E_LEDGER_APPEND');
+  assert.equal(err.context.guard, 'write-protected');
+  assert.equal(err.context.phase, 'preparing');
+  assert.deepEqual(fs.readFileSync(file), before, 'preparing 拒写零字节');
 });
 
 test('openLedger：migrationGuard 可注入（函数 / {stateFile} / false 关闭）', (t) => {
@@ -157,7 +215,7 @@ test('openLedger：migrationGuard 可注入（函数 / {stateFile} / false 关�
   assert.equal(okEv.seq, 1);
 });
 
-test('CLI 整链（state-dir 与账本同目录）：apply 候选写入不受阻 → committed 拒写 → selfcheck→verified → 放行 → verifyChain 通过', (t) => {
+test('CLI 整链（state-dir 与账本同目录）：apply 候选写入不受阻 → committed 拒写 → selfcheck→verified 放行 → verifyChain 通过 → rollback→rollback-done 旧账权威放行写入', (t) => {
   const dir = tmp(t);
   const root = path.join(dir, 'copy'); fs.mkdirSync(root);
   const src = path.join(root, 'legacy.jsonl'); fs.writeFileSync(src, rawOf([legacyEvent('ev_a', { text: '一' }), legacyEvent('ev_b', { text: '二' })]), 'utf8');
@@ -188,4 +246,14 @@ test('CLI 整链（state-dir 与账本同目录）：apply 候选写入不受阻
   assert.equal(chain.ok, true, JSON.stringify(chain.problems));
   assert.equal(chain.entries, 3);
   assert.equal(readEvents(target).at(-1).body, '正文-ev_runtime_1');
+  // 回滚 → rollback-done（旧账权威）：目标账本不被同目录状态文件锁死，可继续写入
+  const rolled = run('rollback');
+  assert.equal(rolled.status, 0, rolled.stdout + rolled.stderr);
+  assert.equal(JSON.parse(rolled.stdout).ok, true);
+  assert.equal(readPhase(path.join(root, STATE_FILE), fs).phase, 'rollback-done');
+  const reopened = openLedger({ file: target }).append(sample('ev_after_rollback'));
+  assert.equal(reopened.seq, 1); // 首次迁移无旧目标 → 回滚移除了目标；旧账权威相位下重新写入不受阻
+  assert.equal(reopened.body, '正文-ev_after_rollback');
+  assert.equal(openLedger({ file: target }).verifyChain().ok, true);
+  assert.equal(readEvents(target).length, 1);
 });
