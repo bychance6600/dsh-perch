@@ -15,7 +15,14 @@
  *   node tools/migrate-calibrate-owner231.mjs run --ledger yunque|yunmei --role calibrate|validate
  *        [--waive-lines 763] [--inherited <derived-6.2 目录>] [--supplemental ABLATION|ROTATION]
  *        [--old-recall <冻结 dsh-perch-stable/lib/recall.js>] [--no-continuity] [--out F]
- *   node tools/migrate-calibrate-owner231.mjs compare --a yunque --b yunmei [--waive-lines 763] [--out F]
+ *   node tools/migrate-calibrate-owner231.mjs compare --a yunque --b yunmei [--waive-a 763] [--waive-b 763] [--out F]
+ *
+ * core-273 NOTE 加固：
+ *   - 豁免行号必须是逗号分隔的正整数；--waive-lines 只用于单本 run。compare 两本账本各行号不同，
+ *     必须分开给 --waive-a / --waive-b（旧写法 compare --waive-lines 直接报错引导，不再把同一份豁免同时套两本）。
+ *   - 报告只出白名单投影：copy.badLines 仅 {line, why∈固定枚举}，evaluations.selfRelation 仅两个布尔。
+ *   - baselineCommit 保留为预注册基线（兼容旧读者）；preregisteredBaseline 同值新名；executedHead 记录本次实际运行的 git HEAD（拿不到为 null）。
+ *   - --out 必须给路径；目标不得落在任一输入副本目录或正式数据目录 ~/.dsh-perch* 内，且以 flag:'wx' 排他创建，绝不覆盖已有文件。
  *
  * wire/cont-oracle：run 默认尝试真 continuity —— 同题集（buildRetrievalSet，qid=迁移后/旧事件同 id）冻结到 OS tmp，
  * 旧侧 tools/oracle-runner-old.mjs（冻结 6.2 searchEvents）与新侧 tools/oracle-runner-new.mjs 各起独立子进程配对，
@@ -24,7 +31,7 @@
  * wire/oracle-scope：旧侧 runner 显式传 `--read-scope owner`——旧侧先按 ledgerimport 的迁移 audience 映射过滤 raw legacy 事件，
  * 与 新侧 readScopes:['owner'] 读域对齐（只对齐读域，不改判据/阈值/题集/新系统 ACL）。
  */
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, statSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
@@ -53,6 +60,87 @@ export const COPIES = Object.freeze({
   yunmei: 'D:/perch/integration/2026-12-16/backup/yunmei/events.jsonl',
 });
 const ROLES = ['calibrate', 'validate'];
+/** core-230 预注册计划落盘时的仓库基线（core-266 修补提交）；只作来源标注，不代表实跑代码版本。实际版本见每份报告的 executedHead。 */
+export const PREREGISTERED_BASELINE_COMMIT = '1f4461a97c50fa1e35c2a5dda01804f3f9346f1c';
+
+/** 解析 --waive-lines/--waive-a/--waive-b：未给 → []；给了必须是逗号分隔的正整数（去重、保序），否则 ok:false。 */
+export function parseWaiveLines(raw) {
+  if (raw === undefined) return { ok: true, lines: [] };
+  if (typeof raw !== 'string') return { ok: false };
+  const parts = raw.split(',').map((s) => s.trim());
+  if (parts.length === 0 || !parts.every((s) => /^[1-9]\d*$/.test(s))) return { ok: false };
+  const lines = [...new Set(parts.map(Number))];
+  if (!lines.every((n) => Number.isSafeInteger(n) && n >= 1)) return { ok: false };
+  return { ok: true, lines };
+}
+/** run 只认 --waive-lines；compare 只认分开的 --waive-a/--waive-b（同一份豁免同时套两本不同账本会误豁免，旧写法报错引导）。 */
+export function waiveOptions(mode, o) {
+  const opts = o && typeof o === 'object' ? o : {};
+  if (mode === 'run') {
+    if (opts['waive-a'] !== undefined || opts['waive-b'] !== undefined) return { ok: false, why: 'run takes --waive-lines only (--waive-a/--waive-b are for compare)' };
+    const w = parseWaiveLines(opts['waive-lines']);
+    return w.ok ? { ok: true, lines: w.lines } : { ok: false, why: 'bad --waive-lines (expected comma-separated positive integers)' };
+  }
+  if (mode === 'compare') {
+    if (opts['waive-lines'] !== undefined) return { ok: false, why: 'compare takes --waive-a and --waive-b separately; --waive-lines is only for single-ledger run' };
+    const a = parseWaiveLines(opts['waive-a']);
+    if (!a.ok) return { ok: false, why: 'bad --waive-a (expected comma-separated positive integers)' };
+    const b = parseWaiveLines(opts['waive-b']);
+    if (!b.ok) return { ok: false, why: 'bad --waive-b (expected comma-separated positive integers)' };
+    return { ok: true, a: a.lines, b: b.lines };
+  }
+  return { ok: false, why: 'unknown mode' };
+}
+
+const BAD_LINE_WHY = Object.freeze(['bad-json', 'bad-old', 'bad-id', 'bad-raw', 'duplicate-id']);
+/** 脱敏投影：坏行只带 {line, why∈固定枚举}；上游即便附加 preview/正文/事件 ID 也不外泄。 */
+export function projectBadLines(badLines) {
+  if (!Array.isArray(badLines)) return [];
+  return badLines.map((b) => ({
+    line: b && Number.isSafeInteger(b.line) && b.line >= 0 ? b.line : 0,
+    why: b && typeof b.why === 'string' && BAD_LINE_WHY.includes(b.why) ? b.why : 'other',
+  }));
+}
+/** 脱敏投影：evaluations.selfRelation 只留两个布尔（丢任何附加字段）。 */
+export function projectSelfRelation(sr) {
+  const s = sr && typeof sr === 'object' ? sr : {};
+  return { selfEvidence: s.selfEvidence === true, relationEvidence: s.relationEvidence === true };
+}
+/** 本次实际运行的代码版本：git rev-parse --verify HEAD；git 不可用/非仓库/输出异常 → null（不猜、不造假）。 */
+export function resolveExecutedHead({ repoDir = path.resolve(here, '..'), run = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', timeout: 5000, windowsHide: true }) } = {}) {
+  try {
+    const r = run(['rev-parse', '--verify', 'HEAD'], repoDir);
+    const out = r && r.status === 0 ? String(r.stdout || '').trim().toLowerCase() : '';
+    if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(out)) return out;
+  } catch { /* 忽略：拿不到就如实 null */ }
+  return null;
+}
+/** 解析路径的“真实位置”：对已存在的最长前缀做 realpath，再拼回尚不存在的尾部（防 .. 与软链接绕过目录限制）。 */
+function realTargetOf(p) {
+  let cur = path.resolve(p); const tail = [];
+  while (!existsSync(cur)) { const parent = path.dirname(cur); if (parent === cur) break; tail.unshift(path.basename(cur)); cur = parent; }
+  let real = cur; try { real = realpathSync(cur); } catch { /* 保留原样 */ }
+  return path.join(real, ...tail);
+}
+const isInsideDir = (dir, target) => { const rel = path.relative(dir, target); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
+/** --out 安全目标解析：拒绝空路径、输入副本目录内、正式数据目录 ~/.dsh-perch* 内；返回真实绝对路径（尚未写入）。 */
+export function resolveOutTarget(outPath, { copies = COPIES, cwd = process.cwd(), home = os.homedir() } = {}) {
+  if (typeof outPath !== 'string' || outPath.trim() === '') throw new Error('--out requires a file path');
+  const target = realTargetOf(path.resolve(cwd, outPath));
+  for (const copy of Object.values(copies)) {
+    const dir = realTargetOf(path.dirname(path.resolve(copy)));
+    if (isInsideDir(dir, target)) throw new Error('--out must not point inside an input copy directory');
+  }
+  const homeReal = realTargetOf(home), rel = path.relative(homeReal, target);
+  if (rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel) && rel.split(path.sep)[0].toLowerCase().startsWith('.dsh-perch')) throw new Error('--out must not point inside official ~/.dsh-perch data');
+  return target;
+}
+/** 排他写报告：flag:'wx' 绝不覆盖已有文件；目录/已存在/权限等错误向上抛，由入口转成安全报错（退出码 2，不打印堆栈/正文）。 */
+export function writeSummaryOut(outPath, result, opts = {}) {
+  const target = resolveOutTarget(outPath, opts);
+  writeFileSync(target, JSON.stringify(result, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+  return target;
+}
 
 function parseArgs(argv) {
   const [mode, ...rest] = argv;
@@ -197,8 +285,7 @@ function runLedger(o) {
   const ledger = o.ledger, role = o.role;
   if (!Object.hasOwn(COPIES, ledger)) die(`unknown --ledger (expected yunque|yunmei): ${ledger}`);
   if (!ROLES.includes(role)) die(`unknown --role (expected calibrate|validate): ${role}`);
-  const waiveLines = o['waive-lines'] ? String(o['waive-lines']).split(',').map(Number) : [];
-  if (!waiveLines.every((n) => Number.isInteger(n) && n >= 1)) die('bad --waive-lines');
+  const waiveLines = Array.isArray(o.waiveLines) ? o.waiveLines : [];
   const buf = readFileSync(COPIES[ledger]);
   const rawText = buf.toString('utf8');
   const lines = rawText.split('\n');
@@ -238,11 +325,13 @@ function runLedger(o) {
     tool: 'migrate-calibrate-owner231',
     at: new Date().toISOString(),
     preregisteredPlan: { id: PREREGISTERED.id, planHash: PREREGISTERED.planHash },
-    baselineCommit: '1f4461a97c50fa1e35c2a5dda01804f3f9346f1c',
+    baselineCommit: PREREGISTERED_BASELINE_COMMIT, // 兼容旧读者：同 preregisteredBaseline（不是实跑版本）
+    preregisteredBaseline: PREREGISTERED_BASELINE_COMMIT,
+    executedHead: resolveExecutedHead(),
     ledger, role,
     supplemental: o.supplemental ? String(o.supplemental) : null,
     countsTowardPreregisteredVerdict: false, // 本执行器只出读数；最终判定由 lead/主人按 plan 汇总
-    copy: { path: COPIES[ledger], bytes: buf.length, sha256: sha256Upper(buf), nonEmptyLines: lines.filter((l) => l.trim() !== '').length, eventsParsed: parsed.events.length, badLines: parsed.badLines, duplicateIds: ids.length - new Set(ids).size },
+    copy: { path: COPIES[ledger], bytes: buf.length, sha256: sha256Upper(buf), nonEmptyLines: lines.filter((l) => l.trim() !== '').length, eventsParsed: parsed.events.length, badLines: projectBadLines(parsed.badLines), duplicateIds: ids.length - new Set(ids).size },
     waiveLines, inheritedUsed: inherited ? true : false,
     continuityRun,
     converterVersion: p.converterVersion, converterVersionMatchesPlan: p.converterVersion === PREREGISTERED.converterVersion && LEDGER_CONVERTER_VERSION === PREREGISTERED.converterVersion,
@@ -251,7 +340,7 @@ function runLedger(o) {
     semantics: { ok: rec.ok, matched: rec.matched, missing: rec.missing.length, drifted: rec.drifted.length, extra: rec.extra.length },
     evaluations: {
       retrieval: { metrics: m, verdict: evals.retrieval.verdict, failingChecks: retrievalFailures(m), gapsCount: evals.retrieval.gaps.length },
-      selfRelation: evals.selfRelation, selfRelationCounts: evals.meta.selfRelationCounts,
+      selfRelation: projectSelfRelation(evals.selfRelation), selfRelationCounts: evals.meta.selfRelationCounts,
       continuity: { pairedDiffsCount: evals.continuity.pairedDiffs.length, unavailable: evals.continuity.unavailable === true, reason: evals.continuity.reason,
         ...(evals.continuity.pairedDiffs.length > 0 ? { pairedDiffs: evals.continuity.pairedDiffs } : {}) },
       gapsCount: evals.gaps.length,
@@ -265,11 +354,17 @@ function runLedger(o) {
   };
 }
 
-function compare(a, b, waiveLines) {
-  if (!Object.hasOwn(COPIES, a)) die(`unknown --a: ${a}`);
-  if (!Object.hasOwn(COPIES, b)) die(`unknown --b: ${b}`);
-  const mig = (k) => { const p = planLegacyImport({ rawText: readFileSync(COPIES[k], 'utf8'), waiveLines }); if (!p.ok) die(`planLegacyImport failed: ${p.why}`); return p.migratedEvents; };
-  const A = mig(a), B = mig(b);
+/**
+ * compare 两本账本：豁免行号必须分开传（waiveA 只作用于 a，waiveB 只作用于 b）。
+ * copies 可注入（测试用合成账本）；参数非法/迁移失败抛 Error，由 CLI 入口转成退出码 2。
+ * 报告字段 waiveLines 形状为 { a: number[], b: number[] }（不再有共享的一份豁免）。
+ */
+export function compareLedgers(a, b, waiveA, waiveB, { copies = COPIES, plan = planLegacyImport } = {}) {
+  if (!Object.hasOwn(copies, a)) throw new Error(`unknown --a: ${a}`);
+  if (!Object.hasOwn(copies, b)) throw new Error(`unknown --b: ${b}`);
+  const wa = Array.isArray(waiveA) ? waiveA : [], wb = Array.isArray(waiveB) ? waiveB : [];
+  const mig = (k, waiveLines) => { const p = plan({ rawText: readFileSync(copies[k], 'utf8'), waiveLines }); if (!p.ok) throw new Error(`planLegacyImport failed: ${p.why}`); return p.migratedEvents; };
+  const A = mig(a, wa), B = mig(b, wb);
   const c = commonEvents(A, B);
   const mism = comparePrefixOutputs(A, B);
   const fieldHistogram = {};
@@ -278,8 +373,10 @@ function compare(a, b, waiveLines) {
   return {
     tool: 'migrate-calibrate-owner231', mode: 'compare', at: new Date().toISOString(),
     preregisteredPlan: { id: PREREGISTERED.id, planHash: PREREGISTERED.planHash },
-    baselineCommit: '1f4461a97c50fa1e35c2a5dda01804f3f9346f1c',
-    a, b, waiveLines,
+    baselineCommit: PREREGISTERED_BASELINE_COMMIT, // 兼容旧读者：同 preregisteredBaseline（不是实跑版本）
+    preregisteredBaseline: PREREGISTERED_BASELINE_COMMIT,
+    executedHead: resolveExecutedHead(),
+    a, b, waiveLines: { a: wa, b: wb },
     common: c.common.length, aOnly: c.aOnly.length, bOnly: c.bOnly.length,
     mismatches: mism.length, mismatchFields: fieldHistogram,
     expectedMaxPrefixMismatch: PREREGISTERED.criteria.maxPrefixMismatch,
@@ -292,12 +389,19 @@ const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fil
 if (invokedDirectly) {
   const o = parseArgs(process.argv.slice(2));
   let result;
-  if (o.mode === 'run') result = runLedger(o);
-  else if (o.mode === 'compare') {
-    const waiveLines = o['waive-lines'] ? String(o['waive-lines']).split(',').map(Number) : [];
-    result = compare(o.a, o.b, waiveLines);
-  } else die('usage: node tools/migrate-calibrate-owner231.mjs run --ledger yunque|yunmei --role calibrate|validate [--waive-lines 763] [--inherited DIR] [--supplemental LABEL] [--old-recall PATH] [--no-continuity] [--out F]\n       node tools/migrate-calibrate-owner231.mjs compare --a yunque --b yunmei [--waive-lines 763] [--out F]');
-  if (o.out && o.out !== true) writeFileSync(String(o.out), JSON.stringify(result, null, 2) + '\n', 'utf8');
+  if (o.mode === 'run') {
+    const w = waiveOptions('run', o); if (!w.ok) die(w.why);
+    result = runLedger({ ...o, waiveLines: w.lines });
+  } else if (o.mode === 'compare') {
+    const w = waiveOptions('compare', o); if (!w.ok) die(w.why);
+    try { result = compareLedgers(o.a, o.b, w.a, w.b); } catch (e) { die(String(e && e.message ? e.message : e)); }
+  } else die('usage: node tools/migrate-calibrate-owner231.mjs run --ledger yunque|yunmei --role calibrate|validate [--waive-lines 763] [--inherited DIR] [--supplemental LABEL] [--old-recall PATH] [--no-continuity] [--out F]\n       node tools/migrate-calibrate-owner231.mjs compare --a yunque --b yunmei [--waive-a 763] [--waive-b 763] [--out F]\n       (--waive-lines is single-ledger run only; compare needs separate --waive-a/--waive-b; --out creates a new file only, never inside input copies or ~/.dsh-perch*)');
+  if (o.out !== undefined) {
+    try { writeSummaryOut(o.out, result); } catch (e) {
+      const msg = e && e.code === 'EEXIST' ? 'file already exists' : e && e.code === 'ENOENT' ? 'parent directory does not exist' : String(e && e.message ? e.message : e);
+      die(`--out refused: ${msg}`);
+    }
+  }
   process.stdout.write(JSON.stringify(result, null, 1) + '\n');
   process.exit(0);
 }
