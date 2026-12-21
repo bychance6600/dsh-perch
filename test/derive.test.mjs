@@ -6,7 +6,7 @@ import {
   similarity, pickName, DAY_MS,
   // 块 B-1（core-036）：model 的新维度
   typingOf, pickBoundaries, milestonesOf, depthOf, moodOf, heldThings, MILESTONES,
-  legacyMigrationOf, TYPING_QUIET_DAYS, SOCIAL_OPEN_PREFIX,
+  legacyMigrationOf, TYPING_QUIET_DAYS, SOCIAL_OPEN_PREFIX, unawareOfSelf,
 } from '../lib/derive.js'
 import { newId } from '../lib/schema.js'
 
@@ -1155,4 +1155,65 @@ test('core-043：稳定度层已删（无引用守卫：lib/test 里没有该模
   const files = [...walk(new URL('../lib', import.meta.url), '.js'), ...walk(new URL('./', import.meta.url), '.test.mjs')]
   const hits = files.filter((f) => readFileSync(f, 'utf8').includes(spec))
   assert.deepEqual(hits.map(String), [], '仍有引用：' + hits.map(String).join(','))
+})
+
+// core-052 事实纯聚合：milestonesOf 读 behavior 字段，不靠正则（旧事件仍兼容）
+test('core-052：milestonesOf 读 behavior.opened（交心），文本不命中正则', () => {
+  const evs = [{ id: 'ev_x', type: 'utterance', text: '好', behavior: { opened: true }, ts: '2026-12-01T00:00:00Z' }]
+  assert.equal(milestonesOf(evs)['交心'], true)
+})
+
+test('core-052：milestonesOf 读 behavior.revisit（记得旧事），文本不命中正则', () => {
+  const evs = [{ id: 'ev_x', type: 'utterance', text: '好', behavior: { revisit: true }, ts: '2026-12-01T00:00:00Z' }]
+  assert.equal(milestonesOf(evs)['记得旧事'], true)
+})
+
+test('core-052：milestonesOf 读 behavior.retract（拒绝后让步 → 和好）', () => {
+  const evs = [
+    { id: 'ev_a', type: 'refusal', text: '不想去', ts: '2026-12-01T00:00:00Z' },
+    { id: 'ev_b', type: 'utterance', text: '好', behavior: { retract: true }, ts: '2026-12-01T00:01:00Z' },
+  ]
+  assert.equal(milestonesOf(evs)['和好'], true)
+})
+
+test('core-052：旧事件（无 behavior）仍靠正则，向后兼容', () => {
+  const evs = [{ id: 'ev_x', type: 'utterance', text: '我其实有点怕', ts: '2026-12-01T00:00:00Z' }]
+  assert.equal(milestonesOf(evs)['交心'], true)
+})
+
+test('core-052：heldThings 读 behavior.promise（手上记着承诺），文本不命中正则', () => {
+  const now = T0 + 2 * DAY_MS
+  const evs = [ev('ev_p', 'utterance', 1, '好', { origin: 'self', behavior: { promise: true } })]
+  const held = heldThings(evs, now)
+  assert.ok(held.some((h) => h.kind === '承诺'), 'behavior.promise 应进「手上的东西」')
+})
+
+test('core-053：她没意识到的自己——材料不够时为空', () => {
+  const evs = [ev('ev_1', 'utterance', 1, '嗯', { origin: 'self' })]
+  assert.equal(unawareOfSelf(evs), '')
+})
+
+test('core-053：她没意识到的自己——最近总说累时给一句', () => {
+  const now = T0 + 6 * DAY_MS
+  const evs = [
+    ev('ev_1', 'utterance', 1, '今天好累', { origin: 'self' }),
+    ev('ev_2', 'utterance', 2, '有点累', { origin: 'self' }),
+    ev('ev_3', 'utterance', 3, '还行吧', { origin: 'self' }),
+  ]
+  assert.ok(unawareOfSelf(evs, now).includes('累'))
+})
+
+test('core-053：烦闷但不提累时不说「累」（gpt r1 BLOCK）', () => {
+  const now = T0 + 6 * DAY_MS
+  const evs = [
+    ev('ev_1', 'utterance', 1, '有点烦', { origin: 'self' }),
+    ev('ev_2', 'utterance', 2, '心里闷', { origin: 'self' }),
+    ev('ev_3', 'utterance', 3, '不太舒服', { origin: 'self' }),
+  ]
+  assert.equal(unawareOfSelf(evs, now), '')
+})
+
+test('core-053 补：milestonesOf 读 behavior.refuse（拒绝），文本不命中正则', () => {
+  const evs = [{ id: 'ev_x', type: 'utterance', text: '好', behavior: { refuse: true }, ts: '2026-12-01T00:00:00Z' }]
+  assert.equal(milestonesOf(evs)['她拒绝过'], true)
 })

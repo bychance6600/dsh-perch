@@ -159,7 +159,7 @@ test('动作表：ALL_TYPES 由表派生，旧类型一个不少、顺序不变�
   ]
   assert.ok(Array.isArray(ALL_TYPES), 'ALL_TYPES 仍是数组（老调用方按数组用）')
   assert.deepEqual([...ALL_TYPES].slice(0, old.length), old, '旧类型的内容与顺序要原样保留')
-  assert.deepEqual([...ALL_TYPES].slice(old.length), ['replay', 'reflect'], '新类型加在表尾')
+  assert.deepEqual([...ALL_TYPES].slice(old.length), ['replay', 'reflect', 'reclassify'], '新类型加在表尾')
   assert.deepEqual(Object.keys(ACTIONS), [...ALL_TYPES], 'ALL_TYPES 就是动作表的行序')
   assert.equal(EVENT_SCHEMA_VERSION, 1, '加类型不升 v（AGENTS §5）')
 })
@@ -183,9 +183,9 @@ test('动作表：每个动作都写清 herWritable / needsText / refs；HER_TYP
 })
 
 test('动作表：只有 meta / absence 免正文，只有 4 个动作要凭证', () => {
-  assert.deepEqual(ALL_TYPES.filter((t) => !ACTIONS[t].needsText).sort(), ['absence', 'meta'])
+  assert.deepEqual(ALL_TYPES.filter((t) => !ACTIONS[t].needsText).sort(), ['absence', 'meta', 'reclassify'])
   assert.deepEqual(ALL_TYPES.filter((t) => ACTIONS[t].refs === 'required').sort(), [
-    'narration', 'reflect', 'replay', 'revise',
+    'narration', 'reclassify', 'reflect', 'replay', 'revise',
   ])
 })
 

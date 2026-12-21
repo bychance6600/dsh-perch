@@ -1,0 +1,325 @@
+/** 集成层 · 「看世界·听/看」真运行时（wire/world-runtime·D）：
+ *  - perch_hear：本地 path 或 http(s) 音频 URL → ffmpeg 解码 16kHz 单声道 PCM16 WAV（canonicalWav）→ 宿主 speechToText（resolve/transcribe）→ {ok:true,text}。
+ *  - perch_watch：只认真实 B 站视频——公开 API 取字幕轨（有则用）；没有字幕且有宿主 ASR + ffmpeg 时取公开 playurl 的低清视频流音轨做转写（听音轨）。
+ *    没有字幕/转写就 {ok:false}（不写 see，不拿网页 HTML 或简介冒充看过视频）；没有画面理解通道（无人看画面），只给字幕/音轨转写并标 partial。
+ *  - ffmpeg 查找 走 executor.resolveFfmpeg（DSH_ROOST_FFMPEG → 自带 bin → PATH），缺了就明确失败。
+ * 零依赖：node:child_process / node:fs / node:os / node:crypto / node:path；全部失败 resolve 成 {ok:false, why}，永不抛。 */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { mixinKey, signQuery, BILI_API, BILI_UA } from './worldlook.js';
+
+export const HEAR_MAX_BYTES = 25 * 1024 * 1024;
+export const HEAR_DOWNLOAD_TIMEOUT_MS = 20000;
+export const DECODE_TIMEOUT_MS = 60000;
+export const TRANSCRIBE_TIMEOUT_MS = 60000;
+export const HEAR_MINUTES_DEFAULT = 10;
+
+/** 把 WAV 规整成「44 字节头 + fmt + data」最简形态（宿主转写只认最朴素 WAV；去掉 LIST 等块）。 */
+export function canonicalWav(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 44) throw new Error('WAV 太短');
+  if (buf.subarray(0, 4).toString('latin1') !== 'RIFF' || buf.subarray(8, 12).toString('latin1') !== 'WAVE') throw new Error('不是 RIFF/WAVE');
+  let off = 12; let fmt = null; let data = null;
+  while (off + 8 <= buf.length) {
+    const id = buf.subarray(off, off + 4).toString('latin1');
+    const size = buf.readUInt32LE(off + 4);
+    const body = off + 8;
+    if (body + size > buf.length) break;
+    if (id === 'fmt ' && fmt === null) fmt = buf.subarray(body, body + size);
+    else if (id === 'data' && data === null) data = buf.subarray(body, body + size);
+    if (fmt !== null && data !== null) break;
+    off = body + size + (size % 2);
+  }
+  if (fmt === null || data === null) throw new Error('WAV 里没有 fmt/data 块');
+  if (fmt.length < 16) throw new Error('fmt 块不完整');
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0, 'latin1'); head.writeUInt32LE(36 + data.length, 4); head.write('WAVE', 8, 'latin1');
+  head.write('fmt ', 12, 'latin1'); head.writeUInt32LE(16, 16);
+  fmt.copy(head, 20, 0, Math.min(16, fmt.length));
+  head.write('data', 36, 'latin1'); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+/** 规整后 WAV 的时长（秒）：data 字节数 / byteRate；坏入参 → null。 */
+export function wavDurationSec(wav) {
+  try {
+    if (!Buffer.isBuffer(wav) || wav.length < 44) return null;
+    const byteRate = wav.readUInt32LE(28), dataSize = wav.readUInt32LE(40);
+    if (!(byteRate > 0) || dataSize < 0) return null;
+    return Math.round((dataSize / byteRate) * 1000) / 1000;
+  } catch { return null; }
+}
+/** 跑一次 ffmpeg（只收 stderr 末段用于报错）；成功 resolve，失败 reject(Error)。 */
+export function runFfmpeg(bin, args, timeoutMs = DECODE_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    let stderr = ''; let settled = false; let timer = null; let child = null;
+    const finish = (fn, value) => { if (settled) return false; settled = true; if (timer !== null) clearTimeout(timer); fn(value); return true; };
+    try { child = spawn(bin, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] }); }
+    catch (error) { reject(new Error(`启动 ffmpeg 失败：${error?.message ?? error}`)); return; }
+    timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* 已退出 */ } finish(reject, new Error(`ffmpeg 超时（${timeoutMs}ms）`)); }, timeoutMs);
+    timer?.unref?.();
+    child.stderr?.on('data', (chunk) => { if (stderr.length < 4000) stderr += String(chunk); });
+    child.on('error', (error) => finish(reject, new Error(`ffmpeg 起不来：${error?.message ?? error}`)));
+    child.on('close', (code, signal) => { if (settled) return; if (code === 0) { finish(resolve); return; } finish(reject, new Error(`ffmpeg 退出码 ${code ?? signal ?? '?'}：${stderr.trim().slice(-300) || '没有输出'}`)); });
+  });
+}
+/** 任意常见音频/视频文件（或带 headers 的 http(s) 流）→ 16kHz 单声道 PCM16 WAV（规整 canon）。失败 → {ok:false, why:'no-ffmpeg'|'decode-failed'}。永不抛。 */
+export async function decodeToWav(inputPath, opts = {}) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const ffmpegPath = typeof o.ffmpegPath === 'string' ? o.ffmpegPath : '';
+  if (ffmpegPath === '') return { ok: false, why: 'no-ffmpeg' };
+  if (typeof inputPath !== 'string' || inputPath === '') return { ok: false, why: 'decode-failed' };
+  const out = path.join(typeof o.tmpDir === 'string' && o.tmpDir !== '' ? o.tmpDir : os.tmpdir(), `dsh-perch-wav-${randomUUID()}.wav`);
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y'];
+  if (typeof o.inputHeaders === 'string' && o.inputHeaders !== '') args.push('-headers', o.inputHeaders);
+  args.push('-i', inputPath);
+  if (Number.isFinite(o.maxSeconds) && o.maxSeconds > 0) args.push('-t', String(Math.floor(o.maxSeconds)));
+  // 宿主的 speechToText 只吃 16k 单声道 PCM16 WAV；不带元数据（ffmpeg 会写 LIST 块，宿主只认最朴素 WAV）。
+  args.push('-vn', '-map_metadata', '-1', '-ac', '1', '-ar', '16000', '-acodec', 'pcm_s16le', '-f', 'wav', out);
+  const run = typeof o.runImpl === 'function' ? o.runImpl : runFfmpeg;
+  let buf;
+  try {
+    try { await run(ffmpegPath, args, Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : DECODE_TIMEOUT_MS); }
+    catch { return { ok: false, why: 'decode-failed' }; }
+    try { buf = fs.readFileSync(out); } catch { return { ok: false, why: 'decode-failed' }; }
+  } catch { return { ok: false, why: 'decode-failed' }; }
+  finally { try { fs.unlinkSync(out); } catch { /* 已不存在 */ } }
+  try {
+    if (!Buffer.isBuffer(buf) || buf.length === 0) return { ok: false, why: 'decode-failed' };
+    return { ok: true, wav: canonicalWav(buf) };
+  } catch { return { ok: false, why: 'decode-failed' }; }
+}
+
+/** 等宿主本地转写服务就绪（未准备时请宿主 prepare 并轮询；算法移植自旧版 senses.ensureReady）。 */
+function providerIdOf(svc) { try { const id = svc?.snapshot?.()?.selection?.providerId; if (typeof id === 'string' && id !== '') return id; } catch { /* default */ } return 'sensevoice-local'; }
+function preparationOf(svc, id) { try { const list = svc?.snapshot?.()?.providers; if (!Array.isArray(list)) return null; const hit = list.find((p) => p && p.id === id); return hit?.preparation ?? null; } catch { return null; } }
+export async function ensureSpeechReady(svc, { waitMs = 15 * 60 * 1000, sleepImpl = null, now = () => Date.now() } = {}) {
+  if (!svc || typeof svc !== 'object') return { ok: false, why: 'no-service' };
+  if (typeof svc.snapshot !== 'function' || typeof svc.prepare !== 'function') return { ok: true };
+  const id = providerIdOf(svc);
+  let prep = preparationOf(svc, id);
+  const phase0 = String(prep?.phase ?? 'ready');
+  if (phase0 === 'ready' || phase0 === 'standby') return { ok: true };
+  if (phase0 === 'failed') return { ok: false, why: 'prepare-failed' };
+  const requestPrepare = () => { try { const r = svc.prepare(id); if (r && typeof r.catch === 'function') r.catch(() => {}); return null; } catch (e) { return String(e?.message ?? e); } };
+  if (phase0 !== 'checking') { const err = requestPrepare(); if (err !== null) return { ok: false, why: 'prepare-failed' }; }
+  const started = now();
+  const sleeper = typeof sleepImpl === 'function' ? sleepImpl : (ms) => new Promise((r) => setTimeout(r, ms));
+  while (now() - started < waitMs) {
+    await sleeper(500);
+    prep = preparationOf(svc, id);
+    const phase = String(prep?.phase ?? 'ready');
+    if (phase === 'ready' || phase === 'standby') return { ok: true };
+    if (phase === 'failed') return { ok: false, why: 'prepare-failed' };
+    if (phase === 'unprepared' || phase === 'cancelled') { const err = requestPrepare(); if (err !== null) return { ok: false, why: 'prepare-failed' }; }
+  }
+  return { ok: false, why: 'prepare-failed' };
+}
+/** 把宿主 speechToText 服务包成 transcriber(wav, {language, timeoutMs}) → {ok:true,text}|{ok:false,why}。 */
+export function createSpeechTranscriber(service, opts = {}) {
+  return async function transcribe(wav, o = {}) {
+    try {
+      const svc = service && typeof service === 'object' ? service : null;
+      if (!svc || typeof svc.resolve !== 'function' || typeof svc.transcribe !== 'function') return { ok: false, why: 'no-asr' };
+      if (!wav || !wav.length) return { ok: false, why: 'empty-audio' };
+      const ready = await ensureSpeechReady(svc, opts);
+      if (!ready.ok) return { ok: false, why: ready.why };
+      const ac = new AbortController();
+      const timeout = Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : TRANSCRIBE_TIMEOUT_MS;
+      const timer = setTimeout(() => { try { ac.abort(new Error('转写超时')); } catch { /* ignore */ } }, timeout); timer?.unref?.();
+      try {
+        const spec = svc.resolve({ audio: wav, language: typeof o.language === 'string' && o.language !== '' ? o.language : (opts.language ?? 'zh') });
+        const res = await svc.transcribe(spec, ac.signal);
+        const text = typeof res?.text === 'string' ? res.text.replace(/\s+/g, ' ').trim() : '';
+        if (text === '') return { ok: false, why: 'empty-text' };
+        return { ok: true, text };
+      } finally { clearTimeout(timer); }
+    } catch { return { ok: false, why: 'transcribe-failed' }; }
+  };
+}
+
+/** 边下边量下载到临时文件（大小上限 + 超时）；失败 → {ok:false, why:'too-large'|'download-failed'}。 */
+async function downloadToTemp(url, { fetchImpl, maxBytes, tmpDir, timeoutMs }) {
+  if (typeof fetchImpl !== 'function') return { ok: false, why: 'download-failed' };
+  try {
+    const u = new URL(String(url));
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, why: 'download-failed' };
+  } catch { return { ok: false, why: 'download-failed' }; }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => { try { ctrl.abort(); } catch { /* ignore */ } }, timeoutMs); timer?.unref?.();
+  try {
+    let res;
+    try { res = await fetchImpl(String(url), { method: 'GET', signal: ctrl.signal, headers: { 'user-agent': BILI_UA } }); } catch { return { ok: false, why: 'download-failed' }; }
+    if (!res || typeof res !== 'object' || res.ok === false || (typeof res.status === 'number' && res.status >= 400)) return { ok: false, why: 'download-failed' };
+    try {
+      const declared = Number(res.headers?.get?.('content-length'));
+      if (Number.isFinite(declared) && declared > maxBytes) return { ok: false, why: 'too-large' };
+    } catch { /* 没长度头 */ }
+    let buf;
+    try {
+      if (res.body && typeof res.body[Symbol.asyncIterator] === 'function') {
+        const chunks = []; let total = 0;
+        for await (const chunk of res.body) { const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk); total += b.length; if (total > maxBytes) return { ok: false, why: 'too-large' }; chunks.push(b); }
+        buf = Buffer.concat(chunks);
+      } else if (typeof res.arrayBuffer === 'function') { buf = Buffer.from(await res.arrayBuffer()); }
+      else if (typeof res.text === 'function') { buf = Buffer.from(await res.text(), 'utf8'); }
+      else return { ok: false, why: 'download-failed' };
+    } catch { return { ok: false, why: 'download-failed' }; }
+    if (!Buffer.isBuffer(buf) || buf.length === 0) return { ok: false, why: 'download-failed' };
+    if (buf.length > maxBytes) return { ok: false, why: 'too-large' };
+    const ext = (() => { try { const p = new URL(String(url)).pathname; const m = /\.([a-z0-9]{2,5})$/i.exec(p); return m ? m[1].toLowerCase() : 'audio'; } catch { return 'audio'; } })();
+    const file = path.join(tmpDir || os.tmpdir(), `dsh-perch-audio-${randomUUID()}.${ext}`);
+    try { fs.writeFileSync(file, buf, { mode: 0o600 }); } catch { return { ok: false, why: 'download-failed' }; }
+    return { ok: true, path: file, bytes: buf.length };
+  } finally { clearTimeout(timer); }
+}
+
+/** 造 perch_hear 的 deps.hear(ref)：ref {kind:'path',path,maxMinutes}|{kind:'url',url,maxMinutes}。
+ * opts {fetchImpl, getFfmpegPath(), speech（宿主 speechToText 服务）, decodeImpl?, transcribeImpl?, tmpDir?}。返回 async → {ok:true,text,transcript,durationSec}|{ok:false,why,message}。 */
+export function createWorldHear(opts = {}) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const fetchImpl = typeof o.fetchImpl === 'function' ? o.fetchImpl : globalThis.fetch;
+  const tmpDir = typeof o.tmpDir === 'string' && o.tmpDir !== '' ? o.tmpDir : os.tmpdir();
+  const transcribe = typeof o.transcribeImpl === 'function' ? o.transcribeImpl : createSpeechTranscriber(o.speech, { language: o.language });
+  const decode = typeof o.decodeImpl === 'function' ? o.decodeImpl : decodeToWav;
+  return async function hear(ref) {
+    let temp = null;
+    try {
+      const kind = ref && typeof ref === 'object' ? ref.kind : '';
+      const maxMinutes = Number.isInteger(ref?.maxMinutes) && ref.maxMinutes > 0 ? Math.min(ref.maxMinutes, 10) : HEAR_MINUTES_DEFAULT;
+      let input;
+      if (kind === 'path') {
+        if (typeof ref.path !== 'string' || ref.path === '') return { ok: false, why: 'bad-args', message: '没听成' };
+        input = ref.path;
+      } else if (kind === 'url') {
+        const dl = await downloadToTemp(ref.url, { fetchImpl, maxBytes: HEAR_MAX_BYTES, tmpDir, timeoutMs: HEAR_DOWNLOAD_TIMEOUT_MS });
+        if (!dl.ok) return { ok: false, why: dl.why, message: '没听成' };
+        input = dl.path; temp = dl.path;
+      } else return { ok: false, why: 'bad-args', message: '没听成' };
+      const ffmpegPath = (() => { try { return typeof o.getFfmpegPath === 'function' ? o.getFfmpegPath() : o.ffmpegPath; } catch { return null; } })();
+      if (typeof ffmpegPath !== 'string' || ffmpegPath === '') return { ok: false, why: 'no-ffmpeg', message: '现在听不了（缺 ffmpeg）' };
+      const dec = await decode(input, { ffmpegPath, maxSeconds: maxMinutes * 60, timeoutMs: DECODE_TIMEOUT_MS, tmpDir });
+      if (!dec || dec.ok !== true || !dec.wav) return { ok: false, why: (dec && dec.why) || 'decode-failed', message: '没听成' };
+      const tr = await transcribe(dec.wav, { language: o.language ?? 'zh', timeoutMs: TRANSCRIBE_TIMEOUT_MS });
+      if (!tr || tr.ok !== true || typeof tr.text !== 'string' || tr.text.trim() === '') return { ok: false, why: (tr && tr.why) || 'transcribe-failed', message: '没听成' };
+      const text = tr.text.trim();
+      return { ok: true, text, transcript: text, durationSec: wavDurationSec(dec.wav) };
+    } catch { return { ok: false, why: 'hear-failed', message: '没听成' }; }
+    finally { if (temp !== null) { try { fs.unlinkSync(temp); } catch { /* 已删 */ } } }
+  };
+}
+
+/** 可注入 fetch 的 JSON 请求（B 站看视频用）：同 worldlook 口径，HTTP 错/超时/坏 JSON → {ok:false, why}。 */
+async function fetchJson(url, { fetchImpl, headers, timeoutMs }) {
+  if (typeof fetchImpl !== 'function') return { ok: false, why: 'network' };
+  let ctrl = null; try { if (typeof AbortController === 'function') ctrl = new AbortController(); } catch { ctrl = null; }
+  let timer = null;
+  const timeoutP = new Promise((resolve) => { timer = setTimeout(() => { try { ctrl && ctrl.abort(); } catch { /* ignore */ } resolve({ ok: false, why: 'timeout' }); }, timeoutMs); try { timer.unref?.(); } catch { /* ignore */ } });
+  const run = (async () => {
+    try {
+      const res = await fetchImpl(url, { method: 'GET', headers, signal: ctrl ? ctrl.signal : undefined });
+      if (!res || typeof res !== 'object' || res.ok === false || (typeof res.status === 'number' && res.status >= 400)) return { ok: false, why: 'http' };
+      let json;
+      if (typeof res.text === 'function') { const text = await res.text(); if (typeof text !== 'string') return { ok: false, why: 'bad-response' }; try { json = JSON.parse(text); } catch { return { ok: false, why: 'bad-response' }; } }
+      else if (typeof res.json === 'function') { try { json = await res.json(); } catch { return { ok: false, why: 'bad-response' }; } }
+      else return { ok: false, why: 'bad-response' };
+      if (json === null || typeof json !== 'object') return { ok: false, why: 'bad-response' };
+      return { ok: true, json };
+    } catch { return { ok: false, why: 'network' }; }
+  })();
+  try { return await Promise.race([run, timeoutP]); } finally { if (timer) clearTimeout(timer); }
+}
+function bvOfUrl(raw) {
+  const m = /BV[0-9A-Za-z]{10}/.exec(String(raw ?? ''));
+  if (m) return m[0];
+  try { const u = new URL(String(raw)); const b = u.searchParams.get('bvid'); if (typeof b === 'string' && /^BV[0-9A-Za-z]{10}$/.test(b)) return b; } catch { /* not url */ }
+  return null;
+}
+const stripSubText = (s) => String(s ?? '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+
+/** 造 perch_watch 的 deps.pull(url, {operation:'video', frames, maxMinutes, transcriptOnly}) 的真运行时（只支持 B 站视频）。
+ * opts {fetchImpl, getFfmpegPath(), speech, decodeImpl?, transcribeImpl?, timeoutMs?, wbiCache?}。
+ * 返回 {ok:true, text, partial, transcriptSource:'subtitle'|'asr'} 或 {ok:false, why, message}；永不抛，不写账本（入账由 toolread 成功后才写 see）。 */
+export function createWorldPull(opts = {}) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const fetchImpl = typeof o.fetchImpl === 'function' ? o.fetchImpl : globalThis.fetch;
+  const timeoutMs = Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : 8000;
+  const wbiCache = o.wbiCache && typeof o.wbiCache === 'object' ? o.wbiCache : { mk: '', at: 0 };
+  const decode = typeof o.decodeImpl === 'function' ? o.decodeImpl : decodeToWav;
+  const transcribe = typeof o.transcribeImpl === 'function' ? o.transcribeImpl : createSpeechTranscriber(o.speech, { language: 'zh' });
+  const headers = { 'user-agent': BILI_UA, referer: 'https://www.bilibili.com/', accept: 'application/json, text/plain, */*', 'accept-language': 'zh-CN,zh;q=0.9' };
+  const getJson = (url) => fetchJson(url, { fetchImpl, headers, timeoutMs });
+  async function api(pathName, params, signed = false) {
+    let query;
+    if (signed) {
+      let mk = '';
+      if (typeof wbiCache.mk === 'string' && wbiCache.mk.length === 32) mk = wbiCache.mk;
+      else {
+        const nav = await getJson(`${BILI_API}/x/web-interface/nav`);
+        if (!nav.ok) return nav;
+        const w = nav.json?.data?.wbi_img || {};
+        const base = (u) => String(u ?? '').split('?')[0].split('/').pop().split('.')[0];
+        mk = mixinKey(base(w.img_url), base(w.sub_url));
+        if (mk.length !== 32) return { ok: false, why: 'no-wbi' };
+        wbiCache.mk = mk; wbiCache.at = Date.now();
+      }
+      query = signQuery(params, mk, Math.floor(Date.now() / 1000));
+    } else {
+      query = Object.keys(params || {}).filter((k) => params[k] !== undefined && params[k] !== null && params[k] !== '').map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(String(params[k]))}`).join('&');
+    }
+    const r = await getJson(`${BILI_API}${pathName}${query ? `?${query}` : ''}`);
+    if (!r.ok) return r;
+    if (r.json.code !== 0) return { ok: false, why: r.json.code === -412 || r.json.code === -352 || r.json.code === -509 ? 'risk' : 'api-error' };
+    return { ok: true, data: r.json.data };
+  }
+  return async function pull(url, pullOpts = {}) {
+    try {
+      const bvid = bvOfUrl(url);
+      if (bvid === null) return { ok: false, why: 'unsupported', message: '这个地址还看不了（只支持 B 站视频）' };
+      const maxMinutes = Number.isInteger(pullOpts?.maxMinutes) && pullOpts.maxMinutes > 0 ? Math.min(pullOpts.maxMinutes, 10) : 10;
+      const view = await api('/x/web-interface/view', { bvid });
+      if (!view.ok) return { ok: false, why: view.why, message: '没拉到' };
+      const d = view.data && typeof view.data === 'object' ? view.data : null;
+      const cid = d?.pages?.[0]?.cid ?? d?.cid;
+      if (!d || typeof cid !== 'number' || !(cid > 0)) return { ok: false, why: 'bad-response', message: '没拉到' };
+      const title = String(d.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      const up = String(d.owner?.name ?? d.author ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const head = `【B站视频】${title}${up ? ` — ${up}` : ''}（${bvid}）`;
+      // 1) 公开字幕轨（多数情况需登录；拿不到不报错，继续试音轨转写）
+      let subtitleText = '';
+      try {
+        const pl = await api('/x/player/wbi/v2', { bvid, cid }, true);
+        const subs = Array.isArray(pl?.data?.subtitle?.subtitles) ? pl.data.subtitle.subtitles : [];
+        const pick = subs.find((s) => s && typeof s.subtitle_url === 'string' && /zh|中文|AI/i.test(String(s.lan ?? '') + String(s.lan_doc ?? ''))) || subs.find((s) => s && typeof s.subtitle_url === 'string');
+        if (pick) {
+          const subUrl = pick.subtitle_url.startsWith('//') ? `https:${pick.subtitle_url}` : pick.subtitle_url;
+          if (/^https?:\/\//.test(subUrl)) {
+            const sr = await getJson(subUrl);
+            const body = sr.ok && Array.isArray(sr.json?.body) ? sr.json.body : [];
+            const lines = body.map((x) => String(x?.content ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+            if (lines.length > 0) subtitleText = stripSubText(lines.join('\n'));
+          }
+        }
+      } catch { subtitleText = ''; }
+      if (subtitleText !== '') {
+        const text = `${head}\n（视频字幕轨，不是画面）\n${subtitleText}`;
+        return { ok: true, text, partial: pullOpts?.transcriptOnly !== true, transcriptSource: 'subtitle', durationSec: typeof d.duration === 'number' ? d.duration : null };
+      }
+      // 2) 没有字幕 → 公开 playurl 取低清视频流音轨，用 ffmpeg 解 WAV + 宿主 ASR 转写（只是「听了音轨」，不是画面）
+      const play = await api('/x/player/playurl', { bvid, cid, qn: 16, fnval: 1, fourk: 0 });
+      const streamUrl = play.ok && typeof play.data?.durl?.[0]?.url === 'string' ? play.data.durl[0].url : '';
+      if (streamUrl === '') return { ok: false, why: 'no-transcript', message: '这条没拿到字幕或音轨' };
+      const ffmpegPath = (() => { try { return typeof o.getFfmpegPath === 'function' ? o.getFfmpegPath() : o.ffmpegPath; } catch { return null; } })();
+      if (typeof ffmpegPath !== 'string' || ffmpegPath === '') return { ok: false, why: 'no-ffmpeg', message: '这条没有字幕，也没法解码音轨' };
+      if (!o.speech && typeof o.transcribeImpl !== 'function') return { ok: false, why: 'no-asr', message: '这条没有字幕，也听不了音轨' };
+      const inputHeaders = `Referer: https://www.bilibili.com/\r\nUser-Agent: ${BILI_UA}\r\n`;
+      const dec = await decode(streamUrl, { ffmpegPath, inputHeaders, maxSeconds: maxMinutes * 60, timeoutMs: DECODE_TIMEOUT_MS });
+      if (!dec || dec.ok !== true || !dec.wav) return { ok: false, why: (dec && dec.why) || 'decode-failed', message: '没拉到' };
+      const tr = await transcribe(dec.wav, { language: 'zh', timeoutMs: TRANSCRIBE_TIMEOUT_MS });
+      if (!tr || tr.ok !== true || typeof tr.text !== 'string' || tr.text.trim() === '') return { ok: false, why: (tr && tr.why) || 'transcribe-failed', message: '没拉到音轨转写' };
+      const text = `${head}\n（只转写了音轨里的语音，不是画面）\n${tr.text.trim()}`;
+      return { ok: true, text, partial: true, transcriptSource: 'asr', durationSec: typeof d.duration === 'number' ? d.duration : null };
+    } catch { return { ok: false, why: 'bad-response', message: '没拉到' }; }
+  };
+}

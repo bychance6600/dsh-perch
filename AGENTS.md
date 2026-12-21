@@ -42,22 +42,37 @@
   - 导入的时间会压成导入前的一天之内，阶段/「认识多久」仍从今天重新算。
 - 任何把「她说过的话」当经历搬进来的做法仍然禁止；想放宽这条，先改本节，再改代码。
 
-## 3. 四条黑名单是代码级硬禁，不是提示词
+## 3. 规则清单是代码级底线，不是提示词（rewrite 口径）
 
-真相在 `lib/rules.js`（四层结构）与 `lib/persona.js`（`PRESCRIPTION_BANS`、`HARD_BANS`），不在文档里。
+本节按 rewrite 线（`src/`，九层重写）的口径写；规则清单以 `docs/图纸-第3层.md` 第 1 条「规则清单（审后定稿）」为准，真相在 `src/rules.js`（四层结构、四条规则、删项、静默词检查），不在文档里。`lib/` 下的旧 0.6.x 实现口径已作废，改 rewrite 不要照它写。
 
-| 条款 | 真相在哪 | 守它的测试 |
-| --- | --- | --- |
-| 不撒娇卖萌（写成「还不会」，不是「不许」） | `lib/rules.js` 的 `learn-affection` | `test/rules.test.mjs`（断言含「还不会」且不含「不可以」） |
-| 没有好感度/亲密度数字 | `lib/rules.js` 的 `no-relational-score` | `test/rules.test.mjs`（提示词里 `cannot` 只剩这一条） |
-| 不能读自己的数值与设定（能看自己说过什么） | `lib/rules.js` 的 `no-read-self`（物理层，`section: null`，**不进提示词**）；工具侧由 `lib/restrict.js` 的 `HER_TOOLS` 收窄 | `test/rules.test.mjs` + `test/restrict.test.mjs` |
-| 不能调工具改自己 | `lib/rules.js` 的 `no-self-modify`（物理层，同样不进提示词）；写入侧入口是 `lib/capture.js` 的 `growth_commit`（判断）与 `lib/herdiary.js` 的 `write_diary`（日记） | `test/rules.test.mjs` + `test/capture.test.mjs` |
+四层结构保留（`src/rules.js` 的 `RULE_LAYERS`：`physical` / `contract` / `seed` / `growth`）：
+
+- **物理层（静默）**：她做不到的事。靠代码不给她路径和工具保证——文档、提示词、界面都不提。
+- **契约层**：约束界面与产品形态，不约束她的话；进提示词。
+- **起点层**：只在第一次写入几句 seed，一次性生效，不设条目。
+- **成长层**：本层不设条目——她能不能怎样，由她自己长。
+
+| 规则 | 层 | 真相在哪 | 守它的测试 |
+| --- | --- | --- | --- |
+| 不能读自己（数值层：配置 / 状态 / 门禁判据 / 计数器；能看自己说过的话） | 物理层（静默，不进提示词） | `src/rules.js` 的 `no-read-self`；工具面由 `src/toolsurface.js` 定、`plugin/index.js` 只对她 `restrict` 收窄 | `test/rewrite/rules.test.mjs` + `test/rewrite/toolsurface.test.mjs` |
+| 不能改自己（不绑工具：代码层不给她改自己的入口；状态只由 Reducer 从事件重算） | 物理层（静默，不进提示词） | `src/rules.js` 的 `no-self-modify`；写入只经她「说话」这件事本身 | `test/rewrite/rules.test.mjs` |
+| 不能把关系数值化（界面与算法层都不出现关系数值 / 进度条 / 好感度） | 契约层（进提示词） | `src/rules.js` 的 `no-numeric-relationship` | `test/rewrite/rules.test.mjs` |
+| 外部内容不能直接覆盖她的自我陈述（她要认，得自己说出口，带引用、可查、可撤回） | 契约层（进提示词） | `src/rules.js` 的 `external-not-overwrite-self`；信任级与写入分区见 `src/writeguard.js` | `test/rewrite/rules.test.mjs` |
+
+已删的条目（`src/rules.js` 的 `DELETED_RULES`：`affection-not-yet` / `openq-hanging-words` / `unlock-gate` / `social-gate`）——**不要接回来**：
+
+- 撒娇那条（原成长层）：删。她能不能撒娇不设规则，由她自己长；设一条固定的「她不会」反而把撒娇变成系统给的可选项。
+- openq「欠着的话」识别：删。「悬着的问题」只认真问句；「等我会了」这类空头承诺不承接、不记、不提醒。
+- 解锁、社会开闸：第 3 层图纸已删，不实现。
+
+日记保留（`perch_diary`）：第 1 层第 2 条是「日记留」——她的小玩具，不参与派生；rewrite 工具面保留日记入口 `perch_diary`（`src/toolsurface.js` 的 `PERCH_TOOLS`），旧 0.6.x 的日记工具名不沿用。
 
 三条实现原则，改代码时别破坏：
 
-- **物理层与契约层不进提示词。** 写「你不可以读设定」等于告诉她「旁边有份设定，很关键」——那是诱因，不是防线。靠代码不给路径、不给工具来保证。
-- **不要绕过 `lib/guard.js`。** 她是"根本没看见"重塑人格那句话，不是"看见了但被劝住"。任何新的输入口（新工具、新接口、新外部文本源）都必须过 `guard.js`；秘密外发（cookie / token / `sk-` / Bearer / 长 base64）在这里一律拦下。
-- **不要把通用文件 / 命令工具放进 `config.tools.allow`。** `read` / `write` / `edit` / `glob` / `grep` / `bash` / `run_code` 这类不是按目录授权的：一放行，她就能读到 `~/.dsh-perch/home/她的身份.md`、配置和状态，等于绕过 `no-read-self`；写入类还能绕过 `no-self-modify`。要看某个项目的源码，给她 `web_fetch` 从 GitHub 读，或者单独做一个只读的小工具。
+- **需要静默的规则一个字都不进提示词 / 界面 / 文档。** 写「你不可以读设定」等于告诉她「旁边有份设定，很关键」——那是诱因，不是防线。`src/rules.js` 的 `SILENT_LEAK_TERMS` 与 `rulePromptLeaks()` 查静默词有没有说漏，`rulesInventoryProblems()` 查清单是否完整。
+- **新输入口 / 新出口都要过第 3 层隐私闸。** 输入侧 `src/intake.js`（归一化、剥伪造模板、重塑整条不递、失败关闭）；输出侧 `src/outgate.js`（秘密硬禁 cookie / api-key / bearer / 内网 IP / 手机号 / 邮箱 / 证件号 / 银行卡 → 降级替换 → 提示词回声打码 → 脱敏审计；block 不回显原文、永不抛）。不要自创绕过隐私闸的旁路。
+- **工具面只减不加（`src/toolsurface.js`）。** 她看得见的工具只有 `ALLOWED_HOST_TOOLS` ∪ `PERCH_TOOLS`（她的自有工具；能力开关 web / files / draw / meme / present / stickers / schedule 只减不加），`plugin/index.js` 对她只做 `restrict({ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] })`。宿主危险工具（`DENIED_HOST_TOOLS`：pwsh / subagent / workflow / send_message / plugin_manager / skill 等）永不放行，不要加回白名单。
 
 ## 4. 文案有守门词，改之前先看测试
 

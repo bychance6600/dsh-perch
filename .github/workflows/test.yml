@@ -1,5 +1,8 @@
 name: test
 
+# 默认测试口径只跑 rewrite 套件（test/rewrite/*.test.mjs）：npm test → tools/test-rewrite.mjs 自己枚举文件后交给 `node --test`。
+# 旧 0.6.x 顶层测试原样留在仓库供参考，不进本工作流（本地裸 `node --test` 仍可全量发现）。
+
 on:
   push:
     branches: ['**']
@@ -28,7 +31,7 @@ jobs:
       - name: 确认零依赖
         run: node -e "const p=require('./package.json');for(const k of ['dependencies','devDependencies','peerDependencies'])if(p[k]&&Object.keys(p[k]).length)throw new Error(k+' 不是空的');console.log('零依赖 OK')"
 
-      - name: 跑测试
+      - name: 跑 rewrite 套件（npm test → tools/test-rewrite.mjs）
         shell: bash
         run: |
           set -o pipefail
@@ -57,7 +60,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: 跑测试
+      - name: 跑 rewrite 套件（npm test → tools/test-rewrite.mjs）
         shell: bash
         run: |
           set -o pipefail
@@ -70,8 +73,7 @@ jobs:
           done
           exit 1
 
-  # 路由 60 秒缓存的模块打桩要 --experimental-test-module-mocks，普通 npm test 会 skip；
-  # 单开一个 job，失败就是红，不能靠 skip 混过去。只在 ubuntu + node 24 上跑。
+  # main 分支保护仍要求 forget-cache 检查；保留旧版路由缓存测试的独立 job 让必需检查可满足。
   forget-cache:
     runs-on: ubuntu-latest
     steps:
