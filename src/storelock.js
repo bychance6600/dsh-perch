@@ -30,21 +30,21 @@ function tryCreate(fsi, lockFile, payload) {
 }
 async function acquireFile(lockFile, token, deadline, o) {
   for (;;) {
+    if (o.now() >= deadline) return { ok: false, why: 'busy' }; // 到期（含 timeoutMs=0）不建锁、不回收
     if (tryCreate(o.fsi, lockFile, { pid: o.pid, ts: o.now(), token }) === 'ok') { owned.set(token, { lockFile, fsi: o.fsi }); return { ok: true }; }
-    const got = readLock(o.fsi, lockFile); if (got.gone) continue;
-    if (!got.lock || o.now() - got.lock.ts > o.staleMs || o.isPidAlive(got.lock.pid) === false) { // 只清与刚读到内容一致的旧锁（且在回收守卫内）
+    const got = readLock(o.fsi, lockFile);
+    if (!got.gone && (!got.lock || o.now() - got.lock.ts > o.staleMs || o.isPidAlive(got.lock.pid) === false)) { // 只清与刚读到内容一致的旧锁（且在回收守卫内）
       const guard = acquireGuard(o.fsi, lockFile, guardOpts(o), Math.min(deadline, o.now() + o.timeoutMs));
-      if (guard !== null) {
-        try {
-          const again = readLock(o.fsi, lockFile); // 守卫内重读：仍是最初读到的那份旧锁、仍判陈旧、守卫仍归自己才删
-          const stillStale = again.lock ? (o.now() - again.lock.ts > o.staleMs || o.isPidAlive(again.lock.pid) === false) : true;
-          if (again.raw !== undefined && again.raw === got.raw && stillStale && guardHeld(o.fsi, lockFile, guard)) {
-            try { o.fsi.unlinkSync(lockFile); } catch { /* 忽略 */ }
-          }
-        } finally { releaseGuard(o.fsi, lockFile, guard); }
-      }
-      continue;
+      if (guard === null) return { ok: false, why: 'busy' }; // 拿不到守卫（含已到期）：不再回收/重试，统一按期限失败
+      try {
+        const again = readLock(o.fsi, lockFile); // 守卫内重读：仍是最初读到的那份旧锁、仍判陈旧、守卫仍归自己才删
+        const stillStale = again.lock ? (o.now() - again.lock.ts > o.staleMs || o.isPidAlive(again.lock.pid) === false) : true;
+        if (again.raw !== undefined && again.raw === got.raw && stillStale && guardHeld(o.fsi, lockFile, guard)) {
+          try { o.fsi.unlinkSync(lockFile); } catch { /* 忽略 */ }
+        }
+      } finally { releaseGuard(o.fsi, lockFile, guard); }
     }
+    // 活锁 / 刚消失（含读错误）/ 已尝试回收都走同一出口：期限检查 + 等一轮，continue 不再绕过 deadline 或同步空转。
     if (o.now() >= deadline) return { ok: false, why: 'busy' };
     await o.sleep(o.pollMs);
   }

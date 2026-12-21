@@ -390,3 +390,22 @@ test('TH-245-02 定向回归：陈旧锁删不掉（unlink 持续 EPERM）→ �
   assert.equal(existsSync(`${lockFile}.reap`), false, '回收守卫用完即释放，不因删锁失败而残留');
   rmSync(lockFile, { force: true });
 });
+
+test('补审 core-278：已过 deadline（timeoutMs=0）且旧锁陈旧、.reap 不存在 → 抛 ELOCKTIMEOUT，不建守卫、不回收旧锁、不进临界区', (t) => {
+  const { file } = tempFile(t);
+  const lockFile = `${file}.lock`;
+  const reapDir = `${lockFile}.reap`;
+  const staleRaw = JSON.stringify({ pid: 999999, ts: Date.now() - 10 * 60 * 1000, token: 'stale-expired' });
+  writeFileSync(lockFile, staleRaw, 'utf8');
+  let ran = 0;
+  const t0 = Date.now();
+  assert.throws(
+    () => withLedgerAppendLock(file, () => { ran += 1; return 'never'; }, { timeoutMs: 0, pollMs: 5, isPidAlive: () => false }),
+    (error) => error.code === 'ELOCKTIMEOUT',
+    '入口已过期限必须走统一 ELOCKTIMEOUT',
+  );
+  assert.ok(Date.now() - t0 < 1000, '到期必须立刻失败，不进入回收/等待');
+  assert.equal(ran, 0, '不得进入临界区持锁');
+  assert.equal(readFileSync(lockFile, 'utf8'), staleRaw, '超时口径下不得回收旧锁');
+  assert.equal(existsSync(reapDir), false, '不得创建回收守卫');
+});

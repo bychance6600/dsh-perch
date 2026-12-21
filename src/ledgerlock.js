@@ -68,46 +68,45 @@ function tryCreate(fsi, lockFile, payload) {
   return 'ok';
 }
 
+function lockTimeout() {
+  const err = new Error('账本追加等待文件锁超时');
+  err.code = 'ELOCKTIMEOUT';
+  return err;
+}
+
 function acquire(fsi, lockFile, o, deadline, token) {
   for (;;) {
+    if (o.now() >= deadline) throw lockTimeout(); // 入口先查：已到期（含 timeoutMs=0）不建锁、不回收
     const made = tryCreate(fsi, lockFile, { pid: o.pid, ts: o.now(), token });
     if (made === 'ok') return true;
-    let retryNow = false;
     if (made === 'exists') {
       const got = readLock(fsi, lockFile);
-      if (got.gone) retryNow = true;
-      else if (!got.unreadable) {
+      if (!got.gone && !got.unreadable) {
         let stale = false;
         if (!got.lock) {
           // 坏内容：可能是别人刚建锁、内容还没写完。只有文件本身够老才回收（见下方 core-261 加固）
-          try { const st = fsi.statSync(lockFile); stale = o.now() - st.mtimeMs > o.staleMs; } catch (cause) { if (cause?.code === 'ENOENT') retryNow = true; }
+          try { const st = fsi.statSync(lockFile); stale = o.now() - st.mtimeMs > o.staleMs; } catch { /* 刚被释放 / 读不了：不判陈旧，按忙等一轮 */ }
         } else {
           stale = o.now() - got.lock.ts > o.staleMs || o.isPidAlive(got.lock.pid) === false;
         }
         if (stale) {
           // 只在拿到回收守卫后才删：守卫内重读，仍是同一份陈旧内容且守卫仍归自己（fencing）才 unlink。
           const guard = acquireGuard(fsi, lockFile, o, deadline);
-          if (guard !== null) {
-            try {
-              const again = readLock(fsi, lockFile);
-              if (again.gone) retryNow = true;
-              else if (!again.unreadable && again.raw === got.raw && guardHeld(fsi, lockFile, guard)) {
-                // 守卫内只有本进程能 unlink 主锁 → 刚才读到的旧锁仍是路径上那一把，删的不会是新锁。
-                try { fsi.unlinkSync(lockFile); } catch { /* 删不动：按等待期限处理 */ }
-                retryNow = true;
-              } else if (!again.unreadable && again.raw !== got.raw) retryNow = true; // 内容换了：重新读，不删
-            } finally { releaseGuard(fsi, lockFile, guard); }
-          }
+          if (guard === null) throw lockTimeout(); // 拿不到守卫（含已到期）：不继续回收/获取，统一超时
+          try {
+            const again = readLock(fsi, lockFile);
+            if (!again.gone && !again.unreadable && again.raw === got.raw && guardHeld(fsi, lockFile, guard)) {
+              // 守卫内只有本进程能 unlink 主锁 → 刚才读到的旧锁仍是路径上那一把，删的不会是新锁。
+              try { fsi.unlinkSync(lockFile); } catch { /* 删不动：按等待期限处理 */ }
+            }
+            // again.gone / 内容换了 / 读不了：不删，放守卫后重读。
+          } finally { releaseGuard(fsi, lockFile, guard); }
         }
       }
     }
-    // 任何分支（含陈旧回收 / gone / 读失败）都不得绕过等待期限
-    if (o.now() >= deadline) {
-      const err = new Error('账本追加等待文件锁超时');
-      err.code = 'ELOCKTIMEOUT';
-      throw err;
-    }
-    if (!retryNow) o.sleep(o.pollMs);
+    // 任何分支（含陈旧回收 / gone / 读失败 / 建锁繁忙）都不得绕过等待期限；未到期一律睡一轮，避免忙等。
+    if (o.now() >= deadline) throw lockTimeout();
+    o.sleep(o.pollMs);
   }
 }
 

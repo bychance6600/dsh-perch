@@ -60,16 +60,24 @@ function guardOptions() {
   return { pid: process.pid, now: () => Date.now(), staleMs: LOCK_STALE_MS, pollMs: LOCK_RETRY_MS, sleep: sleepSync, isPidAlive: pidAlive };
 }
 
-/** 陈旧锁回收（TH-245-01 / TH-261-01）：必须在回收守卫里做——拿到守卫后重新判陈旧、fencing 复查、再删。 */
+function lockTimeout() {
+  const err = new Error('运行标记的互斥锁等待超时');
+  err.code = 'ELOCKTIMEOUT';
+  return err;
+}
+
+/** 陈旧锁回收（TH-245-01 / TH-261-01）：必须在回收守卫里做——拿到守卫后重新判陈旧、fencing 复查、再删。
+ *  拿到守卫返回 true；守卫拿不到（含期限已到 / 无法建守卫）返回 false，调用方直接按超时失败，不再回收或尝试获取。 */
 function reclaimStale(lockFile, deadline) {
   const guard = acquireGuard(fs, lockFile, guardOptions(), deadline);
-  if (guard === null) return;
+  if (guard === null) return false;
   try {
     // 守卫内只有本进程能删主锁：这里看到的若不是陈旧锁（已换主 / 被释放），就不删。
     if (lockIsStale(lockFile) && guardHeld(fs, lockFile, guard)) {
       try { fs.rmSync(lockFile, { force: true }); } catch { /* 删不动：按等待期限处理 */ }
     }
   } finally { releaseGuard(fs, lockFile, guard); }
+  return true;
 }
 
 /** 跨进程互斥：`open(..., 'wx')` 建锁；同步等待（临界区是毫秒级同步 fs）。拿不到锁抛 ELOCKTIMEOUT。返回本次锁的 token。 */
@@ -78,6 +86,7 @@ function acquireLock(lockFile) {
   const deadline = Date.now() + LOCK_WAIT_MS;
   const token = randomUUID();
   for (;;) {
+    if (Date.now() >= deadline) throw lockTimeout(); // 入口与每轮重试先查期限
     try {
       const fd = fs.openSync(lockFile, 'wx');
       try { fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now(), token })); } catch { /* 锁内容只是线索，写不进不影响互斥 */ }
@@ -87,13 +96,9 @@ function acquireLock(lockFile) {
       // EEXIST：锁在别人手里。Windows 上锁文件刚被释放时 open 还可能瞬时 EPERM/EBUSY（删除挂起），同样按「再等一会儿」处理。
       const busy = cause && (cause.code === 'EPERM' || cause.code === 'EBUSY' || cause.code === 'EACCES');
       if (!cause || (cause.code !== 'EEXIST' && !busy)) throw cause;
-      if (cause.code === 'EEXIST' && lockIsStale(lockFile)) reclaimStale(lockFile, deadline);
+      if (cause.code === 'EEXIST' && lockIsStale(lockFile) && !reclaimStale(lockFile, deadline)) throw lockTimeout();
       // 无论删没删成，都不得绕过等待期限（锁持续删不掉时以 ELOCKTIMEOUT 退出，不占死启动线程）
-      if (Date.now() >= deadline) {
-        const err = new Error('运行标记的互斥锁等待超时');
-        err.code = 'ELOCKTIMEOUT';
-        throw err;
-      }
+      if (Date.now() >= deadline) throw lockTimeout();
       sleepSync(LOCK_RETRY_MS);
     }
   }

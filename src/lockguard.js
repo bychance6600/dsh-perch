@@ -60,6 +60,8 @@ export function acquireGuard(fsi, lockFile, o, deadline) {
   const pollMs = Number.isFinite(o.pollMs) && o.pollMs > 0 ? o.pollMs : 10;
   const wait = () => { if (o.now() >= deadline) return false; o.sleep(pollMs); return true; };
   for (;;) {
+    // 入口与每次重试都先查期限：已到期（含 timeoutMs=0）绝不创建守卫，也不能靠 continue 绕过 deadline。
+    if (o.now() >= deadline) return null;
     let made = true;
     try { fsi.mkdirSync(guard); } catch (cause) {
       made = false;
@@ -106,7 +108,7 @@ export function acquireGuard(fsi, lockFile, o, deadline) {
     }
     let dirMtime = null;
     try { dirMtime = fsi.statSync(guard).mtimeMs; } catch (cause) {
-      if (cause && cause.code === 'ENOENT') continue; // 守卫刚被释放：重新争抢
+      if (cause && cause.code === 'ENOENT') { if (!wait()) return null; continue; } // 守卫刚被释放：等一轮再争抢，不靠空转等期限
       if (!wait()) return null;
       continue;
     }
@@ -118,7 +120,7 @@ export function acquireGuard(fsi, lockFile, o, deadline) {
     // 陈旧守卫：原子接管到私有名（rename 目录），核对移走的正是判定为陈旧的那份内容才删；误移新守卫则放回。
     const grave = `${guard}.stale-${randomUUID()}`;
     try { fsi.renameSync(guard, grave); } catch (cause) {
-      if (cause && cause.code === 'ENOENT') continue; // 别人已接管/已释放
+      if (cause && cause.code === 'ENOENT') { if (!wait()) return null; continue; } // 别人已接管/已释放：等一轮再看
       if (!wait()) return null;
       continue;
     }
@@ -127,7 +129,8 @@ export function acquireGuard(fsi, lockFile, o, deadline) {
     if (movedRaw === raw) {
       // 移走的正是我们判定为陈旧的那份（raw 为 null 时 = 超龄空守卫）。
       try { fsi.rmSync(grave, { recursive: true, force: true }); } catch { /* 忽略 */ }
-      continue; // 已清除：重新争抢 wx/mkdir
+      if (!wait()) return null;
+      continue; // 已清除：等一轮再重新争抢 wx/mkdir
     }
     // 误移了别人刚换上的新守卫（极窄窗口）：原地空着才原样放回（不覆盖别人新建的守卫）；
     // 原地已被占就留着 grave 不删——被误移者的 fencing 复查会发现守卫已不在自己名下，不会执行危险 unlink。

@@ -231,3 +231,42 @@ test('TH-245-01 并发：6 个子进程各 12 轮同时 markRunning / markCleanE
   }
   assert.equal(fs.existsSync(`${marker}.lock.tmp`), false);
 });
+
+test('补审 core-278：拿不到回收守卫（owner 写不进）→ 立即按 ELOCKTIMEOUT 失败，不反复回收/继续获取，不建标记', (t) => {
+  const root = tmp(t);
+  fs.mkdirSync(logsDir(root), { recursive: true });
+  const lock = `${markerOf(root)}.lock`;
+  const reap = `${lock}.reap`;
+  const owner = path.join(reap, 'owner');
+  const staleRaw = JSON.stringify({ pid: 999999, at: Date.now() - 60_000, token: 'dead-old' });
+  fs.writeFileSync(lock, staleRaw);
+  const realWriteFileSync = fs.writeFileSync;
+  let guardOwnerWrites = 0;
+  fs.writeFileSync = function (p, ...rest) {
+    if (path.resolve(String(p)) === path.resolve(owner)) {
+      guardOwnerWrites += 1;
+      const e = new Error('ENOSPC: 合成守卫 owner 写不进');
+      e.code = 'ENOSPC';
+      throw e;
+    }
+    return realWriteFileSync.call(fs, p, ...rest);
+  };
+  const t0 = Date.now();
+  let caught = null;
+  try {
+    markRunning({ root, now: NOW, pid: 1234 });
+  } catch (error) {
+    caught = error;
+  } finally {
+    fs.writeFileSync = realWriteFileSync;
+  }
+  const elapsed = Date.now() - t0;
+  assert.ok(caught !== null && isPerchError(caught), `应抛 PerchError，实际 ${caught}`);
+  assert.equal(caught.code, 'E_IO');
+  assert.equal(caught.cause?.code, 'ELOCKTIMEOUT', '守卫拿不到必须走统一锁超时');
+  assert.equal(guardOwnerWrites, 1, '拿不到守卫不得继续回收/重试获取');
+  assert.ok(elapsed < 1000, `应在拿不到守卫时立即失败，实际 ${elapsed}ms`);
+  assert.equal(fs.existsSync(markerOf(root)), false, '不得继续建标记');
+  assert.equal(fs.readFileSync(lock, 'utf8'), staleRaw, '守卫没拿到，旧锁不得被删');
+  assert.equal(fs.existsSync(reap), false, '自己建的空守卫目录应清掉，不残留');
+});
