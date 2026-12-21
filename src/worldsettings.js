@@ -58,6 +58,14 @@ export function worldSettingsOf(c) {
   } catch { return { ...FAIL_CLOSED, why: 'corrupt' }; }
 }
 
+/** 给定时区偏移（相对 UTC 的分钟，如东八区 480）下的日期 YYYY-MM-DD；坏值回落本地日期。 */
+export function dayAtOffset(nowMs, offsetMin) {
+  try {
+    if (typeof offsetMin !== 'number' || !Number.isFinite(offsetMin) || offsetMin < -720 || offsetMin > 840) return localDayOf(nowMs);
+    const ms = (typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now()) + offsetMin * 60000;
+    return new Date(ms).toISOString().slice(0, 10);
+  } catch { return ''; }
+}
 /** 本地日期 YYYY-MM-DD（世界额度按本地日切）。 */
 export function localDayOf(nowMs) {
   try {
