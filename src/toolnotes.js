@@ -17,7 +17,7 @@ import { visibleStatements } from './fade.js';
 import { ruleGates, revisionHistory } from './stance.js';
 import { willState } from './will.js';
 import { deriveNameState, nameEvidenceIds, NAME_RESPONSE_KINDS } from './names.js';
-import { legacyViewItems, readLegacyViewFile } from './legacyview.js';
+import { legacyViewPage, readLegacyViewFile, LEGACY_VIEW_CATEGORIES } from './legacyview.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
 export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy']);
 export const RECALL_KIND_MAP = Object.freeze({
@@ -360,7 +360,7 @@ export function selfTestimonyOf(visible, query, impl = null) {
 
 /** 翻旧事：先取足量 50 → 默认排除 diary / 感知事件（H08） / kind / 日期过滤 → 截 limit → 预算 4000 组装 items。 */
 export function perchRecall(args, deps) {
-  return wrap(args, ['query', 'limit', 'kind', 'since', 'until'], deps, (a, d) => {
+  return wrap(args, ['query', 'limit', 'kind', 'since', 'until', 'offset', 'category'], deps, (a, d) => {
     const kind = a.kind;
     if (kind !== undefined && !RECALL_KINDS.includes(kind)) return bad();
     const queryFree = kind === 'names' || kind === 'legacy';
@@ -371,6 +371,11 @@ export function perchRecall(args, deps) {
     if (a.since !== undefined && !dayOk(a.since)) return bad();
     if (a.until !== undefined && !dayOk(a.until)) return bad();
     if (a.since !== undefined && a.until !== undefined && a.since > a.until) return bad();
+    if (a.offset !== undefined || a.category !== undefined) {
+      if (kind !== 'legacy') return bad();
+      if (a.offset !== undefined && (!Number.isInteger(a.offset) || a.offset < 0)) return bad();
+      if (a.category !== undefined && !LEGACY_VIEW_CATEGORIES.includes(a.category)) return bad();
+    }
     const events = currentEpochEvents(readEvents(d.file));
     // 名字：原生名字机制状态（主人给的命名/爱称、她的回应）；旧账 named 标 legacy。只读、不写账。
     if (kind === 'names') {
@@ -392,12 +397,13 @@ export function perchRecall(args, deps) {
       }
       return { ok: true, items };
     }
-    // 旧版看法参考件：owner-only；每条标明旧版整理可能不准，能追原话的附原话和编号。
+    // 旧版看法参考件：owner-only；每条标明旧版整理可能不准，能追原话的附原话和编号；分页只读，不替她认。
     if (kind === 'legacy') {
       if (!d.reader || d.reader.viewer !== 'owner') return { ok: true, items: [] };
       const view = readLegacyViewFile(d.legacyViewFile);
       if (!view) return { ok: true, items: [] };
-      return { ok: true, items: legacyViewItems(view, { limit, maxChars: RECALL_MAX_CHARS }) };
+      const page = legacyViewPage(view, { limit, maxChars: RECALL_MAX_CHARS, offset: a.offset ?? 0, category: a.category });
+      return { ok: true, items: page.items, total: page.total, offset: page.offset, nextOffset: page.nextOffset };
     }
     // core-199：感知事件（host-see/look/notice*）不入普通检索，不参与计数与预算。
     const visible = visibleEventsFor(d, events).filter((e) => !isPerceptionEvent(e));

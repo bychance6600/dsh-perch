@@ -60,7 +60,7 @@ test('注册 11 个 perch_* 工具：名字、描述、schema、render', (t) => 
   }
   const def = Object.fromEntries(TOOL_DEFINITIONS.map((d) => [d.name, d.parameters.properties]));
   for (const [tool, keys] of [
-    ['perch_remember', ['text', 'kind', 'refs', 'verdict', 'stance']], ['perch_recall', ['query', 'limit', 'kind', 'since', 'until']],
+    ['perch_remember', ['text', 'kind', 'refs', 'verdict', 'stance']], ['perch_recall', ['query', 'limit', 'kind', 'since', 'until', 'offset', 'category']],
     ['perch_diary', ['text', 'date']], ['perch_say', ['text', 'to', 'target']], ['perch_sticker', ['name']],
     ['perch_reflect', ['text', 'refs']], ['perch_replay', ['text', 'refs']], ['perch_read', ['source_type', 'url', 'path', 'text', 'limit']],
     ['perch_watch', ['url', 'frames', 'max_minutes', 'transcript_only']], ['perch_hear', ['path', 'url', 'max_minutes']],
