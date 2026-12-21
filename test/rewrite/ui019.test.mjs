@@ -107,7 +107,7 @@ test('静态：READ_CSS 单 style、全部 .perch-app 根限定、面板容器�
     '.perch-app.ph-first .rd-ov .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))',
     '.perch-app.ph-first .rd-status-group{', '.perch-app.ph-first .rd-status-group .perch-status-empty{',
     '.perch-app.ph-first .rd-contradiction .perch-rel-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))',
-    '.perch-app.ph-first .rd-cat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))',
+    '.perch-app.ph-first .rd-cat-grid{display:grid;grid-template-columns:minmax(0,1fr)',
     '@container perchpage (max-width:850px){', '.perch-app.ph-first .rd-reader{display:block;',
     '@container perchpage (max-width:700px){', '.perch-app.ph-first .rd-cat-grid{grid-template-columns:minmax(0,1fr);gap:22px}', '.perch-app.ph-first .rd-self-groups{grid-template-columns:minmax(0,1fr);gap:18px}',
     '@container perchpage (max-width:600px){', '.perch-app.ph-first .rd-log{grid-template-columns:75px minmax(0,1fr)}', '.perch-app.ph-first .rd-contradiction .perch-rel-pair{grid-template-columns:minmax(0,1fr);gap:1em}',
@@ -211,11 +211,11 @@ test('记忆状态：三组快速切换、日期在正文上方、EP/截断、�
   assert.ok(hasCls(groups[0], 'perch-status-contradictions') && hasCls(groups[0], 'rd-status-group'));
   assert.ok(text(el).includes('矛盾的说法甲') && text(el).includes('矛盾的说法乙'));
 });
-test('实体：人物/实体分列、她自己三组、未命名不露原始 ID、详情卡片与关联印象', async () => {
+test('实体：人物/印象分区、她自己三组、未命名不露原始 ID、详情卡片与关联印象', async () => {
   const urls = []; const B = boot(mk({}, urls)); let el = await enter(B, ['记忆图谱', 'perch-map-entities']);
   const grid = byClass(el, 'rd-cat-grid')[0]; assert.ok(grid); const cols = grid.props.children; assert.equal(cols.length, 2);
   assert.ok(hasCls(cols[0], 'perch-cat-people') && hasCls(cols[1], 'perch-cat-impressions'));
-  assert.equal(text(find(cols[0], (e) => e.type === 'h2')), '人物'); assert.equal(text(find(cols[1], (e) => e.type === 'h2')), '实体');
+  assert.equal(text(find(cols[0], (e) => e.type === 'h2')), '人物'); assert.equal(text(find(cols[1], (e) => e.type === 'h2')), '印象');
   const out = text(el);
   for (const s of ['阿岚', '未命名人物', '印象正文一', '印象正文二', '她自己', '陈述', '边界', '里程碑', '自述正文', '边界正文', '里程碑正文', '出处：来自她 · QQ · ' + when('2026-12-15T00:00:00Z')]) assert.ok(out.includes(s), s);
   assert.ok(!out.includes('p1') && !out.includes('p2'), '列表不以原始 ID 冒充名字');

@@ -279,16 +279,22 @@ test('⑥ 实体页：人物行/印象行/详情「人物」按 别名表 > 最�
   const personBtns = () => all(el, (e) => e.type === 'button' && e.props.className === 'perch-cat-item perch-cat-person');
   const impBtns = () => all(el, (e) => e.type === 'button' && e.props.className === 'perch-cat-item perch-cat-impression');
   assert.equal(personBtns().length, 3);
-  assert.ok(text(personBtns()[0]).includes('别名周') && !text(personBtns()[0]).includes('名片旧'), '别名表优先于最近名字');
-  assert.ok(text(personBtns()[1]).includes('名片二'), '无别名时显示最近名字');
-  assert.ok(text(personBtns()[2]).includes('未命名人物') && !text(personBtns()[2]).includes('p3'), '无名无别名旧人显示未命名人物');
+  // astra-entities 合入后：人物按最近出现倒序（p3→p2→p1），p1 排末位；名字口径不变。
+  const pNames = personBtns().map((x) => text(x));
+  assert.ok(pNames.some((t) => t.includes('别名周') && !t.includes('名片旧')), '别名表优先于最近名字');
+  assert.ok(pNames.some((t) => t.includes('名片二')), '无别名时显示最近名字');
+  assert.ok(pNames.some((t) => t.includes('未命名人物') && !t.includes('p3')), '无名无别名旧人显示未命名人物');
+  assert.ok(pNames[0].includes('未命名人物'), '最近出现者排首位（p3）');
+  assert.ok(pNames[2].includes('别名周'), '最早出现者排末位（p1）');
   assert.ok(text(impBtns()[0]).includes('名片二') && text(impBtns()[1]).includes('未命名人物'), '印象行的关联人物用同一口径');
   const detail = () => text(find(el, (e) => e.props && e.props.className === 'perch-cat-detail'));
   const openAt = async (list, idx) => { list()[idx].props.onClick(); el = r.render({ api: r.api }); await tick(); await tick(); el = r.render({ api: r.api }); return detail(); };
-  let d = await openAt(personBtns, 0);
+  let d = await openAt(personBtns, 2);
   assert.ok(d.includes('类型：人物') && d.includes('人物：别名周') && !d.includes('名片旧') && !d.includes('p1'), d);
   d = await openAt(personBtns, 1);
   assert.ok(d.includes('人物：名片二') && !d.includes('p2'), d);
+  d = await openAt(personBtns, 0);
+  assert.ok(d.includes('人物：未命名人物') && !d.includes('p3'), d);
   d = await openAt(impBtns, 0);
   assert.ok(d.includes('类型：印象') && d.includes('关于：名片二') && !d.includes('p2'), d);
   d = await openAt(impBtns, 1);

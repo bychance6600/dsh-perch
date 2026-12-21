@@ -180,7 +180,8 @@ test('client: 点人物/印象/她自己 → fetchCatalogRef 一次并显示 kin
   assert.equal(urls.filter((x) => x.startsWith(CR + '?')).length, 3);
   await tick(); await tick(); await tick(); el = r.render({ api: r.api });
   d = detail();
-  for (const s of ['类型：里程碑', '内容：节点正文', '时间：2026年12月14日']) assert.ok(d.includes(s), s);
+  assert.equal(find(el, (e) => e.props && e.props.className === 'perch-cat-detail').props['aria-label'], '里程碑详情');
+  for (const s of ['节点正文', '时间：2026年12月14日']) assert.ok(d.includes(s), s);
   const urls2 = [];
   L.sandbox.fetch = async (url) => { urls2.push(url); if (url.startsWith(CR + '?')) return resJ(refOf(u(url).searchParams.get('ref'))); if (url === C) return resJ(CAT); return resJ({ ok: false }); };
   const a = await r.api.fetchCatalogRef('老周');
@@ -253,4 +254,38 @@ test('static: scoped CSS, plain text, no html sink/links/document.body, no forbi
     assert.ok(sel.split(',').every((s) => s.trim().startsWith('.perch-app')), sel);
   }
   assert.ok(css.includes('.perch-app .perch-cat-item{') && css.includes('.perch-app .perch-cat-detail{'));
+});
+
+test('实体：按时间分页，详情紧随选中项，翻页关闭且迟到结果不复现，长文可收起', async () => {
+  const L = loadClient(), r = renderer(L.captured, L.sandbox);
+  const people = Array.from({ length: 18 }, (_, i) => ({ personId: 'hidden-' + i, lastTs: new Date(2026, 10, i + 1, 10).toISOString() }));
+  const catalog = { ...CAT, people, aliases: {}, impressions: [] };
+  let finish;
+  const fetch = fakeFetch([], { catalog });
+  L.sandbox.fetch = (url) => url.includes('ref=hidden-17') ? new Promise((resolve) => { finish = resolve; }) : fetch(url);
+  let el = await enterEntities(r.api, r.render);
+  const persons = () => all(el, (e) => e.type === 'button' && e.props.className === 'perch-cat-item perch-cat-person');
+  const turn = (label) => find(el, (e) => e.props && e.props['aria-label'] === label);
+  const click = (b) => { b.props.onClick(); el = r.render({ api: r.api }); };
+  assert.equal(persons().length, 5);
+  assert.ok(text(persons()[0]).includes(when(people[17].lastTs)) && !text(el).includes('hidden-'));
+  click(persons()[0]);
+  assert.equal(persons()[0].props['aria-expanded'], true);
+  assert.ok(text(find(el, (e) => e.type === 'li' && e.props.className === 'perch-cat-row')).includes('正在读'));
+  click(turn('下一页人物'));
+  finish(resJ({ ok: true, kind: 'person', entry: people[17] }));
+  await tick(); await tick(); el = r.render({ api: r.api });
+  assert.ok(!text(el).includes('关联印象') && text(persons()[0]).includes(when(people[12].lastTs)));
+  click(turn('下一页人物')); click(turn('下一页人物'));
+  assert.equal(persons().length, 3);
+  assert.equal(turn('下一页人物').props.disabled, true);
+  click(turn('上一页人物')); assert.equal(persons().length, 5);
+  click(byClassBtn(el, 'perch-cat-boundaries'));
+  await tick(); await tick(); el = r.render({ api: r.api });
+  const prose = find(el, (e) => e.props && e.props.className === 'rd-cat-prose');
+  assert.equal(text(prose), '边界正文');
+  assert.equal(text(el).split('边界正文').length, 2);
+  click(byClassBtn(el, 'perch-cat-boundaries'));
+  assert.equal(byClassBtn(el, 'perch-cat-boundaries').props['aria-expanded'], false);
+  assert.ok(!text(el).includes('收起全文'));
 });
