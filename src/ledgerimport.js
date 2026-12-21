@@ -226,7 +226,8 @@ export function applyLegacyImport({ sourceFile, targetFile, copyRoot, evaluation
     const at = stampOf(now);
     if (fsImpl.existsSync(target)) { backup = `${target}.bak-migrate-${at.replace(/[:.]/g, '-')}`; fsImpl.copyFileSync(target, backup); }
     tmp = `${target}.tmp-migrate-${process.pid}`; unlinkQuiet(fsImpl, tmp); fsImpl.mkdirSync(path.dirname(target), { recursive: true });
-    const ledger = openLedger({ file: tmp });
+    // 迁移器自己的候选写入：写的是临时文件，不是运行时新账；由状态机（preparing→committing→committed→自检）管，不受运行时写闸拦截。
+    const ledger = openLedger({ file: tmp, migrationGuard: false });
     for (const ev of plan.migratedEvents) ledger.append(ev);
     const written = readEvents(tmp);
     if (written.length !== plan.migratedEvents.length || !ledger.verifyChain().ok) throw new Error('verify-failed');

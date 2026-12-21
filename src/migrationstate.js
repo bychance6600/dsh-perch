@@ -1,8 +1,9 @@
-﻿/**
+/**
  * M3 · 迁移状态机（方案 v4 §9）：终态、迁移锁（租约）、幂等相位、前滚/回滚资格。
  * 纯函数 + fsImpl 注入；永不抛；不改账本数据，只管迁移过程状态。
  */
-import { join } from 'node:path';
+import fs from 'node:fs';
+import { dirname, join } from 'node:path';
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isStr = (v) => typeof v === 'string';
 const isNonEmpty = (v) => typeof v === 'string' && v.trim() !== '';
@@ -55,6 +56,38 @@ export function readPhase(stateFile, fsImpl) {
     if (!isObj(o) || !MIGRATION_PHASES.includes(o.phase)) return { ok: false, phase: 'failed', raw, why: 'state-bad-phase' };
     return { ok: true, phase: o.phase, raw: o };
   } catch { return { ok: false, phase: 'failed', raw: null, why: 'state-read-failed' }; }
+}
+
+/**
+ * M3 运行时写闸（账本 append 前调用）：这个目录若写了 migration-state.json，新账只有 verified + selfCheckPassed===true 才可写。
+ * opts: { stateFile?, fsImpl?, enabled? }
+ * - enabled===false / stateFile===null → {ok:true, enforced:false}（显式关闭：迁移器自己的候选写入、测试）
+ * - stateFile 缺省 = dirname(ledgerFile)/migration-state.json
+ * - 状态文件不存在 → {ok:true, enforced:false}：没在迁移，运行时写路径保持旧行为
+ * - 状态文件存在 → 走 readPhase + guardWrite；其余相位（idle/preparing/committing/committed/failed/rollback-done）、坏文件、读失败一律拒写（fail-closed）。
+ * 返回 { ok, enforced, phase, why }；永不抛。
+ */
+export function migrationWriteGate(ledgerFile, opts = {}) {
+  try {
+    const o = isObj(opts) ? opts : {};
+    if (o.enabled === false || o.stateFile === null) return { ok: true, enforced: false, phase: null, why: null };
+    const fsImpl = o.fsImpl && typeof o.fsImpl === 'object' ? o.fsImpl : fs;
+    let stateFile = o.stateFile;
+    if (stateFile === undefined) {
+      if (!isNonEmpty(ledgerFile)) return { ok: true, enforced: false, phase: null, why: null };
+      stateFile = join(dirname(ledgerFile), STATE_FILE);
+    }
+    if (!isNonEmpty(stateFile)) return { ok: false, enforced: true, phase: null, why: 'bad-state-file' };
+    let exists = false;
+    try { exists = typeof fsImpl.existsSync === 'function' && fsImpl.existsSync(stateFile) === true; }
+    catch { return { ok: false, enforced: true, phase: null, why: 'state-unreadable' }; }
+    if (!exists) return { ok: true, enforced: false, phase: null, why: null };
+    const st = readPhase(stateFile, fsImpl);
+    if (!st.ok) return { ok: false, enforced: true, phase: st.phase ?? null, why: st.why || 'state-unreadable' };
+    const g = guardWrite(st.raw);
+    if (g.ok !== true) return { ok: false, enforced: true, phase: g.phase ?? st.phase ?? null, why: g.why || 'write-protected' };
+    return { ok: true, enforced: true, phase: st.phase, why: null };
+  } catch { return { ok: false, enforced: true, phase: null, why: 'gate-failed' }; }
 }
 
 export function writePhase(stateFile, fsImpl, phase, info = {}) {

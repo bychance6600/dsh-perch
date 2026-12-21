@@ -10,6 +10,7 @@ import { closeSync, fstatSync, fsyncSync, openSync, readSync, writeSync } from '
 import { canonicalize, makeEvent, validateEvent } from './event.js';
 import { fail, isPerchError } from './errors.js';
 import { withLedgerAppendLock } from './ledgerlock.js';
+import { migrationWriteGate } from './migrationstate.js';
 
 const NL = 0x0a;
 const TAIL_CHUNK = 8 * 1024; // tail 的读块：只从尾部往前扩，不读全量
@@ -78,10 +79,26 @@ function* iterateLines(fd) {
 }
 
 /** 打开一个账本（同步 API，调用方自己保证 `file` 是绝对路径）。文件不存在就先当空账本。
- *  `lockOptions` 可选：只给 append 的跨进程锁调参 / 测试注入（timeoutMs / pollMs / staleMs / now / isPidAlive…），默认全走默认值。 */
-export function openLedger({ file, lockOptions } = {}) {
+ *  `lockOptions` 可选：只给 append 的跨进程锁调参 / 测试注入（timeoutMs / pollMs / staleMs / now / isPidAlive…），默认全走默认值。
+ *  `migrationGuard` 可选（M3 写保护接线）：缺省 → 读 dirname(file)/migration-state.json，文件不存在则照旧可写；存在则只有 verified+selfCheckPassed===true 放行。
+ *    传 false 关闭（迁移器自己的候选写入）；传函数则以其返回 {ok,why,phase} 为准（可注入）。读账本不受影响，只在 append 前拦。 */
+export function openLedger({ file, lockOptions, migrationGuard } = {}) {
   if (typeof file !== 'string' || file === '') fail('E_BAD_ARGUMENT', 'openLedger：file 必须是账本文件的路径');
   const lockOpts = lockOptions !== null && typeof lockOptions === 'object' ? lockOptions : {};
+  /** 写闸结果；永不抛（异常 → 拒写）。 */
+  function guardResult() {
+    try {
+      if (migrationGuard === false) return { ok: true, enforced: false, phase: null, why: null };
+      if (typeof migrationGuard === 'function') {
+        const r = migrationGuard(file);
+        if (r !== null && typeof r === 'object' && r.ok === true) return r;
+        return { ok: false, why: r && typeof r.why === 'string' ? r.why : 'write-protected', phase: r && r.phase !== undefined ? r.phase : null };
+      }
+      const opts = migrationGuard === undefined || migrationGuard === null || migrationGuard === true ? {} : migrationGuard;
+      const r = migrationWriteGate(file, opts);
+      return r && typeof r === 'object' ? r : { ok: false, why: 'gate-failed', phase: null };
+    } catch { return { ok: false, why: 'gate-failed', phase: null }; }
+  }
 
   /** 末条：文件不存在 / 正常 / 末行不完整（partial，绝不改文件）。 */
   function tail() {
@@ -138,6 +155,11 @@ export function openLedger({ file, lockOptions } = {}) {
 
   /** 锁内：makeEvent 补默认值并校验（body 非字符串在算哈希前就拒）→ 读末行补 seq/prev_hash/两个哈希 → 再校验 → 落盘。 */
   function appendLocked(input) {
+    // M3：持锁后、读末行/写盘前过写闸；未通过一个字节都不写（不建文件、不消耗 seq）。
+    const gate = guardResult();
+    if (gate.ok !== true) {
+      fail('E_LEDGER_APPEND', `迁移状态未通过自检（未 verified），新账暂不可写：${file}`, { context: { file, why: 'migration-write-protected', guard: gate.why ?? 'write-protected', phase: gate.phase ?? null } });
+    }
     const last = tail();
     if (last.partial) fail('E_LEDGER_PARSE', `账本末行不完整，先修账本再写：${file}`, { context: { file } });
     const draft = makeEvent(input);
