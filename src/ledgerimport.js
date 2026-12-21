@@ -275,9 +275,9 @@ export function applyLegacyImport({ sourceFile, targetFile, copyRoot, evaluation
     let rawText; try { rawText = fsImpl.readFileSync(sourceFile, 'utf8'); } catch { return { ok: false, why: 'bad-source' }; }
     const plan = planLegacyImport({ rawText, evaluations, now, waiveLines }); if (!plan.ok) return plan;
     if (plan.gate.pass !== true) return { ok: false, why: 'gate-blocked', gate: plan.gate, summary: plan.summary };
-    // M3 升级前预检①：磁盘 3 倍空间（3×(源账本字节+已存在目标字节)）；不够 → 在备份/临时文件/状态任何写入之前中止。
+    // M3 升级前预检①：磁盘 3 倍空间（3×(源账本字节+已存在目标字节)）；不够（insufficient-space）或目标大小读不到/不合法（space-check-failed）→ 在备份/临时文件/状态任何写入之前中止。
     const preflight = spacePreflight({ targetFile: target, sourceBytes: Buffer.byteLength(rawText, 'utf8'), fsImpl });
-    if (preflight.ok !== true) return { ok: false, why: 'insufficient-space', requiredBytes: preflight.requiredBytes, availableBytes: preflight.availableBytes };
+    if (preflight.ok !== true) return { ok: false, why: preflight.why, requiredBytes: preflight.requiredBytes, availableBytes: preflight.availableBytes };
     // M3 升级前预检②（TOCTOU）：记下本次快照（rawText）的摘要；rename 切换前再读源账复核，变了/读不到 → source-changed，不切换。
     const sourceDigest = snapshotDigest(rawText);
     if (sourceDigest === null) return { ok: false, why: 'bad-source' };
