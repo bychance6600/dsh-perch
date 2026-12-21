@@ -2,14 +2,14 @@
 // 走 plugin apply 注册的真实 perch_recall.execute（假 ctx + 临时账本 + capture 真写入的合成事件）；不触模型、不联网、不写真实数据。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import fs, { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
 import { herSpeak, observe, writeNote } from '../../src/capture.js';
 import { renderSelfStatements, renderSelfTestimony } from '../../src/render.js';
 import { perchRecall, selfTestimonyOf } from '../../src/toolnotes.js';
-import { visibleStatements } from '../../src/fade.js';
+import { statementFade, visibleStatements } from '../../src/fade.js';
 import { readEvents } from '../../src/snapshot.js';
 
 const PUBLIC = { kind: 'public', id: null };
@@ -296,4 +296,116 @@ test('召回 fail-closed：证词渲染或淡出过滤抛错时 kind=self 返回
   // 普通召回不受影响，仍能翻到原话（包括已撤回/已淡出的陈述）
   const raw = await h.call({ query: '争执' });
   assert.ok(raw.items.some((i) => i.id === gone.id) && raw.items.some((i) => i.id === old.id));
+});
+
+// ── harden-th（TH-245-08）：真实生产端故障注入——不手工注入 render/visible 替身，直接让 fade.js / render.js 的真实代码自报失败并传递 ──
+
+test('TH-245-08 真实生产端 failed/stage 传递：fade.js 的真实 catch 自报 {failed:true,stage} → render.js 的真实 collectGate/renderSelfCore 透传为整路空证词且 cold:false → selfTestimonyOf 默认真实链路得 null', (t) => {
+  const h = mountRecall(t);
+  const src = seen(h, '争执那天');
+  writeNote({ file: h.file, kind: 'self', body: '争执时我先听完再开口', refs: [src.id], audience: PUBLIC, now: day('10') });
+  const old = writeNote({ file: h.file, kind: 'self', body: '争执之后我一向先道歉', refs: [src.id], audience: PUBLIC, now: day('09') });
+  observe({ file: h.file, from: { kind: 'system', person_id: null }, body: '旧说法被新说法取代', refs: [old.id], tags: ['superseded'], audience: PUBLIC, now: day('12') });
+  const events = readEvents(h.file);
+
+  // 正常路径（对照）：真实 renderSelfTestimony 有证词行、cold:false、problems 里没有任何 failed:true。
+  const good = renderSelfTestimony(events, { budgetChars: 100000, topic: '争执' });
+  assert.ok(good.entries.length >= 2 && good.cold === false, '正常路径照常渲染证词');
+  assert.equal(good.problems.some((p) => p && p.failed === true), false, '正常路径不自报失败');
+
+  // 故障注入：临时替换 Array.prototype.slice，只在调用栈来自 statementFade / visibleStatements 时抛一次，
+  // 让 fade.js 自己的 try→catch 失败分支真实执行（不是手工塞一个 failed 对象给消费端）。同步调用，finally 立刻恢复。
+  const origSlice = Array.prototype.slice;
+  const poison = (stageName, fn) => {
+    Array.prototype.slice = function poisonedSlice(...args) {
+      let hit = false;
+      try { hit = String(new Error().stack).includes(stageName); } catch { hit = false; }
+      if (hit) throw new Error(`合成故障：只打断 ${stageName} 内部的 slice`);
+      return origSlice.apply(this, args);
+    };
+    try { return fn(); } finally { Array.prototype.slice = origSlice; }
+  };
+  assert.equal(Array.prototype.slice, origSlice, '注入器自身不改掉 slice');
+
+  // ① 真实 statementFade：自报结构化失败（failed:true + stage:'fade'），不只是中文文案。
+  const fadeFailed = poison('statementFade', () => statementFade(events));
+  assert.deepEqual([fadeFailed.active, fadeFailed.faded], [[], []]);
+  assert.equal(fadeFailed.problems.length, 1);
+  const fp = fadeFailed.problems[0];
+  assert.equal(fp.failed, true, 'fade.js 生产 catch 必须写 failed:true');
+  assert.equal(fp.stage, 'fade', 'fade.js 生产 catch 必须写 stage:fade');
+
+  // ② 真实 renderSelfTestimony（render.js 的 collectGate → renderSelfCore）：把 fade 的失败透传进 rendered.problems，
+  //    并且整路不出（不能把「算不出淡出/门控」当成「没有要隐藏的旧陈述」照常渲染，也不能误报冷启动）。
+  const renderedFailed = poison('statementFade', () => renderSelfTestimony(events, { budgetChars: 100000, topic: '争执' }));
+  assert.deepEqual(renderedFailed.text, '');
+  assert.deepEqual(renderedFailed.lines, []);
+  assert.deepEqual(renderedFailed.entries, []);
+  assert.equal(renderedFailed.cold, false, '计算失败不是冷启动');
+  assert.equal(renderedFailed.withdrawn.length, 0);
+  assert.ok(renderedFailed.problems.some((p) => p && p.failed === true && p.stage === 'fade'), 'render.js 真实透传 {failed:true, stage:fade}');
+  // 旧五键形状 renderSelfStatements 同源同值透传。
+  const statementsFailed = poison('statementFade', () => renderSelfStatements(events, { budgetChars: 100000, topic: '争执' }));
+  assert.deepEqual([statementsFailed.text, statementsFailed.lines.length, statementsFailed.cold], ['', 0, false]);
+  assert.ok(statementsFailed.problems.some((p) => p && p.failed === true && p.stage === 'fade'));
+
+  // ③ 真实 visibleStatements：同样的真实 catch → {failed:true, stage:'visibility'}。
+  const visFailed = poison('visibleStatements', () => visibleStatements(events, { topic: '争执' }));
+  assert.deepEqual([visFailed.visible, visFailed.hidden], [[], []]);
+  assert.equal(visFailed.problems.length, 1);
+  assert.equal(visFailed.problems[0].failed, true, 'fade.js 可见性 catch 必须写 failed:true');
+  assert.equal(visFailed.problems[0].stage, 'visibility', '可见性失败必须写 stage:visibility');
+
+  // ④ render.js 的可见性门控失败透传：statementFade 正常（有 superseded 的旧陈述 → 必须走 visibleStatements 门控），
+  //    只有 visibleStatements 真实失败 → collectGate 识别 reportedFailure(vis.problems) → 整路空证词 + problems 带 visibility 失败。
+  const renderedGateFailed = poison('visibleStatements', () => renderSelfTestimony(events, { budgetChars: 100000, topic: '争执' }));
+  assert.deepEqual(renderedGateFailed.entries, []);
+  assert.deepEqual(renderedGateFailed.lines, []);
+  assert.equal(renderedGateFailed.text, '');
+  assert.equal(renderedGateFailed.cold, false, '门控失败不是冷启动');
+  assert.ok(renderedGateFailed.problems.some((p) => p && p.failed === true && p.stage === 'visibility'), 'render.js 真实透传 {failed:true, stage:visibility}');
+
+  // ⑤ 消费端走默认真实实现（selfTestimonyOf 不传第三个 impl 参数）：真实 render/visible 链路的失败 → null。
+  assert.equal(poison('statementFade', () => selfTestimonyOf(events, '争执')), null, '真实 fade 阶段失败 → selfTestimonyOf null');
+  assert.equal(poison('visibleStatements', () => selfTestimonyOf(events, '争执')), null, '真实 visibility 阶段失败 → selfTestimonyOf null');
+  // 对照：没注入时同一条默认真实链路照常返回证词映射（说明上面的 null 只来自故障）。
+  const ok = selfTestimonyOf(events, '争执');
+  assert.ok(ok && ok.lines.size >= 2, '默认真实链路正常时给出证词映射');
+  assert.equal(Array.prototype.slice, origSlice, 'slice 已恢复');
+});
+// ── harden-th（TH-245-10）：真实挂载的 perch_recall 对非字符串 query 的对照（旧 buildInjection 侧已随 core-249 退役，现役侧补齐）──
+
+test('TH-245-10 真实挂载 perch_recall 的 query：缺省 / 显式 null / 数字 / 数组 / 布尔 / 对象 / 空串 / 纯空白一律 bad-args 且不读账本；合法字符串照常命中', async (t) => {
+  const h = mountRecall(t);
+  const said = seen(h, '窗台上的绿萝有三片新叶');
+  const before = readFileSync(h.file, 'utf8');
+  const origRead = fs.readFileSync;
+  const spy = { ledgerReads: 0 };
+  fs.readFileSync = function patched(p, ...rest) { if (p === h.file) spy.ledgerReads += 1; return origRead.call(this, p, ...rest); };
+  t.after(() => { fs.readFileSync = origRead; });
+  const badQueries = [
+    ['缺省', {}],
+    ['显式 undefined', { query: undefined }],
+    ['显式 null', { query: null }],
+    ['数字', { query: 42 }],
+    ['数组', { query: ['绿萝'] }],
+    ['布尔', { query: true }],
+    ['对象', { query: { text: '绿萝' } }],
+    ['空串', { query: '' }],
+    ['纯空白', { query: '   \t ' }],
+  ];
+  try {
+    for (const [label, args] of badQueries) {
+      const r = await h.call(args);
+      assert.equal(r.ok, false, `${label} query 必须被拒`);
+      assert.equal(r.why, 'bad-args', `${label} query → bad-args`);
+      assert.equal(Array.isArray(r.items), false, `${label} query 不返回条目`);
+    }
+    assert.equal(spy.ledgerReads, 0, '以上非法 query 全部在入口被拒：一次账本读取都没发生');
+  } finally { fs.readFileSync = origRead; }
+  // 对照：合法字符串 query 走真实检索，命中那条合成事件；账本只读、字节不变。
+  const ok = await h.call({ query: '绿萝' });
+  assert.equal(ok.ok, true);
+  assert.ok(ok.items.some((i) => i.id === said.id), '合法 query 照常命中');
+  assert.equal(readFileSync(h.file, 'utf8'), before, '查询不改账');
 });

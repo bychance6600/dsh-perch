@@ -572,3 +572,118 @@ test('NOTES 加固：verifyLedger 绑定 verifyChain 实际校验过的末条哈
   assert.equal(fresh.ok, true);
   assert.deepEqual(fresh.tail, { seq: 2, root_hash: alt.tail().self_hash });
 });
+
+// ── harden-th NOTES 加固：TH-245-05（同步屏障 + 逐次观测）与 TH-245-06（匿名面实测）────────────────────────
+
+test('TH-245-05 同步屏障逐轮观测：writer 每写一次新标记，持旧 expect 的清理者随即尝试一次——60 轮里每次清理都拒绝且盘上始终是完整的最新标记', async (t) => {
+  const root = tmpRoot(t);
+  const oldMarker = markRunning({ root, pid: 4242, now: () => new Date('2026-12-20T00:00:00.000Z') });
+  const url = new URL('../../src/lifecycle.js', import.meta.url).href;
+  const iters = 60;
+  const sab = new SharedArrayBuffer(8); // arr[0]=written, arr[1]=stopped（Int32 交替屏障）
+  const code = [
+    "const { workerData, parentPort } = require('node:worker_threads');",
+    "const fs = require('node:fs'); const path = require('node:path');",
+    '(async () => {',
+    '  const life = await import(workerData.url);',
+    '  const { sab, iters, root, role } = workerData;',
+    "  const arr = new Int32Array(sab); const file = path.join(root, 'logs', 'running.json');",
+    '  const written = []; const seen = [];',
+    '  const waitUntil = (idx, target) => { for (;;) { const cur = Atomics.load(arr, idx); if (cur >= target) return; const r = Atomics.wait(arr, idx, cur, 10000); if (r === \'timed-out\') throw new Error(\'屏障超时 index=\' + idx + \' cur=\' + cur + \' target=\' + target); } };',
+    '  for (let i = 1; i <= iters; i += 1) {',
+    "    if (role === 'writer') {",
+    '      if (i > 1) waitUntil(1, i - 1); // 等上一轮清理尝试完成，再写新标记（第一轮不用等）',
+    '      written.push(life.markRunning({ root }));',
+    '      Atomics.store(arr, 0, i); Atomics.notify(arr, 0);',
+    '    } else {',
+    '      waitUntil(0, i); // 屏障：等 writer 第 i 次接管落盘后才动手清理',
+    '      const deleted = life.markCleanExit({ root, expect: workerData.expect });',
+    "      if (deleted !== false) throw new Error('第 ' + i + ' 轮旧 expect 居然删掉了标记');",
+    "      const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'));",
+    "      if (typeof onDisk.instanceId !== 'string' || typeof onDisk.pid !== 'number' || typeof onDisk.startedAt !== 'string') throw new Error('第 ' + i + ' 轮盘上不是完整标记');",
+    "      if (onDisk.instanceId === workerData.expect.instanceId) throw new Error('第 ' + i + ' 轮盘上仍是旧标记');",
+    '      seen.push(onDisk); // 逐次观测：每轮清理尝试之后立刻读盘',
+    '      Atomics.store(arr, 1, i); Atomics.notify(arr, 1);',
+    '    }',
+    '  }',
+    '  parentPort.postMessage({ n: iters, written, seen });',
+    '})().catch((e) => parentPort.postMessage({ error: String((e && e.stack) || e) }));',
+  ].join('\n');
+  const run = (role) => new Promise((resolve, reject) => {
+    const w = new Worker(code, { eval: true, workerData: { url, root, role, iters, sab, expect: oldMarker } });
+    let msg = null;
+    w.once('message', (m) => { msg = m; });
+    w.once('error', reject);
+    w.once('exit', (exitCode) => resolve({ exitCode, msg }));
+  });
+  const [writer, stopper] = await Promise.all([run('writer'), run('stopper')]);
+  for (const r of [writer, stopper]) {
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.msg && r.msg.error, undefined, `worker 不应报错：${r.msg && r.msg.error}`);
+  }
+  assert.equal(writer.msg.written.length, iters);
+  assert.equal(stopper.msg.seen.length, iters, '60 轮逐次观测都有记录');
+  // 逐轮对齐：writer 第 i 次 markRunning 写下的标记，在 stopper 第 i 次用旧 expect 清理之后，盘上原样是它。
+  assert.deepEqual(stopper.msg.seen, writer.msg.written, '每一轮清理尝试之后盘上都还是 writer 刚写下的那一个标记');
+  assert.equal(new Set(writer.msg.written.map((m) => m.instanceId)).size, iters, '每轮接管都是新实例');
+  for (const m of stopper.msg.seen) assert.notEqual(m.instanceId, oldMarker.instanceId, '旧实例标记从未在观测点回魂');
+  const onDisk = JSON.parse(readFileSync(markerPath(root), 'utf8'));
+  assert.deepEqual(onDisk, writer.msg.written[iters - 1], '终态仍是最后一个 writer 实例的标记');
+  assert.equal(markCleanExit({ root, expect: onDisk }), true, '最后接管的实例自己可以干净退出');
+  assert.equal(existsSync(markerPath(root)), false);
+  assert.equal(existsSync(`${markerPath(root)}.lock`), false, '互斥锁不残留');
+  assert.equal(existsSync(`${markerPath(root)}.lock.reap`), false, '回收守卫不残留');
+});
+
+test('TH-245-06 匿名面实测：显式未认证 peer 下只有 entry/host-compat/qq-status 三条匿名路由仍返回 200 业务体；其余 32 条 API 全部按 unauthenticated 拒绝（不执行）', async (t) => {
+  const root = tmpRoot(t);
+  const h = harness(t, govCfg(root));
+  const paths = h.routes.map((r) => String(r.path));
+  assert.equal(new Set(paths).size, paths.length, '注册路由路径唯一');
+  for (const r of h.routes) assert.equal(r.kind, 'exact', `${r.path} 必须是 exact 路由`);
+  const apiPaths = paths.filter((p) => p.startsWith('/perch/api/'));
+  assert.equal(apiPaths.length, 35, '35 条 API 路由 = 3 条匿名 + 32 条非匿名');
+  assert.deepEqual(paths.filter((p) => !apiPaths.includes(p)), ['/perch/assets'], '唯一不是 API 的注册路由是静态资产路由');
+  const nonAnonApi = apiPaths.filter((p) => !EXPECTED_ANON_ROUTES.includes(p));
+  assert.equal(nonAnonApi.length, 32);
+  // 独立锁死「匿名」清单（不来自生产）：除这三条外没有任何 API 对未认证请求给出业务成功体。
+  assert.deepEqual([...EXPECTED_ANON_ROUTES].sort(), ['/perch/api/entry', '/perch/api/host-compat', '/perch/api/qq-status']);
+
+  const callAnon = async (route) => {
+    const res = {
+      statusCode: 0, headers: {}, body: undefined,
+      setHeader(k, v) { this.headers[String(k).toLowerCase()] = v; },
+      end(c) { if (c !== undefined) this.body = String(c); },
+    };
+    await route.handler({ method: 'GET', url: route.path }, res, { authenticated: false }); // 显式未认证，不回退 config 的缺省 owner
+    let json = null; try { json = res.body ? JSON.parse(res.body) : null; } catch { json = null; }
+    return { status: res.statusCode, raw: res.body ?? '', json };
+  };
+  const answered = [];
+  for (const route of h.routes) {
+    const res = await callAnon(route);
+    const p = String(route.path);
+    if (!apiPaths.includes(p)) {
+      // 静态资产路由：匿名拿不到资产（无 id → bad-asset）；它不是匿名只读 API。
+      assert.equal(res.status, 400);
+      assert.deepEqual(res.json, { ok: false, reason: 'bad-asset' });
+      continue;
+    }
+    if (EXPECTED_ANON_ROUTES.includes(p)) {
+      assert.equal(res.status, 200, `${p} 未认证也 200`);
+      assert.ok(res.json && typeof res.json === 'object', `${p} 返回业务 JSON`);
+      assert.notEqual(res.json.reason, 'unauthenticated', `${p} 是匿名路由，不能被当未认证拒绝`);
+      if (p === '/perch/api/host-compat') assert.deepEqual(Object.keys(res.json).sort(), ['compatible', 'message', 'missing', 'ok']);
+      if (p === '/perch/api/qq-status') assert.deepEqual(Object.keys(res.json).sort(), ['ok', 'status']);
+      if (p === '/perch/api/entry') { assert.equal(res.json.ok, true); assert.equal(res.json.mode, 'first'); }
+      answered.push(p);
+      continue;
+    }
+    // 其余 32 条：全部按未认证拒绝——ownerRoute 壳回 401，reader 路回 200 + {ok:false, reason:'unauthenticated'}（既有形状）。
+    assert.equal(res.json && res.json.ok, false, `${p} 未认证不得返回成功体：${res.raw.slice(0, 80)}`);
+    assert.equal(res.json && res.json.reason, 'unauthenticated', `${p} 未认证必须被拒为 unauthenticated：${res.raw.slice(0, 80)}`);
+    assert.ok(res.status === 401 || res.status === 200, `${p} 未认证状态码口径 401（ownerRoute）或 200+unauthenticated（reader 路）`);
+  }
+  assert.deepEqual(answered.sort(), [...EXPECTED_ANON_ROUTES].sort(), '实测可匿名访问的 API 恰好三条，不多不少');
+  h.dispose();
+});
