@@ -10,7 +10,8 @@ import { closeSync, fstatSync, fsyncSync, openSync, readSync, writeSync } from '
 import { canonicalize, makeEvent, validateEvent } from './event.js';
 import { fail, isPerchError } from './errors.js';
 import { withLedgerAppendLock } from './ledgerlock.js';
-import { migrationWriteGate } from './migrationstate.js';
+import { dirname, join } from 'node:path';
+import { migrationWriteGate, bumpNewEventsCount, revertNewEventsCount, STATE_FILE } from './migrationstate.js';
 
 const NL = 0x0a;
 const TAIL_CHUNK = 8 * 1024; // tail 的读块：只从尾部往前扩，不读全量
@@ -81,8 +82,14 @@ function* iterateLines(fd) {
 /** 打开一个账本（同步 API，调用方自己保证 `file` 是绝对路径）。文件不存在就先当空账本。
  *  `lockOptions` 可选：只给 append 的跨进程锁调参 / 测试注入（timeoutMs / pollMs / staleMs / now / isPidAlive…），默认全走默认值。
  *  `migrationGuard` 可选（M3 写保护接线）：缺省 → 读 dirname(file)/migration-state.json，文件不存在则照旧可写；存在则只有 verified+selfCheckPassed===true 放行。
- *    传 false 关闭（迁移器自己的候选写入）；传函数则以其返回 {ok,why,phase} 为准（可注入）。读账本不受影响，只在 append 前拦。 */
-export function openLedger({ file, lockOptions, migrationGuard } = {}) {
+ *    传 false 关闭（迁移器自己的候选写入）；传函数则以其返回 {ok,why,phase} 为准（可注入）。读账本不受影响，只在 append 前拦。
+ *  `migrationStateFs` 可选（仅测试注入）：verified 新账 append 时回写 newEventsCount 所用的 fs 实现；缺省用 migrationGuard 对象里的 fsImpl，再缺省用真实 fs。
+ *  M3 运行时回写（newEventsCount）：写闸放行且 enforced===true、phase==='verified' 时，append 在持锁内、事件落盘【前】先原子 +1（write-ahead）：
+ *    - state 文件不存在（未迁移）→ enforced===false，一个字节都不写 state（无状态文件路径零额外开销）；
+ *    - 递增失败 → fail-closed：抛 E_LEDGER_APPEND（context.why='migration-count-sync-failed'），事件一字节不写；
+ *    - 事件写入失败 → 回退刚加的计数（best-effort）；回退失败或进程在两步之间崩溃 → 计数只会偏高（保守：禁回滚只能前滚），绝不会偏低；
+ *    - 事件账本本身不加任何字段；append 的返回/错误语义除上面新增的拒写原因外不变。 */
+export function openLedger({ file, lockOptions, migrationGuard, migrationStateFs } = {}) {
   if (typeof file !== 'string' || file === '') fail('E_BAD_ARGUMENT', 'openLedger：file 必须是账本文件的路径');
   const lockOpts = lockOptions !== null && typeof lockOptions === 'object' ? lockOptions : {};
   /** 写闸结果；永不抛（异常 → 拒写）。 */
@@ -98,6 +105,20 @@ export function openLedger({ file, lockOptions, migrationGuard } = {}) {
       const r = migrationWriteGate(file, opts);
       return r && typeof r === 'object' ? r : { ok: false, why: 'gate-failed', phase: null };
     } catch { return { ok: false, why: 'gate-failed', phase: null }; }
+  }
+
+  /** verified 新账要回写的状态文件路径：显式 {stateFile} 优先，否则同目录约定；注入函数/false 时不回写。 */
+  function counterStateFile() {
+    if (migrationGuard === false || typeof migrationGuard === 'function') return null;
+    if (migrationGuard !== null && typeof migrationGuard === 'object' && typeof migrationGuard.stateFile === 'string') return migrationGuard.stateFile;
+    return join(dirname(file), STATE_FILE);
+  }
+
+  /** 计数回写用 fs：测试注入 > 写闸 opts.fsImpl > undefined（bump 内部用真实 fs）。 */
+  function counterFs() {
+    if (migrationStateFs && typeof migrationStateFs === 'object') return migrationStateFs;
+    if (migrationGuard !== null && typeof migrationGuard === 'object' && migrationGuard.fsImpl && typeof migrationGuard.fsImpl === 'object') return migrationGuard.fsImpl;
+    return undefined;
   }
 
   /** 末条：文件不存在 / 正常 / 末行不完整（partial，绝不改文件）。 */
@@ -171,7 +192,22 @@ export function openLedger({ file, lockOptions, migrationGuard } = {}) {
       const { field, why } = problems[0];
       fail('E_BAD_ARGUMENT', `事件不合法（补哈希后）：${field} — ${why}`, { context: { field, why, problems } });
     }
-    writeLine(`${canonicalize(event)}\n`);
+    // M3 运行时回写：verified 新账在事件落盘前先把 newEventsCount 原子 +1（write-ahead；持账本追加锁内，同账本多进程串行）。
+    let bump = null;
+    if (gate.enforced === true && gate.phase === 'verified') {
+      const stateFile = counterStateFile();
+      bump = stateFile === null ? { ok: false, why: 'no-state-file' } : bumpNewEventsCount(stateFile, counterFs());
+      if (bump.ok !== true) {
+        fail('E_LEDGER_APPEND', `迁移状态 newEventsCount 回写失败，新账暂不可写：${file}`, { context: { file, why: 'migration-count-sync-failed', guard: bump.why ?? 'count-write-failed', phase: gate.phase } });
+      }
+    }
+    try {
+      writeLine(`${canonicalize(event)}\n`);
+    } catch (cause) {
+      // 账本没写成：回退刚加的计数（失败只让计数偏高 = 更保守，不掩盖原始错误）。
+      if (bump !== null && bump.ok === true) revertNewEventsCount(counterStateFile(), bump, counterFs());
+      throw cause;
+    }
     return event;
   }
 

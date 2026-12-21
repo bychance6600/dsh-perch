@@ -215,7 +215,7 @@ test('openLedger：migrationGuard 可注入（函数 / {stateFile} / false 关�
   assert.equal(okEv.seq, 1);
 });
 
-test('CLI 整链（state-dir 与账本同目录）：apply 候选写入不受阻 → committed 拒写 → selfcheck→verified 放行 → verifyChain 通过 → rollback→rollback-done 旧账权威放行写入', (t) => {
+test('CLI 整链 A（state-dir 与账本同目录）：apply 候选写入不受阻 → committed 拒写 → selfcheck→verified 放行 → 新增事件后运行时计数回写 → rollback 被 canRollback 拒（new-events-exist，只能前滚）', (t) => {
   const dir = tmp(t);
   const root = path.join(dir, 'copy'); fs.mkdirSync(root);
   const src = path.join(root, 'legacy.jsonl'); fs.writeFileSync(src, rawOf([legacyEvent('ev_a', { text: '一' }), legacyEvent('ev_b', { text: '二' })]), 'utf8');
@@ -242,18 +242,47 @@ test('CLI 整链（state-dir 与账本同目录）：apply 候选写入不受阻
   assert.equal(JSON.parse(checked.stdout).phase, 'verified');
   const written = openLedger({ file: target }).append(sample('ev_runtime_1'));
   assert.equal(written.seq, 3);
+  // 运行时回写者：verified 下 append 成功 → 同目录 state 的 newEventsCount 0 → 1（不用调用方传计数）
+  assert.equal(readPhase(path.join(root, STATE_FILE), fs).raw.newEventsCount, 1);
   const chain = openLedger({ file: target }).verifyChain();
   assert.equal(chain.ok, true, JSON.stringify(chain.problems));
   assert.equal(chain.entries, 3);
   assert.equal(readEvents(target).at(-1).body, '正文-ev_runtime_1');
-  // 回滚 → rollback-done（旧账权威）：目标账本不被同目录状态文件锁死，可继续写入
+  // 已有新增事件：rollback 被 CLI 的 canRollback 拒（new-events-exist），目标账本与相位原样；只能前滚
+  const rolled = run('rollback');
+  assert.equal(rolled.status, 1, rolled.stdout + rolled.stderr);
+  assert.deepEqual(JSON.parse(rolled.stdout), { ok: false, why: 'rollback-forbidden', detail: 'new-events-exist' });
+  assert.equal(readPhase(path.join(root, STATE_FILE), fs).phase, 'verified');
+  assert.equal(readEvents(target).length, 3);
+  assert.equal(openLedger({ file: target }).verifyChain().ok, true);
+  // 前滚：继续写新账 → seq 4、计数 2
+  const rolledForward = openLedger({ file: target }).append(sample('ev_runtime_2'));
+  assert.equal(rolledForward.seq, 4);
+  assert.equal(readPhase(path.join(root, STATE_FILE), fs).raw.newEventsCount, 2);
+});
+
+test('CLI 整链 B：verified 且零新增 → rollback 放行 → rollback-done 旧账权威可写（openLedger.append 不受阻）', (t) => {
+  const dir = tmp(t);
+  const root = path.join(dir, 'copy2'); fs.mkdirSync(root);
+  const src = path.join(root, 'legacy.jsonl'); fs.writeFileSync(src, rawOf([legacyEvent('ev_a', { text: '一' }), legacyEvent('ev_b', { text: '二' })]), 'utf8');
+  const target = path.join(root, 'events.jsonl');
+  const evalFile = path.join(root, 'eval.json'); fs.writeFileSync(evalFile, JSON.stringify(EVAL), 'utf8');
+  const run = (mode) => spawnSync(process.execPath, [cli, '--mode', mode, '--source', src, '--target', target, '--copy-root', root, '--evaluations', evalFile, '--state-dir', root], { encoding: 'utf8' });
+  const applied = run('apply');
+  assert.equal(applied.status, 0, applied.stdout + applied.stderr);
+  const checked = run('selfcheck');
+  assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  assert.equal(readPhase(path.join(root, STATE_FILE), fs).raw.newEventsCount, 0, '迁移器自己写候选不经运行时计数回写');
+  // 还没写入任何新事件：回滚允许
   const rolled = run('rollback');
   assert.equal(rolled.status, 0, rolled.stdout + rolled.stderr);
   assert.equal(JSON.parse(rolled.stdout).ok, true);
   assert.equal(readPhase(path.join(root, STATE_FILE), fs).phase, 'rollback-done');
+  // 首次迁移无旧目标 → 回滚移除了目标；旧账权威相位下重新写入不受阻、也不计数
   const reopened = openLedger({ file: target }).append(sample('ev_after_rollback'));
-  assert.equal(reopened.seq, 1); // 首次迁移无旧目标 → 回滚移除了目标；旧账权威相位下重新写入不受阻
+  assert.equal(reopened.seq, 1);
   assert.equal(reopened.body, '正文-ev_after_rollback');
+  assert.equal(readPhase(path.join(root, STATE_FILE), fs).raw.newEventsCount, 0);
   assert.equal(openLedger({ file: target }).verifyChain().ok, true);
   assert.equal(readEvents(target).length, 1);
 });

@@ -3,6 +3,7 @@
  * 纯函数 + fsImpl 注入；永不抛；不改账本数据，只管迁移过程状态。
  */
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isStr = (v) => typeof v === 'string';
@@ -121,6 +122,88 @@ export function writePhase(stateFile, fsImpl, phase, info = {}) {
     fsImpl.writeFileSync(stateFile, JSON.stringify(o), 'utf8');
     return { ok: true, state: o };
   } catch { return { ok: false, why: 'state-write-failed' }; }
+}
+
+/** 计数回写专用的临时文件名：`.newcount-<pid>-<rand>.tmp`，刻意不用 `.tmp-migrate-<pid>`（那是 ledgerimport 的残留清理口径）。 */
+function newCountTmpName(stateFile) {
+  return `${stateFile}.newcount-${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
+}
+
+/** 原子覆盖写状态文件：临时文件（wx，独占）→ fsync → rename 覆盖 → fsync 目录（POSIX）。失败清理临时文件，不碰原状态文件。永不抛。 */
+function writeStateAtomic(stateFile, fsImpl, obj) {
+  const tmp = newCountTmpName(stateFile);
+  let fd = null;
+  const canFsync = typeof fsImpl.openSync === 'function' && typeof fsImpl.fsyncSync === 'function';
+  try {
+    fsImpl.writeFileSync(tmp, JSON.stringify(obj), { encoding: 'utf8', flag: 'wx' });
+    if (canFsync) {
+      fd = fsImpl.openSync(tmp, 'r+');
+      fsImpl.fsyncSync(fd);
+      try { fsImpl.closeSync(fd); } finally { fd = null; }
+    }
+    // Windows 上目标刚被别的读者打开时 rename 可能瞬时 EPERM/EBUSY/EACCES：短暂重试几次（同 ledgerlock 的 busy 口径）。
+    let renamed = false;
+    for (let attempt = 0; attempt < 5 && !renamed; attempt += 1) {
+      try { fsImpl.renameSync(tmp, stateFile); renamed = true; } catch (cause) {
+        const code = cause && cause.code;
+        if (attempt < 4 && (code === 'EPERM' || code === 'EBUSY' || code === 'EACCES')) {
+          try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1)); } catch { /* 忽略 */ }
+          continue;
+        }
+        break;
+      }
+    }
+    if (!renamed) { try { fsImpl.unlinkSync(tmp); } catch { /* 忽略 */ } return { ok: false }; }
+    if (process.platform !== 'win32' && canFsync && typeof fsImpl.openSync === 'function') {
+      let dfd = null;
+      try { dfd = fsImpl.openSync(dirname(stateFile), 'r'); fsImpl.fsyncSync(dfd); } catch { /* 目录 fsync 尽力而为 */ } finally { if (dfd !== null) try { fsImpl.closeSync(dfd); } catch { /* 忽略 */ } }
+    }
+    return { ok: true };
+  } catch {
+    if (fd !== null) try { fsImpl.closeSync(fd); } catch { /* 忽略 */ }
+    try { fsImpl.unlinkSync(tmp); } catch { /* 忽略 */ }
+    return { ok: false };
+  }
+}
+
+/**
+ * M3 运行时回写者（ledger.append 在持账本追加锁、且写闸判定 verified 后调用）：
+ * 把同目录 migration-state.json 的 newEventsCount 原子 +1（保留 phase/at/converterVersion/selfCheckPassed 等其余字段原样）。
+ * 只有 phase==='verified' 且 selfCheckPassed===true 才动；新值 = (现有非负整数 ?? 0) + 1。
+ * 返回 { ok:true, prev, count } 或 { ok:false, why }；永不抛。写失败时原状态文件不变、临时文件清理。
+ */
+export function bumpNewEventsCount(stateFile, fsImpl = fs) {
+  try {
+    if (!isNonEmpty(stateFile) || !isObj(fsImpl) || typeof fsImpl.readFileSync !== 'function' || typeof fsImpl.writeFileSync !== 'function' || typeof fsImpl.renameSync !== 'function' || typeof fsImpl.unlinkSync !== 'function') return { ok: false, why: 'bad-args' };
+    let raw;
+    try { raw = fsImpl.readFileSync(stateFile, 'utf8'); } catch { return { ok: false, why: 'state-read-failed' }; }
+    let o;
+    try { o = JSON.parse(raw); } catch { return { ok: false, why: 'state-corrupt' }; }
+    if (!isObj(o) || o.phase !== 'verified' || o.selfCheckPassed !== true) return { ok: false, why: 'not-verified' };
+    const prev = Number.isInteger(o.newEventsCount) && o.newEventsCount >= 0 ? o.newEventsCount : 0;
+    const count = prev + 1;
+    const w = writeStateAtomic(stateFile, fsImpl, { ...o, newEventsCount: count });
+    if (w.ok !== true) return { ok: false, why: 'state-write-failed' };
+    return { ok: true, prev, count };
+  } catch { return { ok: false, why: 'bump-failed' }; }
+}
+
+/**
+ * 事件写入失败时回退刚加的计数（best-effort）：仅当状态仍是 verified 且 newEventsCount 仍等于本次写入的 count 才减回 prev。
+ * 返回 { ok:true, count } 或 { ok:false, why }；永不抛。回退失败/崩溃只会让计数偏高（保守：禁回滚、只能前滚），不会偏低。
+ */
+export function revertNewEventsCount(stateFile, written, fsImpl = fs) {
+  try {
+    if (!isNonEmpty(stateFile) || !isObj(written) || !Number.isInteger(written.count) || !Number.isInteger(written.prev) || !isObj(fsImpl)) return { ok: false, why: 'bad-args' };
+    let raw;
+    try { raw = fsImpl.readFileSync(stateFile, 'utf8'); } catch { return { ok: false, why: 'state-read-failed' }; }
+    let o;
+    try { o = JSON.parse(raw); } catch { return { ok: false, why: 'state-corrupt' }; }
+    if (!isObj(o) || o.phase !== 'verified' || o.selfCheckPassed !== true || o.newEventsCount !== written.count) return { ok: false, why: 'state-changed' };
+    const w = writeStateAtomic(stateFile, fsImpl, { ...o, newEventsCount: written.prev });
+    if (w.ok !== true) return { ok: false, why: 'state-write-failed' };
+    return { ok: true, count: written.prev };
+  } catch { return { ok: false, why: 'revert-failed' }; }
 }
 
 const LOCK_FILE = 'migration.lock';
