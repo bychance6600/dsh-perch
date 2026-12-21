@@ -138,7 +138,10 @@ test('B 站采集器：坏响应 / HTTP 错 / 超时 / JSON 非对象 / 业务�
   }
   // 超时：fetch 挂起直到 abort
   let aborted = false;
-  const hang = (_u, init) => new Promise((_res, rej) => { init.signal?.addEventListener?.('abort', () => { aborted = true; rej(new Error('aborted')); }); });
+  const hang = (_u, init) => new Promise((_res, rej) => {
+    const keepAlive = setTimeout(() => {}, 2000);
+    init.signal?.addEventListener?.('abort', () => { clearTimeout(keepAlive); aborted = true; rej(new Error('aborted')); });
+  });
   const t0 = Date.now(); const r = await mk(hang)({ source: 'bilibili', what: 'home' });
   assert.deepEqual([r.ok, r.why, aborted], [false, 'timeout', true]); assert.ok(Date.now() - t0 < 2000);
   // 永不抛：fetch 抛奇怪错误 / 返回 null
@@ -185,7 +188,10 @@ test('perchLook + B 站采集器：真实形状经 normalizeItem 归一；黑名
   const htmlLook = createBilibiliCollector({ fetchImpl: async () => ({ ok: true, status: 200, text: async () => '<html>' }) });
   r = await perchLook({ source: 'bilibili', what: 'home' }, { ...base, look: htmlLook });
   assert.deepEqual([r.ok, r.why, r.state, r.items], [false, 'collect-failed', undefined, undefined]);
-  const hangLook = createBilibiliCollector({ timeoutMs: 25, fetchImpl: (_u, init) => new Promise((_res, rej) => { init.signal?.addEventListener?.('abort', () => rej(new Error('aborted'))); }) });
+  const hangLook = createBilibiliCollector({ timeoutMs: 25, fetchImpl: (_u, init) => new Promise((_res, rej) => {
+    const keepAlive = setTimeout(() => {}, 2000);
+    init.signal?.addEventListener?.('abort', () => { clearTimeout(keepAlive); rej(new Error('aborted')); });
+  }) });
   r = await perchLook({ source: 'bilibili', what: 'home' }, { ...base, look: hangLook });
   assert.deepEqual([r.ok, r.why, r.state], [false, 'collect-failed', undefined]);
 });
