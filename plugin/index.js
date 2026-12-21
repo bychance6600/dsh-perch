@@ -19,6 +19,7 @@ import { advanceOutgoing, audienceKeyOf, outboundPoolOf, targetOfAudience } from
 import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
+import { dshMessageOf, recordDshMessage } from '../src/dshcapture.js';
 import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
 import { scanHotEntities } from '../src/hot.js';
@@ -1786,6 +1787,22 @@ function mount(ctx, config = {}) {
             const c = config || {};
             hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), now: () => new Date() });
           } catch { /* 观察者失败不抛 */ }
+        }));
+      } catch { /* 宿主没有该事件时忽略 */ }
+      // DSH-会话自动入账：绑定会话里主人的真实消息 → see/see(owner)；她的可见回复文本 → herSpeak(utterance/say her)。
+      // 只认 rooms 当前 active 绑定（isHerId），忽略系统提醒/思考/工具块；稳定 id + seen 去重，重启补收也不会重复。
+      try {
+        const dshSeen = new Set();
+        try { const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : ''; if (lf !== '') for (const e of readEvents(lf)) { if (e && typeof e.id === 'string') dshSeen.add(e.id); } } catch { /* 旧账/坏账本不挡挂载 */ }
+        add(ctx.on('session/event', (session, sessionEvent) => {
+          try {
+            const m = dshMessageOf(session, sessionEvent);
+            if (!m) return;
+            if (!isHerId(m.sessionId, config)) return;
+            const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : '';
+            if (lf === '') return;
+            recordDshMessage({ file: lf, message: m, seen: dshSeen });
+          } catch { /* 单个会话事件入账失败不影响宿主 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }
       // core-228 per-agent 收窄：只对她的 agent 调 agent.ctx.tools.restrict；禁止任何 profile/全局 scope 调 restrict。
