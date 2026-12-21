@@ -83,6 +83,81 @@ test('oracle-runner-old：--old-recall/环境变量均可，输出 {pid, results
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// core-275：旧 searchEvents 坏返回/抛错的合成冻结旧库。throws 模式把账本正文与查询原文拼进错误消息，验证 runner 不外泄。
+const badFixture = (mode) => {
+  const bodies = {
+    'null': '  return null;',
+    'undefined': '  return undefined;',
+    'missing-rows': '  return { ok: true };',
+    'rows-string': "  return { rows: 'ev_u1' };",
+    'rows-null': '  return { rows: null };',
+    'throws': "  throw new Error('冻结旧库内部错误：' + events[0].text + ' / ' + query);",
+    'empty': '  return { rows: [] };',
+  };
+  return `export function searchEvents(events, query, o = {}) {\n${bodies[mode]}\n}\n`;
+};
+
+test('oracle-runner-old 协议异常 fail-closed：null/undefined/缺 rows/rows 非数组/抛错 → exit 1 old-search-failed、不写结果不泄漏正文；合法 {rows:[]} → exit 0 零命中', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cont-badsearch-runner-'));
+  try {
+    const ledger = join(dir, 'legacy.jsonl');
+    writeFileSync(ledger, rawOf(LEGACY.slice(0, 3)), 'utf8');
+    const queries = join(dir, 'queries.json');
+    writeFileSync(queries, JSON.stringify([{ qid: 'ev_u1', query: '春天的小河' }]), 'utf8');
+    const run = (mode) => {
+      const fixture = join(dir, `old-recall-${mode}.mjs`);
+      writeFileSync(fixture, badFixture(mode), 'utf8');
+      const out = join(dir, `out-${mode}.json`);
+      const r = spawnSync(NODE, [oldRunner, '--events', ledger, '--queries', queries, '--out', out, '--old-recall', fixture], { encoding: 'utf8', env: cleanEnv() });
+      return { r, out };
+    };
+    for (const mode of ['null', 'undefined', 'missing-rows', 'rows-string', 'rows-null', 'throws']) {
+      const { r, out } = run(mode);
+      assert.equal(r.status, 1, `${mode}: status=${r.status} stderr=${r.stderr}`);
+      assert.match(r.stderr, /old-search-failed/, mode);
+      assert.equal(r.stdout, '', mode);
+      assert.equal(existsSync(out), false, `${mode} 不写结果文件（不会被当零命中结果消费）`);
+      for (const secret of ['春天的小河慢慢流过了石桥旁的柳树', '春天的小河']) {
+        assert.equal(`${r.stderr}${r.stdout}`.includes(secret), false, `${mode} 不泄漏账本正文/查询原文`);
+      }
+    }
+    // 合法空 rows：零命中、exit 0、每条 found:false refs:[]
+    const { r: rok, out: outOk } = run('empty');
+    assert.equal(rok.status, 0, rok.stderr);
+    assert.equal(rok.stdout, '');
+    const got = readJson(outOk);
+    assert.equal(got.side, 'old');
+    assert.deepEqual(got.results, [{ qid: 'ev_u1', found: false, refs: [] }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('runContinuityOracle + 执行器装配：旧 searchEvents 坏返回/抛错 → ok:false why old-runner-failed（detail 带 old-search-failed、不含正文）→ continuity unavailable、gate continuity 不通过', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cont-badsearch-oracle-'));
+  try {
+    const rawText = rawOf(LEGACY);
+    const bare = planLegacyImport({ rawText, waiveLines: [] });
+    assert.equal(bare.ok, true);
+    for (const mode of ['null', 'missing-rows', 'rows-string', 'throws']) {
+      const fixture = join(dir, `old-recall-${mode}.mjs`);
+      writeFileSync(fixture, badFixture(mode), 'utf8');
+      const co = runContinuityOracle({ rawText, migratedEvents: bare.migratedEvents, oldRecallPath: fixture, samples: 150 });
+      assert.equal(co.ok, false, mode);
+      assert.equal(co.why, 'old-runner-failed', mode);
+      assert.match(String(co.detail), /old-search-failed/, mode);
+      assert.equal(String(co.detail).includes('春天的小河'), false, `${mode} detail 不含查询原文/正文`);
+      // 复刻执行器 runLedger：co.ok=false → continuityInput 如实 unavailable；buildEvaluations 透传；gate continuity 不通过
+      const evals = buildEvaluations({ events: bare.migratedEvents, sourceEvents: bare.events.filter((e) => e.id), samples: 150, continuity: { pairedDiffs: [], unavailable: true, reason: co.why } });
+      assert.equal(evals.continuity.unavailable, true, mode);
+      assert.equal(evals.continuity.reason, 'old-runner-failed', mode);
+      assert.deepEqual(evals.continuity.pairedDiffs, [], mode);
+      const p = planLegacyImport({ rawText, waiveLines: [], evaluations: evals });
+      assert.equal(p.gate.categories.continuity, false, mode);
+      assert.equal(p.gate.pass, false, mode);
+      assert.equal(p.gate.failedCategories.includes('continuity'), true, mode);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('runContinuityOracle → buildEvaluations({continuity})：真配对结果回填，新旧分进程；不传仍 unavailable；失败如实 unavailable', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-cont-e2e-'));
   try {

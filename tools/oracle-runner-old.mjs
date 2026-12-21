@@ -7,6 +7,9 @@
 // 读域（wire/oracle-scope）：--read-scope owner → 调旧 searchEvents 前先按 src/ledgerimport.js 的迁移 audience 映射
 // 过滤 raw legacy 事件（legacyVisibleToOwner：迁移后 owner 可见的 public + owner 保留，person:<他人> 等排除），
 // 与被迁移后 readScopes:['owner'] 的新侧读域对齐；缺省 legacy-all（不过滤，保持原 raw 重放行为）。
+// 协议 fail-closed（core-275）：只有合法 `{ rows: Array }` 才算旧侧可用（`{ rows: [] }` = 合法零命中，exit 0）；
+// searchEvents 抛错、返回 null/非对象、缺 rows、rows 非数组 → 非零退出（exit 1）+ stderr 安全码 `old-search-failed: <reason>`，
+// 不写结果文件、不打印原始错误消息/账本正文/查询原文（避免被当成「旧侧零命中」误算成新侧检索改善）。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,6 +21,11 @@ for (let i = 0; i < argv.length; i += 2) { if (!argv[i].startsWith('--') || argv
 if (!opts.events || !opts.queries || !opts.out) { process.stderr.write('usage: node tools/oracle-runner-old.mjs --events F --queries Q --out R [--old-recall PATH] [--read-scope owner|legacy-all]\n'); process.exit(2); }
 const readScope = opts['read-scope'] === undefined ? 'legacy-all' : opts['read-scope'];
 if (readScope !== 'owner' && readScope !== 'legacy-all') { process.stderr.write(`bad-read-scope: ${readScope}（--read-scope 只认 owner|legacy-all）\n`); process.exit(2); }
+
+/** core-275：旧侧 search 协议异常（只带安全原因码，不带原始错误消息/账本正文）→ exit 1。 */
+class OldSearchFailed extends Error {
+  constructor(reason) { super(`old-search-failed: ${reason}`); this.name = 'OldSearchFailed'; }
+}
 
 /** 解析冻结旧 recall.js：显式参数/环境变量优先（只认给定路径），否则找本仓同级的 dsh-perch-stable。 */
 function resolveRecallFile() {
@@ -71,14 +79,29 @@ try {
   const results = [];
   for (const q of Array.isArray(queries) ? queries : []) {
     if (!q || typeof q.qid !== 'string' || typeof q.query !== 'string') continue;
-    const r = searchEvents(events, q.query, { mode: 'literal', weigh: true, limit: 5, now, solidIds: [] });
-    const rows = Array.isArray(r && r.rows) ? r.rows : [];
+    // 调旧 searchEvents：抛错只报安全码，不携带原始 message（可能夹带账本/查询正文）。
+    let r;
+    try {
+      r = searchEvents(events, q.query, { mode: 'literal', weigh: true, limit: 5, now, solidIds: [] });
+    } catch {
+      throw new OldSearchFailed('search-threw');
+    }
+    // 协议校验：合法返回必须是对象且 rows 为数组；{ rows: [] } 合法（零命中），其余一律异常。
+    let rows;
+    try {
+      if (r === null || typeof r !== 'object' || !Array.isArray(r.rows)) throw new OldSearchFailed('bad-result');
+      rows = r.rows;
+    } catch (e) {
+      if (e instanceof OldSearchFailed) throw e;
+      throw new OldSearchFailed('bad-result'); // 读 r.rows 时 getter 抛错也不外带原始 message
+    }
     const refs = rows.map((h) => h && h.id).filter((id) => typeof id === 'string');
     results.push({ qid: q.qid, found: refs.length > 0, refs });
   }
   fs.writeFileSync(opts.out, JSON.stringify({ pid: process.pid, side: 'old', readScope, eventsIn: rawEvents.length, eventsKept: events.length, results }), 'utf8');
   process.exit(0);
 } catch (e) {
-  process.stderr.write(`oracle-runner-old failed: ${e && e.message ? e.message : e}\n`);
+  if (e instanceof OldSearchFailed) process.stderr.write(`${e.message}\n`);
+  else process.stderr.write(`oracle-runner-old failed: ${e && e.message ? e.message : e}\n`);
   process.exit(1);
 }
