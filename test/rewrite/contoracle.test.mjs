@@ -91,6 +91,7 @@ const badFixture = (mode) => {
     'missing-rows': '  return { ok: true };',
     'rows-string': "  return { rows: 'ev_u1' };",
     'rows-null': '  return { rows: null };',
+    'rows-getter-throws': "  return { get rows() { throw new Error('内部错误：' + events[0].text + ' / ' + query); } };",
     'throws': "  throw new Error('冻结旧库内部错误：' + events[0].text + ' / ' + query);",
     'empty': '  return { rows: [] };',
   };
@@ -111,7 +112,7 @@ test('oracle-runner-old 协议异常 fail-closed：null/undefined/缺 rows/rows 
       const r = spawnSync(NODE, [oldRunner, '--events', ledger, '--queries', queries, '--out', out, '--old-recall', fixture], { encoding: 'utf8', env: cleanEnv() });
       return { r, out };
     };
-    for (const mode of ['null', 'undefined', 'missing-rows', 'rows-string', 'rows-null', 'throws']) {
+    for (const mode of ['null', 'undefined', 'missing-rows', 'rows-string', 'rows-null', 'rows-getter-throws', 'throws']) {
       const { r, out } = run(mode);
       assert.equal(r.status, 1, `${mode}: status=${r.status} stderr=${r.stderr}`);
       assert.match(r.stderr, /old-search-failed/, mode);
@@ -128,6 +129,53 @@ test('oracle-runner-old 协议异常 fail-closed：null/undefined/缺 rows/rows 
     const got = readJson(outOk);
     assert.equal(got.side, 'old');
     assert.deepEqual(got.results, [{ qid: 'ev_u1', found: false, refs: [] }]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// core-282：rows 是 getter，每次读计数。正常查询：首次返回合法数组、再次返回 null；异常查询：首次返回「元素 id 读取即抛错（消息拼了正文/查询）」的数组、再次返回 null。
+// 只读一次 → 正常查询照常命中；异常查询在消费阶段抛错 → 仍 exit 1 + old-search-failed、不写结果、不泄漏。若被读两次，两次都会拿到 null 走到 rows.map 抛 TypeError（无安全码）。
+const GETTER_FIXTURE = [
+  'export function searchEvents(events, query, o = {}) {',
+  '  let reads = 0;',
+  '  return {',
+  '    get rows() {',
+  '      reads += 1;',
+  "      if (query === '正常命中的查询') return reads === 1 ? [{ id: 'ev_u1' }, { id: 'ev_u2' }] : null;",
+  "      if (reads === 1) return [{ get id() { throw new Error('内部错误：' + events[0].text + ' / ' + query); } }];",
+  '      return null;',
+  '    },',
+  '  };',
+  '}',
+].join('\n');
+
+test('oracle-runner-old rows getter 只读一次（core-282）：首次数组、二次 null → 正常路径 exit 0 结果正确；消费抛错 → 仍 exit 1 old-search-failed、不写结果、不泄漏', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-cont-getter-runner-'));
+  try {
+    const ledger = join(dir, 'legacy.jsonl');
+    writeFileSync(ledger, rawOf(LEGACY.slice(0, 3)), 'utf8');
+    const fixture = join(dir, 'old-recall-getter.mjs');
+    writeFileSync(fixture, GETTER_FIXTURE, 'utf8');
+    const run = (qid, query, tag) => {
+      const qf = join(dir, `queries-${tag}.json`);
+      writeFileSync(qf, JSON.stringify([{ qid, query }]), 'utf8');
+      const out = join(dir, `out-${tag}.json`);
+      const r = spawnSync(NODE, [oldRunner, '--events', ledger, '--queries', qf, '--out', out, '--old-recall', fixture], { encoding: 'utf8', env: cleanEnv() });
+      return { r, out };
+    };
+    // 正常路径：只读一次 → 拿到首次的合法数组，照常命中 ev_u1/ev_u2
+    const ok = run('ev_u1', '正常命中的查询', 'ok');
+    assert.equal(ok.r.status, 0, ok.r.stderr);
+    assert.equal(ok.r.stdout, '');
+    assert.deepEqual(readJson(ok.out).results, [{ qid: 'ev_u1', found: true, refs: ['ev_u1', 'ev_u2'] }]);
+    // 异常路径：首次数组（元素 id 读取抛错、消息夹带正文/查询）、二次 null → 只读一次并校验同一局部数组 → 消费抛错 → exit 1 + 安全码、不写结果、不泄漏
+    const bad = run('ev_u1', '春天的小河', 'bad');
+    assert.equal(bad.r.status, 1, `status=${bad.r.status} stderr=${bad.r.stderr}`);
+    assert.match(bad.r.stderr, /old-search-failed/);
+    assert.equal(bad.r.stdout, '');
+    assert.equal(existsSync(bad.out), false, '不写结果文件');
+    for (const secret of ['春天的小河慢慢流过了石桥旁的柳树', '春天的小河', '内部错误']) {
+      assert.equal(`${bad.r.stderr}${bad.r.stdout}`.includes(secret), false, `不泄漏：${secret}`);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

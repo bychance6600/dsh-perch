@@ -10,6 +10,7 @@
 // 协议 fail-closed（core-275）：只有合法 `{ rows: Array }` 才算旧侧可用（`{ rows: [] }` = 合法零命中，exit 0）；
 // searchEvents 抛错、返回 null/非对象、缺 rows、rows 非数组 → 非零退出（exit 1）+ stderr 安全码 `old-search-failed: <reason>`，
 // 不写结果文件、不打印原始错误消息/账本正文/查询原文（避免被当成「旧侧零命中」误算成新侧检索改善）。
+// core-282：r.rows 只读一次存进局部变量，Array.isArray 校验与 rows.map 消费都用这同一份局部数组；消费阶段抛错也只报 bad-result。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -87,15 +88,23 @@ try {
       throw new OldSearchFailed('search-threw');
     }
     // 协议校验：合法返回必须是对象且 rows 为数组；{ rows: [] } 合法（零命中），其余一律异常。
+    // 只读一次 r.rows 存进局部变量，校验与消费都用这同一个局部数组（防 getter 首次返数组、再次读返回 null/抛错）。
     let rows;
     try {
-      if (r === null || typeof r !== 'object' || !Array.isArray(r.rows)) throw new OldSearchFailed('bad-result');
+      if (r === null || typeof r !== 'object') throw new OldSearchFailed('bad-result');
       rows = r.rows;
+      if (!Array.isArray(rows)) throw new OldSearchFailed('bad-result');
     } catch (e) {
       if (e instanceof OldSearchFailed) throw e;
       throw new OldSearchFailed('bad-result'); // 读 r.rows 时 getter 抛错也不外带原始 message
     }
-    const refs = rows.map((h) => h && h.id).filter((id) => typeof id === 'string');
+    // 消费阶段（元素 id getter / Proxy 等抛错）同样只报安全码，不外带可能夹带正文的原始 message。
+    let refs;
+    try {
+      refs = rows.map((h) => h && h.id).filter((id) => typeof id === 'string');
+    } catch {
+      throw new OldSearchFailed('bad-result');
+    }
     results.push({ qid: q.qid, found: refs.length > 0, refs });
   }
   fs.writeFileSync(opts.out, JSON.stringify({ pid: process.pid, side: 'old', readScope, eventsIn: rawEvents.length, eventsKept: events.length, results }), 'utf8');
