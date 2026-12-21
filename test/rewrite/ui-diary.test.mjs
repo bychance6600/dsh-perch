@@ -199,3 +199,19 @@ test('R1 静态：只走只读接口 /perch/api/diaries；不引入写接口/外
   assert.ok(body.includes('/perch/api/diaries') === false, 'DiaryView 自身不直接拼 URL，只调 api.fetchDiaries');
   assert.deepEqual([...body.matchAll(/postJson|DELETE|PATCH|PUT/g)].map((m) => m[0]), [], '只读页不写账本');
 });
+
+test('R1 真机回归：当天只有日记/think 没有 say（visible-no-speech）时，今天页仍显示日记条目与「日记 · 她」标签，不显示没开口空态', async () => {
+  const item = { id: 'd1', ts: '2026-12-21T12:00:00.000Z', type: 'think', action: 'think', source: { kind: 'her', person_id: null } };
+  const body = { id: 'd1', body: '2026年12月21日。今天是我们搬到新版里的第一天。', truncated: false, epistemic: 'fact', ts: '2026-12-21T12:00:00.000Z', source: { kind: 'her' }, diary: true };
+  const B = await boot({ items: [item], bodies: { d1: body } }, {
+    [T]: () => resJ({ ok: true, state: 'visible-no-speech', coverage: 'complete', range: { date: '2026-12-21', timeZone: 'UTC' }, items: [item] }),
+  });
+  const el = await enterToday(B);
+  const txt = text(el);
+  assert.ok(!txt.includes('有活动，但她没开口'), '有日记时不得显示没开口空态');
+  const logs = byCls(el, 'rd-log').map(text);
+  assert.equal(logs.length, 1);
+  assert.ok(logs[0].includes('日记 · 她'), logs[0]);
+  assert.ok(logs[0].includes('今天是我们搬到新版里的第一天'), logs[0]);
+  assert.ok(btn(el, '她的日记'), '今天页仍保留「她的日记」入口');
+});

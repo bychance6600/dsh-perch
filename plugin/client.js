@@ -343,11 +343,13 @@ window.__ModuleLoader__.load({
       const shownDate = (t && t.range && t.range.date) || date;
       const dayWord = date === todayStr ? '今天' : '这一天';
       let content;
+      // 她一天只写了日记、没开口说话时，今天页仍必须显示 owner 可见的日记条目（不能被 visible-no-speech 的空态吞掉）。
+      const hasDiary = !!(t && Array.isArray(t.items) && t.items.some((it) => it && typeof it.id === 'string' && view.bodies && view.bodies[it.id] && view.bodies[it.id].diary === true));
       if (view.busy) content = h('p', { className: 'perch-note rd-note' }, '正在翻' + dayWord + '的记录…');
       else if (view.denied) content = h('p', { className: 'perch-note perch-error rd-note', role: 'alert' }, DENY_TEXT);
       else if (view.fail || !t) content = h('p', { className: 'perch-note perch-error rd-note', role: 'alert' }, FAIL_TEXT);
       else if (t.state === 'no-visible') content = rdEmpty(dayWord + '没有可看的记录');
-      else if (t.state === 'visible-no-speech' && t.coverage === 'complete') content = rdEmpty(dayWord + '有活动，但她没开口');
+      else if (t.state === 'visible-no-speech' && t.coverage === 'complete' && !hasDiary) content = rdEmpty(dayWord + '有活动，但她没开口');
       else {
         const logs = [];
         for (const it of (Array.isArray(t.items) ? t.items : [])) {
