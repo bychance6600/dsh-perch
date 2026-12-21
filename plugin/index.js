@@ -61,6 +61,12 @@ import { L2_REST_SECTIONS } from '../src/l2restpresent.js';
 import { L2_WIRE_SECTIONS } from '../src/l2wirepresent.js';
 import { filterVisible } from '../src/visibility.js';
 import { queryPeriodFromConfig } from '../src/queryperiod.js';
+import { worldSettingsOf, dayAtOffset } from '../src/worldsettings.js';
+import { createWorldAutoCollector } from '../src/worldauto.js';
+import { createWorldLook } from '../src/worldlook.js';
+import { createWorldHear, createWorldPull } from '../src/worldmedia.js';
+import { createDouyinCollector } from '../src/worlddouyin.js';
+import { fileURLToPath } from 'node:url';
 export { runQueryPeriod, queryPeriodFromConfig } from '../src/queryperiod.js';
 export { loadVectorAsset } from '../src/vectorasset.js';
 import { AFFECT_TYPES } from '../src/affect.js';
@@ -707,7 +713,27 @@ function lookAudienceOf(c) {
   return { kind: 'owner', id: null };
 }
 
-function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
+/** 看世界默认运行时：真实安装没有注入 look → 用只读采集器（B 站公开只读接口走全局 fetch；抖音走本机 headless Edge/Chromium + <root>/douyin-profile）。
+ * 抖音起不来/无 profile/未登录/验证码 → 采集器返回 {ok:false}（toollook → collect-failed），绝不冒充成功。构造时不联网、不拉浏览器。 */
+function defaultWorldLookOf(c) {
+  const cfg = plainObj(c) ? c : {};
+  const fetchImpl = typeof cfg.fetchImpl === 'function' ? cfg.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
+  const douyinRoot = herRootOf(cfg);
+  // 抖音真采集只在真实世界设置（settingsRoot/config.json 或 settings.world）下启用：无设置的嵌入调用/旧单测保持旧口径（douyin → 采集失败），不意外拉本机浏览器。
+  let realSettings = false;
+  try { const w = worldSettingsOf(cfg); realSettings = w.source === 'file' || w.source === 'memory'; } catch { realSettings = false; }
+  return createWorldLook({
+    fetchImpl,
+    douyin: realSettings ? createDouyinCollector({
+      fetchImpl,
+      profileDir: douyinRoot ? path.join(douyinRoot, 'douyin-profile') : null,
+      browserPath: typeof cfg.douyinBrowserPath === 'string' ? cfg.douyinBrowserPath : '',
+      transportFactory: typeof cfg.douyinTransportFactory === 'function' ? cfg.douyinTransportFactory : undefined,
+    }) : undefined,
+  });
+}
+
+function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   const c = config || {};
   // workspaceRoot 兼容两种约定：数据根（工具按 <root>/workspace 判断越界，单测用）与真实配置里直接给 <root>/workspace 叶子目录。
   const rawWs = c.workspaceRoot ?? '.';
@@ -726,11 +752,27 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
   const pullForTool = async (url, opts) => {
     try {
       const op = opts && typeof opts.operation === 'string' ? opts.operation : 'text';
+      if (op === 'video') {
+        // world-runtime D：视频默认运行时只认真实 B 站视频（公开字幕轨 / 公开音轨转写）；其它来源明确失败，不拿 HTML 冒充看过。
+        if (hostMedia && typeof hostMedia.pullVideo === 'function') return await hostMedia.pullVideo(url, opts);
+        return { ok: false, why: 'not-configured', message: '视频拉取还没有接入' };
+      }
       if (op !== 'text') return { ok: false, why: 'not-configured', message: '视频和音频拉取还没有接入' };
       return await rt.pull(url, opts);
     } catch { return { ok: false, why: 'pull-failed', message: '现在拉不了' }; }
   };
   const reader = readerForRequest(null, c)?.reader ?? { viewer: 'guest', instanceId: 'dsh-perch' };
+  // 看世界设置：真实安装读 <settingsRoot>/config.json 的 world 组（每次调用现读 → 保存后下一次调用生效；坏文件 fail-closed）。
+  // 无 settingsRoot / settings.world 时保持旧口径：只有显式 c.worldEnabled === false 才关总闸，配额/时段/黑名单沿用调用方注入。
+  let world;
+  try { world = worldSettingsOf(c); } catch { world = { ok: false, source: 'file', worldEnabled: false, lookQuota: 0, lookWindow: undefined, lookBlacklist: { keywords: [], uploaders: [] }, lookDayLocal: false }; }
+  const worldFromSettings = world.source === 'file' || world.source === 'memory';
+  // 日期口径与叫醒运行时一致：按 config.timeZone（wakeTzOffsetMin）切日；无设置时保持旧 UTC 口径。
+  const lookDay = typeof c.lookDay === 'string' ? c.lookDay : (worldFromSettings ? dayAtOffset(Date.now(), wakeTzOffsetMin(c)) : new Date().toISOString().slice(0, 10));
+  let defaultLook = null;
+  try {
+    if (typeof c.look !== 'function') defaultLook = defaultWorldLookOf(c);
+  } catch { defaultLook = async () => ({ ok: false, why: 'not-configured' }); }
   return {
     file: c.ledgerFile,
     indexFile: c.indexFile ?? (c.ledgerFile ? c.ledgerFile + '.idem.jsonl' : ''),
@@ -744,7 +786,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
     budgetOk: c.budgetOk === true,
     send: typeof c.send === 'function' ? c.send : (payload) => hostSend(qqState, c, payload),
     pull: fn('pull', pullForTool),
-    hear: fn('hear', rt.hear),
+    hear: fn('hear', (hostMedia && typeof hostMedia.hear === 'function') ? hostMedia.hear : rt.hear),
     readFile: fn('readFile', rt.readFile),
     readBytes: fn('readBytes', rt.readBytes),
     turnId: typeof c.turnId === 'string' ? c.turnId : undefined,
@@ -768,12 +810,13 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
     onStickerUsed: typeof c.onStickerUsed === 'function' ? c.onStickerUsed : undefined,
     channelCaps: { sticker: c.capabilities?.sticker === true },
     recallTaintRefs: [],
-    look: fn('look', async () => ({ ok: false })),
+    look: fn('look', defaultLook ?? (async () => ({ ok: false, why: 'not-configured' }))),
     lookState: lookMemo ? lookMemo.state : c.lookState,
-    lookDay: typeof c.lookDay === 'string' ? c.lookDay : new Date().toISOString().slice(0, 10),
-    lookQuota: Number.isInteger(c.lookQuota) ? c.lookQuota : undefined,
-    lookWindow: c.lookWindow,
-    lookBlacklist: c.lookBlacklist,
+    lookDay,
+    worldEnabled: world.worldEnabled === false ? false : undefined,
+    lookQuota: worldFromSettings ? world.lookQuota : (Number.isInteger(c.lookQuota) ? c.lookQuota : undefined),
+    lookWindow: worldFromSettings ? world.lookWindow : c.lookWindow,
+    lookBlacklist: worldFromSettings ? world.lookBlacklist : c.lookBlacklist,
     lookSeen: lookMemo ? lookMemo.seen : (Array.isArray(c.lookSeen) ? c.lookSeen : []),
     // A1：调用方可选注入提示词片段与脱敏审计回调（perch_say 出站闸用；无则行为不变）。
     promptFragments: c.promptFragments,
@@ -841,11 +884,11 @@ function rememberContextRefs(name, result, exec, refsMemo) {
   } catch { /* 上下文快照失败不影响工具结果 */ }
 }
 
-async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo) {
+async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo, hostMedia = null) {
   try {
     const callId = exec?.callId;
     if (typeof callId !== 'string' || callId.trim() === '') return { ok: false, why: 'internal', message: '现在不能这样做' };
-    const deps = toolDeps(config, exec, qqState, lookMemo, refsMemo);
+    const deps = toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia);
     let result;
     switch (name) {
       case 'perch_remember': result = await perchRemember(args, deps); break;
@@ -1605,6 +1648,8 @@ function mount(ctx, config = {}) {
   // 依赖全注入：账本走 snapshot.readEvents / openLedger.append；agent 每次现查 her active session 的活 agent；
   // policy 每次现读设置（schedulePolicyFromSettings，坏/缺设置回落默认）；createUserMessage 只认显式注入（config.createUserMessage 或宿主 ctx.createUserMessage），
   // 拿不到就是 undefined —— runtime 自己 skip host-unavailable，不硬造 UserMessage。清理并进既有 bootstrap effect 的 disposer（不新增 effect）。
+  // 看世界共享内存态（配额/已见）：perch_look 工具与背景自主 collectWorld 共用同一份；配额由 wakeruntime 的 settleWorldScreen 统一 +1 后落回这里。
+  const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   let wake = null, wakeTimer = null;
   try {
     const wakeCfg = plainObj(config) ? config : {};
@@ -1622,6 +1667,14 @@ function mount(ctx, config = {}) {
       policy: () => { const cur = currentSettingsOf(wakeCfg); return schedulePolicyFromSettings(cur && cur.ok === true ? cur.settings : undefined); },
       agent: () => { const sid = herActiveBinding(herRootOf(wakeCfg))?.sessionId; if (!sid) return null; try { return ctx.get?.('agents')?.get(sid) ?? null; } catch { return null; } },
       createUserMessage,
+      // world-runtime E：背景自主看世界（每次 tick 现读世界设置；只有真实设置且总闸开/时段内/配额未满才采集；
+      // 成功 items 经 lookintake 写 see（world/untrusted），配额由 runtime 的 settleWorldScreen 全成功才 +1；失败不改配额不写成功）。
+      collectWorld: createWorldAutoCollector({
+        config: wakeCfg, lookMemo,
+        look: typeof wakeCfg.look === 'function' ? wakeCfg.look : (() => { try { return defaultWorldLookOf(wakeCfg); } catch { return async () => ({ ok: false, why: 'not-configured' }); } })(),
+      }),
+      worldState: () => lookMemo.state,
+      saveWorldState: (s) => { lookMemo.state = s; },
     });
     wakeTimer = setInterval(() => { void wake.tick(); }, TICK_INTERVAL_MS);
     wakeTimer?.unref?.();
@@ -1661,9 +1714,24 @@ function mount(ctx, config = {}) {
   };
   runBootstrap();
   try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); } try { if (wakeTimer !== null) { clearInterval(wakeTimer); wakeTimer = null; } } catch { /* 清理不抛 */ } try { if (wake) wake.stop(); } catch { /* 清理不抛 */ } }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
-  const lookMemo = { state: config?.lookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [] };
   // A11：上下文 refs 快照（她的会话里流过的账本事件 id）；随本实例清理，不落盘。
   const refsMemo = new Map();
+  // world-runtime D：看/听真运行时（toolDeps 的 deps.hear / deps.pull(operation:'video') 默认实现；显式 config.hear/config.pull 优先）。
+  // ffmpeg 走 resolveFfmpeg（DSH_ROOST_FFMPEG → 自带 bin/<platform>-<arch> → PATH）；ASR 走宿主 ctx.get('speechToText') 服务（resolve/transcribe）。
+  let hostMedia = null;
+  try {
+    const hc = plainObj(config) ? config : {};
+    let speechSvc = null;
+    try { speechSvc = typeof ctx.get === 'function' ? ctx.get('speechToText') : null; } catch { speechSvc = null; }
+    if (!speechSvc) { try { speechSvc = ctx.speechToText ?? null; } catch { speechSvc = null; } }
+    const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const envObj = plainObj(hc.env) ? hc.env : process.env;
+    const appDir = typeof hc.appDir === 'string' && hc.appDir !== '' ? hc.appDir : pluginRoot;
+    const getFfmpegPath = () => { try { const r = resolveFfmpeg({ env: envObj, platform: process.platform, arch: process.arch, appDir, fsImpl: hc.fsImpl }); return r && r.ok === true ? r.path : null; } catch { return null; } };
+    const fetchImpl = typeof hc.fetchImpl === 'function' ? hc.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
+    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
+    hostMedia = { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
+  } catch { hostMedia = null; }
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   let qqState = { client: null, accountId: null };
   try {
@@ -1794,7 +1862,7 @@ function mount(ctx, config = {}) {
               return blocks;
             },
           },
-          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo),
+          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo, hostMedia),
         }));
       } catch { /* 单个注册失败不挡其它 */ }
     }

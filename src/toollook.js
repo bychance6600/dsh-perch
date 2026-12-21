@@ -1,5 +1,5 @@
 /** 第 5 层 · perch_look 工具执行器（core-190）：策略前置 → deps.look → 归一/过滤/去重/限额；永不 reject/throw；不暴露配额/黑名单；失败不扣。 */
-import { SOURCE_NAMES, ROAM_ACTIONS, DAILY_ROAM_QUOTA_MAX, ROAM_MAX_ITEMS, isRoamList, filterRoamItems, settleRoam, markRisk, windowAllowed, dedupeSeen, normalizeItem, normalizeState } from './sourcepolicy.js';
+import { SOURCE_NAMES, ROAM_ACTIONS, DAILY_ROAM_QUOTA_MAX, ROAM_MAX_ITEMS, isRoamList, filterRoamItems, settleRoam, markRisk, windowAllowed, windowAllowsAt, dedupeSeen, normalizeItem, normalizeState } from './sourcepolicy.js';
 export const LOOK_WHY = Object.freeze(['bad-args', 'quota', 'window', 'risk-cooldown', 'collect-failed', 'internal']);
 const MSG = Object.freeze({ 'bad-args': '参数不对', quota: '今天先不看这些了', window: '现在先不逛了', 'risk-cooldown': '今天看不到', 'collect-failed': '这次没取到', internal: '刚才没处理好' });
 const fail = (why) => ({ ok: false, why, message: MSG[why] });
@@ -27,6 +27,10 @@ export async function perchLook(args, deps) {
     try { lookFn = deps.look; nowFn = deps.now; state = deps.lookState; win = deps.lookWindow; blacklist = deps.lookBlacklist; seen = deps.lookSeen; }
     catch { return fail('internal'); }
     if (typeof lookFn !== 'function' || typeof nowFn !== 'function') return fail('internal');
+    // 世界总闸（world settings）：关闭（或设置读坏 fail-closed）→ 一律拒绝：不采集、不扣配额、不记 see。
+    let worldOff = false;
+    try { worldOff = deps.worldEnabled === false; } catch { worldOff = true; }
+    if (worldOff) return { ok: false, why: 'world-off', message: '现在不上网' };
     let now;
     try {
       const t = nowFn();
@@ -40,7 +44,9 @@ export async function perchLook(args, deps) {
     if (roam) {
       const check = settleRoam(state, { what: a.what, ok: true, day, dailyQuota: quota, now });
       if (!check.allowed) return fail(check.why === 'risk-cooldown' ? 'risk-cooldown' : 'quota');
-      if (!windowAllowed(a.what, new Date(now).getHours(), win)) return fail('window');
+      const nd = new Date(now);
+      const minuteWin = win !== null && typeof win === 'object' && Number.isInteger(win.startMin) && Number.isInteger(win.endMin);
+      if (!(minuteWin ? windowAllowsAt(a.what, nd.getHours() * 60 + nd.getMinutes(), win) : windowAllowed(a.what, nd.getHours(), win))) return fail('window');
     }
     let res;
     try { res = await lookFn({ source: a.source, what: a.what, query: a.query, id: a.id, limit: a.limit }); } catch { return fail('collect-failed'); }

@@ -93,6 +93,18 @@ export function windowAllowed(what, hour, window) {
     return start < end ? (hour >= start && hour < end) : (hour >= start || hour < end);
   } catch { return true; }
 }
+/** 分钟精度的上网时段（世界设置的 hh:mm）：只拦逛；{startMin,endMin} 0–1439 左闭右开、跨午夜、start===end 全天；缺省/坏 window→不拦；坏 minute→false。 */
+export function windowAllowsAt(what, minute, window) {
+  try {
+    if (!isRoamList(what)) return true;
+    if (!Number.isInteger(minute) || minute < 0 || minute > 1439) return false;
+    if (window === null || typeof window !== 'object') return true;
+    const { startMin, endMin } = window;
+    if (!Number.isInteger(startMin) || !Number.isInteger(endMin) || startMin < 0 || startMin > 1439 || endMin < 0 || endMin > 1439) return true;
+    if (startMin === endMin) return true;
+    return startMin < endMin ? (minute >= startMin && minute < endMin) : (minute >= startMin || minute < endMin);
+  } catch { return true; }
+}
 function itemKey(item) {
   try {
     if (item === null || typeof item !== 'object') return null;
