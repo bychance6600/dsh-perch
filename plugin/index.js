@@ -61,6 +61,7 @@ import { L2_REST_SECTIONS } from '../src/l2restpresent.js';
 import { L2_WIRE_SECTIONS } from '../src/l2wirepresent.js';
 import { filterVisible } from '../src/visibility.js';
 import { queryPeriodFromConfig } from '../src/queryperiod.js';
+import { worldSettingsOf, localDayOf } from '../src/worldsettings.js';
 export { runQueryPeriod, queryPeriodFromConfig } from '../src/queryperiod.js';
 export { loadVectorAsset } from '../src/vectorasset.js';
 import { AFFECT_TYPES } from '../src/affect.js';
@@ -731,6 +732,12 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
     } catch { return { ok: false, why: 'pull-failed', message: '现在拉不了' }; }
   };
   const reader = readerForRequest(null, c)?.reader ?? { viewer: 'guest', instanceId: 'dsh-perch' };
+  // 看世界设置：真实安装读 <settingsRoot>/config.json 的 world 组（每次调用现读 → 保存后下一次调用生效；坏文件 fail-closed）。
+  // 无 settingsRoot / settings.world 时保持旧口径：只有显式 c.worldEnabled === false 才关总闸，配额/时段/黑名单沿用调用方注入。
+  let world;
+  try { world = worldSettingsOf(c); } catch { world = { ok: false, source: 'file', worldEnabled: false, lookQuota: 0, lookWindow: undefined, lookBlacklist: { keywords: [], uploaders: [] }, lookDayLocal: false }; }
+  const worldFromSettings = world.source === 'file' || world.source === 'memory';
+  const lookDay = typeof c.lookDay === 'string' ? c.lookDay : (worldFromSettings ? localDayOf(Date.now()) : new Date().toISOString().slice(0, 10));
   return {
     file: c.ledgerFile,
     indexFile: c.indexFile ?? (c.ledgerFile ? c.ledgerFile + '.idem.jsonl' : ''),
@@ -770,10 +777,11 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo) {
     recallTaintRefs: [],
     look: fn('look', async () => ({ ok: false })),
     lookState: lookMemo ? lookMemo.state : c.lookState,
-    lookDay: typeof c.lookDay === 'string' ? c.lookDay : new Date().toISOString().slice(0, 10),
-    lookQuota: Number.isInteger(c.lookQuota) ? c.lookQuota : undefined,
-    lookWindow: c.lookWindow,
-    lookBlacklist: c.lookBlacklist,
+    lookDay,
+    worldEnabled: world.worldEnabled === false ? false : undefined,
+    lookQuota: worldFromSettings ? world.lookQuota : (Number.isInteger(c.lookQuota) ? c.lookQuota : undefined),
+    lookWindow: worldFromSettings ? world.lookWindow : c.lookWindow,
+    lookBlacklist: worldFromSettings ? world.lookBlacklist : c.lookBlacklist,
     lookSeen: lookMemo ? lookMemo.seen : (Array.isArray(c.lookSeen) ? c.lookSeen : []),
     // A1：调用方可选注入提示词片段与脱敏审计回调（perch_say 出站闸用；无则行为不变）。
     promptFragments: c.promptFragments,

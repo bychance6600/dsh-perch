@@ -24,7 +24,7 @@ export const HEAR_VOICEPRINT_STATES = VOICEPRINT_STATES;
 const SOURCE_TYPES = ['url', 'path', 'text'];
 const WORLD = F({ kind: 'world', person_id: null });
 const OWNER = F({ kind: 'owner', person_id: null });
-const DEP_KEYS = ['file', 'toolUseId', 'capabilities', 'workspaceRoot', 'authorized', 'budgetOk', 'redirects', 'pull', 'readFile', 'readBytes', 'hear', 'resolvePath', 'now', 'recallTaintRefs'];
+const DEP_KEYS = ['file', 'toolUseId', 'capabilities', 'workspaceRoot', 'authorized', 'budgetOk', 'redirects', 'pull', 'readFile', 'readBytes', 'hear', 'resolvePath', 'now', 'recallTaintRefs', 'worldEnabled'];
 
 const err = (why, message) => ({ ok: false, why, message });
 const bad = (message = '参数不对，改对了再试') => err('bad-args', message);
@@ -134,6 +134,8 @@ export async function perchWatch(args, deps) {
     if (!a) return bad();
     const d = readDeps(deps);
     if (!d) return internal();
+    // 世界总闸关闭（world settings）：看视频一律拒绝，不拉流、不抽帧、不写 see。
+    if (d.worldEnabled === false) return denied('现在不上网');
     if (!isStr(a.url)) return bad('watch 要给 url');
     const frames = a.frames === undefined ? WATCH_FRAMES_MAX : a.frames;
     if (!intIn(frames, 1, WATCH_FRAMES_MAX)) return bad('frames 必须是 1–12 的整数');
@@ -163,6 +165,8 @@ export async function perchHear(args, deps) {
     if (!a) return bad();
     const d = readDeps(deps);
     if (!d) return internal();
+    // 世界总闸关闭（world settings）：听声音一律拒绝，不下音频、不解码、不转写、不写 see。
+    if (d.worldEnabled === false) return denied('现在不上网');
     const hasUrl = a.url !== undefined && a.url !== null;
     const hasPath = a.path !== undefined && a.path !== null;
     if (hasUrl === hasPath) return bad('path 和 url 必须恰好给一个');
