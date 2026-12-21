@@ -268,6 +268,16 @@ export function search(events, query, options = {}) {
     attempts.push('L0');
     let hits = safeCall(() => rankL0(scoped, parsed.positive, { limit: MAX, exactQuery: query }).results, []);
     if (!safeIsArray(hits)) hits = [];
+    // 否定句原文回查：拆否定后 positive 可能只剩 1 字（「你＋不是＋助手」），单字 bigram 与多字文档永不相交，
+    // positive 的 L0 误空。此时拿原始 query（含否定词）再查一次；只有整段原文命中（score ≥ EXACT_BONUS）
+    // 才接管，按 M10 同义处理（原文引用时否定词是原文的一部分，exactTop 跳过否定过滤）。
+    // 非精确命中不采用，已有非空结果路径与非原文引用的否定语义都不变。
+    if (hits.length === 0 && parsed.negated !== '') {
+      const rawHits = safeCall(() => rankL0(scoped, query, { limit: MAX, exactQuery: query }).results, []);
+      if (safeIsArray(rawHits) && rawHits.length > 0 && typeof rawHits[0]?.score === 'number' && rawHits[0].score >= EXACT_BONUS) {
+        hits = rawHits;
+      }
+    }
     // M10：整段 query 精确命中（score ≥ EXACT_BONUS）→ 跳过否定过滤：原文引用时否定词是原文的一部分，不是检索意图。
     const exactTop = hits.length > 0 && typeof hits[0]?.score === 'number' && hits[0].score >= EXACT_BONUS;
     hits = exactTop ? hits : safeCall(() => filterNegated(scoped, hits, parsed.negated), []);
