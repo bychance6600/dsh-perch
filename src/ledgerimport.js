@@ -142,7 +142,13 @@ export function classifyRef(ref) {
 export function planLegacyImport(input) {
   try {
     if (!isObj(input) || typeof input.rawText !== 'string') return { ok: false, why: 'bad-args' };
-    const { rawText, evaluations } = input; const { events, badLines } = parseLegacyLedger(rawText);
+    const { rawText, evaluations } = input; const parsed = parseLegacyLedger(rawText);
+    let events = parsed.events; const badLines = parsed.badLines;
+    // 重复 ID（旧账损坏；方案 v4：不静默跳过、不改原账）：同 id 只认第一条，后续出现的行记 badLines why:'duplicate-id' → gate data-integrity 不过、报人工；人工可用 waiveLines 豁免具体行。
+    const seenIds = new Set();
+    const dupLines = [];
+    for (const e of events) { if (seenIds.has(e.id)) dupLines.push({ line: e.line, why: 'duplicate-id' }); else seenIds.add(e.id); }
+    if (dupLines.length > 0) { const dupSet = new Set(dupLines.map((d) => d.line)); events = events.filter((e) => !dupSet.has(e.line)); badLines.push(...dupLines); badLines.sort((a, b) => a.line - b.line); }
     const sourceEventsTotal = events.length + badLines.length, lines = rawText.split('\n');
     const badByLine = new Map(badLines.map((b) => [b.line, b]));
     const waived = [], waivedIgnored = [], seenWaive = new Set();
@@ -233,6 +239,7 @@ export function applyLegacyImport({ sourceFile, targetFile, copyRoot, evaluation
     const at = stampOf(now);
     if (fsImpl.existsSync(target)) { backup = `${target}.bak-migrate-${at.replace(/[:.]/g, '-')}`; fsImpl.copyFileSync(target, backup); }
     tmp = `${target}.tmp-migrate-${process.pid}`; unlinkQuiet(fsImpl, tmp); fsImpl.mkdirSync(path.dirname(target), { recursive: true });
+    fsImpl.writeFileSync(tmp, '', 'utf8'); // 先落一个空候选：0 条事件的旧账也要有一个可 rename 的空账本（否则 rename ENOENT → io-error）
     // 迁移器自己的候选写入：写的是临时文件，不是运行时新账；由状态机（preparing→committing→committed→自检）管，不受运行时写闸拦截。
     const ledger = openLedger({ file: tmp, migrationGuard: false });
     for (const ev of plan.migratedEvents) ledger.append(ev);
