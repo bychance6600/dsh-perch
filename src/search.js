@@ -264,13 +264,15 @@ export function search(events, query, options = {}) {
   }
 
   // L0 级联：词面命中 → 否定过滤 → 去重 → 按 episode 聚合 → 可选 L1 重排。
-  if (parsed.positive !== '') {
+  // 否定标记在句首且整句都是否定片段时，拆否定后 positive 为空——这仍是带内容的查询，要进 L0 做原文回查；
+  // 无否定标记、positive 为空的查询（空串 / 纯空白 / 纯标点）照旧不进 L0。
+  if (parsed.positive !== '' || parsed.negated !== '') {
     attempts.push('L0');
     let hits = safeCall(() => rankL0(scoped, parsed.positive, { limit: MAX, exactQuery: query }).results, []);
     if (!safeIsArray(hits)) hits = [];
-    // 否定句原文回查：拆否定后 positive 可能只剩 1 字（「你＋不是＋助手」），单字 bigram 与多字文档永不相交，
-    // positive 的 L0 误空。此时拿原始 query（含否定词）再查一次；只有整段原文命中（score ≥ EXACT_BONUS）
-    // 才接管，按 M10 同义处理（原文引用时否定词是原文的一部分，exactTop 跳过否定过滤）。
+    // 否定句原文回查：拆否定后 positive 可能只剩 1 字（「你＋不是＋助手」）或被整段挖空（「不是…」在句首），
+    // 单字 bigram 与多字文档永不相交、空 positive 无从匹配，positive 的 L0 误空。此时拿原始 query（含否定词）再查一次；
+    // 只有整段原文命中（score ≥ EXACT_BONUS）才接管，按 M10 同义处理（原文引用时否定词是原文的一部分，exactTop 跳过否定过滤）。
     // 非精确命中不采用，已有非空结果路径与非原文引用的否定语义都不变。
     if (hits.length === 0 && parsed.negated !== '') {
       const rawHits = safeCall(() => rankL0(scoped, query, { limit: MAX, exactQuery: query }).results, []);

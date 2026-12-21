@@ -40,6 +40,49 @@ test('否定句原文精确引用：positive 的 L0 误空时回查原始 query�
   }
 });
 
+test('前提：句首否定标记整句成否定片段时，拆否定后 positive 为空', () => {
+  const parsed = parseQuery('不是兔子啃骨头');
+  assert.equal(parsed.positive, '');
+  assert.equal(parsed.negated, '兔子啃骨头');
+});
+
+test('整句被否定挖空（positive 为空）的原文精确引用：回查原始 query，原文事件命中且置顶', () => {
+  const events = [
+    ev(1, '今天天气不错'),
+    ev(2, '她说过：不是兔子啃骨头，是别的事。'),
+    ev(3, '兔子啃骨头'),
+  ];
+  const out = search(events, '不是兔子啃骨头');
+  assert.equal(out.abstained, false);
+  assert.equal(out.reason, null);
+  assert.deepEqual(out.layersUsed, ['L0']);
+  assert.equal(out.results[0].id, 'e2');
+  assert.equal(out.results[0].layer, 'L0');
+  assert.ok(out.results[0].score >= EXACT_BONUS, '原文引用应带 EXACT_BONUS');
+  // 原文引用时否定词是原文的一部分（与 M10 同义）：只有整段原文那条吃 EXACT_BONUS；
+  // 只含否定段、不含整段原文的 e3 即便留在尾部也是低分，不吃 bonus。
+  assert.equal(out.results.filter((hit) => hit.score >= EXACT_BONUS).length, 1);
+  for (const hit of out.results.slice(1)) assert.ok(hit.score < EXACT_BONUS);
+});
+
+test('整句被否定挖空但无原文引用：部分 bigram 重叠不触发回查接管，照旧弃答', () => {
+  const events = [ev(1, '兔子啃骨头'), ev(2, '今天天气不错')];
+  const out = search(events, '不是兔子啃骨头');
+  assert.deepEqual(out.results, []);
+  assert.equal(out.abstained, true);
+  assert.equal(out.reason, 'no-match');
+  assert.deepEqual(out.layersUsed, ['L0', 'L2']);
+});
+
+test('正部与否定片段都为空（只有否定标记本身）时不进 L0，层序照旧', () => {
+  const events = [ev(1, '今天天气不错')];
+  const out = search(events, '不是');
+  assert.deepEqual(out.results, []);
+  assert.equal(out.abstained, true);
+  assert.equal(out.reason, 'no-match');
+  assert.deepEqual(out.layersUsed, ['L2']);
+});
+
 test('无原文引用时不误报：只含否定词/只与原始 query 部分 bigram 重叠的文档都不命中', () => {
   // 含否定段「助手」的文档，以前会被否定过滤剔除；回查后也不得借原文引用名义漏出。
   const near = [ev(1, '你是助手吗'), ev(2, '助手说今天下雨'), ev(3, '今天天气不错')];
