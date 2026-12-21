@@ -3,7 +3,7 @@
 // 全部合成假号/假文本/临时账本；不连 QQ、不触模型、不真发。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
@@ -224,4 +224,162 @@ test('A11-直调 perchSay：args.refs > deps.refs > deps.contextRefs；三者都
   assert.equal(await queued(deps({ contextRefs: [] }), { to: 'owner', text: '六' }), P + '六');
   // 都没给：旧口径原样
   assert.equal(await queued(deps(), { to: 'owner', text: '七' }), '七');
+});
+
+// ── harden-th（TH-263-04）：上下文 refs 快照的边界 / 各工具分支 / group 透传 直接断言 ─────────────────────
+
+test('TH-263-04 会话上限 16 + 写时 LRU 淘汰：第 17 个会话挤掉最久未写的那个，被挤出的会话回到不确定前缀；老会话被触活后不再被挤', async (t) => {
+  const { dir, ledgerFile, indexFile } = tmp(t, 'lru');
+  const m = mount({ ledgerFile, indexFile, workspaceRoot: dir, conversation: { kind: 'owner', id: null } });
+  const S = (i) => ({ id: `her-lru-${i}` });
+  const remember = async (i, cid) => {
+    const r = await m.tool('perch_remember').execute({ text: `会话${i}写下的一句判断`, kind: 'judgment' }, herExec(cid, S(i)));
+    assert.equal(r.ok, true); assert.equal(r.written, true);
+  };
+  let sayN = 0;
+  // 返回 { sent, text }：sent 是真实 send 收到的文本，text 是本句原文；有上下文 → sent === text，被淘汰 → sent === P + text。
+  const say = async (i) => {
+    sayN += 1;
+    const text = `会话${i}的第${sayN}句`;
+    const r = await m.tool('perch_say').execute({ to: 'owner', text }, herExec('say' + sayN, S(i)));
+    assert.equal(r.outcome, 'delivered');
+    return { sent: m.calls[m.calls.length - 1].text, text };
+  };
+  const plain = async (i, why) => { const a = await say(i); assert.equal(a.sent, a.text, why); };
+  const prefixed = async (i, why) => { const a = await say(i); assert.equal(a.sent, P + a.text, why); };
+  for (let i = 1; i <= 16; i += 1) await remember(i, 'w' + i);
+  await plain(1, '16 个会话都在上限内：会话1 有上下文 → 原样');
+  await plain(16, '会话16 同样有上下文');
+
+  // 触活会话2（再写一次）：它移到最近使用端；此刻顺序 [1,3,4,...,16,2]，最旧是会话1。
+  await remember(2, 'touch-2');
+  // 第 17 个会话：上限 16 → 最久未写的会话1 被淘汰。
+  await remember(17, 'w17');
+  await prefixed(1, '会话1 的上下文已被淘汰 → 重新加不确定前缀');
+  await plain(2, '会话2 被触活过 → 仍在上下文里');
+  await plain(16, '会话16 仍在上下文里');
+  await plain(17, '新会话17 在上下文里');
+
+  // 再触活会话1：顺序变为 [3,4,...,16,2,1]（大小 16）→ 加入会话18 时被挤出的应是会话3，而不是会话1/2。
+  await remember(1, 'touch-1');
+  await remember(18, 'w18');
+  await prefixed(3, '会话3 成为最久未写的 → 被第 18 个会话挤出');
+  await plain(1, '触活后的会话1 留在窗口里');
+  await plain(2, '会话2 仍在窗口里');
+  await plain(18, '会话18 在上下文里');
+});
+
+test('TH-263-04 卸载 clear：同一挂载 dispose 后 refsMemo 被清空 → 同一会话的下一句重新加不确定前缀（挂在 apply 的 tools 清理上）', async (t) => {
+  const { dir, ledgerFile, indexFile } = tmp(t, 'clear');
+  const registered = [], calls = [], disposers = [];
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register(tool) { registered.push(tool); return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+  };
+  apply(ctx, { ledgerFile, indexFile, workspaceRoot: dir, ownerId: OWNER, conversation: { kind: 'owner', id: null }, activeConversation: { audience: { kind: 'group', id: 'focus' } }, send: async (p) => { calls.push(p); return { ok: true, confirmed: true }; } });
+  t.after(() => { for (const d of disposers.splice(0).reverse()) { try { d(); } catch { /* 清理不抛 */ } } });
+  const say = registered.find((x) => x.name === 'perch_say');
+  const remember = registered.find((x) => x.name === 'perch_remember');
+  assert.ok(say && remember);
+  assert.ok(disposers.length > 0, 'apply 注册了清理函数');
+  const S = { id: 'her-clear' };
+  assert.equal((await remember.execute({ text: '卸载前写下的一句判断', kind: 'judgment' }, herExec('cw1', S))).ok, true);
+  assert.equal((await say.execute({ to: 'owner', text: '卸载前有上下文' }, herExec('cs1', S))).outcome, 'delivered');
+  assert.equal(calls[calls.length - 1].text, '卸载前有上下文', '卸载前同一会话上下文有效');
+  // 卸载：调 apply 注册的所有清理（逆序）。
+  for (const d of disposers.splice(0).reverse()) { try { d(); } catch { /* 清理不抛 */ } }
+  assert.equal((await say.execute({ to: 'owner', text: '卸载后同会话' }, herExec('cs2', S))).outcome, 'delivered');
+  assert.equal(calls[calls.length - 1].text, P + '卸载后同会话', 'dispose 必须清空上下文快照（同一工具闭包不能还带着旧 refs）');
+});
+
+test('TH-263-04 各工具分支回填：reflect / replay / diary 的 eventId 与 read / watch / hear 的 seenId 各自进入上下文 → 同会话下一句原样；无返回 id 的失败调用不写入', async (t) => {
+  const { dir, ledgerFile, indexFile } = tmp(t, 'branches');
+  seed(ledgerFile, 'ev-seed-old', '她记得的一件旧事');
+  // 反思要有料才写：账本里放一条重料（revise + refuted），reflectionTrigger.need=true。
+  openLedger({ file: ledgerFile }).append({ id: 'ev-heavy-revise', turn_id: 'tools', type: 'revise', ts: new Date(Date.now() - 30000).toISOString(), body: '我改口了：那件事原先判断错了', tags: ['refuted'], refs: ['ev-seed-old'], source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null } });
+  const calls = [];
+  const m = mount({
+    ledgerFile, indexFile, workspaceRoot: dir, conversation: { kind: 'owner', id: null },
+    capabilities: { web: true, files: true }, budgetOk: true, authorized: true,
+    pull: async () => ({ ok: true, text: '合成字幕或网页文字' }),
+    hear: async () => ({ ok: true, text: '合成的听写文字' }),
+    send: async (p) => { calls.push(p); return { ok: true, confirmed: true }; },
+  });
+  const S = (tag) => ({ id: 'her-branch-' + tag });
+  let n = 0;
+  const ask = async (agent, assertPrefix) => {
+    n += 1;
+    const text = `分支探针第${n}句`;
+    const r = await m.tool('perch_say').execute({ to: 'owner', text }, herExec('bs' + n, agent));
+    assert.equal(r.outcome, 'delivered');
+    assert.equal(calls[calls.length - 1].text, assertPrefix ? P + text : text, `第${n}句前缀判定`);
+  };
+  const branches = [
+    ['reflect', 'perch_reflect', { text: '我想了想，那件事我确实该改口' }, 'eventId'],
+    ['replay', 'perch_replay', { text: '重演那天的事', refs: ['ev-seed-old'] }, 'eventId'],
+    ['diary', 'perch_diary', { text: '今天记一笔日记' }, 'eventId'],
+    ['read', 'perch_read', { source_type: 'text', text: '她读到的一段文字' }, 'seenId'],
+    ['watch', 'perch_watch', { url: 'https://example.invalid/video/1' }, 'seenId'],
+    ['hear', 'perch_hear', { url: 'https://example.invalid/audio/1' }, 'seenId'],
+  ];
+  for (const [tag, tool, args, idKey] of branches) {
+    const agent = S(tag);
+    await ask(agent, true); // 对照：该会话上下文为空 → 前缀
+    const r = await m.tool(tool).execute(args, herExec('b-' + tag, agent));
+    assert.equal(r.ok, true, `${tag} 应成功：${JSON.stringify(r).slice(0, 120)}`);
+    assert.equal(typeof r[idKey], 'string', `${tag} 应返回 ${idKey}`);
+    assert.ok(r[idKey].length > 0);
+    await ask(agent, false); // 该工具返回的 id 进了本会话上下文 → 原样
+    await ask(S('other-' + tag), true); // 别的会话不受影响 → 前缀
+  }
+  // 对照：无 id 可回填的失败/空调用不改变上下文：新会话调坏 diary（bad-args）→ 之后仍前缀。
+  const fresh = S('failed-diary');
+  const bad = await m.tool('perch_diary').execute({ text: '' }, herExec('b-bad', fresh));
+  assert.equal(bad.ok, false);
+  await ask(fresh, true);
+});
+
+test('TH-263-04 group 透传：带上下文 refs（有效）的群发言仍走 planDelivery——groupInput/groupPolicy 允许才发且原文不变，白名单外/缺 groupInput 一律 deferred 不发送', async (t) => {
+  const GIN = Object.freeze({ whitelisted: true, participation: 'balanced', sinceLastGroupMin: 10, groupSentToday: 0, hour: 10, sentThisRound: 0, mentionStrangers: false });
+  const { dir, ledgerFile, indexFile } = tmp(t, 'group');
+  const base = { ledgerFile, indexFile, workspaceRoot: dir, conversation: { kind: 'owner', id: null }, activeConversation: { audience: { kind: 'group', id: 'focus' } } };
+  const suppressedOf = (id) => readEvents(ledgerFile).find((e) => e.id === `${id}:intent`);
+  // ① 允许：有上下文 refs → 仍按 groupInput/groupPolicy 放行；outputCheck 有有效依据 → 原文（无前缀）。
+  const ok = mount({ ...base, groupInput: { ...GIN }, groupPolicy: { groupCooldownMin: 10 } });
+  const S = { id: 'her-group-ok' };
+  const w = await ok.tool('perch_remember').execute({ text: '她在群里想说的依据', kind: 'judgment' }, herExec('gw1', S));
+  assert.equal(w.ok, true);
+  assert.deepEqual(await ok.tool('perch_say').execute({ to: 'group', target: 'g1', text: '群里带上下文的一句话' }, herExec('gs1', S)), { ok: true, outcome: 'delivered' });
+  assert.equal(ok.calls.length, 1);
+  assert.equal(ok.calls[0].to, 'group');
+  assert.equal(ok.calls[0].text, '群里带上下文的一句话', '有上下文 refs → 不走不确定前缀；group 透传照常放行');
+  // ② 白名单外：即使上下文有有效 refs 也被 groupPolicy 判定挡住 → deferred + 不发送。
+  const no = mount({ ...base, groupInput: { ...GIN, whitelisted: false }, groupPolicy: { groupCooldownMin: 10 } });
+  const S2 = { id: 'her-group-no' };
+  await no.tool('perch_remember').execute({ text: '她又写下的依据', kind: 'judgment' }, herExec('gw2', S2));
+  assert.deepEqual(await no.tool('perch_say').execute({ to: 'group', target: 'g1', text: '白名单外不冒泡' }, herExec('gs2', S2)), { ok: true, outcome: 'deferred_by_policy' });
+  assert.equal(no.calls.length, 0);
+  assert.deepEqual(suppressedOf('gs2').tags, ['not-whitelisted'], '群里被挡时按 planDelivery 的 reason 落 suppressed');
+  // ③ 缺 groupInput：有 refs 也不能绕过群投递判定 → bad-input deferred。
+  const bare = mount({ ...base });
+  const S3 = { id: 'her-group-bare' };
+  await bare.tool('perch_remember').execute({ text: '第三条依据', kind: 'judgment' }, herExec('gw3', S3));
+  assert.deepEqual(await bare.tool('perch_say').execute({ to: 'group', target: 'g1', text: '缺会话信号不冒泡' }, herExec('gs3', S3)), { ok: true, outcome: 'deferred_by_policy' });
+  assert.equal(bare.calls.length, 0);
+  assert.deepEqual(suppressedOf('gs3').tags, ['bad-input']);
+});
+
+// 说明（TH-263-04 剩余两点，行为不可达，只能做源码锁）：
+// - 单会话 50 条窗口：outputCheck 对 refs 的唯一可观察投影是「窗口里是否至少有一个存在于账本的 id」；窗口里的 id 都是真实账本事件，
+//   挤出最旧的一条后仍非空 → 外部行为与未挤出相同。要让 50 真正可断言需在 plugin/index.js 加测试缝（本卡禁改该文件）。
+// - recall 合并 item.ids：全仓 src 里没有任何 hit.ids 生产者（仅 src/toolnotes.js:394 消费判空）→ 该分支现役不可达。
+test('TH-263-04 源码锁（行为不可观察的边界）：plugin/index.js 的上下文窗口常量仍是 50 / 16，且有裁尾与按会话淘汰循环、recall 仍读取 item.ids', () => {
+  const src = readFileSync(new URL('../../plugin/index.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('const CONTEXT_REFS_MAX = 50;'), '单会话上下文窗口上限断言为 50');
+  assert.ok(src.includes('const CONTEXT_REFS_SESSIONS_MAX = 16;'), '会话上下文快照上限断言为 16');
+  assert.ok(src.includes('while (next.length > CONTEXT_REFS_MAX) next.shift();'), '超出 50 时裁掉最旧（shift）');
+  assert.ok(src.includes('while (refsMemo.size > CONTEXT_REFS_SESSIONS_MAX) refsMemo.delete(refsMemo.keys().next().value);'), '超出 16 个会话时淘汰最久未用的（Map 头）');
+  assert.ok(src.includes("name === 'perch_recall' && Array.isArray(result.items)"), 'recall 命中条目进入上下文的入口仍在');
+  assert.ok(src.includes('if (Array.isArray(item.ids)) for (const id of item.ids)'), '合并命中的 item.ids 仍被逐个纳入上下文');
 });
