@@ -13,16 +13,29 @@
  *
  * 用法（在公开仓 rewrite 根目录）：
  *   node tools/migrate-calibrate-owner231.mjs run --ledger yunque|yunmei --role calibrate|validate
- *        [--waive-lines 763] [--inherited <derived-6.2 目录>] [--supplemental ABLATION|ROTATION] [--out F]
+ *        [--waive-lines 763] [--inherited <derived-6.2 目录>] [--supplemental ABLATION|ROTATION]
+ *        [--old-recall <冻结 dsh-perch-stable/lib/recall.js>] [--no-continuity] [--out F]
  *   node tools/migrate-calibrate-owner231.mjs compare --a yunque --b yunmei [--waive-lines 763] [--out F]
+ *
+ * wire/cont-oracle：run 默认尝试真 continuity —— 同题集（buildRetrievalSet，qid=迁移后/旧事件同 id）冻结到 OS tmp，
+ * 旧侧 tools/oracle-runner-old.mjs（冻结 6.2 searchEvents）与新侧 tools/oracle-runner-new.mjs 各起独立子进程配对，
+ * 经 src/pairedci.js 算丢失率差/配对差/单侧 95% 下界后传给 buildEvaluations({continuity})。找不到冻结旧库或 runner 失败时
+ * 如实 unavailable 并记 continuityRun.why；--no-continuity 可完全跳过（评估回到原 unavailable 口径）。不写副本/不写仓库。
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { planLegacyImport, parseLegacyLedger, LEDGER_CONVERTER_VERSION } from '../src/ledgerimport.js';
 import { reconcileSemantics } from '../src/normative.js';
-import { buildEvaluations } from '../src/migrateeval.js';
+import { buildEvaluations, buildRetrievalSet } from '../src/migrateeval.js';
+import { pairedContinuity } from '../src/pairedci.js';
 import { buildInheritedView } from '../src/inheritedview.js';
 import { commonEvents, comparePrefixOutputs } from '../src/calibration.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** 预注册 plan（core-230 落盘，team docs/迁移器v4-预注册计划-2026-12-20.json）里与判定有关的冻结值。 */
 export const PREREGISTERED = Object.freeze({
@@ -82,6 +95,85 @@ function hashStats(p) {
   }
   return { hashMatches, hashTotal, scrubbedExempt };
 }
+/** 解析冻结旧 recall.js 路径：显式参数 > 环境 DSH_OLD_RECALL_PATH / MIG_OLD_RECALL > 本仓同级 dsh-perch-stable（兼容 .worktrees）。 */
+export function resolveOldRecallFile(explicit, toolsDir = here) {
+  const env = process.env.DSH_OLD_RECALL_PATH || process.env.MIG_OLD_RECALL || '';
+  const chosen = typeof explicit === 'string' && explicit !== '' ? explicit : env;
+  const cands = chosen !== ''
+    ? [chosen]
+    : [path.resolve(toolsDir, '../../dsh-perch-stable/lib/recall.js'), path.resolve(toolsDir, '../../../dsh-perch-stable/lib/recall.js')];
+  for (const c of cands) {
+    const r = path.resolve(c);
+    for (const f of [r, path.join(r, 'recall.js'), path.join(r, 'lib', 'recall.js')]) {
+      try { if (existsSync(f) && statSync(f).isFile()) return f; } catch { /* 试下一个 */ }
+    }
+  }
+  return null;
+}
+
+/**
+ * 真 continuity 编排（wire/cont-oracle）：迁移后事件 → buildRetrievalSet 同题集（qid=事件 id，critical 分组）→ 冻结到 OS tmp；
+ * 旧侧 oracle-runner-old（冻结 6.2 searchEvents，rawText 写 tmp legacy 账本）+ 新侧 oracle-runner-new（tmp 迁移账本带 seq）分进程各跑一次；
+ * 按「qid 本身或同文别名在 refs」判 hit（与 evaluateRetrieval 同口径）→ pairedContinuity（all / critical / non-critical）。
+ * 只读入参；只写 OS tmp，finally 清理；返回汇总数字，不含正文/查询原文/事件 ID。永不抛。
+ */
+export function runContinuityOracle({ rawText, migratedEvents, oldRecallPath, samples = 150, toolsDir = here } = {}) {
+  let dir = null;
+  try {
+    if (typeof rawText !== 'string' || !Array.isArray(migratedEvents) || migratedEvents.length === 0) return { ok: false, why: 'bad-input' };
+    const recallFile = resolveOldRecallFile(oldRecallPath, toolsDir);
+    if (recallFile === null) return { ok: false, why: 'old-recall-not-found' };
+    const oldRunner = path.join(toolsDir, 'oracle-runner-old.mjs');
+    const newRunner = path.join(toolsDir, 'oracle-runner-new.mjs');
+    if (!existsSync(oldRunner) || !existsSync(newRunner)) return { ok: false, why: 'runner-missing' };
+    const set = buildRetrievalSet(migratedEvents, { samples });
+    const queries = set.queries.map((q) => ({ qid: q.id, query: q.query, critical: q.critical === true, category: q.critical === true ? 'critical' : 'non-critical' }));
+    if (queries.length === 0) return { ok: false, why: 'no-queries' };
+    dir = mkdtempSync(path.join(os.tmpdir(), 'dsh-cont-oracle-'));
+    const legacyFile = path.join(dir, 'legacy.events.jsonl');
+    const migratedFile = path.join(dir, 'migrated.events.jsonl');
+    const queriesFile = path.join(dir, 'queries.json');
+    const oldOut = path.join(dir, 'old-results.json');
+    const newOut = path.join(dir, 'new-results.json');
+    writeFileSync(legacyFile, rawText, 'utf8');
+    writeFileSync(migratedFile, migratedEvents.map((e, i) => JSON.stringify({ ...e, seq: i + 1 })).join('\n') + '\n', 'utf8');
+    writeFileSync(queriesFile, JSON.stringify(queries), 'utf8');
+    const rOld = spawnSync(process.execPath, [oldRunner, '--events', legacyFile, '--queries', queriesFile, '--out', oldOut, '--old-recall', recallFile], { encoding: 'utf8', cwd: dir, env: { ...process.env, MIG_ORACLE_SIDE: 'old' } });
+    if (rOld.status !== 0) return { ok: false, why: 'old-runner-failed', detail: String(rOld.stderr || '').slice(0, 240) };
+    const rNew = spawnSync(process.execPath, [newRunner, '--events', migratedFile, '--queries', queriesFile, '--out', newOut], { encoding: 'utf8', cwd: dir, env: { ...process.env, MIG_ORACLE_SIDE: 'new' } });
+    if (rNew.status !== 0) return { ok: false, why: 'new-runner-failed', detail: String(rNew.stderr || '').slice(0, 240) };
+    const readJson = (f) => JSON.parse(readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
+    const oldSide = readJson(oldOut), newSide = readJson(newOut);
+    if (!oldSide || !Array.isArray(oldSide.results) || !newSide || !Array.isArray(newSide.results)) return { ok: false, why: 'runner-bad-output' };
+    // 同文别名：新侧 body 相同 / 旧侧 text 相同的事件 id 集合都算命中 gold（evaluateRetrieval 的 gold-id-or-same-body 口径）。
+    const oldEvents = parseLegacyLedger(rawText).events;
+    const groupIds = (list, keyOf) => { const m = new Map(); for (const e of list) { const k = keyOf(e); if (typeof k !== 'string') continue; if (!m.has(k)) m.set(k, []); m.get(k).push(e.id); } return m; };
+    const oldByText = groupIds(oldEvents, (e) => e.text);
+    const newByBody = groupIds(migratedEvents, (e) => e.body);
+    const oldById = new Map(oldEvents.map((e) => [e.id, e]));
+    const newById = new Map(migratedEvents.map((e) => [e.id, e]));
+    const oldGold = new Map(), newGold = new Map();
+    for (const q of queries) {
+      const ot = oldById.get(q.qid)?.text;
+      oldGold.set(q.qid, typeof ot === 'string' ? (oldByText.get(ot) ?? [q.qid]) : [q.qid]);
+      const nb = newById.get(q.qid)?.body;
+      newGold.set(q.qid, typeof nb === 'string' ? (newByBody.get(nb) ?? [q.qid]) : [q.qid]);
+    }
+    const continuity = pairedContinuity({ queries, oldResults: oldSide.results, newResults: newSide.results, oldGold, newGold });
+    return {
+      ok: true, continuity,
+      meta: {
+        queryCount: queries.length, oldResultCount: oldSide.results.length, newResultCount: newSide.results.length,
+        oldPid: Number.isInteger(oldSide.pid) ? oldSide.pid : null, newPid: Number.isInteger(newSide.pid) ? newSide.pid : null, mainPid: process.pid,
+        separateProcesses: Number.isInteger(oldSide.pid) && Number.isInteger(newSide.pid) && oldSide.pid !== newSide.pid && oldSide.pid !== process.pid && newSide.pid !== process.pid,
+        oldRecallPath: recallFile, oldMode: 'literal', oldWeigh: true, limit: 5, hitRule: 'gold-id-or-same-body',
+      },
+    };
+  } catch (e) {
+    return { ok: false, why: 'continuity-oracle-failed', detail: String(e && e.message ? e.message : e).slice(0, 240) };
+  } finally { try { if (dir !== null) rmSync(dir, { recursive: true, force: true }); } catch { /* 忽略清理失败 */ } }
+}
+
 function retrievalFailures(m) {
   const out = [];
   if (!(m.recallAt5 >= 0.90)) out.push('recallAt5<0.90');
@@ -110,10 +202,18 @@ function runLedger(o) {
   const bare = planLegacyImport({ rawText, waiveLines });
   if (!bare.ok) die(`planLegacyImport failed: ${bare.why}`);
 
-  // (b) 自动评测（buildEvaluations；可选 inherited 继承视图）
+  // (b) 自动评测（buildEvaluations；可选 inherited 继承视图；wire/cont-oracle：默认跑真 continuity，失败如实 unavailable）
   let inherited = null;
   if (o.inherited) inherited = loadInherited(String(o.inherited));
-  const evals = buildEvaluations({ events: bare.migratedEvents, sourceEvents: bare.events.filter((e) => e.id), limit: 5, samples: 150, inherited });
+  let continuityInput, continuityRun;
+  if (o['no-continuity'] === true) {
+    continuityRun = { attempted: false, why: 'disabled-by-flag' };
+  } else {
+    const co = runContinuityOracle({ rawText, migratedEvents: bare.migratedEvents, oldRecallPath: typeof o['old-recall'] === 'string' ? o['old-recall'] : undefined, samples: 150 });
+    if (co.ok) { continuityInput = co.continuity; continuityRun = { attempted: true, ok: true, ...co.meta }; }
+    else { continuityInput = { pairedDiffs: [], unavailable: true, reason: co.why }; continuityRun = { attempted: true, ok: false, why: co.why, detail: co.detail ?? null }; }
+  }
+  const evals = buildEvaluations({ events: bare.migratedEvents, sourceEvents: bare.events.filter((e) => e.id), limit: 5, samples: 150, inherited, continuity: continuityInput });
   // (c) 把真实评测结果回填给 gate（与 tools/verify-copy.mjs 同口径）
   const p = planLegacyImport({ rawText, waiveLines, evaluations: evals });
   const rec = reconcileSemantics(parsed.events, p.migratedEvents);
@@ -137,6 +237,7 @@ function runLedger(o) {
     countsTowardPreregisteredVerdict: false, // 本执行器只出读数；最终判定由 lead/主人按 plan 汇总
     copy: { path: COPIES[ledger], bytes: buf.length, sha256: sha256Upper(buf), nonEmptyLines: lines.filter((l) => l.trim() !== '').length, eventsParsed: parsed.events.length, badLines: parsed.badLines, duplicateIds: ids.length - new Set(ids).size },
     waiveLines, inheritedUsed: inherited ? true : false,
+    continuityRun,
     converterVersion: p.converterVersion, converterVersionMatchesPlan: p.converterVersion === PREREGISTERED.converterVersion && LEDGER_CONVERTER_VERSION === PREREGISTERED.converterVersion,
     migration: safeSummary(p),
     bareGateCategories: bare.gate.categories,
@@ -144,7 +245,8 @@ function runLedger(o) {
     evaluations: {
       retrieval: { metrics: m, verdict: evals.retrieval.verdict, failingChecks: retrievalFailures(m), gapsCount: evals.retrieval.gaps.length },
       selfRelation: evals.selfRelation, selfRelationCounts: evals.meta.selfRelationCounts,
-      continuity: { pairedDiffsCount: evals.continuity.pairedDiffs.length, unavailable: evals.continuity.unavailable === true, reason: evals.continuity.reason },
+      continuity: { pairedDiffsCount: evals.continuity.pairedDiffs.length, unavailable: evals.continuity.unavailable === true, reason: evals.continuity.reason,
+        ...(evals.continuity.pairedDiffs.length > 0 ? { pairedDiffs: evals.continuity.pairedDiffs } : {}) },
       gapsCount: evals.gaps.length,
       inheritedCounts: evals.inherited ? evals.inherited.counts : null,
     },
@@ -179,13 +281,16 @@ function compare(a, b, waiveLines) {
   };
 }
 
-const o = parseArgs(process.argv.slice(2));
-let result;
-if (o.mode === 'run') result = runLedger(o);
-else if (o.mode === 'compare') {
-  const waiveLines = o['waive-lines'] ? String(o['waive-lines']).split(',').map(Number) : [];
-  result = compare(o.a, o.b, waiveLines);
-} else die('usage: node tools/migrate-calibrate-owner231.mjs run --ledger yunque|yunmei --role calibrate|validate [--waive-lines 763] [--inherited DIR] [--supplemental LABEL] [--out F]\n       node tools/migrate-calibrate-owner231.mjs compare --a yunque --b yunmei [--waive-lines 763] [--out F]');
-if (o.out && o.out !== true) writeFileSync(String(o.out), JSON.stringify(result, null, 2) + '\n', 'utf8');
-process.stdout.write(JSON.stringify(result, null, 1) + '\n');
-process.exit(0);
+const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (invokedDirectly) {
+  const o = parseArgs(process.argv.slice(2));
+  let result;
+  if (o.mode === 'run') result = runLedger(o);
+  else if (o.mode === 'compare') {
+    const waiveLines = o['waive-lines'] ? String(o['waive-lines']).split(',').map(Number) : [];
+    result = compare(o.a, o.b, waiveLines);
+  } else die('usage: node tools/migrate-calibrate-owner231.mjs run --ledger yunque|yunmei --role calibrate|validate [--waive-lines 763] [--inherited DIR] [--supplemental LABEL] [--old-recall PATH] [--no-continuity] [--out F]\n       node tools/migrate-calibrate-owner231.mjs compare --a yunque --b yunmei [--waive-lines 763] [--out F]');
+  if (o.out && o.out !== true) writeFileSync(String(o.out), JSON.stringify(result, null, 2) + '\n', 'utf8');
+  process.stdout.write(JSON.stringify(result, null, 1) + '\n');
+  process.exit(0);
+}

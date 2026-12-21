@@ -221,10 +221,23 @@ export function evaluateSelfRelation(events, sourceEvents, inherited) {
     return { selfRelation: { selfEvidence: false, relationEvidence: false }, counts: { classes: {}, totals: { source: 0, migrated: 0, selfSource: 0, relationSource: 0 } }, gaps: ['selfRelation：评测内部异常（未测）'] };
   }
 }
-/** 连续性：旧 6.2 系统不可在副本运行 → 配对差与 95% CI 不可得；绝不造假 pairedDiffs（空 → gate continuity false）。永不抛。 */
-export function evaluateContinuity() {
-  return { continuity: { pairedDiffs: [], unavailable: true, reason: 'old-6.2-system-not-runnable-in-copy' },
-    gaps: ['continuity：旧系统 6.2 不可在副本运行，无法做同测配对差异与 95% CI（补丁18要求）；待有旧系统可运行环境或主人裁定口径'] };
+/** 连续性：未传配对结果 → 维持旧口径（旧 6.2 系统不可在副本运行，pairedDiffs 空、unavailable true，绝不造假）。
+ * wire/cont-oracle：传入 pairedci 算好的结果（含非空 pairedDiffs）→ 如实回填 continuity；传入但不可用 → 保留其原因并记 gaps。永不抛。 */
+export function evaluateContinuity(continuityInput) {
+  try {
+    if (continuityInput === undefined) return { continuity: { pairedDiffs: [], unavailable: true, reason: 'old-6.2-system-not-runnable-in-copy' },
+      gaps: ['continuity：旧系统 6.2 不可在副本运行，无法做同测配对差异与 95% CI（补丁18要求）；待有旧系统可运行环境或主人裁定口径'] };
+    if (isObj(continuityInput) && Array.isArray(continuityInput.pairedDiffs) && continuityInput.pairedDiffs.length > 0) {
+      return { continuity: { ...continuityInput, unavailable: false }, gaps: [] };
+    }
+    if (isObj(continuityInput) && continuityInput.unavailable === true && typeof continuityInput.reason === 'string' && continuityInput.reason !== '') {
+      return { continuity: { ...continuityInput, pairedDiffs: [] }, gaps: [`continuity：配对结果不可得（${continuityInput.reason}），未得配对差与 95% CI 下界`] };
+    }
+    return { continuity: { pairedDiffs: [], unavailable: true, reason: 'continuity-input-unusable' },
+      gaps: ['continuity：传入的配对结果不可用（pairedDiffs 为空或形状不对），按未测如实记'] };
+  } catch {
+    return { continuity: { pairedDiffs: [], unavailable: true, reason: 'continuity-input-unusable' }, gaps: ['continuity：配对结果读取异常（未测）'] };
+  }
 }
 /** 旧事件 → 新事件（不写盘、不分配 seq）；waiveLines 命中的行跳过；坏转换记 problems。永不抛。 */
 export function buildMigratedEvents(sourceEvents, { waiveLines } = {}) {
@@ -273,7 +286,7 @@ export function evaluateGeneration(judged) {
     return { typeConfusionRate, evidenceFreeAssertionRate, generationMeetsThreshold, n, gaps };
   } catch { return { typeConfusionRate: null, evidenceFreeAssertionRate: null, generationMeetsThreshold: false, n: 0, gaps: ['生成型指标未测：需要答案评测 judged 样本'] }; }
 }
-/** evaluations JSON 形状（version/retrieval/selfRelation/continuity/generation/meta/gaps）；不含 query 原文/正文；可被 evaluateMigrationGate 接受。generation 未给（undefined）→ metrics 保持 null + gaps 未测；给了则回填 metrics 与 retrieval.generation（不并入 retrieval 布尔）。永不抛。 */
+/** evaluations JSON 形状（version/retrieval/selfRelation/continuity/generation/meta/gaps）；不含 query 原文/正文；可被 evaluateMigrationGate 接受。generation 未给（undefined）→ metrics 保持 null + gaps 未测；给了则回填 metrics 与 retrieval.generation（不并入 retrieval 布尔）。continuity 未给（undefined）→ 原 unavailable；给了 pairedci 结果（含非空 pairedDiffs）→ 如实回填。永不抛。 */
 /** core-221：继承视图只写 counts/filtered + 少量抽样文本（不落全量正文）。永不抛。 */
 function inheritedSummary(inherited) {
   try {
@@ -282,7 +295,7 @@ function inheritedSummary(inherited) {
       samples: { judgments: cut(v.judgments, 3), impressions: cut(v.impressions, 3), notes: cut(v.notes, 3), selfStatements: cut(v.selfStatements, 3), boundaries: cut(v.boundaries, 2), milestones: cut(v.milestones, 5) } };
   } catch { return { version: 'inherited-6.2:v1', source: 'inherited-6.2', counts: {}, filtered: {}, samples: {}, gaps: ['inherited：摘要生成异常（未测）'] }; }
 }
-export function buildEvaluations({ events, sourceEvents, limit = 5, samples = 150, abstainQueries, generation, inherited } = {}) {
+export function buildEvaluations({ events, sourceEvents, limit = 5, samples = 150, abstainQueries, generation, inherited, continuity } = {}) {
   try {
     const evs = Array.isArray(events) ? events : [];
     const set = buildRetrievalSet(evs, { samples });
@@ -296,7 +309,7 @@ export function buildEvaluations({ events, sourceEvents, limit = 5, samples = 15
       if (gen.gaps.length > 0) r.gaps.push(...gen.gaps);
     }
     const sr = evaluateSelfRelation(evs, sourceEvents, inherited);
-    const ct = evaluateContinuity();
+    const ct = evaluateContinuity(continuity); // wire/cont-oracle：不传（undefined）保持原 unavailable 行为
     const inh = inherited === undefined ? null : inheritedSummary(inherited);
     const meta = { evalVersion: EVAL_VERSION, samples: set.queries.length, critical: set.queries.filter((q) => q.critical).length,
       sourceEvents: Array.isArray(sourceEvents) ? sourceEvents.length : 0, migratedEvents: evs.length, limit, sampleNote: set.note, selfRelationCounts: sr.counts };

@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// M4 · 旧侧 oracle runner（分进程、独立入口）：只从配置的冻结 6.2 `lib/recall.js` 取 `searchEvents`，
+// 读 raw legacy 账本 + 同题集 JSON → 旧 literal（weigh=true、top5、solidIds=[]、固定 now）→ 结果 JSON。
+// 协议与 oracle-runner-new 同形：--events F --queries Q --out R；R = { pid, side:'old', results:[{qid,found,refs}] }。
+// 冻结旧库：--old-recall PATH（recall.js 文件，或其 lib 目录，或仓库根）| 环境 DSH_OLD_RECALL_PATH / MIG_OLD_RECALL |
+// 缺省找本仓同级 dsh-perch-stable/lib/recall.js（兼容主仓与 .worktrees 布局）。只读该目录，不写入。
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const argv = process.argv.slice(2); const opts = {};
+for (let i = 0; i < argv.length; i += 2) { if (!argv[i].startsWith('--') || argv[i + 1] === undefined) { process.stderr.write('bad-args\n'); process.exit(2); } opts[argv[i].slice(2)] = argv[i + 1]; }
+if (!opts.events || !opts.queries || !opts.out) { process.stderr.write('usage: node tools/oracle-runner-old.mjs --events F --queries Q --out R [--old-recall PATH]\n'); process.exit(2); }
+
+/** 解析冻结旧 recall.js：显式参数/环境变量优先（只认给定路径），否则找本仓同级的 dsh-perch-stable。 */
+function resolveRecallFile() {
+  const env = process.env.DSH_OLD_RECALL_PATH || process.env.MIG_OLD_RECALL || '';
+  const explicit = opts['old-recall'] || env;
+  const cands = explicit
+    ? [explicit]
+    : [path.resolve(here, '../../dsh-perch-stable/lib/recall.js'), path.resolve(here, '../../../dsh-perch-stable/lib/recall.js')];
+  for (const c of cands) {
+    const r = path.resolve(c);
+    for (const f of [r, path.join(r, 'recall.js'), path.join(r, 'lib', 'recall.js')]) {
+      try { if (fs.statSync(f).isFile()) return f; } catch { /* 试下一个 */ }
+    }
+  }
+  return null;
+}
+
+/** 读 raw legacy 账本：整文件 JSON 数组或 JSONL；与冻结 6.2 store.readEvents 一样跳过坏行与无 id 的行。 */
+function readLegacyEvents(file) {
+  const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  const keep = (e) => e !== null && typeof e === 'object' && !Array.isArray(e) && Boolean(e.id);
+  try { const j = JSON.parse(text); if (Array.isArray(j)) return j.filter(keep); } catch { /* JSONL */ }
+  const out = [];
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try { const e = JSON.parse(line); if (keep(e)) out.push(e); } catch { /* 跳过坏行 */ }
+  }
+  return out;
+}
+
+try {
+  const recallFile = resolveRecallFile();
+  if (recallFile === null) {
+    process.stderr.write('old-recall-not-found: 用 --old-recall 或 DSH_OLD_RECALL_PATH 指向冻结的 dsh-perch-stable/lib/recall.js\n');
+    process.exit(2);
+  }
+  const mod = await import(pathToFileURL(recallFile).href);
+  const searchEvents = mod.searchEvents;
+  if (typeof searchEvents !== 'function') {
+    process.stderr.write('old-recall-bad-module: 冻结旧 recall.js 缺少 searchEvents 导出\n');
+    process.exit(2);
+  }
+  const events = readLegacyEvents(opts.events);
+  const queries = JSON.parse(fs.readFileSync(opts.queries, 'utf8').replace(/^\uFEFF/, ''));
+  // 确定性重放时钟：账本最大 ts + 1 天（literal 不用新鲜度；仅让 rows 的 ago 等字段不随挂钟漂）。
+  let now = 0;
+  for (const ev of events) { const ts = Date.parse(ev && ev.ts); if (Number.isFinite(ts) && ts > now) now = ts; }
+  now += 86400000;
+  const results = [];
+  for (const q of Array.isArray(queries) ? queries : []) {
+    if (!q || typeof q.qid !== 'string' || typeof q.query !== 'string') continue;
+    const r = searchEvents(events, q.query, { mode: 'literal', weigh: true, limit: 5, now, solidIds: [] });
+    const rows = Array.isArray(r && r.rows) ? r.rows : [];
+    const refs = rows.map((h) => h && h.id).filter((id) => typeof id === 'string');
+    results.push({ qid: q.qid, found: refs.length > 0, refs });
+  }
+  fs.writeFileSync(opts.out, JSON.stringify({ pid: process.pid, side: 'old', results }), 'utf8');
+  process.exit(0);
+} catch (e) {
+  process.stderr.write(`oracle-runner-old failed: ${e && e.message ? e.message : e}\n`);
+  process.exit(1);
+}

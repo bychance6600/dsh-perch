@@ -3,7 +3,7 @@
 //   node tools/migrate-oracle.mjs --mode queries --events F --out Q [--limit N]
 //   node tools/migrate-oracle.mjs --mode run --queries Q --old-runner SCRIPT --new-runner SCRIPT --old-events F --new-events F --out REPORT
 // 两侧 runner 各起一个独立 node 子进程（不共享库/内存），协议：--events F --queries Q --out R；R = {pid, results:[{qid,found,refs,leak?,expectedAbstain?}]}。
-// 旧侧冻结 6.2 重放器不在本仓：--old-runner 必须由 owner 侧提供适配脚本（缺失即报 old-runner-required，不造假）。新侧内置 tools/oracle-runner-new.mjs。
+// 旧侧冻结 6.2 重放器不在本仓默认路径：--old-runner 必须由调用方显式指定（可传 tools/oracle-runner-old.mjs 并配置冻结旧库；缺失即报 old-runner-required，不造假）。新侧内置 tools/oracle-runner-new.mjs。
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -40,7 +40,7 @@ if (opts.mode === 'queries') {
 if (opts.mode === 'run') {
   if (!opts.queries || !opts['old-runner'] || !opts['new-runner'] || !opts['old-events'] || !opts['new-events'] || !opts.out) bail(2, 'usage: --mode run --queries Q --old-runner S --new-runner S --old-events F --new-events F --out REPORT');
   const oldRunner = path.resolve(opts['old-runner']);
-  if (!fs.existsSync(oldRunner)) { console.log(JSON.stringify({ ok: false, why: 'old-runner-required', note: '冻结 6.2 重放器适配脚本不在本仓，需 owner 侧提供 --old-runner' })); process.exit(2); }
+  if (!fs.existsSync(oldRunner)) { console.log(JSON.stringify({ ok: false, why: 'old-runner-required', note: '冻结 6.2 重放器适配脚本需显式指定 --old-runner（可用 tools/oracle-runner-old.mjs 并配置冻结旧库）' })); process.exit(2); }
   const newRunner = path.resolve(opts['new-runner'] ?? path.join(here, 'oracle-runner-new.mjs'));
   if (!fs.existsSync(newRunner)) bail(2, 'new-runner-missing');
   const dir = path.dirname(path.resolve(opts.out));
