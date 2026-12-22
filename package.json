@@ -1,0 +1,90 @@
+{
+  "name": "dsh-perch",
+  "version": "1.1.0",
+  "description": "养一只会自己长大的她：没有人格设置，人格只能通过事件流长出来；她在 QQ 里跟人说话，自己刷 B 站看东西，记住在外面遇到的人。四阶段走完才有立场。",
+  "type": "module",
+  "main": "plugin/index.js",
+  "exports": {
+    ".": "./plugin/index.js",
+    "./client": "./plugin/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "plugin",
+    "src",
+    "cordis.patch.yml",
+    "bin",
+    "media",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "NOTICE.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node tools/test-rewrite.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-workspace"]
+    },
+    "marketplace": {
+      "profiles": ["desktop", "web"],
+      "requiresBuildApproval": false,
+      "requiresRestart": true,
+      "manualSteps": false
+    },
+    "compatibility": {
+      "dsh": ">=0.2.0-rc.1",
+      "dshReleases": {
+        "0.2.0-rc.1": "unknown",
+        "0.2.0-rc.2": "unknown",
+        "0.2.1-rc.1": "unknown",
+        "0.2.1-rc.2": "compatible",
+        "0.2.1-rc.3": "compatible",
+        "0.2.1-rc.4": "unknown",
+        "0.2.1-rc.5": "unknown",
+        "0.2.2-alpha.2": "unknown"
+      },
+      "profiles": [
+        "desktop",
+        "web",
+        "headless"
+      ]
+    }
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "agent",
+    "pet",
+    "qq",
+    "bilibili",
+    "douyin",
+    "memory",
+    "persona"
+  ],
+  "author": "bychance6600",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bychance6600/dsh-perch.git"
+  },
+  "homepage": "https://github.com/bychance6600/dsh-perch#readme",
+  "bugs": {
+    "url": "https://github.com/bychance6600/dsh-perch/issues"
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.0-rc.1"
+  },
+  "dependencies": {},
+  "peerDependencies": {},
+  "devDependencies": {}
+}

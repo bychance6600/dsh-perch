@@ -1,0 +1,48 @@
+# 发布结界（第二道闸）：npm 包内容的主闸是 package.json 的 `files` 白名单；
+# 这里再挡一层——白名单目录里若混进本地残留/旧 0.6.x 文件，也不进包。
+# 注意：README* / LICENSE* / package.json 由 npm 始终带入，不受本文件影响。
+
+# —— 旧 0.6.x 实现 / 工具链 / 子包：不进 v1.0.0 的 rewrite 包 ——
+/lib/
+/tools/
+/packages/
+/install.ps1
+/AGENTS.md
+
+# —— 测试 / 内部文档 / 样例 / CI：只在仓库里 ——
+/test/
+/docs/
+/samples/
+/.github/
+/CLA.md
+/CONTRIBUTING.md
+/screenshots.json
+/index.html
+/probe-*.mjs
+/probe-*.local.mjs
+/peek-sessions.mjs
+/HANDOFF.md
+
+# —— 依赖 / 打包产物 / 运行时调试残留 ——
+node_modules/
+*.tgz
+*.tar.gz
+*.log
+*.out
+*.err
+npm-debug.log*
+pnpm-debug.log*
+.ffmpeg-setup-tmp/
+
+# —— 本机状态（cookie / 配置 / 本地开关）——绝不进包 ——
+/owner.json
+/config.json
+/.dev
+/.tmp-plugins.json
+/.vscode/
+/.idea/
+
+# —— 系统垃圾文件 ——
+.DS_Store
+Thumbs.db
+desktop.ini

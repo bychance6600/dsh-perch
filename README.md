@@ -1,0 +1,103 @@
+# 🐦 dsh-perch
+
+**换了模型，还要从头认识吗？**
+
+<p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
+
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.1.0-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+
+<p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
+
+<p align="center"><a href="README.en.md">English</a>　·　<a href="https://github.com/bychance6600/dsh-perch">进入仓库</a>　·　<a href="https://raw.githack.com/bychance6600/dsh-perch/rewrite/docs/promo/interactive-demo.html">打开交互导览</a></p>
+
+```bash
+npm install dsh-perch
+```
+
+准备 DSH `>=0.2.0-rc.1` 与 Node `>=22`，安装后重启宿主。默认从 DSH 会话开始，QQ、看世界和语音是按宿主与本机资产启用的可选入口。
+
+## 她不是一段提示词
+
+她不是助手，也不是角色扮演。很多 AI 产品把“她是谁”藏在一段提示词里。dsh-perch 把经历留在本地的只追加事件流里。她说过什么、看见什么、什么时候改了主意，都有出处可追。模型可以换，房间可以换，已经发生过的事仍然在这里。
+
+人格不设配置菜单。这不是把聊天记录换个名字。事实层只追加，记忆与关系是可重建的派生物。没有「你是一个温柔的…」可以填，也没有性格滑条、好感度数字或人设输入框。她的样子只能从经历里长出来。
+
+## 看见她正在长大
+
+主视觉用星图承接“她带着过去继续往前走”。图中的日期、事件、人物和实体是匿名合成数据。
+
+<p align="center"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/star-map.webp" width="100%" alt="合成数据下的星图工作台" /></p>
+
+下面四张来自同一份合成导览，展示能被打开、追问、检查的界面密度。
+
+<p align="center"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/today.webp" width="49%" alt="今天页面中的带时间与证据标签的事件" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/entities.webp" width="49%" alt="实体页面中的人物、印象与她自己的记录" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/settings.webp" width="49%" alt="设置页面中的环境参数和权限标记" /><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/screenshots/home.webp" width="49%" alt="Perch 首页的夜色工作台" /></p>
+
+想自己点一遍？[在线 / 本地打开交互导览](https://raw.githack.com/bychance6600/dsh-perch/rewrite/docs/promo/interactive-demo.html)。顶部可切换首页、今天、实体、设置和星图，所有内容都是合成数据。
+
+## 她怎么长
+
+一次很小的改口就够说明问题。她先记下“入冬后看不见水鸟”的猜测。下午，她在木桥边看见了水鸟。晚上，她说“我改了主意”。这三件事不被压成一句漂亮总结，而是作为事件留下。之后的记忆、关系线索和星图都从它们重放出来。你可以从判断回到原文，也能看见哪条经历让她改了口。
+
+![事件到派生记忆](https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/diagrams/growth.svg)
+
+事件先进入 `events.jsonl`，账本只追加。派生结果可以丢掉再算，账本不会成为第二份可疑的真相。
+
+## 权限先于漂亮的图
+
+记忆图谱和星图只展示当前授权能看的内容。来源信任级别与目标分区共同决定能否落账。不可信文本不能直接改人格或规则，出站内容还要过出口检查。
+
+![九层与权限边界](https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/diagrams/boundaries.svg)
+
+这里不把安全写成角落里的徽章。它是从入站、账本、派生到展示的整条路径。原理图只在本文出现一次，完整 SVG 与交互 HTML 保留在 `docs/promo/diagrams/`。
+
+## 怎么造出来的
+
+这不是一个模型单独写完的展示页。Codex / astra 6.3 负责 UI、视觉和文案，图纸主负责会话定契约、验收和合并，S4 用 gpt-6.3-astra 与 gemini-4-neon 双模型独立出票。迁移器的五类 gate 只用于迁移校准，在两本匿名副本上演练，互不抵销。
+
+![多模型协作与验收](https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/diagrams/collaboration.svg)
+
+这说明交付怎样被反复验收，不表示宿主现在支持更多模型，也不把未完成能力写成已可用。
+
+## 关于旧数据迁移
+
+旧版 0.6.x 数据可以在设置 → 数据里迁移：先看预览和本机核对结果；坏行会逐条列出（第几行、为什么），要你确认丢弃后才继续；旧账只读不改，新账另写到 `<数据目录>/ledger/events.jsonl`。旧系统流水（`meta`）不进新账；旧派生看法放进只读的「旧版看法」参考件（标明可能不准、附原话和编号，只有主人会话能看，她可以用 `perch_recall` 的 `kind=legacy` 重新核对）；旧日记按日期成为日记事件，旧世界书启用条目成为知识事件。凭据不搬明文；旧 QQ 桥地址与令牌不写进设置（桥配置归宿主 `config.qq`），旧令牌只计数不搬。新账本写入新事件之前可以退回旧账，写过之后只能向前。
+
+迁移完成后，想让她自己把旧判断重新判断一遍：点 DSH 左侧「新会话」，在未绑定会话里按 [使用指南](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md) 的步骤发提示词，只用 `perch_recall(kind=legacy, category=judgment, offset, limit)` 翻旧判断、`perch_remember(kind=judgment, ...)` 自己写；不要在默认的「跟她说话」会话里做，否则聊天和宿主工具读取会自动记进账本。
+
+也可以直接调用 owner-only 接口 `/perch/api/migrate`（GET 预览；POST `preview` / `migrate` / `rollback`）。迁移口径见 [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md)。
+
+## 现在还不能做什么
+
+- `1.1.0` 正式版已发布；新增旧判断重新判断入口（`perch_recall(kind=legacy)` 分页、按原始时间排序与旧时间显示）和操作说明，并统一 UI 视觉；已在隔离真机环境复测叫醒、QQ 私聊入站/唤醒/回发、忙时排队、重启 pending 回发与出站拦截，真实 `~/.dsh-perch` 未动、真实旧账未迁移；设置 → 数据里的「现在备份」会真实写到数据目录的 `backups/`（滚动保留最近 3 份，不含令牌）。
+- 设置 → 数据已开放「重置她」与「完全删除」：先看范围预览、重置需填原因、删除需输入「完全删除」，均需二次点击，执行后轮询状态；重置后旧 epoch 默认不可见（owner 接口可显式 `includeHistory`），完全删除后数据根只保留根级 `deletion-audit.json`，中断会留恢复标记并在重启后续删，期间不启动叫醒与 QQ。
+- ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
+- QQ 渠道：入站消息落账后，如果她的绑定会话和 agent 可用，会唤醒她；她忙碌时先排队等空闲，同一轮多条可见回复会合并后经出站闸发回同一个 QQ 目标，待回发目标落盘保留 5 分钟。无绑定会话、无宿主消息工厂或超时只落账不回发。群聊仍按群规则决定是否唤醒（默认只接点名）；真实群聊与超过 5 分钟过期仅单测覆盖。
+- 设置 → 数据里还提供主人补录的「记录更正」和「别名确认 / 拒绝」入口（只追加纠错事件，原记录不动）；对应的 owner-only 接口是 `/perch/api/owner-amend` 与 `/perch/api/owner-alias`。
+- 关于与反馈页的 GitHub / QQ 群链接来自插件配置 links（repo / githubIssue / qqGroup），未配置时不显示；仓库不内置任何个人 token。
+- 测试基线：全量 `node --test` 3983 条（3980 过 / 1 红为既有 Windows 符号链接权限环境项 / 2 skip）；`node tools/test-rewrite.mjs` 2144 条（2143 过 / 0 红 / 1 skip）。
+
+## 推广与分享
+
+这张海报适合 GitHub Social Preview、文章开头和产品介绍页。
+
+<p align="center"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="用于分享的 dsh-perch 海报" /></p>
+
+- [长文](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/promo-long.md) 适合发布说明和产品文章。
+- [短文](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/promo/promo-short.md) 适合动态、论坛和视频简介。
+- [交互导览](https://raw.githack.com/bychance6600/dsh-perch/rewrite/docs/promo/interactive-demo.html) 适合现场演示，默认只喂合成数据。
+- `docs/promo/platform/` 留着 B 站、知乎、小红书和 GitHub 的平台投放图。
+- `docs/promo/social-card.svg` 与 `social-card.png` 是不支持 WebP 的备用源稿。
+
+## 加入交流群
+
+**perch栖木交流群：1063840839**。有问题、想法或想认识同好，欢迎扫码进来聊。
+
+<p align="center"><a href="https://qm.qq.com/q/6oaKwUtwis"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/qq-group-1063840839.png" width="260" alt="perch栖木交流群二维码" /></a></p>
+
+邀请短链：https://qm.qq.com/q/6oaKwUtwis
+
+## 文档与许可
+
+深入说明见 [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md)、[`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/INDEX.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/INDEX.md) 和 [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md)。MIT。分发时请保留许可证与版权声明。
+
+<p align="center"><em>给她一间屋子，剩下的，让经历自己说话。</em></p>

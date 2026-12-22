@@ -1,0 +1,85 @@
+name: test
+
+# 默认测试口径只跑 rewrite 套件（test/rewrite/*.test.mjs）：npm test → tools/test-rewrite.mjs 自己枚举文件后交给 `node --test`。
+# 仓库只保留重写后的 test/rewrite/*.test.mjs；旧 0.6.x 代码与顶层测试已清理（git 历史/旧 tag 仍可查）。
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+
+      # 这个项目零依赖，没有 install 步骤——少一步就少一处会因为 lockfile 漂移而失败。
+      - name: 确认零依赖
+        run: node -e "const p=require('./package.json');for(const k of ['dependencies','devDependencies','peerDependencies'])if(p[k]&&Object.keys(p[k]).length)throw new Error(k+' 不是空的');console.log('零依赖 OK')"
+
+      - name: 跑 rewrite 套件（npm test → tools/test-rewrite.mjs）
+        shell: bash
+        run: |
+          set -o pipefail
+          if npm test 2>&1 | tee test.log; then
+            exit 0
+          fi
+          # 日志要登录才能看；把失败的用例名做成注解，公开页也能读到。
+          grep -E '^✖' test.log | head -40 | while IFS= read -r line; do
+            echo "::error title=CI 测试失败::$line"
+          done
+          exit 1
+
+
+  # Windows 单独跑一轮：路径归一化、chmod 语义、ffmpeg 探测在这边和 Linux 不一样，
+  # 而这些正是这个插件最容易出问题的地方。
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: 跑 rewrite 套件（npm test → tools/test-rewrite.mjs）
+        shell: bash
+        run: |
+          set -o pipefail
+          if npm test 2>&1 | tee test.log; then
+            exit 0
+          fi
+          # 日志要登录才能看；把失败的用例名做成注解，公开页也能读到。
+          grep -E '^✖' test.log | head -40 | while IFS= read -r line; do
+            echo "::error title=CI 测试失败::$line"
+          done
+          exit 1
+
+  # main 分支保护仍要求 forget-cache 检查；保留旧版路由缓存测试的独立 job 让必需检查可满足。
+  forget-cache:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: 路由 60 秒缓存（deriveSelf 只调一次）
+        env:
+          DSH_ACCEPTANCE_MODULE_MOCKS: '1'
+        run: node --experimental-test-module-mocks --test test/router-forget-cache.test.mjs

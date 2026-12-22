@@ -1,0 +1,2288 @@
+import { continueEntry } from '../src/continueentry.js';
+import { readEvents } from '../src/snapshot.js';
+import { currentEpochEvents, historyEpochEvents } from '../src/epochview.js';
+import { readToday } from '../src/dayread.js';
+import { readBodies } from '../src/readbodies.js';
+import { readDiaries, DIARY_READ_MAX_LIMIT } from '../src/diaryread.js';
+import { readOverview, readOverviewSearch, readRevisions, readSources, readMemoryStatus } from '../src/readquery.js';
+import { readCatalog, resolveCatalogRef } from '../src/catalogmap.js';
+import { readGraphDisplay } from '../src/graphdisplay.js';
+import path from 'node:path';
+import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync, renameSync, unlinkSync, rmSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { aliasTable } from '../src/indexing.js';
+import { indexProposalProblems, proposalUsage, indexCorrections, aliasProposalEvents } from '../src/indexowner.js';
+import { ALLOWED_HOST_TOOLS, PERCH_TOOLS, DEFAULT_CAPABILITIES, visibleHostTools } from '../src/toolsurface.js';
+import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
+import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
+import { perchSay, perchSticker, guardOutgoingText, reportOutboundAudit } from '../src/toolsay.js';
+import { advanceOutgoing, audienceKeyOf, outboundPoolOf, targetOfAudience } from '../src/outboundwire.js';
+import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
+import { perchLook } from '../src/toollook.js';
+import { hostSeeRecord } from '../src/hostsee.js';
+import { dshMessageOf, recordDshMessage } from '../src/dshcapture.js';
+import { createOneBotClient } from '../src/qqclient.js';
+import { ingestInbound } from '../src/inboundflow.js';
+import { createQqWaker } from '../src/qqwake.js';
+import { scanHotEntities } from '../src/hot.js';
+import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
+import { openLedger, setLifecycleWriteFence } from '../src/ledger.js';
+import { correctEvent } from '../src/amend.js';
+import { validateEvent } from '../src/event.js';
+import { createToolRuntime } from '../src/toolruntime.js';
+import { interruptedClaims, schedulePolicyFromSettings } from '../src/schedulehost.js';
+import { buildWakeContextInput, buildSituationText } from '../src/wakecontext.js';
+import { createWakeRuntime, createFallbackUserMessage, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
+import { ingestLookSeen } from '../src/lookintake.js';
+import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
+import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
+import { readSettingsStore, writeSettingsStore, settingsFile } from '../src/settingsstore.js';
+import { backupRoll } from '../src/ledgerstore.js';
+import { previewMigration, applyMigration, rollbackMigration } from '../src/migrator.js';
+import { legacyViewFile as legacyViewFileOf } from '../src/legacyview.js';
+import { readOwnerNotes, markNoteRead, listReadNoteIds, notesReadFile } from '../src/ownernotes.js';
+import { readOwnerDm, filtersForAudit } from '../src/ownerdm.js';
+import { appendOwnerReadAudit, readOwnerReadAudit, deleteOwnerReadAudit, viewRecordsFile } from '../src/readaudit.js';
+import { readHealth, restartChannel, readRestartStatus, readHelpSteps } from '../src/maintenance.js';
+import { aboutInfo, buildDiagnosticPreview, exportDiagnosticBundle, issueNewUrl } from '../src/aboutfeedback.js';
+import { createLoginManager } from '../src/loginmanager.js';
+import { redactUrl } from '../src/sourcecollect.js';
+import { assetsStatus, speechAssetAction, listStickers, importSticker, deleteSticker, STICKER_RULES } from '../src/settingsapi.js';
+import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
+import { buildIdentityDoc } from '../src/capabilities.js';
+import { formatTimeLine } from '../src/timenow.js';
+import { herRootOf, herActiveBinding, ensureHerHome } from '../src/herhome.js';
+import { affectPresentation, presentLine } from '../src/affectpresent.js';
+import { replyFrame, HONEST_PREFIXES, LOW_CONFIDENCE_MAX, UNOPENED_HINT } from '../src/perceptionhonesty.js';
+// 运行治理接线（wire-gov）：只写自己的进程标记/日志/账本旁证锚点，只读报告自检与日志策略；不改路由/ACL/账本口径。
+import { markRunning, reportUnclean, markCleanExit } from '../src/lifecycle.js';
+import { createLifecycleManager } from '../src/lifecyclemanager.js';
+import { createLogger, LOG_ACTUALS } from '../src/log.js';
+import { runSelfCheck } from '../src/selfcheck.js';
+import { resolveLogPolicy } from '../src/logpolicy.js';
+import { verifyLedger, writeAnchor } from '../src/anchor.js';
+import { describeFfmpegAsset } from '../src/perceiveexec.js';
+import { resolveFfmpeg } from '../src/executor.js';
+import { PerchError, isPerchError } from '../src/errors.js';
+import { L2_REST_SECTIONS } from '../src/l2restpresent.js';
+import { L2_WIRE_SECTIONS } from '../src/l2wirepresent.js';
+import { filterVisible } from '../src/visibility.js';
+import { queryPeriodFromConfig } from '../src/queryperiod.js';
+import { worldSettingsOf, dayAtOffset } from '../src/worldsettings.js';
+import { createWorldAutoCollector } from '../src/worldauto.js';
+import { createWorldLook } from '../src/worldlook.js';
+import { createWorldHear, createWorldPull } from '../src/worldmedia.js';
+import { createDouyinCollector } from '../src/worlddouyin.js';
+import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import { pathsFor, provisionHome } from '../src/home.js';
+export { runQueryPeriod, queryPeriodFromConfig } from '../src/queryperiod.js';
+export { loadVectorAsset } from '../src/vectorasset.js';
+import { AFFECT_TYPES } from '../src/affect.js';
+
+// core-229：挂载期 bootstrap 要用 workspaceRegistry/sessionController，必须声明依赖让 cordis 等到服务就绪再 apply
+// （真机 rc.4 实测：不写进 inject 时 apply 瞬间 ctx.get 两者皆 undefined，ensureHerHome 以 no-workspace-registry 静默降级）。
+export const inject = ['webServer', 'tools', 'systemPrompt', 'workspaceRegistry', 'sessionController'];
+
+/** 身份文档（常驻）走宿主系统提示词段（core-223）：宿主组装 prompt 时纳入，不进对话历史。 */
+export const IDENTITY_SECTION_NAME = 'perch:identity';
+export const IDENTITY_SECTION_ORDER = 100;
+/** core-226/229：时间只是环境信息（不写账本、不是经历）。core-229 起从 systemPrompt 缓存段挪到 dynamic context
+ *  （消息侧每 step 可刷新的 runtime context 快照），不进缓存前缀。 */
+export const TIME_CONTEXT_NAME = 'perch:time';
+export const TIME_CONTEXT_ORDER = 9000;
+/** 旧名兼容别名：自 core-229 起指向 dynamic context 的 name/order，不再注册成 systemPrompt section。 */
+export const TIME_SECTION_NAME = TIME_CONTEXT_NAME;
+export const TIME_SECTION_ORDER = TIME_CONTEXT_ORDER;
+
+/** 住处事实：只有能过 identityProblems 的自然语句才进文档（不写路径/数字/字段名/禁令）。 */
+const IDENTITY_PLACE_FACT = '我住在一台常开的电脑里。';
+/** 当前会话事实：只由已有环境来源 config.conversation / config.activeConversation 映射，不另设人格入口。 */
+const CONVERSATION_FACTS = Object.freeze({
+  owner: '眼下在这里跟我说话的，是主人。',
+  person: '眼下在这里跟我说话的，是一个人。',
+  group: '眼下是在一个群里说话。',
+});
+
+function conversationKindOf(config) {
+  try {
+    const c = config && typeof config === 'object' ? config : {};
+    const conv = c.conversation;
+    if (conv && typeof conv === 'object' && Object.prototype.hasOwnProperty.call(CONVERSATION_FACTS, conv.kind)) return conv.kind;
+    const aud = c.activeConversation && typeof c.activeConversation === 'object' ? c.activeConversation.audience : null;
+    if (aud && typeof aud === 'object' && Object.prototype.hasOwnProperty.call(CONVERSATION_FACTS, aud.kind)) return aud.kind;
+  } catch { /* 读不到按无会话事实处理 */ }
+  return null;
+}
+
+/** 现有环境事实：住处 + 当前会话（owner/person/group），同句不重复堆叠。 */
+export function identityFacts(config = {}) {
+  const facts = [IDENTITY_PLACE_FACT];
+  const kind = conversationKindOf(config);
+  if (kind !== null) facts.push(CONVERSATION_FACTS[kind]);
+  return facts;
+}
+
+/**
+ * 运行时身份段组装（core-223）：buildIdentityDoc 的运行时调用点。
+ * brief 缺省 null → DEFAULT_BRIEF（6.2 破甲两条短例）；brief:[] → 不出现破甲节。
+ */
+export function buildIdentityPrompt({ config = {}, brief = null } = {}) {
+  return buildIdentityDoc({ facts: identityFacts(config), brief });
+}
+
+/** core-229：把「现在是」注册进宿主 dynamic context（ctx.systemPrompt.context，每次 assemble/refreshContext 以当时时间求值，
+ *  作为消息侧的 durable user-role runtime context 快照），不进缓存 system 前缀。
+ *  仅在宿主提供 systemPrompt.context 时注册，永不回退 sp.section；宿主缺服务 / 时区非法 / 任何异常 → 返回 null，不崩。
+ *  时区按 config.timeZone 取（缺省回落系统本地时区，取不到回落 Asia/Shanghai）；分钟精度（formatTimeLine 输出不变）。
+ *  非她的会话（或无 session id）返回空串；required:true 让它在 optional runtime context 被 suppress 时仍保留。 */
+export function registerTimePrompt(ctx, config = {}) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.context !== 'function') return null;
+    const timeZone = (() => { try { const t = config && config.timeZone; return typeof t === 'string' && t !== '' ? t : undefined; } catch { return undefined; } })();
+    // 时区非法 / 格式算不出 → 整个 context 不注册（不是注册后每轮回空串）
+    if (timeZone !== undefined && formatTimeLine({ now: new Date(0), timeZone }) === null) return null;
+    return sp.context({
+      name: TIME_CONTEXT_NAME, order: TIME_CONTEXT_ORDER,
+      text: (context) => (isPerchSessionContext(context, config) ? (formatTimeLine({ timeZone }) ?? '') : ''),
+      interpolate: false, required: true,
+    });
+  } catch { return null; }
+}
+
+/** wire-perc（A14）：感知诚实只说「怎么措辞」——三级证据的措辞前缀与「没打开不算看过」。
+ *  走 dynamic context（ctx.systemPrompt.context，消息侧每步可刷新的 runtime context 快照），与 perch:time 同一形态；
+ *  不进缓存 system 前缀、不进 recall 条目、不改 recall 四键形状、不写账本。数据级证据门/看过分档/感知记录因缺输入源未接（见 test/rewrite/core-perc.test.mjs 文末边界）。 */
+export const PERCEPTION_CONTEXT_NAME = 'perch:perception';
+export const PERCEPTION_CONTEXT_ORDER = 9100;
+/** 措辞文本全部取自 perceptionhonesty 的导出（低置信那例直接取 replyFrame 的输出），不在插件里另写一套前缀。 */
+export function perceptionPromptText() {
+  try {
+    const low = replyFrame({ level: 'recognized', confidence: LOW_CONFIDENCE_MAX / 2 });
+    if (!low || low.ok !== true || typeof low.prefix !== 'string') return '';
+    return [
+      '说到看过、听过或认出来的东西时，措辞分开些：',
+      `- 素材里直接看见、听见的：${HONEST_PREFIXES['in-material']}……`,
+      `- 系统识别或转写出来的：${HONEST_PREFIXES.recognized}……；把握低的时候写成：${low.prefix}……`,
+      `- 自己根据内容猜的：${HONEST_PREFIXES.inferred}……`,
+      `- 没打开的、或者只有分享卡片的，不算看过，只用「${UNOPENED_HINT}」。`,
+    ].join('\n');
+  } catch { return ''; }
+}
+/** 仅她对会话求值；宿主缺 dynamic context 服务 / 注册抛错 → null，不回退到缓存 section、不崩。 */
+export function registerPerceptionPrompt(ctx, config = {}) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.context !== 'function') return null;
+    const text = perceptionPromptText();
+    if (text === '') return null;
+    return sp.context({
+      name: PERCEPTION_CONTEXT_NAME, order: PERCEPTION_CONTEXT_ORDER,
+      text: (context) => (isPerchSessionContext(context, config) ? text : ''),
+      interpolate: false, required: true,
+    });
+  } catch { return null; }
+}
+
+/** 把身份段注册进宿主 systemPrompt（实际组装入口）；组装失败/宿主没有该服务时不注册、不崩。 */
+export function registerIdentityPrompt(ctx, config = {}, brief = null) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.section !== 'function') return null;
+    const text = buildIdentityPrompt({ config, brief });
+    if (typeof text !== 'string' || text === '') return null;
+    // DSH PromptSection.text 支持 (context) => string：优先取本次 assemble 上下文里的会话事实；取不到才回落配置。
+    return sp.section({
+      name: IDENTITY_SECTION_NAME, order: IDENTITY_SECTION_ORDER,
+      text: (context) => {
+        // core-228：锚 = session id（context.session?.id 在 rooms 绑定 active 集合内）；无 id 才 cwd 兜底；其余会话空串。
+        if (!isPerchSessionContext(context, config)) return '';
+        let c = config;
+        try {
+          const a = context && typeof context === 'object' ? context : {};
+          const hc = a.conversation && typeof a.conversation === 'object' ? a.conversation : null;
+          const ha = a.activeConversation && typeof a.activeConversation === 'object' ? a.activeConversation : null;
+          if (hc || ha) c = { ...config };
+          if (hc) c.conversation = hc; else if (hc || ha) delete c.conversation;
+          if (ha) c.activeConversation = ha;
+        } catch { c = config; }
+        return buildIdentityPrompt({ config: c, brief });
+      }, interpolate: false,
+    });
+  } catch { return null; }
+}
+
+/** 补丁 4 · 情绪呈现接线：经可信 reader 过滤后只呈现她自己的证词与时间（不标签、不推算当前）。
+ *  无账本配置 / 无 reader / 呈现失败 → ''；有证词才返回节。 */
+export const AFFECT_SECTION_NAME = 'perch:affect';
+export const AFFECT_SECTION_ORDER = 110;
+/** 证词缓存（core-237 加固）：只存派生所需的「她的情绪证词」子集，不驻留整本账；LRU 容量硬上限，写入后超限即淘汰；
+ *  mount 的 dispose 清理自己账本对应的条目；独立调用 presentAffectPrompt 也受同一上限约束。 */
+export const AFFECT_EVENTS_CACHE_MAX = 8;
+const affectEventsCache = new Map();
+/** 只留 affectView 会看的类型且来源是 her 的事件（保序）；非 her / 其他类型在原始路径里也被 affectView 静默忽略。 */
+function affectSubsetOf(events) {
+  const out = [];
+  if (!Array.isArray(events)) return out;
+  for (const e of events) {
+    try {
+      if (e !== null && typeof e === 'object' && AFFECT_TYPES.includes(e.type) && e.source !== null && typeof e.source === 'object' && e.source.kind === 'her') out.push(e);
+    } catch { /* 坏条目跳过 */ }
+  }
+  return out;
+}
+function affectCacheSet(file, entry) {
+  if (affectEventsCache.has(file)) affectEventsCache.delete(file);
+  affectEventsCache.set(file, entry);
+  while (affectEventsCache.size > AFFECT_EVENTS_CACHE_MAX) {
+    const oldest = affectEventsCache.keys().next().value;
+    affectEventsCache.delete(oldest);
+  }
+}
+/** 清理缓存：给 file → 只清该账本；不给 → 全清。 */
+export function clearAffectEventsCache(file) {
+  try {
+    if (typeof file === 'string' && file !== '') { affectEventsCache.delete(file); l2EventsCache.delete(file); }
+    else if (file === undefined) { affectEventsCache.clear(); l2EventsCache.clear(); }
+  } catch { /* 清理不抛 */ }
+}
+/** 只读观测（测试用）：当前缓存条数、上限、缓存的事件总条数（缓存的是证词子集而非整本账）。 */
+export function affectEventsCacheStats() {
+  let events = 0;
+  for (const v of affectEventsCache.values()) events += Array.isArray(v.events) ? v.events.length : 0;
+  return { size: affectEventsCache.size, max: AFFECT_EVENTS_CACHE_MAX, events };
+}
+/** 每轮 assemble 都要读证词：按账本尾巴（字节数 + self_hash）判鲜，不每次全量重读；读不动返回 null。 */
+function affectEventsOf(file) {
+  try {
+    const tail = openLedger({ file }).tail();
+    if (tail.partial) return null;
+    const hit = affectEventsCache.get(file);
+    if (hit && hit.bytes === tail.bytes && hit.hash === tail.self_hash) {
+      affectEventsCache.delete(file); affectEventsCache.set(file, hit); // 命中即移到最近使用端
+      return hit.events;
+    }
+    const events = affectSubsetOf(currentEpochEvents(readEvents(file)));
+    affectCacheSet(file, { bytes: tail.bytes, hash: tail.self_hash, events });
+    return events;
+  } catch { return null; }
+}
+/** core-243 x core-244 兼容：L2 余下呈现需读全量事件（非 her 的 see/heard 等），不能复用 affect 的 her 子集缓存。
+ * 尾巴（bytes+self_hash）判鲜，LRU 上限 4；与 affect 缓存同生命周期（clearAffectEventsCache/卸载清理一并删）。 */
+const l2EventsCache = new Map();
+const L2_EVENTS_CACHE_MAX = 4;
+function l2EventsOf(file) {
+  try {
+    const tail = openLedger({ file }).tail();
+    if (tail.partial) return null;
+    const hit = l2EventsCache.get(file);
+    if (hit && hit.bytes === tail.bytes && hit.hash === tail.self_hash) { l2EventsCache.delete(file); l2EventsCache.set(file, hit); return hit.events; }
+    const events = currentEpochEvents(readEvents(file));
+    if (!Array.isArray(events)) return null;
+    l2EventsCache.delete(file);
+    l2EventsCache.set(file, { bytes: tail.bytes, hash: tail.self_hash, events });
+    while (l2EventsCache.size > L2_EVENTS_CACHE_MAX) l2EventsCache.delete(l2EventsCache.keys().next().value);
+    return events;
+  } catch { return null; }
+}
+export function presentAffectPrompt(config = {}) {
+  try {
+    const c = plainObj(config) ? config : {};
+    if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return '';
+    const acc = readerForRequest(null, c);
+    if (!acc || !acc.reader) return '';
+    const events = affectEventsOf(c.ledgerFile);
+    if (!Array.isArray(events)) return '';
+    const pres = affectPresentation(events, acc.reader, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now() });
+    if (!pres || pres.ok !== true) return '';
+    const lines = [];
+    for (const item of [...pres.then, ...pres.later, ...pres.regulation]) {
+      const line = presentLine(item);
+      if (line && line.ok === true && typeof line.text === 'string' && line.text !== '') lines.push(`- ${line.text}`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 我说过的心里话', ...lines].join('\n');
+  } catch { return ''; }
+}
+/** 仅当配置了账本才向宿主 systemPrompt 注册此节（无账本时保持既有 section 列表不变）。 */
+export function registerAffectPrompt(ctx, config = {}) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.section !== 'function') return null;
+    if (typeof config.ledgerFile !== 'string' || config.ledgerFile === '') return null;
+    return sp.section({
+      name: AFFECT_SECTION_NAME, order: AFFECT_SECTION_ORDER, interpolate: false,
+      text: (context) => (isPerchSessionContext(context, config) ? presentAffectPrompt(config) : ''),
+    });
+  } catch { return null; }
+}
+
+/** core-240 · L2 余下心智模块只读呈现（lead 裁决）：走宿主 dynamic context（ctx.systemPrompt.context），与 perch:time 同形；
+ *  一节一模块（见 L2_REST_SECTIONS）——knowledge / claims / material / absorb / narrative / relation；
+ *  wire/7a 起并注册 L2_WIRE_SECTIONS（l2wirepresent.js）——perch:will（order 126）、perch:hazards、perch:hot。
+ *  只在配置了账本时提供；只对她的会话（isPerchSessionContext）；先 readerForRequest 取可信 reader 再 filterVisible（与 perch:affect 同口径）；
+ *  账本读法沿用 affectEventsOf 的尾巴判鲜缓存；任何失败回 ''；不改账本、不触模型、不新增路由/工具/事件。 */
+export function presentL2RestPrompt(sectionId, config = {}) {
+  try {
+    const c = plainObj(config) ? config : {};
+    if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return '';
+    const spec = L2_REST_SECTIONS.find((x) => x.id === sectionId) ?? L2_WIRE_SECTIONS.find((x) => x.id === sectionId);
+    if (!spec) return '';
+    const acc = readerForRequest(null, c);
+    if (!acc || !acc.reader) return '';
+    const events = l2EventsOf(c.ledgerFile);
+    if (!Array.isArray(events)) return '';
+    const visible = filterVisible(acc.reader, events, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now() });
+    if (!Array.isArray(visible)) return '';
+    const text = spec.present(visible, { now: Date.now() });
+    return typeof text === 'string' ? text : '';
+  } catch { return ''; }
+}
+/** 无账本配置 → 不注册（既有 context 数量/断言不变）；宿主无 systemPrompt.context → 返回 null。返回合并 disposer。 */
+export function registerL2RestPrompt(ctx, config = {}) {
+  try {
+    const sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.context !== 'function') return null;
+    let ledgerFile = null;
+    try { ledgerFile = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : ''; } catch { ledgerFile = ''; }
+    if (typeof ledgerFile !== 'string' || ledgerFile === '') return null;
+    const offs = [];
+    for (const spec of [...L2_REST_SECTIONS, ...L2_WIRE_SECTIONS]) {
+      try {
+        const off = sp.context({
+          name: spec.name, order: spec.order, interpolate: false,
+          text: (context) => (isPerchSessionContext(context, config) ? presentL2RestPrompt(spec.id, config) : ''),
+        });
+        if (typeof off === 'function') offs.push(off);
+      } catch { /* 单节注册失败不挡其它节与挂载 */ }
+    }
+    if (offs.length === 0) return null;
+    return () => { for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
+  } catch { return null; }
+}
+
+/** core-228：锚 = session id（唯一判定源）= rooms 当前 active 绑定（scope 'perch-main'）；rooms 无 active/读不到 → false，不回落 config.binding。 */
+function isHerId(id, config) {
+  try {
+    if (typeof id !== 'string' || id.trim() === '') return false;
+    const cur = herActiveBinding(herRootOf(config));
+    return !!cur && cur.sessionId === id;
+  } catch { return false; }
+}
+
+/** 能力规范化：缺省（undefined）用 DEFAULT_CAPABILITIES（web/files/draw/meme/present/stickers 开，schedule 关）；显式给对象/空对象则只认严格 true。 */
+function capabilitiesOf(config) {
+  try {
+    const c = plainObj(config) ? config : {};
+    if (c.capabilities === undefined) return DEFAULT_CAPABILITIES;
+    return plainObj(c.capabilities) ? c.capabilities : {};
+  } catch { return {}; }
+}
+/** 按能力收窄后的可见宿主工具清单（只减不加）。 */
+function allowedHostToolsOf(config) {
+  try { return visibleHostTools({ capabilities: capabilitiesOf(config) }); } catch { return []; }
+}
+/** 只对她的 agent：收窄工具面（能力可见宿主工具 ∪ PERCH_TOOLS）+ 在 agent scoped context 注册 harness:identity 空段；不碰全局、不碰别的 agent。 */
+function restrictAgent(agent, config) {
+  if (!agent || !isHerId(agent.id, config)) return false;
+  try { const t = agent.ctx && agent.ctx.tools; if (t && typeof t.restrict === 'function') t.restrict({ allow: [...allowedHostToolsOf(config), ...PERCH_TOOLS] }); } catch { /* 单个 agent 收窄失败不影响 */ }
+  try {
+    const sp = agent.ctx && agent.ctx.systemPrompt; // 仅 agent scoped context；无则跳过，不改全局
+    if (sp && typeof sp.section === 'function') sp.section({ name: 'harness:identity', order: -1000, interpolate: false, text: '' });
+  } catch { /* 无 scoped systemPrompt 跳过 */ }
+  return true;
+}
+function sessionIdOf(context) {
+  try { const s = context && context.session; return s && typeof s.id === 'string' ? s.id : ''; } catch { return ''; }
+}
+
+/** 是她的会话：必须 session id 存在且 ∈ 绑定；缺 id → 非她（fail-open，不锁宿主）；cwd 不参与判定。 */
+export function isPerchSessionContext(context, config = {}) {
+  const id = sessionIdOf(context);
+  return id !== '' && isHerId(id, config);
+}
+
+/** core-228 r5：全局不再注册 harness:identity（会抹掉非她会话）；改为 agent/created 对她的 scoped context 注册（见 restrictAgent）。保留导出兼容，no-op。 */
+export function registerHarnessShield() { return null; }
+
+let PLUGIN_VERSION = '';
+try { const pv = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')); if (typeof pv.version === 'string') PLUGIN_VERSION = pv.version; } catch { /* 取不到就留空 */ }
+function versionOf(c) {
+  try { const v = c && c.version; return typeof v === 'string' && v.trim() !== '' ? v : PLUGIN_VERSION; } catch { return PLUGIN_VERSION; }
+}
+
+const TOOL_DEF_BY_NAME = new Map(TOOL_DEFINITIONS.map((def) => [def.name, def]));
+const OWN_TOOL_SET = new Set(PERCH_TOOLS), HOST_TOOL_SET = new Set(ALLOWED_HOST_TOOLS);
+const TOOL_INTERNAL = '刚才没处理好，等下再试';
+
+/** core-228：guard 锚 = execution.agent?.id（与 systemPrompt 的 context.session?.id 同一个 SessionId）；缺 id → 非她（fail-open，不锁宿主）；cwd 不参与判定。 */
+function isHerToolGuardScope(execution, config = {}) {
+  let id = '';
+  try { id = execution && execution.agent && typeof execution.agent.id === 'string' ? execution.agent.id : ''; } catch { id = ''; }
+  return id !== '' && isHerId(id, config);
+}
+
+function toolGuard(execution, config = {}) {
+  const name = execution?.name;
+  if (typeof name !== 'string') return undefined;
+  if (OWN_TOOL_SET.has(name)) return undefined; // 自有工具能力闸由工具执行器处理（capability-off）
+  if (HOST_TOOL_SET.has(name) && allowedHostToolsOf(config).includes(name)) return undefined; // 清单内且能力开启
+  // 只对她的会话生效（fail-closed 拒清单外/能力关闭工具）；其余会话（lead/主人）用宿主自己的工具面（fail-open）。
+  if (!isHerToolGuardScope(execution, config)) {
+    try { if (!(execution && execution.agent && execution.agent.id)) console.warn('perch: 工具守卫缺少 session id，按非她的会话放行'); } catch { /* 无 console 也不抛 */ }
+    return undefined;
+  }
+  return { reason: '这个工具现在不能用' };
+}
+
+/** 取 UserMessage 工厂：显式注入的 config.createUserMessage 或宿主 ctx.createUserMessage 优先；
+ *  DSH 0.3.0-rc.4 真机 ctx 未暴露该工厂 → 用与宿主 createUserMessage 同形的冻结消息兜底（叫醒/QQ 共用）。
+ *  调用宿主方法时保留其 this；任何探测异常按缺失处理，永不抛。 */
+function hostCreateUserMessageOf(config, ctx) {
+  for (const owner of [config, ctx]) {
+    try {
+      const fn = owner && owner.createUserMessage;
+      if (typeof fn === 'function') return (input) => fn.call(owner, input);
+    } catch { /* 试下一个来源 */ }
+  }
+  return createFallbackUserMessage;
+}
+
+/** 渠道全关（缺 qq / enabled 非 true / wsUrl 空）→ null，调用方不得碰连接。
+ * 注意：此处的凭据（accessToken）绝不外带进 deps、HTTP 响应或错误文案。 */
+function qqConfig(config) {
+  try {
+    const qq = config && config.qq;
+    if (!qq || qq.enabled !== true) return null;
+    const wsUrl = qq.wsUrl;
+    if (typeof wsUrl !== 'string' || wsUrl.trim() === '') return null;
+    return qq;
+  } catch { return null; }
+}
+
+/** core-235 G0（A10，2026-12-20 裁决）：QQ 入站策略由哪来。真实真机 config 带 settingsRoot → 读 <root>/config.json 的 speech；
+ * 无 settingsRoot 才看内存 config.settings.speech。读不到/文件缺失/坏 JSON/读异常/settings 或 speech 结构坏 → null（安全默认 drop）。
+ * settings 有效时 strangerPrivate 按 settingsschema 归一化（复用 readSettings）：缺省/undefined/坏值 → 默认 true，显式 false 才 drop
+ * ——与设置页显示一致。其它字段（groupWhitelist/groupLevels/sisterIds）原样返回，映射不变。不回传 secret；不放宽 qqConfig。 */
+function settingsSpeechOf(c) {
+  try {
+    const root = c.settingsRoot;
+    let sp;
+    if (typeof root === 'string' && root.trim() !== '') {
+      const fsi = plainObj(c.fsImpl) ? c.fsImpl : null;
+      const raw = fsi && typeof fsi.readFileSync === 'function' ? fsi.readFileSync(settingsFile(root), 'utf8') : readFileSync(settingsFile(root), 'utf8');
+      const obj = JSON.parse(raw);
+      if (!plainObj(obj) || (obj.speech !== undefined && !plainObj(obj.speech))) return null;
+      sp = obj.speech ?? {};
+    } else {
+      if (!plainObj(c.settings) || (c.settings.speech !== undefined && !plainObj(c.settings.speech))) return null;
+      sp = c.settings.speech ?? {};
+    }
+    const strangerPrivate = readSettings({ speech: { strangerPrivate: sp.strangerPrivate } }).settings.speech.strangerPrivate;
+    return { ...sp, strangerPrivate };
+  } catch { return null; }
+}
+/** settings.speech → speechpolicy/groupDeliveryVerdict 可用的 policy 覆盖（冷却/静默/群每日上限/熟人开关/每轮上限）。 */
+function speechPolicyFromSettings(settings) {
+  const sp = plainObj(settings) && plainObj(settings.speech) ? settings.speech : null;
+  if (sp === null) return {};
+  const hourOf = (hhmm) => { const m = /^(\d{2}):(\d{2})$/.exec(typeof hhmm === 'string' ? hhmm : ''); return m ? Number(m[1]) : undefined; };
+  const out = {};
+  if (Number.isInteger(sp.ownerCooldownMin)) out.ownerCooldownMin = sp.ownerCooldownMin;
+  if (Number.isInteger(sp.othersCooldownMin)) out.othersCooldownMin = sp.othersCooldownMin;
+  if (Number.isInteger(sp.groupDailyLimit)) out.groupDailyMax = sp.groupDailyLimit;
+  if (Number.isInteger(sp.perRoundMax)) out.perRoundMax = sp.perRoundMax;
+  const qs = hourOf(sp.quietStart), qe = hourOf(sp.quietEnd);
+  if (qs !== undefined) out.quietStartHour = qs;
+  if (qe !== undefined) out.quietEndHour = qe;
+  if (typeof sp.acquaintanceEnabled === 'boolean') out.acquaintanceEnabled = sp.acquaintanceEnabled;
+  return out;
+}
+/** core-235 G0（A10）：settings.speech → createQqInboundHandler 的 deps 字段（纯读取、每次入站现算，保存设置后即生效）。
+ * groupWhitelist 是唯一群准入名单：每个白名单群 → groupAccess[gid]={access,level}（quiet=只应 @ → mention-only；
+ * balanced/lively → active；level 缺省/非法回落 balanced）；非白名单群即使 groupLevels 有值也不放行。
+ * sisterIds → sisterIds；strangerPrivate 经 settingsSpeechOf 按 schema 归一（缺省 true、显式 false 才 drop）。
+ * config 顶层显式同名字段（allowStrangerPrivate/sisterIds/groupAccess）优先于设置映射；allowedPersons/ownAccountIds/groupPolicy/ownerId
+ * 无设置对应项，仍原样取 config 顶层（qq.ownerId 兜底）；占位 ownerId 仍是 other/drop 口径，不做真假 QQ 号校验或改写。 */
+export function qqInboundPolicy(config) {
+  let c = {};
+  try { c = plainObj(config) ? config : {}; } catch { c = {}; }
+  const sp = settingsSpeechOf(c);
+  let mapped = {};
+  if (sp) {
+    const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim() !== '') : []);
+    const levels = plainObj(sp.groupLevels) ? sp.groupLevels : {}, groupAccess = {};
+    for (const gid of list(sp.groupWhitelist)) {
+      if (['__proto__', 'constructor', 'prototype'].includes(gid)) continue;
+      const raw = Object.prototype.hasOwnProperty.call(levels, gid) ? levels[gid] : null;
+      const level = PARTICIPATION_LEVELS.includes(raw) ? raw : 'balanced';
+      groupAccess[gid] = { access: level === 'quiet' ? 'mention-only' : 'active', level };
+    }
+    mapped = { allowStrangerPrivate: sp.strangerPrivate === true, sisterIds: list(sp.sisterIds), groupAccess };
+  }
+  const pick = (k) => (c[k] !== undefined ? c[k] : mapped[k]);
+  return {
+    ownerId: c.ownerId ?? (plainObj(c.qq) ? c.qq.ownerId : undefined) ?? null,
+    allowedPersons: c.allowedPersons, allowStrangerPrivate: pick('allowStrangerPrivate'),
+    sisterIds: pick('sisterIds'), ownAccountIds: c.ownAccountIds,
+    groupAccess: pick('groupAccess'), groupPolicy: c.groupPolicy,
+  };
+}
+
+/** wire/7a hot：入站消息落账成功后，对这条入站正文跑 scanHotEntities（实体来自账本 entity:<名> 标签）。
+ *  命中则在账本只追加一条 hot 记录（每个命中实体一条，id 稳定可幂等）：type think / action think / source system /
+ *  audience 继承该入站事件（同一 ACL，不把群聊或别人私聊的内容抄进 owner scope）/ taint untrusted；
+ *  tags 带 hot-entity 与 hot-entity:<实体>，refs = [入站事件 id, ...该实体的相关旧事 id]。
+ *  不触模型、不回发、不叫醒；后续由 perch:hot 只读动态上下文（按 reader 可见集）消费。永不抛。 */
+function appendHotRecords(ledger, view, writtenRecords) {
+  const isRec = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  let wrote = false;
+  try {
+    for (const rec of writtenRecords) {
+      if (!isRec(rec) || rec.type !== 'utterance' || typeof rec.body !== 'string' || rec.body.trim() === '') continue;
+      if (!isRec(rec.source) || rec.source.kind === 'her') continue; // 自回流是她自己说的，不算入站热线索
+      let scan = null;
+      try {
+        // S4 BLOCK 修复：① 扫描集排除本次入站事件自身（避免自引用旧事）；② 只看「同受众或 public」的事件，
+        // 不把 owner 私有 / 别的私聊的事件 id、实体名、标签带进低权限或异域 audience 的 hot 记录。
+        let audKey = null;
+        try { audKey = JSON.stringify(rec.audience); } catch { audKey = null; }
+        const scoped = view.events.filter((e) => {
+          if (!isRec(e) || e.id === rec.id) return false;
+          if (isRec(e.audience) && e.audience.kind === 'public') return true;
+          try { return audKey !== null && JSON.stringify(e.audience) === audKey; } catch { return false; }
+        });
+        scan = scanHotEntities(scoped, rec.body);
+      } catch { scan = null; }
+      const hits = scan && Array.isArray(scan.hits) ? scan.hits : [];
+      for (let i = 0; i < hits.length; i += 1) {
+        const hit = hits[i];
+        if (!isRec(hit) || typeof hit.entity !== 'string' || hit.entity === '') continue;
+        const id = `hot:${rec.id}:${i}`;
+        if (view.ids.has(id)) continue;
+        const refs = [rec.id];
+        for (const rel of Array.isArray(hit.events) ? hit.events : []) {
+          if (isRec(rel) && typeof rel.id === 'string' && rel.id !== '' && !refs.includes(rel.id)) refs.push(rel.id);
+        }
+        const tags = ['hot-entity', `hot-for:${rec.id}`, `hot-entity:${hit.entity}`];
+        for (const name of Array.isArray(hit.names) ? hit.names : []) {
+          if (typeof name === 'string' && name !== '' && !tags.includes(`hot-name:${name}`)) tags.push(`hot-name:${name}`);
+        }
+        try {
+          const written = ledger.append({
+            id, turn_id: 'hot', type: 'think', action: 'think', ts: rec.ts, recorded_at: rec.ts,
+            body: '入站消息提到一个熟名字，相关的旧事见这条记录引用的条目。', refs, tags, fidelity: 'summary',
+            source: { kind: 'system', person_id: null }, audience: rec.audience, taint: 'untrusted', taint_refs: [rec.id],
+          });
+          view.ids.add(written.id); view.events.push(written); wrote = true;
+        } catch { /* 单条 hot 记录写失败不影响入站落账与其他命中 */ }
+      }
+    }
+  } catch { /* hot 扫描任何异常都不进 WS 回调 */ }
+  return wrote;
+}
+
+/** core-234（A3）：QQ 入站只落账的 onEvent。事件原样交 inboundflow.ingestInbound（准入/notice/自回流全按既有口径），
+ * 只把返回的合法 events 经账本追加；落账前按事件 id（由 messageDedupeKey / noticeDedupeKey 派生）对照账本已有 id 保证幂等。
+ * 账本只追加，缓存以 tail().bytes / self_hash 判鲜，重启或别的实例写入后自动重读账本。
+ * wire/7a：落账成功后对入站消息调 scanHotEntities，命中再追加 hot 记录（appendHotRecords；见上）。
+ * 永不抛（异常全吞）、不触发模型、不回发、不添加昵称/群名片字段（source 等字段原样保留，交给 B8）。 */
+export function createQqInboundHandler(config, qqState = null) {
+  let cache = null;
+  const isRec = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const ledgerView = (file) => {
+    const tail = openLedger({ file }).tail();
+    if (tail.partial) throw new Error('ledger-partial');
+    if (cache !== null && cache.bytes === tail.bytes && cache.hash === tail.self_hash) return cache;
+    const events = readEvents(file), ids = new Set();
+    for (const ev of events) if (isRec(ev) && typeof ev.id === 'string') ids.add(ev.id);
+    cache = { bytes: tail.bytes, hash: tail.self_hash, ids, events };
+    return cache;
+  };
+  return function onQqInbound(event) {
+    try {
+      const c = isRec(config) ? config : {};
+      const file = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : null;
+      if (file === null || !isRec(event)) return null;
+      const state = isRec(qqState) ? qqState : {};
+      const before = ledgerView(file);
+      // 键里的账号以消息实际所属账号（adapter 的 self_id）为准，缺了才用配置账号：同一 messageId 两个账号仍是两条。
+      const rawAcc = event.accountId;
+      const accountId = typeof rawAcc === 'string' && rawAcc !== '' ? rawAcc
+        : (typeof rawAcc === 'number' && Number.isFinite(rawAcc) ? String(rawAcc) : (state.accountId ?? null));
+      const deps = {
+        channel: 'qq', accountId,
+        ...qqInboundPolicy(c), // A10：settings.speech → allowStrangerPrivate/sisterIds/groupAccess（顶层显式优先）
+        events: before.events, now: () => new Date(),
+      };
+      const r = ingestInbound({ msg: event, deps });
+      const records = r && Array.isArray(r.events) ? r.events : [];
+      if (records.length === 0) return null;
+      const ledger = openLedger({ file });
+      const writtenNow = [];
+      for (const rec of records) {
+        try {
+          if (!isRec(rec) || typeof rec.id !== 'string' || rec.id === '' || before.ids.has(rec.id)) continue;
+          if (!validateEvent(rec).ok) continue;
+          const written = ledger.append(rec);
+          before.ids.add(rec.id); before.events.push(written); writtenNow.push(written);
+        } catch { /* 单条写失败不回滚、不外抛 */ }
+      }
+      if (writtenNow.length > 0) {
+        // 只对这次真的落进账本的入站消息扫热实体；重复投递（没写新东西）不重复扫。
+        try { appendHotRecords(ledger, before, writtenNow); } catch { /* hot 失败不影响入站落账 */ }
+        const after = ledger.tail();
+        cache = { bytes: after.bytes, hash: after.self_hash, ids: before.ids, events: before.events };
+        // QQ 唤醒：只在这次真落了入站话音（wake:true）且宿主注入了 onWake 时叫醒她；不 await、失败不影响落账。
+        if (r && r.wake === true && typeof state.onWake === 'function') {
+          try {
+            const out = state.onWake({ records: writtenNow, result: r, event });
+            if (out && typeof out.catch === 'function') out.catch(() => {});
+          } catch { /* 唤醒失败不影响入站落账 */ }
+        }
+      }
+    } catch { /* 入站记账任何异常都不进 WS 回调 */ }
+    return null;
+  };
+}
+
+/** A15：叫醒调度用的本地时区偏移（相对 UTC 的分钟，东八区 480）。config.timeZone（IANA）优先，缺失/无效回落系统本地时区；永不抛。 */
+function wakeTzOffsetMin(config) {
+  try {
+    const tz = plainObj(config) && typeof config.timeZone === 'string' && config.timeZone.trim() !== '' ? config.timeZone.trim() : null;
+    if (tz !== null) {
+      const whole = Math.floor(Date.now() / 1000) * 1000;
+      const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(whole));
+      const p = {}; for (const x of parts) if (x.type !== 'literal') p[x.type] = Number(x.value);
+      if ([p.year, p.month, p.day, p.hour, p.minute, p.second].every(Number.isFinite)) {
+        const off = Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - whole) / 60000);
+        if (off >= -720 && off <= 840) return off;
+      }
+    }
+  } catch { /* 回落系统时区 */ }
+  try { const o = -new Date().getTimezoneOffset(); return Number.isFinite(o) ? o : 0; } catch { return 0; }
+}
+
+/** core-235 G2（A4）：启动补写中断的 wake 领取（schedulehost.interruptedClaims）——挂载时从真实账本只读扫描本实例
+ * （config.ledgerFile + config.instanceId）的 wake-opportunity，没有 wake-outcome 的领取按日补写 outcome:interrupted。
+ * 已有 outcome 的不重写（重复 apply 幂等）；别的实例/日期不动；坏账本/写失败吞掉、不阻断挂载。返回补写条数。
+ * A15：mount 在其后挂 createWakeRuntime（60s tick，清理并进既有 disposer）；createUserMessage 只认显式注入，拿不到由 runtime 自己 skip host-unavailable。 */
+export function recoverInterruptedWakes(config) {
+  let written = 0;
+  try {
+    const c = plainObj(config) ? config : {};
+    const file = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : null;
+    const instanceId = typeof c.instanceId === 'string' && c.instanceId !== '' ? c.instanceId : null;
+    if (file === null || instanceId === null) return 0;
+    const events = readEvents(file);
+    if (!Array.isArray(events) || events.length === 0) return 0;
+    const tag = `instance:${instanceId}`, dates = new Set();
+    for (const e of events) {
+      try {
+        if (plainObj(e) && e.type === 'wake-opportunity' && Array.isArray(e.tags) && e.tags.includes(tag)) {
+          for (const t of e.tags) if (typeof t === 'string' && t.startsWith('date:')) dates.add(t.slice(5));
+        }
+      } catch { /* 跳过坏项 */ }
+    }
+    if (dates.size === 0) return 0;
+    const ledger = openLedger({ file });
+    for (const date of dates) {
+      for (const { event } of interruptedClaims(events, { date, instanceId })) {
+        try {
+          if (!plainObj(event) || !validateEvent(event).ok) continue;
+          ledger.append(event);
+          written += 1;
+        } catch { /* 单条写失败不阻断其它 */ }
+      }
+    }
+  } catch { return written; }
+  return written;
+}
+
+/** 工具外发统一入口：perch_say 的 payload → qqclient envelope → delivery result。
+ * client.sendEnvelope 返回 {ok:true, result:{status,...}} 或 {ok:false, why}；
+ * 只有 r.ok && r.result 才把 result 原样交回 toolsay（deliveryStatusOf 读 status）。 */
+export async function hostSend(qqState, config, payload) {
+  try {
+    const client = qqState && qqState.client;
+    if (!client || typeof client.sendEnvelope !== 'function') return { ok: false, why: 'no-transport' };
+    const c = config || {};
+    const aud = payload && typeof payload === 'object' ? payload.audience : null;
+    const kind = aud && typeof aud === 'object' ? aud.kind : null;
+    const audId = aud && typeof aud === 'object' ? aud.id : null;
+    let scope = null;
+    if (kind === 'group' || kind === 'person') {
+      const id = audId === null || audId === undefined ? '' : String(audId).trim();
+      if (id !== '') scope = (kind === 'group' ? 'group:' : 'private:') + id;
+    } else if (kind === 'owner') {
+      const oid = c.ownerId ?? 'owner';
+      const id = oid === null || oid === undefined ? '' : String(oid).trim();
+      if (id !== '') scope = 'private:' + id;
+    }
+    if (scope === null) return { ok: false, why: 'bad-target' };
+    const text = payload && typeof payload === 'object' ? payload.text : undefined;
+    if (typeof text !== 'string' || text.trim() === '') return { ok: false, why: 'empty' };
+    // A1：hostSend 是最后兜底——任何绕过 perch_say 的直连云 client 也先过成品闸：硬禁 block（不发）、软规则降级、提示词回声打码。
+    // 提示词片段只认调用方随 payload 带来的可选 promptFragments（兼容别名 echoFragments）；非数组/坏项由 scrubEcho 忽略。
+    let guarded;
+    try {
+      const fragments = payload.promptFragments !== undefined ? payload.promptFragments : payload.echoFragments;
+      guarded = guardOutgoingText(text, { fragments });
+    } catch {
+      guarded = { blocked: true, action: 'block', reasons: ['internal-error'], text: '', audit: { kind: 'outgate', action: 'block', reasons: ['internal-error'], chars: typeof text === 'string' ? text.length : 0, sample: '' } };
+    }
+    if (guarded.blocked) {
+      reportOutboundAudit(c.onOutboundAudit, guarded.audit);
+      return { ok: false, why: 'outgate-blocked', reasons: guarded.reasons.slice() };
+    }
+    // core-235 G1：A1 放行后接出站链增量（跨人检测默认生效；payload 带了 refs 时走 outboundflow 全链）。失败关闭不发。
+    let ledgerEvents = [];
+    try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = currentEpochEvents(readEvents(c.ledgerFile)); } catch { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'outbound-pool-unavailable' }; }
+    let nowMs = NaN; try { nowMs = typeof c.now === 'function' ? c.now() : Date.now(); } catch { nowMs = NaN; }
+    const pool = outboundPoolOf(ledgerEvents, { now: nowMs, ownerId: c.ownerId });
+    const adv = advanceOutgoing({ text: guarded.text, audienceKey: audienceKeyOf(aud, c.ownerId), pool, events: ledgerEvents, refs: payload.refs, target: targetOfAudience(aud, c.ownerId) });
+    if (adv.ok !== true) { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'send-failed' }; }
+    reportOutboundAudit(c.onOutboundAudit, adv.text === guarded.text ? guarded.audit : { ...guarded.audit, sample: adv.text.slice(0, 40) });
+    const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments: [{ type: 'text', data: { text: adv.text } }] };
+    const r = await client.sendEnvelope(envelope);
+    if (r && r.ok === true && r.result) return r.result;
+    return { ok: false, why: r && typeof r.why === 'string' && r.why !== '' ? r.why : 'send-failed' };
+  } catch { return { ok: false, why: 'send-failed' }; }
+}
+
+/** qq-status 只吐五项布尔：绝不带 accessToken/wsUrl/连接 URL。client.status() 抛则交 getOnly 的 500。 */
+function qqStatusOf(qqState) {
+  const client = qqState && qqState.client;
+  const s = client ? client.status() : null;
+  const flag = (k) => !!(s && s[k] === true);
+  return { ok: true, status: { connected: flag('connected'), bridge: flag('bridge'), accountOnline: flag('accountOnline'), identityMatch: flag('identityMatch'), canSend: flag('canSend') } };
+}
+
+function lookAudienceOf(c) {
+  try {
+    const conv = c.conversation, aud = c.activeConversation && c.activeConversation.audience;
+    if (conv && typeof conv === 'object' && ['owner', 'person', 'group'].includes(conv.kind)) {
+      if (conv.kind === 'owner') return { kind: 'owner', id: typeof conv.id === 'string' ? conv.id : null };
+      if (typeof conv.id === 'string' && conv.id !== '') return { kind: conv.kind, id: conv.id };
+    }
+    if (aud && typeof aud === 'object' && ['owner', 'person', 'group', 'public'].includes(aud.kind) && (typeof aud.id === 'string' || aud.id === null)) return { kind: aud.kind, id: aud.id };
+  } catch { /* default */ }
+  return { kind: 'owner', id: null };
+}
+
+/** 看世界默认运行时：真实安装没有注入 look → 用只读采集器（B 站公开只读接口走全局 fetch；抖音走本机 headless Edge/Chromium + <root>/douyin-profile）。
+ * 抖音起不来/无 profile/未登录/验证码 → 采集器返回 {ok:false}（toollook → collect-failed），绝不冒充成功。构造时不联网、不拉浏览器。 */
+function defaultWorldLookOf(c) {
+  const cfg = plainObj(c) ? c : {};
+  const fetchImpl = typeof cfg.fetchImpl === 'function' ? cfg.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
+  const douyinRoot = herRootOf(cfg);
+  // 抖音真采集只在真实世界设置（settingsRoot/config.json 或 settings.world）下启用：无设置的嵌入调用/旧单测保持旧口径（douyin → 采集失败），不意外拉本机浏览器。
+  let realSettings = false;
+  try { const w = worldSettingsOf(cfg); realSettings = w.source === 'file' || w.source === 'memory'; } catch { realSettings = false; }
+  return createWorldLook({
+    fetchImpl,
+    douyin: realSettings ? createDouyinCollector({
+      fetchImpl,
+      profileDir: douyinRoot ? path.join(douyinRoot, 'douyin-profile') : null,
+      browserPath: typeof cfg.douyinBrowserPath === 'string' ? cfg.douyinBrowserPath : '',
+      transportFactory: typeof cfg.douyinTransportFactory === 'function' ? cfg.douyinTransportFactory : undefined,
+    }) : undefined,
+  });
+}
+
+function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
+  const c = config || {};
+  // workspaceRoot 兼容两种约定：数据根（工具按 <root>/workspace 判断越界，单测用）与真实配置里直接给 <root>/workspace 叶子目录。
+  const rawWs = c.workspaceRoot ?? '.';
+  const wsAbs = typeof rawWs === 'string' && rawWs !== '' ? path.resolve(rawWs) : null;
+  const wsLeaf = wsAbs !== null && path.basename(wsAbs) === 'workspace';
+  const ws = wsLeaf ? path.dirname(wsAbs) : rawWs; // 给 isInsideWorkspace / cursor 的根（其下应有 workspace/）
+  const wsBase = wsLeaf ? wsAbs : rawWs; // 相对路径基准：真实配置直接落在 workspace 叶子内
+  const fn = (key, fallback) => (typeof c[key] === 'function' ? c[key] : fallback);
+  // 看世界·读文字/读文件默认运行时：真实安装的 config 通常只有 capabilities/workspaceRoot，没有显式 host。
+  // 这里用宿主全局 fetch + workspaceRoot 兜底（显式 c.host 优先）；视频/音频拉取仍只走显式注入，避免把网页 HTML 当视频字幕记成「看过」。
+  const hostIn = plainObj(c.host) ? c.host : {};
+  const defaultHost = {};
+  if (typeof hostIn.workspaceRoot !== 'string' && typeof c.workspaceRoot === 'string' && c.workspaceRoot !== '') defaultHost.workspaceRoot = ws;
+  // perch_hear 允许最多 25MB 的音频；默认 runtime 的 256KB 上限会把正常语音文件误判成读不出来。
+  if (typeof hostIn.maxBytes !== 'number' || !Number.isFinite(hostIn.maxBytes)) defaultHost.maxBytes = 25 * 1024 * 1024;
+  if (typeof hostIn.fetchImpl !== 'function' && (capabilitiesOf(c).web === true || typeof c.fetchImpl === 'function') && typeof (c.fetchImpl ?? globalThis.fetch) === 'function') defaultHost.fetchImpl = c.fetchImpl ?? globalThis.fetch;
+  const rt = createToolRuntime({ host: { ...defaultHost, ...hostIn } });
+  const pullForTool = async (url, opts) => {
+    try {
+      const op = opts && typeof opts.operation === 'string' ? opts.operation : 'text';
+      if (op === 'video') {
+        // world-runtime D：视频默认运行时只认真实 B 站视频（公开字幕轨 / 公开音轨转写）；其它来源明确失败，不拿 HTML 冒充看过。
+        if (hostMedia && typeof hostMedia.pullVideo === 'function') return await hostMedia.pullVideo(url, opts);
+        return { ok: false, why: 'not-configured', message: '视频拉取还没有接入' };
+      }
+      if (op !== 'text') return { ok: false, why: 'not-configured', message: '视频和音频拉取还没有接入' };
+      return await rt.pull(url, opts);
+    } catch { return { ok: false, why: 'pull-failed', message: '现在拉不了' }; }
+  };
+  const reader = readerForRequest(null, c)?.reader ?? { viewer: 'guest', instanceId: 'dsh-perch' };
+  // 说话策略：settings.speech（config.json / config.settings）映射成 speechpolicy/groupDeliveryVerdict 字段；显式 config.policy / groupPolicy 覆盖之。
+  let settingsSpeech = {};
+  try { const cur = currentSettingsOf(c); settingsSpeech = cur && cur.ok === true ? speechPolicyFromSettings(cur.settings) : {}; } catch { settingsSpeech = {}; }
+  const explicitPolicy = plainObj(c.policy) ? c.policy : null;
+  const speechPolicy = explicitPolicy !== null ? { ...settingsSpeech, ...explicitPolicy } : (Object.keys(settingsSpeech).length > 0 ? settingsSpeech : undefined);
+  const explicitGroupPolicy = plainObj(c.groupPolicy) ? c.groupPolicy : null;
+  const groupPolicy = explicitGroupPolicy !== null ? { ...settingsSpeech, ...explicitGroupPolicy } : (Object.keys(settingsSpeech).length > 0 ? settingsSpeech : undefined);
+  // 看世界设置：真实安装读 <settingsRoot>/config.json 的 world 组（每次调用现读 → 保存后下一次调用生效；坏文件 fail-closed）。
+  // 无 settingsRoot / settings.world 时保持旧口径：只有显式 c.worldEnabled === false 才关总闸，配额/时段/黑名单沿用调用方注入。
+  let world;
+  try { world = worldSettingsOf(c); } catch { world = { ok: false, source: 'file', worldEnabled: false, lookQuota: 0, lookWindow: undefined, lookBlacklist: { keywords: [], uploaders: [] }, lookDayLocal: false }; }
+  const worldFromSettings = world.source === 'file' || world.source === 'memory';
+  // 日期口径与叫醒运行时一致：按 config.timeZone（wakeTzOffsetMin）切日；无设置时保持旧 UTC 口径。
+  const lookDay = typeof c.lookDay === 'string' ? c.lookDay : (worldFromSettings ? dayAtOffset(Date.now(), wakeTzOffsetMin(c)) : new Date().toISOString().slice(0, 10));
+  let defaultLook = null;
+  try {
+    if (typeof c.look !== 'function') defaultLook = defaultWorldLookOf(c);
+  } catch { defaultLook = async () => ({ ok: false, why: 'not-configured' }); }
+  let legacyViewFile;
+  try {
+    const sroot = typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '' ? c.settingsRoot : (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' && path.basename(path.dirname(c.ledgerFile)) === 'ledger' ? path.dirname(path.dirname(c.ledgerFile)) : '');
+    if (sroot !== '') legacyViewFile = legacyViewFileOf(sroot);
+  } catch { legacyViewFile = undefined; }
+  return {
+    file: c.ledgerFile,
+    indexFile: c.indexFile ?? (c.ledgerFile ? c.ledgerFile + '.idem.jsonl' : ''),
+    legacyViewFile,
+    toolUseId: String(exec?.callId ?? ''),
+    now: () => new Date(),
+    allowedScopes: toolScopesForConversation(c.conversation, reader.viewer),
+    reader,
+    workspaceRoot: ws,
+    capabilities: (() => { const caps = capabilitiesOf(c); return { web: caps.web === true, files: caps.files === true }; })(),
+    authorized: c.authorized !== false,
+    // 看/听属高成本操作：真实安装里由世界设置的总闸作为预算许可；嵌入调用仍须显式 c.budgetOk===true。
+    budgetOk: c.budgetOk === true || (worldFromSettings && world.worldEnabled === true),
+    send: typeof c.send === 'function' ? c.send : (payload) => hostSend(qqState, c, payload),
+    pull: fn('pull', pullForTool),
+    hear: fn('hear', (hostMedia && typeof hostMedia.hear === 'function') ? hostMedia.hear : rt.hear),
+    readFile: fn('readFile', rt.readFile),
+    readBytes: fn('readBytes', rt.readBytes),
+    turnId: typeof c.turnId === 'string' ? c.turnId : undefined,
+    audience: lookAudienceOf(c),
+    resolvePath: fn('resolvePath', (p) => path.resolve(wsBase, p)),
+    ownerId: c.ownerId ?? null,
+    channel: c.channel ?? 'default',
+    accountId: c.accountId ?? qqState?.accountId,
+    activeConversation: c.activeConversation ?? null,
+    speech: plainObj(c.speech) ? c.speech : {},
+    contact: null,
+    // core-235 G2（A4）：deliveryflow/speechgate 的可选内部输入直通（同 refs，工具 schema 不改）：调用方已持有会话信号时原样交给
+    // toolsay→planDelivery/proactiveVerdict；缺省 undefined 仍走原口径（群 bad-input、熟人 switch-off → deferred）。
+    // settings.speech→speechpolicy/群的按目标快照映射与真实会话态不在此硬造，挂 A4/B7。
+    groupInput: c.groupInput,
+    groupPolicy,
+    policy: speechPolicy,
+    stickerCatalog: Array.isArray(c.stickerCatalog) ? c.stickerCatalog : [],
+    stickerLibrary: Array.isArray(c.stickerLibrary) ? c.stickerLibrary : undefined,
+    stickerScope: typeof c.stickerScope === 'string' ? c.stickerScope : undefined,
+    onStickerUsed: typeof c.onStickerUsed === 'function' ? c.onStickerUsed : undefined,
+    channelCaps: { sticker: capabilitiesOf(c).sticker === true },
+    recallTaintRefs: [],
+    look: fn('look', defaultLook ?? (async () => ({ ok: false, why: 'not-configured' }))),
+    lookState: lookMemo ? lookMemo.state : c.lookState,
+    lookDay,
+    worldEnabled: world.worldEnabled === false ? false : undefined,
+    lookQuota: worldFromSettings ? world.lookQuota : (Number.isInteger(c.lookQuota) ? c.lookQuota : undefined),
+    lookWindow: worldFromSettings ? world.lookWindow : c.lookWindow,
+    lookBlacklist: worldFromSettings ? world.lookBlacklist : c.lookBlacklist,
+    lookSeen: lookMemo ? lookMemo.seen : (Array.isArray(c.lookSeen) ? c.lookSeen : []),
+    // A1：调用方可选注入提示词片段与脱敏审计回调（perch_say 出站闸用；无则行为不变）。
+    promptFragments: c.promptFragments,
+    onOutboundAudit: typeof c.onOutboundAudit === 'function' ? c.onOutboundAudit : undefined,
+    // core-235 G1：调用方可选给出输出校验 refs；缺省 undefined → 只走 A1+crossAudience（不改变无 refs 调用的原文）。
+    refs: c.refs,
+    // A11：上下文 refs（见 contextRefsOf）——只在 args.refs / config.refs 都没给时由 perchSay 采用；宿主未给 exec.agent → undefined（旧口径）。
+    contextRefs: contextRefsOf(exec, refsMemo),
+  };
+}
+
+/** A11（refs 贯通）：上下文 refs 快照。按她的会话记「流经她上下文、已落账的事件 id」：
+ *  perch_recall 的命中条目（可引用的）、写类工具返回的 eventId、读/看/听返回的 seenId（不含留话自己的 intentId）。
+ *  只是上下文的派生快照（有界、可丢、不落盘、丢了不影响账本），不是第二份真相；outputCheck 仍逐条核对账本存在性。
+ *  键 = 宿主给的 agent 会话（exec.agent.id，缺则 exec.agent.session.id）。宿主没给 agent（直调/旧单测）→ undefined，维持 core-235 口径；
+ *  给了 agent → 数组（可能为空）：本次外发一律走 outboundflow→outputCheck，上下文里没有可引用的出处就按 outputCheck 加「（我不确定）」。 */
+const CONTEXT_REFS_MAX = 50;
+const CONTEXT_REFS_SESSIONS_MAX = 16;
+function execSessionKey(exec) {
+  try {
+    const agent = exec && exec.agent;
+    if (!agent || typeof agent !== 'object') return null;
+    if (typeof agent.id === 'string' && agent.id.trim() !== '') return agent.id;
+    const sid = agent.session && typeof agent.session === 'object' ? agent.session.id : '';
+    return typeof sid === 'string' && sid.trim() !== '' ? sid : null;
+  } catch { return null; }
+}
+function contextRefsOf(exec, refsMemo) {
+  try {
+    const key = execSessionKey(exec);
+    if (key === null) return undefined;
+    const list = refsMemo instanceof Map ? refsMemo.get(key) : null;
+    return Array.isArray(list) ? list.slice() : [];
+  } catch { return undefined; }
+}
+function rememberContextRefs(name, result, exec, refsMemo) {
+  try {
+    if (!(refsMemo instanceof Map) || !result || typeof result !== 'object' || result.ok !== true) return;
+    const key = execSessionKey(exec);
+    if (key === null) return;
+    const add = [];
+    if (name === 'perch_recall' && Array.isArray(result.items)) {
+      for (const item of result.items) {
+        if (!item || typeof item !== 'object' || item.citable === false) continue;
+        if (typeof item.id === 'string' && item.id !== '') add.push(item.id);
+      }
+    } else if (name === 'perch_remember' || name === 'perch_reflect' || name === 'perch_replay' || name === 'perch_diary') {
+      if (typeof result.eventId === 'string' && result.eventId !== '') add.push(result.eventId);
+    } else if (name === 'perch_read' || name === 'perch_watch' || name === 'perch_hear') {
+      if (typeof result.seenId === 'string' && result.seenId !== '') add.push(result.seenId);
+    }
+    // 注意：perch_say 留话返回的 intentId 不回填进上下文——否则一条「（我不确定）」的留话会给自己颁发引用，
+    // 下一句凭它通过 outputCheck 不再加不确定前缀（自举效应）。只能引用别人/别处已落账的材料。
+    if (add.length === 0) return;
+    const prev = Array.isArray(refsMemo.get(key)) ? refsMemo.get(key) : [];
+    const next = prev.slice();
+    for (const id of add) {
+      const at = next.indexOf(id);
+      if (at !== -1) next.splice(at, 1);
+      next.push(id);
+    }
+    while (next.length > CONTEXT_REFS_MAX) next.shift();
+    refsMemo.delete(key); refsMemo.set(key, next); // LRU：最近用过的会话放最后
+    while (refsMemo.size > CONTEXT_REFS_SESSIONS_MAX) refsMemo.delete(refsMemo.keys().next().value);
+  } catch { /* 上下文快照失败不影响工具结果 */ }
+}
+
+/** 看世界配额/已见状态的落盘文件：数据根下的 look-state.json（优先 settingsRoot → root → ledgerFile 所在根）。 */
+function lookRootOf(config) {
+  try {
+    const c = config && typeof config === 'object' ? config : {};
+    if (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '') return path.resolve(c.settingsRoot);
+    if (typeof c.root === 'string' && c.root.trim() !== '') return path.resolve(c.root);
+    if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') {
+      const dir = path.dirname(path.resolve(c.ledgerFile));
+      return path.basename(dir) === 'ledger' ? path.dirname(dir) : dir;
+    }
+  } catch { /* 忽略 */ }
+  return null;
+}
+function lookStateFileOf(config) {
+  const root = lookRootOf(config);
+  return root === null ? null : path.join(root, 'look-state.json');
+}
+function readLookStateFile(file) {
+  try {
+    if (typeof file !== 'string' || file === '') return undefined;
+    const o = JSON.parse(readFileSync(file, 'utf8'));
+    return o !== null && typeof o === 'object' && !Array.isArray(o) ? o : undefined;
+  } catch { return undefined; }
+}
+function saveLookStateFile(file, state) {
+  try {
+    if (typeof file !== 'string' || file === '' || state === null || typeof state !== 'object' || Array.isArray(state)) return;
+    mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
+    renameSync(tmp, file);
+  } catch { try { if (typeof file === 'string' && file !== '') unlinkSync(`${file}.tmp-${process.pid}`); } catch { /* 忽略 */ } }
+}
+
+async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo, hostMedia = null) {
+  try {
+    const callId = exec?.callId;
+    if (typeof callId !== 'string' || callId.trim() === '') return { ok: false, why: 'internal', message: '现在不能这样做' };
+    const deps = toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia);
+    let result;
+    switch (name) {
+      case 'perch_remember': result = await perchRemember(args, deps); break;
+      case 'perch_reflect': result = await perchReflect(args, deps); break;
+      case 'perch_replay': result = await perchReplay(args, deps); break;
+      case 'perch_recall': result = await perchRecall(args, deps); break;
+      case 'perch_diary': result = await perchDiary(args, deps); break;
+      case 'perch_say': result = await perchSay(args, deps); break;
+      case 'perch_sticker': result = await perchSticker(args, deps); break;
+      case 'perch_read': result = await perchRead(args, deps); break;
+      case 'perch_watch': result = await perchWatch(args, deps); break;
+      case 'perch_hear': result = await perchHear(args, deps); break;
+      case 'perch_look': {
+        const r = await perchLook(args, deps);
+        if (lookMemo && r && typeof r === 'object') {
+          if (r.state && typeof r.state === 'object') { lookMemo.state = r.state; saveLookStateFile(lookMemo.stateFile, r.state); }
+          if (Array.isArray(r.seenIds)) lookMemo.seen = r.seenIds;
+        }
+        try {
+          const c = config || {};
+          if (c.lookIntake !== false && r && r.ok === true && Array.isArray(r.items)) ingestLookSeen({ items: r.items, source: r.source, what: r.what, deps, toolUseId: deps.toolUseId });
+        } catch { /* 素材入账失败不破坏工具结果 */ }
+        result = r; break;
+      }
+      default: return { ok: false, why: 'internal', message: '这个工具还没接好' };
+    }
+    rememberContextRefs(name, result, exec, refsMemo);
+    return result;
+  } catch { return { ok: false, why: 'internal', message: TOOL_INTERNAL }; }
+}
+
+const ENTRY_PATH = '/perch/api/entry', TODAY_PATH = '/perch/api/today', BODIES_PATH = '/perch/api/bodies', OVERVIEW_PATH = '/perch/api/overview', DIARIES_PATH = '/perch/api/diaries';
+const REVISIONS_PATH = '/perch/api/revisions', SOURCES_PATH = '/perch/api/sources', MEMORY_PATH = '/perch/api/memory-status';
+const CATALOG_PATH = '/perch/api/catalog', CATALOG_REF_PATH = '/perch/api/catalog-ref', GRAPH_PATH = '/perch/api/graph';
+const QQ_STATUS_PATH = '/perch/api/qq-status';
+const ASSETS_PATH = '/perch/assets';
+const SETTINGS_PATH = '/perch/api/settings';
+const OWNER_NOTES_PATH = '/perch/api/owner-notes', OWNER_NOTES_READ_PATH = '/perch/api/owner-notes/read';
+const OWNER_DM_PATH = '/perch/api/owner-dm', OWNER_DM_AUDIT_PATH = '/perch/api/owner-dm/audit';
+const OWNER_AMEND_PATH = '/perch/api/owner-amend';
+const OWNER_ALIAS_PATH = '/perch/api/owner-alias';
+/** owner 补录更正允许的 patch 字段：amend.correctEvent 白名单的子集，taint / taint_refs 不走主人补缺入口。 */
+const OWNER_AMEND_FIELDS = Object.freeze(['body', 'refs', 'tags', 'inferred', 'fidelity', 'action']);
+const HEALTH_PATH = '/perch/api/health', RESTART_PATH = '/perch/api/restart', RESTART_STATUS_PATH = '/perch/api/restart-status';
+const HELP_PATH = '/perch/api/help', ABOUT_PATH = '/perch/api/about', HOST_COMPAT_PATH = '/perch/api/host-compat';
+const DIAG_PREVIEW_PATH = '/perch/api/diagnostic-preview', DIAG_EXPORT_PATH = '/perch/api/diagnostic-export', ISSUE_URL_PATH = '/perch/api/issue-url';
+const LOGIN_STATUS_PATH = '/perch/api/login/status', BILI_BEGIN_PATH = '/perch/api/login/bilibili/begin', BILI_CANCEL_PATH = '/perch/api/login/bilibili/cancel', DOUYIN_OPEN_PATH = '/perch/api/login/douyin/open';
+const STICKERS_PATH = '/perch/api/stickers', STICKER_IMPORT_PATH = '/perch/api/stickers/import', STICKER_DELETE_PATH = '/perch/api/stickers/delete', ASSETS_STATUS_PATH = '/perch/api/assets-status';
+const LIFECYCLE_PATH = '/perch/api/lifecycle';
+const MIGRATE_PATH = '/perch/api/migrate';
+const MAX_BODY = 64 * 1024;
+const ASSET_NAMES = new Set(['dawn.webp', 'day.webp', 'dusk.webp', 'lake.webp', 'wordmark.svg', 'feather.webp']);
+const ASSET_TYPES = { webp: 'image/webp', svg: 'image/svg+xml' };
+const JSON_TYPE = 'application/json; charset=utf-8';
+
+/** 独立视觉素材：exact GET /perch/assets?name=<完整文件名白名单>；只读随包文件，未知/缺失 name → 400 bad-asset，读文件失败 → 404。 */
+function assetHandler() {
+  return function handler(req, res) {
+    try {
+      if (!req || req.method !== 'GET') { res.statusCode = 405; res.setHeader('Allow', 'GET'); res.end(); return; }
+      const name = new URL(req.url, 'http://x').searchParams.get('name');
+      if (typeof name !== 'string' || !ASSET_NAMES.has(name)) {
+        res.statusCode = 400; res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store');
+        res.end('{"ok":false,"reason":"bad-asset"}'); return;
+      }
+      let data;
+      try { data = readFileSync(new URL('./assets/' + name, import.meta.url)); } catch { res.statusCode = 404; res.end(); return; }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', ASSET_TYPES[name.slice(name.lastIndexOf('.') + 1)] || 'application/octet-stream');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.end(data);
+    } catch { fail(res); }
+  };
+}
+
+function fail(res) {
+  try {
+    res.statusCode = 500;
+    res.setHeader('Content-Type', JSON_TYPE);
+    res.setHeader('Cache-Control', 'no-store');
+    res.end('{"ok":false,"reason":"server-error"}');
+  } catch { /* handler never throws */ }
+}
+
+function send(res, data) {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', JSON_TYPE);
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(data));
+}
+
+/** A5（读路径缓存）：eventsOf / ledgerEvents 共用的全量事件缓存。
+ *  账本只追加：以账本尾（字节数 + 末条 self_hash）加 stat（size + mtimeMs）判鲜；任一不符即整份重读并换新条目。
+ *  LRU 上限 READ_EVENTS_CACHE_MAX；只驻留内存，丢了/重启后从账本重建，不是第二份真相。
+ *  末行不完整（partial）时不走缓存、按 readEvents 原口径读/报错；读失败不写缓存，旧条目不会被当成结果返回。
+ *  返回的事件数组只读（下游 read* 纯函数不改入参）；测试经 clearReadEventsCache / readEventsCacheStats 观测。 */
+export const READ_EVENTS_CACHE_MAX = 8;
+const readEventsCache = new Map();
+let readEventsCacheHits = 0, readEventsCacheMisses = 0;
+export function clearReadEventsCache(file) {
+  try {
+    if (typeof file === 'string' && file !== '') readEventsCache.delete(file);
+    else if (file === undefined) readEventsCache.clear();
+  } catch { /* 清理不抛 */ }
+}
+export function readEventsCacheStats() {
+  return { size: readEventsCache.size, max: READ_EVENTS_CACHE_MAX, hits: readEventsCacheHits, misses: readEventsCacheMisses };
+}
+function cachedReadEvents(file, includeHistory = false) {
+  let stat = null, usable = true;
+  try { stat = statSync(file); } catch (cause) { if (!cause || cause.code !== 'ENOENT') usable = false; stat = null; }
+  let tail = null;
+  if (usable) { try { tail = openLedger({ file }).tail(); } catch { usable = false; } }
+  if (usable && tail !== null && !tail.partial) { // 末行不完整：不命中旧缓存，交给 readEvents 原口径
+    const hit = readEventsCache.get(file);
+    const hitStat = hit ? hit.stat : null;
+    const statSame = stat === null ? hitStat === null : hitStat !== null && hitStat.size === stat.size && hitStat.mtimeMs === stat.mtimeMs;
+    if (hit && hit.bytes === tail.bytes && hit.hash === tail.self_hash && statSame) {
+      readEventsCacheHits += 1;
+      readEventsCache.delete(file); readEventsCache.set(file, hit); // 命中即移到最近使用端
+      return includeHistory ? historyEpochEvents(hit.events) : hit.visible;
+    }
+  }
+  const events = readEvents(file); // 唯一的全量重读入口：未命中 / partial / stat|tail 读不出来都走原口径（返回或抛）
+  if (!usable || tail === null || tail.partial || !Array.isArray(events)) return includeHistory ? historyEpochEvents(events) : currentEpochEvents(events); // 失败或半截状态不入缓存
+  readEventsCacheMisses += 1;
+  readEventsCache.delete(file);
+  readEventsCache.set(file, { bytes: tail.bytes, hash: tail.self_hash, stat: stat === null ? null : { size: stat.size, mtimeMs: stat.mtimeMs }, events, visible: currentEpochEvents(events) });
+  while (readEventsCache.size > READ_EVENTS_CACHE_MAX) readEventsCache.delete(readEventsCache.keys().next().value);
+  return includeHistory ? historyEpochEvents(events) : currentEpochEvents(events);
+}
+function eventsOf(config, includeHistory = false) {
+  try { if (!config || typeof config.ledgerFile !== 'string' || config.ledgerFile === '') return { ok: false }; return { ok: true, events: cachedReadEvents(config.ledgerFile, includeHistory) }; } catch { return { ok: false }; }
+}
+/** owner 显式历史读开关：只有 owner 带 includeHistory=1/true 才读旧 epoch（带 epoch 标记）。 */
+function historyOf(q, reader) { try { const v = q.get('includeHistory'); return !!(reader && reader.viewer === 'owner' && (v === '1' || v === 'true')); } catch { return false; } }
+function grantsOf(config) { try { return Array.isArray(config.grants) ? config.grants : []; } catch { return []; } }
+function getOnly(run) {
+  return function handler(req, res, peer) {
+    try {
+      if (!req || req.method !== 'GET') { res.statusCode = 405; res.setHeader('Allow', 'GET'); res.end(); return; }
+      send(res, run(req, peer));
+    } catch { fail(res); }
+  };
+}
+const UNAUTH = { ok: false, reason: 'unauthenticated' };
+function todayHandler(config) {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
+    const q = new URL(req.url, 'http://x').searchParams;
+    const opts = { date: q.get('date'), timeZone: q.get('tz') || 'UTC', grants: grantsOf(config), now: Date.now() };
+    const ev = eventsOf(config, historyOf(q, acc.reader));
+    const r = readToday(ev.ok ? ev.events : [], acc.reader, opts);
+    if (ev.ok && r && r.ok === true) return r;
+    const why = r && r.ok === false && (r.reason || r.state);
+    if (why === 'unauthenticated' || why === 'bad-date') return { ok: false, reason: why };
+    return { ok: false, reason: 'read-failed' };
+  });
+}
+function bodiesHandler(config) {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
+    const q = new URL(req.url, 'http://x').searchParams;
+    let maxLen;
+    if (q.has('maxLen')) { maxLen = Number(q.get('maxLen')); if (!Number.isInteger(maxLen) || maxLen <= 0) return { ok: false, reason: 'bad-request' }; }
+    const raw = q.get('ids');
+    const ids = raw ? raw.split(',').map((s) => s.trim()).filter((s) => s !== '') : [];
+    const ev = eventsOf(config, historyOf(q, acc.reader));
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const opts = { grants: grantsOf(config), now: Date.now() };
+    if (maxLen !== undefined) opts.maxLen = maxLen;
+    const r = readBodies(ev.events, ids, acc.reader, opts);
+    return r && r.ok === true ? r : { ok: false, reason: 'bad-request' };
+  });
+}
+
+/** R1：她的日记（owner-only 只读清单）；limit 只收 1..200 整数，坏参 400 bad-request；坏账本/未配账本 500 read-failed。 */
+function diariesHandler(x) {
+  const c = cfgOf(x.config); const q = x.url.searchParams;
+  let limit;
+  if (q.has('limit')) {
+    const raw = q.get('limit');
+    if (!/^\d+$/.test(raw)) return reply(400, { ok: false, reason: 'bad-request' });
+    limit = Number(raw);
+    if (!Number.isInteger(limit) || limit < 1 || limit > DIARY_READ_MAX_LIMIT) return reply(400, { ok: false, reason: 'bad-request' });
+  }
+  const ev = eventsOf(c, historyOf(q, x.reader));
+  if (!ev.ok) return reply(500, { ok: false, reason: 'read-failed' });
+  const opts = { grants: grantsOf(c), now: Date.now() };
+  if (limit !== undefined) opts.limit = limit;
+  const r = readDiaries(ev.events, x.reader, opts);
+  if (r && r.ok === true) return reply(200, { ok: true, items: r.items });
+  return reply(r && r.why === 'forbidden' ? 403 : 400, { ok: false, reason: r && r.why === 'forbidden' ? 'forbidden' : 'bad-request' });
+}
+
+function overviewHandler(config) {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
+    const url = new URL(req.url, 'http://x');
+    const ev = eventsOf(config, historyOf(url.searchParams, acc.reader));
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const opts = { grants: grantsOf(config), now: Date.now() };
+    if (url.searchParams.has('q')) {
+      const r = readOverviewSearch(ev.events, url.searchParams.get('q'), acc.reader, opts);
+      return r && r.ok === true ? r : { ok: false, reason: 'bad-request' };
+    }
+    const r = readOverview(ev.events, acc.reader, opts);
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
+function revisionsHandler(config) {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
+    const ev = eventsOf(config, historyOf(new URL(req.url, 'http://x').searchParams, acc.reader));
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const r = readRevisions(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
+function sourcesHandler(config) {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
+    const q = new URL(req.url, 'http://x').searchParams;
+    const raw = q.get('ids');
+    const ids = []; const seen = new Set();
+    if (raw) for (const part of raw.split(',')) { const s = part.trim(); if (s !== '' && !seen.has(s)) { seen.add(s); ids.push(s); } }
+    if (ids.length > 50) return { ok: false, reason: 'bad-request' };
+    const ev = eventsOf(config, historyOf(q, acc.reader));
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const r = readSources(ev.events, ids, acc.reader, { grants: grantsOf(config), now: Date.now() });
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
+function memoryStatusHandler(config) {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
+    const ev = eventsOf(config, historyOf(new URL(req.url, 'http://x').searchParams, acc.reader));
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const r = readMemoryStatus(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
+function catalogHandler(config) {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
+    const ev = eventsOf(config, historyOf(new URL(req.url, 'http://x').searchParams, acc.reader));
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const r = readCatalog(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
+function catalogRefHandler(config) {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
+    const q = new URL(req.url, 'http://x').searchParams;
+    const ref = (q.get('ref') || '').trim();
+    if (ref === '') return { ok: false, reason: 'bad-request' };
+    const ev = eventsOf(config, historyOf(q, acc.reader));
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const cat = readCatalog(ev.events, acc.reader, { grants: grantsOf(config), now: Date.now() });
+    if (!cat || cat.ok !== true) return { ok: false, reason: 'read-failed' };
+    return resolveCatalogRef(cat, ref);
+  });
+}
+
+function graphHandler(config) {
+  return getOnly((req, peer) => {
+    const acc = readerForRequest(peer, config);
+    if (!acc) return UNAUTH;
+    const q = new URL(req.url, 'http://x').searchParams;
+    const date = (q.get('date') || '').trim();
+    if (date === '') return { ok: false, reason: 'bad-request' };
+    const tz = q.get('tz') || 'UTC';
+    const ev = eventsOf(config, historyOf(q, acc.reader));
+    if (!ev.ok) return { ok: false, reason: 'read-failed' };
+    const r = readGraphDisplay(ev.events, acc.reader, { date, timeZone: tz, grants: grantsOf(config), now: Date.now() });
+    return r && r.ok === true ? r : { ok: false, reason: 'read-failed' };
+  });
+}
+
+function sendJson(res, status, data) { res.statusCode = status; res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(data)); }
+const plainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+function readBody(req) {
+  return new Promise((resolve) => {
+    try {
+      if (req && (typeof req.body === 'string' || Buffer.isBuffer(req.body))) { const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body, 'utf8'); resolve(raw.length > MAX_BODY ? { ok: false, why: 'too-large' } : { ok: true, raw: raw.toString('utf8') }); return; }
+      if (!req || typeof req.on !== 'function') { resolve({ ok: true, raw: '' }); return; }
+      let size = 0, done = false; const chunks = []; const finish = (r) => { if (!done) { done = true; resolve(r); } };
+      req.on('data', (c) => { if (done) return; const b = Buffer.isBuffer(c) ? c : Buffer.from(String(c), 'utf8'); size += b.length; if (size > MAX_BODY) finish({ ok: false, why: 'too-large' }); else chunks.push(b); });
+      req.on('end', () => finish({ ok: true, raw: Buffer.concat(chunks).toString('utf8') }));
+      req.on('error', () => finish({ ok: false, why: 'io' }));
+    } catch { resolve({ ok: false, why: 'io' }); }
+  });
+}
+function currentSettingsOf(config) {
+  try {
+    const c = plainObj(config) ? config : {};
+    if (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '') {
+      const r = readSettingsStore({ root: c.settingsRoot, fsImpl: c.fsImpl, secretKey: c.secretKey });
+      return r.ok ? { ok: true, settings: r.settings, hasAccessToken: r.hasAccessToken === true } : { ok: false, why: r.why === 'corrupt' ? 'corrupt' : 'io' };
+    }
+    let src = plainObj(c.settings) ? c.settings : {};
+    if (c.hasAccessToken === true) src = { ...src, qq: { ...(plainObj(src.qq) ? src.qq : {}), hasAccessToken: true } };
+    const s = readSettings(src).settings; return { ok: true, settings: s, hasAccessToken: s.qq.hasAccessToken === true };
+  } catch { return { ok: false, why: 'io' }; }
+}
+function settingsHandler(config) {
+  return async function handler(req, res, peer) {
+    try {
+      const acc = readerForRequest(peer, config);
+      if (!acc) { sendJson(res, 401, { ok: false, reason: 'unauthenticated' }); return; }
+      if (!acc.reader || acc.reader.viewer !== 'owner') { sendJson(res, 403, { ok: false, reason: 'forbidden' }); return; }
+      const method = req && req.method;
+      if (method === 'GET') {
+        const cur = currentSettingsOf(config);
+        if (!cur.ok) { sendJson(res, 500, { ok: false, why: cur.why }); return; }
+        sendJson(res, 200, { ok: true, schema: getSettingsSchema(), settings: cur.settings, hasAccessToken: cur.hasAccessToken === true }); return;
+      }
+      if (method === 'POST') {
+        const b = await readBody(req);
+        if (!b.ok) { sendJson(res, b.why === 'too-large' ? 413 : 400, { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' }); return; }
+        let body; try { body = JSON.parse(b.raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
+        const c = plainObj(config) ? config : {};
+        if (typeof c.settingsRoot !== 'string' || c.settingsRoot.trim() === '') { sendJson(res, 400, { ok: false, reason: 'no-store' }); return; }
+        const r = writeSettingsStore({ root: c.settingsRoot, patch: body, fsImpl: c.fsImpl, secretKey: c.secretKey });
+        if (r.ok) { sendJson(res, 200, { ok: true, settings: r.settings, hasAccessToken: r.hasAccessToken === true }); return; }
+        const why = r.why;
+        if (['invalid', 'unknown-field', 'fixed-field', 'read-only', 'bad-args'].includes(why)) sendJson(res, 400, { ok: false, why, errors: Array.isArray(r.errors) ? r.errors : [] });
+        else if (why === 'no-key' || why === 'secret-locked') sendJson(res, why === 'no-key' ? 400 : 409, { ok: false, why });
+        else sendJson(res, 500, { ok: false, why: why === 'corrupt' ? 'corrupt' : 'io' });
+        return;
+      }
+      res.statusCode = 405; res.setHeader('Allow', 'GET, POST'); res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store');
+      res.end(JSON.stringify({ ok: false, reason: 'method-not-allowed' }));
+    } catch { fail(res); }
+  };
+}
+const reply = (status, body) => ({ status, body });
+const rootOf = (c) => (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '' ? c.settingsRoot : '');
+const ledgerEvents = (c, includeHistory = false) => (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? cachedReadEvents(c.ledgerFile, includeHistory) : []);
+/** owner-only 路由统一壳：先鉴权（401/403）再判方法（405+Allow），POST/DELETE 走 readBody ≤64KB；响应 no-store。
+ * guard 可选：路由自带的身份校验（如 lifecycle 的 owner-only 校验），在方法与 body 解析之前执行，
+ * 不满足时由它直接返回 { status, body } 拒绝；通过后才会走方法/body 解析并进入 run。 */
+function ownerRoute(config, allow, run, emptyBody = false, guard = null) {
+  const methods = allow.split(', ');
+  return async function handler(req, res, peer) {
+    try {
+      const acc = readerForRequest(peer, config);
+      const identity = acc && acc.reader ? { authenticated: true, viewer: acc.reader.viewer, instanceId: acc.reader.instanceId } : null;
+      if (typeof guard === 'function') {
+        const denied = await guard({ identity, reader: acc ? acc.reader : null, peer, config });
+        if (denied) { sendJson(res, denied.status, denied.body); return; }
+      } else {
+        if (!acc) { sendJson(res, 401, { ok: false, reason: 'unauthenticated' }); return; }
+        if (!acc.reader || acc.reader.viewer !== 'owner') { sendJson(res, 403, { ok: false, reason: 'forbidden' }); return; }
+      }
+      const method = req && req.method;
+      if (!methods.includes(method)) { res.statusCode = 405; res.setHeader('Allow', allow); res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify({ ok: false, reason: 'method-not-allowed' })); return; }
+      let body = {};
+      if (method === 'POST' || method === 'DELETE') {
+        const rb = req ? req.body : undefined;
+        if (rb !== undefined && rb !== null && typeof rb !== 'string' && !Buffer.isBuffer(rb)) {
+          // 宿主已解析的对象 body：与流式路径同口径，按 JSON 序列化字节数限 64KB；stringify 抛错即坏 JSON。
+          let raw;
+          try { raw = JSON.stringify(rb); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
+          if (typeof raw !== 'string') { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
+          if (Buffer.byteLength(raw, 'utf8') > MAX_BODY) { sendJson(res, 413, { ok: false, reason: 'too-large' }); return; }
+          try { body = JSON.parse(raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
+        } else {
+          const b = await readBody(req);
+          if (!b.ok) { sendJson(res, b.why === 'too-large' ? 413 : 400, { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' }); return; }
+          if (b.raw.trim() === '') { if (method === 'POST' && !emptyBody) { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
+          else { try { body = JSON.parse(b.raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
+        }
+      }
+      const out = await run({ req, url: new URL(req.url, 'http://x'), reader: acc ? acc.reader : null, identity, peer, body, config });
+      if (out) sendJson(res, out.status, out.body); else fail(res);
+    } catch { fail(res); }
+  };
+}
+const cfgOf = (c) => (plainObj(c) ? c : {});
+function notesHandler(x) {
+  const c = cfgOf(x.config); const q = x.url.searchParams;
+  const limit = q.has('limit') ? Number(q.get('limit')) : undefined;
+  const r = readOwnerNotes({ events: ledgerEvents(c, historyOf(q, x.reader)), reader: x.reader, allowedScopes: ['public', 'owner'], limit });
+  if (!r || r.ok !== true) return reply(r && r.why === 'forbidden' ? 403 : 400, { ok: false, reason: r && r.why === 'forbidden' ? 'forbidden' : 'bad-args' });
+  const root = rootOf(c);
+  return reply(200, { ok: true, notes: r.items, read: root ? listReadNoteIds({ file: notesReadFile(root), fsImpl: c.fsImpl }) : [] });
+}
+function noteReadHandler(x) {
+  const c = cfgOf(x.config); const root = rootOf(c);
+  if (!root) return reply(400, { ok: false, reason: 'no-store' });
+  const r = markNoteRead({ file: notesReadFile(root), id: plainObj(x.body) ? x.body.id : undefined, now: Date.now, fsImpl: c.fsImpl });
+  if (r && r.ok === true) return reply(200, { ok: true, read: r.read });
+  return reply(r && r.why === 'bad-args' ? 400 : 500, { ok: false, reason: r && r.why === 'bad-args' ? 'bad-args' : 'io' });
+}
+function ownerDmHandler(x) {
+  const c = cfgOf(x.config); const q = x.url.searchParams; const filters = {};
+  for (const k of ['from', 'to', 'person', 'keyword']) if (q.has(k)) filters[k] = q.get(k);
+  if (q.has('limit')) filters.limit = Number(q.get('limit'));
+  const cur = q.get('cursor');
+  if (cur !== null && cur !== '') filters.cursor = cur;
+  const now = new Date().toISOString();
+  const r = readOwnerDm({ events: ledgerEvents(c, historyOf(q, x.reader)), reader: x.reader, filters, now });
+  if (!r || r.ok !== true) { const why = r && typeof r.why === 'string' ? r.why : 'forbidden'; return reply(why === 'forbidden' ? 403 : 400, { ok: false, reason: why }); }
+  if (!filters.cursor) {
+    const root = rootOf(c);
+    if (!root) return reply(500, { ok: false, reason: 'audit-failed' });
+    const a = appendOwnerReadAudit({ file: viewRecordsFile(root), at: now, filters: filtersForAudit(filters), resultCount: r.count, fsImpl: c.fsImpl });
+    if (!a || a.ok !== true) return reply(500, { ok: false, reason: 'audit-failed' });
+  }
+  return reply(200, { ok: true, items: r.items, count: r.count, cursor: r.cursor });
+}
+function ownerDmAuditHandler(x) {
+  const c = cfgOf(x.config); const root = rootOf(c); const now = new Date().toISOString();
+  if (!root) return reply(200, { ok: true, records: [], total: 0 });
+  const r = readOwnerReadAudit({ file: viewRecordsFile(root), now, fsImpl: c.fsImpl });
+  if (!r || r.ok !== true) return reply(500, { ok: false, reason: 'io' });
+  return reply(200, { ok: true, records: r.records, total: r.total });
+}
+function ownerDmAuditDeleteHandler(x) {
+  const c = cfgOf(x.config); const root = rootOf(c); const b = plainObj(x.body) ? x.body : {};
+  const all = b.all === true; const indexes = b.indexes;
+  if (!all && (!Array.isArray(indexes) || indexes.length === 0)) return reply(400, { ok: false, reason: 'bad-args' });
+  if (!root) return reply(500, { ok: false, reason: 'io' });
+  const r = deleteOwnerReadAudit({ file: viewRecordsFile(root), all, indexes, now: new Date().toISOString(), fsImpl: c.fsImpl });
+  if (r && r.ok === true) return reply(200, { ok: true, removed: r.removed, kept: r.kept });
+  return reply(r && r.why === 'bad-args' ? 400 : 500, { ok: false, reason: r && r.why === 'bad-args' ? 'bad-args' : 'io' });
+}
+/** 主人补录更正（owner-only）：二次确认 + 必填理由 + 字段白名单（不含 taint / taint_refs）；
+ * 只调 amend.correctEvent 追加一条 correction（原事件一个字节不动），失败一律不写账。 */
+function ownerAmendHandler(x) {
+  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : null;
+  if (!b) return reply(400, { ok: false, reason: 'bad-args' });
+  if (b.confirm !== true) return reply(400, { ok: false, reason: 'confirm-required' });
+  if (typeof b.reason !== 'string' || b.reason.trim() === '') return reply(400, { ok: false, reason: 'reason-required' });
+  if (!Number.isInteger(b.targetSeq) || b.targetSeq < 1) return reply(400, { ok: false, reason: 'bad-target' });
+  if (!plainObj(b.patch)) return reply(400, { ok: false, reason: 'bad-patch' });
+  const keys = Object.keys(b.patch);
+  if (keys.length === 0 || keys.some((k) => !OWNER_AMEND_FIELDS.includes(k))) return reply(400, { ok: false, reason: 'bad-patch' });
+  if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return reply(500, { ok: false, reason: 'no-store' });
+  try {
+    const patch = {}; for (const k of keys) patch[k] = b.patch[k];
+    const correction = correctEvent({ file: c.ledgerFile, targetSeq: b.targetSeq, patch, reason: b.reason, by: 'owner' });
+    return reply(200, { ok: true, correction });
+  } catch (error) {
+    if (isPerchError(error) && error.code === 'E_BAD_ARGUMENT') return reply(400, { ok: false, reason: 'bad-args' });
+    return reply(500, { ok: false, reason: 'io' });
+  }
+}
+/** wire/7a · owner-only 索引纠错（indexowner 最小接线）：别名确认 / 拒绝。
+ *  POST body：{ op:'confirm', alias, canonical, input_refs:[事件id…] } 或 { op:'reject', alias, input_refs:[…] }。
+ *  先用 indexowner.indexProposalProblems / proposalUsage 校验显式提案（confirmed 才是 deterministic；rejected 不可用于检索）；
+ *  input_refs 必须指向 owner 可见、未删除、非派生、非日记的原文事件（无原文依据不写）；只追加 entity-alias-confirmed / entity-alias-rejected
+ *  （source owner，不伪装成她的判断；audience owner），不回改旧事件；生效口径是 indexing.aliasTable 的后写覆盖（confirmed 设置、rejected 删除），
+ *  由 graph / 目录读侧消费。GET：返回当前可见集上的生效别名表 + 别名提案事件 + 索引纠错事件（审计读，消费 aliasProposalEvents / indexCorrections）。 */
+function ownerAliasHandler(x) {
+  const c = cfgOf(x.config);
+  if (x.req && x.req.method === 'GET') {
+    const events = filterVisible(x.reader, ledgerEvents(c, historyOf(x.url.searchParams, x.reader)), { grants: grantsOf(c), now: Date.now() });
+    return reply(200, {
+      ok: true, aliases: aliasTable(events).aliases,
+      proposals: aliasProposalEvents(events).items, corrections: indexCorrections(events).items,
+    });
+  }
+  const b = plainObj(x.body) ? x.body : null;
+  if (!b) return reply(400, { ok: false, reason: 'bad-args' });
+  if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return reply(500, { ok: false, reason: 'no-store' });
+  if (b.op !== 'confirm' && b.op !== 'reject') return reply(400, { ok: false, reason: 'bad-op' });
+  const bounded = (v) => typeof v === 'string' && v.trim() !== '' && v.length <= 200;
+  if (!bounded(b.alias)) return reply(400, { ok: false, reason: 'bad-alias' });
+  const alias = b.alias, canonical = b.op === 'confirm' ? b.canonical : null;
+  if (b.op === 'confirm' && (!bounded(canonical) || canonical === alias)) return reply(400, { ok: false, reason: 'bad-canonical' });
+  const inputRefs = Array.isArray(b.input_refs) ? b.input_refs : null;
+  if (!inputRefs || inputRefs.length === 0 || inputRefs.some((r) => typeof r !== 'string' || r.trim() === '')) return reply(400, { ok: false, reason: 'bad-refs' });
+  const status = b.op === 'confirm' ? 'confirmed' : 'rejected';
+  const proposal = { field: 'alias', source: 'explicit', status, input_refs: inputRefs, version: 'owner-alias-v1' };
+  const problems = indexProposalProblems(proposal);
+  if (problems.length > 0) return reply(400, { ok: false, reason: 'bad-proposal', problems });
+  const usage = proposalUsage(proposal);
+  if (b.op === 'confirm' ? usage !== 'deterministic' : usage !== 'unusable') return reply(400, { ok: false, reason: 'bad-proposal' });
+  let events;
+  try { events = readEvents(c.ledgerFile); } catch { return reply(500, { ok: false, reason: 'io' }); }
+  const visible = filterVisible(x.reader, events, { grants: grantsOf(c), now: Date.now() });
+  const byId = new Map();
+  for (const e of visible) if (plainObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);
+  const gone = new Set();
+  for (const e of visible) if (plainObj(e) && e.type === 'deleted' && Array.isArray(e.refs)) for (const r of e.refs) if (typeof r === 'string') gone.add(r);
+  for (const ref of inputRefs) {
+    const e = byId.get(ref);
+    if (!e || gone.has(ref) || ['deleted', 'derived', 'derived-invalidated'].includes(e.type)) return reply(400, { ok: false, reason: 'bad-refs' });
+    if (Array.isArray(e.tags) && e.tags.includes('diary')) return reply(400, { ok: false, reason: 'bad-refs' });
+  }
+  const now = new Date().toISOString();
+  const type = b.op === 'confirm' ? 'entity-alias-confirmed' : 'entity-alias-rejected';
+  const draft = {
+    id: `owner-alias:${randomUUID()}`, turn_id: 'owner-alias', type, action: 'do', ts: now, recorded_at: now,
+    body: b.op === 'confirm' ? JSON.stringify({ alias, canonical }) : JSON.stringify({ alias }),
+    refs: inputRefs, tags: ['index-proposal', 'index-field:alias', 'index-source:explicit', `index-status:${status}`, 'index-version:owner-alias-v1'],
+    fidelity: 'original', source: { kind: 'owner', person_id: null }, audience: { kind: 'owner', id: null },
+  };
+  try {
+    const written = openLedger({ file: c.ledgerFile }).append(draft);
+    return reply(200, { ok: true, eventId: written.id, seq: written.seq, status, usage });
+  } catch { return reply(500, { ok: false, reason: 'io' }); }
+}
+/** 数据生命周期备份入口（owner-only）：备份现在真接 ledgerstore.backupRoll（滚动保留最近 3 份，不复制 secrets）。
+ *  重置/完全删除改走 /perch/api/lifecycle/{reset,delete}/prepare 与 execute（需要 confirmToken）；此旧入口对 reset/delete 返回 400 bad-args，不假装成功。响应不回绝对路径。 */
+function lifecycleHandler(x) {
+  try {
+    const c = cfgOf(x.config);
+    if (x.req && x.req.method === 'GET') return reply(200, { ok: true, actions: { backup: true, reset: true, delete: true } });
+    const b = plainObj(x.body) ? x.body : {};
+    if (b.action === 'backup') {
+      const root = rootOf(c);
+      if (!root) return reply(400, { ok: false, reason: 'no-store' });
+      const r = backupRoll({ root, now: () => new Date(), keep: 3, fsImpl: c.fsImpl });
+      if (r && r.ok === true) return reply(200, { ok: true, action: 'backup', kept: Array.isArray(r.backups) ? r.backups.length : 0, pruned: Array.isArray(r.pruned) ? r.pruned.length : 0 });
+      return reply(500, { ok: false, reason: 'backup-failed' });
+    }
+    if (b.action === 'reset' || b.action === 'delete') return reply(400, { ok: false, reason: 'bad-args' });
+    return reply(400, { ok: false, reason: 'bad-args' });
+  } catch { return reply(500, { ok: false, reason: 'backup-failed' }); }
+}
+/** 旧账迁移路由（owner-only）：GET 预览/状态；POST preview / migrate / rollback。真实入口走这里，不在副本里演练。 */
+function migrationRootsOf(c) {
+  const roots = plainObj(c.migrationRoots) ? c.migrationRoots : {};
+  let root = typeof roots.root === 'string' && roots.root.trim() !== '' ? roots.root : rootOf(c);
+  if (!root && typeof c.ledgerFile === 'string' && c.ledgerFile !== '') {
+    const dir = path.dirname(path.resolve(c.ledgerFile));
+    root = path.basename(dir) === 'ledger' ? path.dirname(dir) : dir;
+  }
+  if (!root) return null;
+  return {
+    root,
+    oldRoot: typeof roots.oldRoot === 'string' && roots.oldRoot.trim() !== '' ? roots.oldRoot : undefined,
+    newRoot: typeof roots.newRoot === 'string' && roots.newRoot.trim() !== '' ? roots.newRoot : undefined,
+  };
+}
+function migrateHandler(x) {
+  try {
+    const c = cfgOf(x.config);
+    const roots = migrationRootsOf(c);
+    if (!roots) return reply(400, { ok: false, reason: 'no-store' });
+    const opts = { ...roots, fsImpl: c.fsImpl, now: new Date() };
+    if (x.req && x.req.method === 'GET') {
+      const p = previewMigration(opts);
+      if (!p || p.ok !== true) return reply(400, { ok: false, reason: (p && p.why) || 'bad-request' });
+      return reply(200, p);
+    }
+    const b = plainObj(x.body) ? x.body : {};
+    if (b.action === 'preview') {
+      const p = previewMigration(opts);
+      if (!p || p.ok !== true) return reply(400, { ok: false, reason: (p && p.why) || 'bad-request' });
+      return reply(200, p);
+    }
+    if (b.action === 'migrate' || b.action === 'apply') {
+      const discard = b.discardBadLines === undefined ? [] : b.discardBadLines;
+      if (!Array.isArray(discard) || !discard.every((n) => Number.isInteger(n) && n > 0)) return reply(400, { ok: false, reason: 'bad-args' });
+      const res = applyMigration({ ...opts, discardBadLines: discard });
+      if (res && res.ok === true) return reply(200, res);
+      const why = (res && res.why) || 'migrate-failed';
+      const status = ['bad-lines-unconfirmed', 'unsupported-types', 'selfcheck-failed', 'target-exists', 'already-migrated', 'source-changed'].includes(why) ? 409 : (['bad-args', 'no-legacy-ledger'].includes(why) ? 400 : 500);
+      return reply(status, { ok: false, reason: why, badLines: res && res.badLines, unknownTypes: res && res.unknownTypes, selfCheck: res && res.selfCheck, counts: res && res.counts });
+    }
+    if (b.action === 'rollback') {
+      const res = rollbackMigration(opts);
+      if (res && res.ok === true) return reply(200, res);
+      const why = (res && res.why) || 'rollback-failed';
+      const status = why === 'new-events-exist' ? 409 : (why === 'bad-args' ? 400 : 409);
+      return reply(status, { ok: false, reason: why, phase: res && res.phase });
+    }
+    return reply(400, { ok: false, reason: 'bad-args' });
+  } catch { return reply(500, { ok: false, reason: 'migrate-failed' }); }
+}
+function healthHandler(x) {
+  const c = cfgOf(x.config);
+  const r = readHealth({ checks: c.healthChecks ?? {}, now: new Date().toISOString() });
+  return reply(200, { ok: true, items: r.items, checkedAt: r.checkedAt });
+}
+async function restartHandler(x) {
+  const c = cfgOf(x.config); const h = plainObj(c.host) ? c.host : {};
+  const host = { restart: c.restartFn ?? h.restart, status: c.restartStatusFn ?? h.status };
+  const r = await restartChannel({ channelId: plainObj(x.body) ? x.body.channelId : undefined, reader: x.reader, host, now: Date.now() });
+  if (r && r.ok === true) return reply(200, { ok: true, jobId: r.jobId, channelId: r.channelId, status: r.status, startedAt: r.startedAt, message: r.message });
+  const why = r && typeof r.why === 'string' ? r.why : 'restart-failed';
+  if (why === 'restart-failed') return reply(500, { ok: false, why: 'restart-failed', message: '重启失败，稍后再试' });
+  return reply(why === 'forbidden' ? 403 : why === 'already-running' ? 409 : 400, { ok: false, reason: why });
+}
+function restartStatusHandler(x) {
+  const c = cfgOf(x.config);
+  const r = readRestartStatus({ jobId: x.url.searchParams.get('jobId'), jobs: c.restartJobs ?? {}, now: new Date().toISOString() });
+  if (r && r.ok === true) return reply(200, { ok: true, job: r.job });
+  const why = r && r.why === 'not-found' ? 'not-found' : 'bad-args';
+  return reply(why === 'not-found' ? 404 : 400, { ok: false, reason: why });
+}
+function aboutHandler(x) {
+  const c = cfgOf(x.config);
+  const r = aboutInfo({ version: versionOf(c), system: c.system ?? { os: process.platform, arch: process.arch, node: process.version }, links: c.links ?? {}, now: new Date().toISOString() });
+  return reply(200, { ok: true, info: r.info });
+}
+function diagInputOf(c) {
+  return c.diagnosticInput ?? { version: versionOf(c), os: process.platform, arch: process.arch, node: process.version, errorCodes: c.errorCodes ?? [], logLines: c.logLines ?? [], generatedAt: new Date().toISOString() };
+}
+function diagPreviewHandler(x) {
+  const c = cfgOf(x.config); const r = buildDiagnosticPreview(diagInputOf(c));
+  if (r && r.ok === true) return reply(200, { ok: true, preview: r.preview });
+  return reply(400, { ok: false, reason: 'bad-args' });
+}
+async function diagExportHandler(x) {
+  const c = cfgOf(x.config); const p = buildDiagnosticPreview(diagInputOf(c));
+  const ex = await exportDiagnosticBundle({ preview: p && p.ok === true ? p.preview : undefined, confirm: plainObj(x.body) ? x.body.confirm : undefined, writeFile: c.writeDiagnostic, now: new Date().toISOString() });
+  if (ex && ex.ok === true) return reply(200, { ok: true, saved: true, sizeBytes: ex.sizeBytes });
+  const why = ex && typeof ex.why === 'string' ? ex.why : 'bad-args';
+  return reply(why === 'io' ? 500 : 400, { ok: false, reason: why });
+}
+function issueUrlHandler(x) {
+  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {}; const links = plainObj(c.links) ? c.links : {};
+  const r = issueNewUrl({ repoUrl: links.repo ?? links.githubIssue, title: b.title, body: b.body, labels: b.labels });
+  if (r && r.ok === true) return reply(200, { ok: true, url: r.url });
+  return reply(400, { ok: false, reason: 'bad-args' });
+}
+/** 登录/资产/表情路由：只组装白名单字段，cookie/token/绝对路径不进响应。 */
+function loginFail(r) {
+  const why = r && r.why === 'not-configured' ? 'not-configured' : 'login-failed';
+  return reply(why === 'not-configured' ? 400 : 500, { ok: false, why, message: r && typeof r.message === 'string' ? r.message : '请稍后再试' });
+}
+function stickersListHandler(x) {
+  const c = cfgOf(x.config); const r = listStickers({ config: c, fsImpl: c.fsImpl });
+  return r && r.ok === true ? reply(200, { ok: true, items: r.items, rules: STICKER_RULES }) : reply(500, { ok: false, why: 'io' });
+}
+function stickerImportHandler(x) {
+  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {};
+  const r = importSticker({ config: c, input: x.body, bytesBase64: b.bytesBase64, fsImpl: c.fsImpl, now: Date.now() });
+  if (r && r.ok === true) return reply(200, r);
+  const why = r && typeof r.why === 'string' ? r.why : 'io';
+  return reply(why === 'io' ? 500 : 400, { ok: false, why });
+}
+function stickerDeleteHandler(x) {
+  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {};
+  const r = deleteSticker({ config: c, id: b.id, fsImpl: c.fsImpl });
+  if (r && r.ok === true) return reply(200, r);
+  const why = r && typeof r.why === 'string' ? r.why : 'io';
+  return reply(why === 'not-found' ? 404 : why === 'io' ? 500 : 400, { ok: false, why });
+}
+function assetsStatusHandler(x, speechService) {
+  const c = cfgOf(x.config); const r = assetsStatus({ config: c, fsImpl: c.fsImpl, speechService });
+  return r && r.ok === true ? reply(200, r) : reply(500, { ok: false, why: 'io' });
+}
+function speechAssetHandler(x, speechService) {
+  const b = plainObj(x.body) ? x.body : {};
+  return speechAssetAction({ speechService, key: b.key, action: b.action }).then((r) => {
+    if (r && r.ok === true) return reply(200, r);
+    const why = r && typeof r.why === 'string' ? r.why : 'io';
+    return reply(why === 'bad-args' ? 400 : why === 'unsupported' || why === 'unavailable' ? 409 : 500, { ok: false, why });
+  });
+}
+const GOVERNANCE_COMPONENT = 'governance';
+
+/** 启动自检的配置读取：<root>/config.json 存在就以它为准（坏 JSON/读不出来如实报 E_CONFIG）；没有就用本次挂载的 config。 */
+function readConfigForSelfCheck(root, config) {
+  let text;
+  try {
+    text = readFileSync(settingsFile(root), 'utf8');
+  } catch (cause) {
+    if (cause !== null && typeof cause === 'object' && cause.code === 'ENOENT') return plainObj(config) ? config : {};
+    throw new PerchError('E_CONFIG', '配置文件读不出来', { cause });
+  }
+  try { return JSON.parse(text); } catch (cause) { throw new PerchError('E_CONFIG', '配置文件读不出来', { cause }); }
+}
+
+/**
+ * 运行治理接线（wire-gov）：挂载时真实调用 lifecycle / log / selfcheck / logpolicy / anchor / perceiveexec。
+ * - lifecycle：reportUnclean 读旧标记（未干净退出写 warn）→ markRunning 写 <root>/logs/running.json；卸载时 stopGovernance → markCleanExit。
+ * - log：createLogger 写 <root>/logs/perch.log（内建 5MB / 3 份 / 不加密，写失败不抛）。
+ * - selfcheck：runSelfCheck 三项（data-dir / config / logs）只报事实；失败只写 warn，不拦启动。
+ * - logpolicy：仅只读校验入参并把 policy 与实际口径一起如实写进启动日志；policy 默认值（10MB/5 份/30 天/encrypt）与 log.js 冲突且无加密实现，
+ *   所以不驱动写路径。
+ * - anchor：启动时 verifyLedger；仅校验通过且账本非空才 writeAnchor 刷新 <账本所在目录>/anchor.json；发现问题只告警，不修账本、不覆盖旧锚点。
+ *   core-242 加固：writeAnchor 绑定 verifyLedger 刚验过的尾（expected={seq, root_hash}）；校验后账本被并发改写则拒写并告警。
+ *   校验抛错、刷新失败都是 warn（只告警不阻断启动，不把异常消息/路径写进日志）。
+ * - perceiveexec：describeFfmpegAsset 把 ffmpeg 运行资产来源的人话说明写进启动日志（只查文件，不 spawn、不吐绝对路径）。
+ * 治理失败一律吞掉、永不抛、永不拦启动。返回句柄供 stopGovernance 清理。
+ * `deps` 仅供测试注入 { verifyLedger, writeAnchor, markRunning, now }（缺省全部走真实实现）。
+ */
+export function startGovernance(config = {}, deps = null) {
+  const D = deps !== null && typeof deps === 'object' ? deps : {};
+  const verify = typeof D.verifyLedger === 'function' ? D.verifyLedger : verifyLedger;
+  const anchorWrite = typeof D.writeAnchor === 'function' ? D.writeAnchor : writeAnchor;
+  const runMark = typeof D.markRunning === 'function' ? D.markRunning : markRunning;
+  const clockNow = typeof D.now === 'function' ? D.now : null;
+  const state = { root: null, report: null };
+  try {
+    const c = plainObj(config) ? config : {};
+    let root = null;
+    try { root = herRootOf(c); } catch { root = null; }
+    if (typeof root !== 'string' || root === '') return state;
+    state.root = root;
+    const logger = createLogger({ root, component: GOVERNANCE_COMPONENT });
+    const report = { root, unclean: null, selfcheck: null, logPolicy: null, ledger: null, assets: null, marker: null };
+    state.report = report;
+    // 1) 上次有没有未干净退出：先读旧标记（reportUnclean 不删文件），第 6 步才覆盖写当前标记。
+    try { report.unclean = reportUnclean({ root, logger }); } catch { report.unclean = { unclean: false }; }
+    // 2) 启动自检：只报事实、永不抛。
+    try {
+      const sc = runSelfCheck({ root, readConfig: () => readConfigForSelfCheck(root, c) });
+      report.selfcheck = sc;
+      const checks = sc.checks.map((item) => (item.ok ? `${item.id}:ok` : `${item.id}:${item.why}`)).join(' | ');
+      if (sc.ok === true) logger.info('start.selfcheck', { msg: '启动自检通过', ctx: { ok: true, checks } });
+      else logger.warn('start.selfcheck', { msg: '启动自检有失败项', ctx: { ok: false, checks } });
+    } catch { report.selfcheck = { ok: false, checks: [] }; }
+    // 3) 日志策略只读呈现：resolveLogPolicy 校验入参；不把 policy 套到 log.js（口径冲突 + encrypt 无实现）。
+    try {
+      const resolved = resolveLogPolicy(c.logPolicy);
+      report.logPolicy = { resolved, actual: LOG_ACTUALS };
+      const reasons = resolved.reasons.join(',') || 'none';
+      const policy = resolved.ok === true ? resolved.policy : null;
+      const ctx = {
+        ok: resolved.ok === true && resolved.reasons.length === 0,
+        policyOk: resolved.ok === true, policyReasons: reasons,
+        policyMaxBytes: policy ? policy.maxBytes : null, policyMaxFiles: policy ? policy.maxFiles : null,
+        policyRetentionDays: policy ? policy.retentionDays : null, policyEncrypt: policy ? policy.encrypt : null,
+        actualMaxBytes: LOG_ACTUALS.maxBytes, actualKeep: LOG_ACTUALS.keep, actualEncrypt: LOG_ACTUALS.encrypt,
+      };
+      const msg = `日志策略只读不生效；log.js 实际 ${LOG_ACTUALS.maxBytes}B/${LOG_ACTUALS.keep}份/加密=${LOG_ACTUALS.encrypt}`;
+      if (resolved.ok === true && resolved.reasons.length === 0) logger.info('start.log-policy', { msg, ctx });
+      else logger.warn('start.log-policy', { msg, ctx });
+    } catch { report.logPolicy = null; }
+    // 4) 账本锚点：启动校验 + 校验通过才刷新锚点；发现截尾/回滚/替换只告警，绝不自动修账本或覆盖旧锚点。
+    //    加固（core-242）：刷新锚点必须绑定刚校验过的那对 (seq, root_hash)；校验后账本尾对不上就拒写并 warn。
+    try {
+      const ledgerFile = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : null;
+      if (ledgerFile !== null) {
+        const anchorFile = typeof c.anchorFile === 'string' && c.anchorFile !== '' ? c.anchorFile : path.join(path.dirname(ledgerFile), 'anchor.json');
+        const verified = verify({ ledgerFile, anchorFile });
+        const entries = verified && typeof verified === 'object' ? verified.entries : null;
+        const verifiedOk = !!(verified && typeof verified === 'object' && verified.ok === true);
+        const problems = verified && typeof verified === 'object' && Array.isArray(verified.problems) ? verified.problems : [];
+        let refreshed = false;
+        let boundTail = null;
+        if (verifiedOk && verified.entries > 0) {
+          const t = verified.tail;
+          if (t !== null && typeof t === 'object' && Number.isInteger(t.seq) && t.seq > 0 && typeof t.root_hash === 'string' && t.root_hash !== '') {
+            boundTail = { seq: t.seq, root_hash: t.root_hash };
+          }
+        }
+        if (boundTail !== null) {
+          try { anchorWrite({ file: anchorFile, ledgerFile, expected: boundTail }); refreshed = true; } catch { refreshed = false; }
+        }
+        report.ledger = { ok: verifiedOk, entries, problems, refreshed };
+        if (!verifiedOk) {
+          const shown = problems.map((p) => `${p.code ?? p.seq ?? ''}:${p.why ?? ''}`).join(' | ');
+          logger.warn('start.ledger-anchor', { msg: '账本链/锚点校验发现问题（不修账本、不覆盖旧锚点）', ctx: { ok: false, entries, problems: shown } });
+        } else if (verified.entries > 0 && boundTail === null) {
+          // 校验通过却拿不到可以绑定的已校验尾（例如校验期间账本被追加）：不拿未绑定的尾巴落锚点。
+          logger.warn('start.ledger-anchor', { msg: '账本链校验通过但未取得已校验的尾快照，本次不刷新锚点（旧锚点未动）', ctx: { ok: false, entries, reason: 'unbound-tail' } });
+        } else if (verified.entries > 0) {
+          if (refreshed) {
+            logger.info('start.ledger-anchor', { msg: '账本链与锚点校验通过，锚点已刷新', ctx: { ok: true, entries, seq: boundTail.seq } });
+          } else {
+            logger.warn('start.ledger-anchor', { msg: '账本链与锚点校验通过，但锚点刷新失败（旧锚点未动，启动继续）', ctx: { ok: false, entries, reason: 'anchor-refresh-failed' } });
+          }
+        }
+      }
+    } catch {
+      report.ledger = null;
+      // 校验过程本身抛错（正常 verifyLedger 永不抛；注入/意外异常）：只告警，不把异常消息或任何路径写进日志。
+      try { logger.warn('start.ledger-anchor', { msg: '账本链/锚点校验异常（不修账本、不覆盖旧锚点，启动继续）', ctx: { ok: false, reason: 'verify-failed' } }); } catch { /* 告警失败也不拦启动 */ }
+    }
+    // 5) 运行资产人话说明（perceiveexec.describeFfmpegAsset；只查文件不 spawn，不吐绝对路径）。
+    try {
+      const ff = resolveFfmpeg({ env: c.env ?? process.env, platform: process.platform, arch: process.arch, appDir: c.appDir ?? '.' });
+      const note = describeFfmpegAsset({ resolved: ff });
+      report.assets = { available: !!(ff && ff.ok === true), note };
+      logger.info('start.assets', { msg: note, ctx: { ok: report.assets.available } });
+    } catch { report.assets = null; }
+    // 6) 写当前进程标记。写失败不拦启动（下一次检测按无标记处理）。
+    try {
+      const markerArgs = { root };
+      if (clockNow !== null) markerArgs.now = clockNow;
+      report.marker = runMark(markerArgs);
+      logger.info('start.ready', { msg: '运行治理已就绪', ctx: { pid: report.marker.pid } });
+    } catch { report.marker = null; }
+  } catch { /* 治理永不拦启动 */ }
+  return state;
+}
+
+/** 卸载/干净退出：只删本次启动写下的 <root>/logs/running.json（instanceId+pid+startedAt 全对上才删）。
+ *  core-242 加固：归属校验与删除都在 lifecycle.markCleanExit({ root, expect: mine }) 的同一互斥区间内完成，
+ *  不再「接线层先读、再让 lifecycle 删」分两步，旧实例不会删掉校验之后才接管的新实例标记。
+ *  别的实例覆盖了标记就不动它（返回 false）；标记本来不存在也算成功；失败吞掉，不改变已有清理流程的返回值。 */
+export function stopGovernance(state) {
+  try {
+    const root = state && typeof state.root === 'string' ? state.root : '';
+    if (root === '') return true;
+    const mine = state.report && state.report.marker ? state.report.marker : null;
+    if (mine === null) return true; // 本次没写下标记，不该删别人的
+    return markCleanExit({ root, expect: mine });
+  } catch { return false; }
+}
+
+/** 把宿主 config 补全成可用配置（纯读、不改入参）：
+ * - 只有「真实 Cordis 宿主（ctx.get 是函数）且完全没给 root/settingsRoot/ledgerFile/workspaceRoot」的干净安装，
+ *   才用默认根 DSH_PERCH_HOME / DSH_ROOST_HOME / ~/.dsh-perch 并推导 pathsFor(root) 的各路径、补 capabilities/instanceId，同时标记 provision；
+ * - 其它显式配置/嵌入调用原样返回同一个 config 对象（保留旧口径：不补路径、不建目录、调用方后续改 cfg 仍可见）。 */
+export function resolvePluginConfig(ctx, config = {}) {
+  let c;
+  try { c = plainObj(config) ? config : {}; } catch { return { config, root: '', provision: false, defaulted: false }; }
+  const safeStr = (k) => { try { const v = c[k]; return typeof v === 'string' && v.trim() !== '' ? v : ''; } catch { return ''; } };
+  const rootGiven = safeStr('root'), settingsGiven = safeStr('settingsRoot'), ledgerGiven = safeStr('ledgerFile'), wsGiven = safeStr('workspaceRoot');
+  if (rootGiven !== '' || settingsGiven !== '' || ledgerGiven !== '' || wsGiven !== '') {
+    return { config, root: rootGiven || settingsGiven, provision: false, defaulted: false };
+  }
+  const hostCtx = !!(ctx && typeof ctx === 'object' && typeof ctx.get === 'function');
+  if (!hostCtx) return { config, root: '', provision: false, defaulted: false };
+  let envRoot = '';
+  try { envRoot = String(process.env.DSH_PERCH_HOME || process.env.DSH_ROOST_HOME || ''); } catch { envRoot = ''; }
+  const root = envRoot.trim() !== '' ? path.resolve(envRoot.trim()) : path.join(homedir(), '.dsh-perch');
+  let paths; try { paths = pathsFor(root); } catch { return { config, root: '', provision: false, defaulted: false }; }
+  let out;
+  try { out = { ...c }; } catch { return { config, root: '', provision: false, defaulted: false }; }
+  out.root = paths.root;
+  out.settingsRoot = paths.root;
+  out.ledgerFile = paths.events;
+  out.workspaceRoot = paths.workspace;
+  let iid; try { iid = c.instanceId; } catch { iid = undefined; }
+  if (typeof iid !== 'string' || iid.trim() === '') out.instanceId = 'dsh-perch';
+  let caps; try { caps = c.capabilities; } catch { caps = undefined; }
+  if (caps === undefined) out.capabilities = { ...DEFAULT_CAPABILITIES };
+  return { config: out, root: paths.root, provision: true, defaulted: true };
+}
+export function apply(ctx, config = {}) {
+  try {
+    const compat = checkHostCompatibility(ctx);
+    if (compat.criticalMissing) {
+      try { console.warn('perch: ' + compat.message); } catch { /* 无 console 也不抛 */ }
+      return;
+    }
+    const resolved = resolvePluginConfig(ctx, config);
+    if (resolved.provision && resolved.root !== '') { try { provisionHome({ root: resolved.root }); } catch { /* 建目录失败不拦挂载；后续读写各自报错 */ } }
+    mount(ctx, resolved.config);
+  } catch {
+    try { console.warn('perch: 初始化遇到问题，部分能力已跳过'); } catch { /* 无 console 也不抛 */ }
+  }
+}
+function mount(ctx, config = {}) {
+  let server;
+  try { server = ctx && ctx.webServer; } catch { return; }
+  if (!server || typeof server.register !== 'function') return;
+  const effect = (fn, name) => { try { if (typeof ctx.effect === 'function') return ctx.effect(fn, name); return fn(); } catch { return undefined; } };
+  // wire-gov：运行治理（进程标记/日志/启动自检/账本锚点校验/资产说明）。无数据根时跳过；永不抛、不拦启动、不改路由与账本口径。
+  const governance = startGovernance(config);
+  // core-235 G2（A4）：启动补写上次中断的 wake 领取（账本只追加；坏账本/读不到时静默跳过）。
+  try { recoverInterruptedWakes(config); } catch { /* 恢复失败不阻断挂载 */ }
+  // A15 挂载：叫醒运行时接进真实挂载生命周期。上一行启动恢复先补写 interrupted，再建运行时；60s tick 只调 wake.tick()（永不抛）。
+  // 依赖全注入：账本走 snapshot.readEvents / openLedger.append；agent 每次现查 her active session 的活 agent；
+  // policy 每次现读设置（schedulePolicyFromSettings，坏/缺设置回落默认）；createUserMessage 先取显式注入（config.createUserMessage 或宿主 ctx.createUserMessage），
+  // 真机 rc.4 两者都没有时用 hostCreateUserMessageOf 的宿主同形冻结消息兜底。清理并进既有 bootstrap effect 的 disposer（不新增 effect）。
+  // 看世界共享内存态（配额/已见）：perch_look 工具与背景自主 collectWorld 共用同一份；配额由 wakeruntime 的 settleWorldScreen 统一 +1 后落回这里。
+  const lookStateFile = lookStateFileOf(config);
+  const initialLookState = config?.lookState !== undefined ? config.lookState : readLookStateFile(lookStateFile);
+  const lookMemo = { state: initialLookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [], stateFile: lookStateFile };
+  let wake = null, wakeTimer = null;
+  const earlyLifecycleRoot = typeof config?.settingsRoot === 'string' ? config.settingsRoot : '';
+  let runtimeHeldForLifecycle = earlyLifecycleRoot !== '' && (existsSync(path.join(earlyLifecycleRoot, 'deletion-audit.json')) || existsSync(path.join(earlyLifecycleRoot, 'deletion-in-progress.json')));
+  let lifecycleRecoveryComplete = false;
+  const startWake = () => {
+    try {
+      if (runtimeHeldForLifecycle || !lifecycleRecoveryComplete) return true;
+      if (wake !== null) return true;
+      const wakeCfg = plainObj(config) ? config : {};
+      const wakeFile = typeof wakeCfg.ledgerFile === 'string' && wakeCfg.ledgerFile !== '' ? wakeCfg.ledgerFile : null;
+      const wakeLedger = wakeFile === null ? null : openLedger({ file: wakeFile });
+      const createUserMessage = hostCreateUserMessageOf(wakeCfg, ctx);
+      wake = createWakeRuntime({
+        now: () => Date.now(),
+        readEvents: () => (wakeFile === null ? null : currentEpochEvents(readEvents(wakeFile))),
+        append: (event) => { if (wakeLedger === null) throw new Error('wake: no ledger'); return wakeLedger.append(event); },
+        instanceId: typeof wakeCfg.instanceId === 'string' && wakeCfg.instanceId !== '' ? wakeCfg.instanceId : undefined,
+        tzOffsetMin: wakeTzOffsetMin(wakeCfg),
+        policy: () => { const cur = currentSettingsOf(wakeCfg); return schedulePolicyFromSettings(cur && cur.ok === true ? cur.settings : undefined); },
+        agent: () => { const sid = herActiveBinding(herRootOf(wakeCfg))?.sessionId; if (!sid) return null; try { return ctx.get?.('agents')?.get(sid) ?? null; } catch { return null; } },
+        createUserMessage,
+        // world-runtime E：背景自主看世界（每次 tick 现读世界设置；只有真实设置且总闸开/时段内/配额未满才采集；
+        // 成功 items 经 lookintake 写 see（world/untrusted），配额由 runtime 的 settleWorldScreen 全成功才 +1；失败不改配额不写成功）。
+        collectWorld: createWorldAutoCollector({
+          config: wakeCfg, lookMemo,
+          look: typeof wakeCfg.look === 'function' ? wakeCfg.look : (() => { try { return defaultWorldLookOf(wakeCfg); } catch { return async () => ({ ok: false, why: 'not-configured' }); } })(),
+        }),
+        worldState: () => lookMemo.state,
+        saveWorldState: (s) => { lookMemo.state = s; saveLookStateFile(lookStateFile, s); },
+        // 叫醒上下文与处境：从账本现算未结束的意愿/兴趣/计划与还没合上的问题；处境只念选中条目的原文与编号，不造话题。
+        context: async ({ events, nowMs }) => buildWakeContextInput({ events, nowMs }),
+        situation: async ({ selected }) => {
+          try { return buildSituationText({ selected, events: wakeFile === null ? [] : currentEpochEvents(readEvents(wakeFile)) }); } catch { return undefined; }
+        },
+      });
+      wakeTimer = setInterval(() => { void wake.tick(); }, TICK_INTERVAL_MS);
+      wakeTimer?.unref?.();
+      return true;
+    } catch {
+      try { if (wakeTimer !== null) clearInterval(wakeTimer); wakeTimer = null; if (wake) wake.stop(); } catch { /* 清理不抛 */ }
+      wake = null;
+      return false;
+    }
+  };
+  const stopWake = () => {
+    try { if (wakeTimer !== null) clearInterval(wakeTimer); wakeTimer = null; if (wake) wake.stop(); wake = null; return true; } catch { return false; }
+  };
+  // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
+  registerIdentityPrompt(ctx, config);
+  registerTimePrompt(ctx, config);
+  registerPerceptionPrompt(ctx, config);
+  registerAffectPrompt(ctx, config);
+  registerL2RestPrompt(ctx, config);
+  // core-228 挂载期 bootstrap：自动确保「她的家」工作区 +「跟她说话」会话 + rooms 绑定；失败降级不阻断。agent/created 若在绑定落盘前触发，先存着，收尾后补 restrict。
+  const pendingAgents = []; let bootstrapped = false;
+  const BOOT_RETRY_DELAYS = [150, 400, 800, 1500, 3000];
+  let bootTimer = null; let bootTries = 0; let bootDisposed = false;
+  // core-237 加固：本实例账本的证词缓存条目随挂载的清理一起清（复用既有 disposer，不新增 effect/不改清理计数）。
+  const affectCacheFile = (() => { try { return config && typeof config.ledgerFile === 'string' && config.ledgerFile !== '' ? config.ledgerFile : null; } catch { return null; } })();
+  const settleBootstrap = (out) => {
+    bootstrapped = true;
+    for (const a of pendingAgents.splice(0)) restrictAgent(a, config);
+    try { if (out && out.ok !== true && !['no-root', 'no-workspace-registry', 'no-session-controller'].includes(out.why)) console.warn('perch: 她的家/会话 bootstrap 未完成：' + String(out.why)); } catch { /* 无 console 也不抛 */ }
+  };
+  const runBootstrap = () => {
+    if (bootDisposed) return;
+    let p = null;
+    try { p = ensureHerHome(ctx, config); } catch { /* 降级不阻断 */ }
+    if (!p || typeof p.then !== 'function') { bootstrapped = true; return; }
+    p.then((out) => {
+      const why = out && out.why;
+      // core-229：真机 rc.4 实测 apply 瞬间 workspaceRegistry/sessionController 尚未 provide（ctx.get 为 undefined）→ 有界重试。
+      const wantRetry = !!out && out.ok !== true && (why === 'no-workspace-registry' || why === 'no-session-controller') && typeof ctx.get === 'function' && bootTries < BOOT_RETRY_DELAYS.length && !bootDisposed;
+      if (wantRetry) { const d = BOOT_RETRY_DELAYS[bootTries]; bootTries += 1; bootTimer = setTimeout(() => { bootTimer = null; runBootstrap(); }, d); return; }
+      settleBootstrap(out);
+    }).catch(() => { bootstrapped = true; });
+  };
+  runBootstrap();
+  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); } try { if (wakeTimer !== null) { clearInterval(wakeTimer); wakeTimer = null; } } catch { /* 清理不抛 */ } try { if (wake) wake.stop(); } catch { /* 清理不抛 */ } }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
+  // A11：上下文 refs 快照（她的会话里流过的账本事件 id）；随本实例清理，不落盘。
+  const refsMemo = new Map();
+  // world-runtime D：看/听真运行时（toolDeps 的 deps.hear / deps.pull(operation:'video') 默认实现；显式 config.hear/config.pull 优先）。
+  // ffmpeg 走 resolveFfmpeg（DSH_ROOST_FFMPEG → 自带 bin/<platform>-<arch> → PATH）；ASR 走宿主 ctx.get('speechToText') 服务（resolve/transcribe）。
+  let hostMedia = null;
+  try {
+    const hc = plainObj(config) ? config : {};
+    let speechSvc = null;
+    try { speechSvc = typeof ctx.get === 'function' ? ctx.get('speechToText') : null; } catch { speechSvc = null; }
+    if (!speechSvc) { try { speechSvc = ctx.speechToText ?? null; } catch { speechSvc = null; } }
+    const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const envObj = plainObj(hc.env) ? hc.env : process.env;
+    const appDir = typeof hc.appDir === 'string' && hc.appDir !== '' ? hc.appDir : pluginRoot;
+    const getFfmpegPath = () => { try { const r = resolveFfmpeg({ env: envObj, platform: process.platform, arch: process.arch, appDir, fsImpl: hc.fsImpl }); return r && r.ok === true ? r.path : null; } catch { return null; } };
+    const fetchImpl = typeof hc.fetchImpl === 'function' ? hc.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
+    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
+    hostMedia = { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
+  } catch { hostMedia = null; }
+  // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
+  let qqState = { client: null, accountId: null }, qqClient = null;
+  try {
+    const qq = qqConfig(config);
+    if (qq) {
+      const state = { client: null, accountId: qq.accountId ?? null };
+      // QQ 入站唤醒 + 自动回发：入站落账后把消息作为不可信素材递给她当前会话；
+      // 她这轮可见回复（session/event assistant 消息）由 waker 按 pending 对回同一 QQ 目标，经 hostSend（outgate + 出站链）发送。
+      const qqCreateUserMessage = hostCreateUserMessageOf(config, ctx);
+      const qqSessionId = () => { try { return herActiveBinding(herRootOf(config))?.sessionId ?? null; } catch { return null; } };
+      // pending 回发目标落盘到派生目录（跨重启 5 分钟内仍能对回目标；重置时清空）。
+      const qqWakeRoot = typeof config?.settingsRoot === 'string' && config.settingsRoot.trim() !== '' ? config.settingsRoot : (typeof config?.ledgerFile === 'string' && config.ledgerFile !== '' ? path.dirname(config.ledgerFile) : '');
+      const qqWakePendingFile = qqWakeRoot !== '' ? path.join(qqWakeRoot, 'derived', 'qq-wake-pending.json') : '';
+      const loadWakePending = () => { if (qqWakePendingFile === '') return null; try { return JSON.parse(readFileSync(qqWakePendingFile, 'utf8')); } catch { return null; } };
+      const saveWakePending = (data) => { if (qqWakePendingFile === '') return; let tmp = null; try { mkdirSync(path.dirname(qqWakePendingFile), { recursive: true }); tmp = `${qqWakePendingFile}.tmp-${process.pid}-${randomUUID()}`; writeFileSync(tmp, `${JSON.stringify(data)}\n`, { encoding: 'utf8', mode: 0o600 }); renameSync(tmp, qqWakePendingFile); } catch { if (tmp) { try { unlinkSync(tmp); } catch { /* 忽略 */ } } } };
+      const qqWaker = createQqWaker({
+        config,
+        now: () => Date.now(),
+        getSessionId: qqSessionId,
+        getAgent: () => { const sid = qqSessionId(); if (!sid) return null; try { return ctx.get?.('agents')?.get(sid) ?? null; } catch { return null; } },
+        createUserMessage: qqCreateUserMessage,
+        send: async (payload) => hostSend(qqState, config, payload),
+        loadPending: loadWakePending,
+        savePending: saveWakePending,
+        setTimer: (fn, ms) => setTimeout(fn, ms),
+        clearTimer: (id) => clearTimeout(id),
+      });
+      state.waker = qqWaker;
+      state.wakePendingFile = qqWakePendingFile;
+      state.onWake = (info) => qqWaker.wakeFromInbound(info);
+      // A3：入站交 inboundflow 入账本；wake:true 时再接上面的 onWake（无宿主 agent/会话时 waker 自己 skip）。
+      const onEvent = createQqInboundHandler(config, state);
+      const client = createOneBotClient({ ...qq, expectedAccountId: qq.expectedAccountId ?? qq.accountId, onEvent });
+      state.client = client;
+      qqClient = client;
+      qqState = state;
+      effect(() => () => { try { client.stop(); } catch { /* 清理不抛 */ } try { state.waker?.dispose?.(); } catch { /* 清理不抛 */ } }, 'perch: qq client');
+    }
+  } catch { /* qq 配置异常按未连接处理 */ }
+  // 生命周期运行时（重置/完全删除）：从 Card C 分支接入；任何删除标记或恢复失败都保持停运行时与写入栅栏，绝不先启动服务。
+  const lifecycleConfig = cfgOf(config);
+  const lifecycleRoot = typeof lifecycleConfig.settingsRoot === 'string' ? lifecycleConfig.settingsRoot : '';
+  const lifecycleOwnerIdRaw = lifecycleConfig.ownerId ?? (plainObj(lifecycleConfig.qq) ? lifecycleConfig.qq.ownerId : undefined);
+  const lifecycleOwnerId = typeof lifecycleOwnerIdRaw === 'string' || typeof lifecycleOwnerIdRaw === 'number' ? String(lifecycleOwnerIdRaw) : '';
+  const lifecycleInstanceId = typeof lifecycleConfig.instanceId === 'string' ? lifecycleConfig.instanceId : '';
+  const lifecycleManager = createLifecycleManager({
+    root: lifecycleRoot, ledgerFile: lifecycleConfig.ledgerFile, ownerId: lifecycleOwnerId, instanceId: lifecycleInstanceId, fsImpl: lifecycleConfig.fsImpl,
+    stopForLifecycle() {
+      const wasHeld = runtimeHeldForLifecycle;
+      runtimeHeldForLifecycle = true;
+      const wakeStopped = stopWake();
+      try {
+        const stopped = qqClient?.stop();
+        const ok = wakeStopped && (!qqClient || (stopped && stopped.ok === true));
+        if (!ok) {
+          runtimeHeldForLifecycle = wasHeld;
+          if (!wasHeld && lifecycleRecoveryComplete) { startWake(); try { qqClient?.start(); } catch { /* best effort rollback */ } }
+        }
+        return ok;
+      } catch {
+        runtimeHeldForLifecycle = wasHeld;
+        if (!wasHeld && lifecycleRecoveryComplete) { startWake(); try { qqClient?.start(); } catch { /* best effort rollback */ } }
+        return false;
+      }
+    },
+    resumeAfterLifecycle() {
+      if (!lifecycleRecoveryComplete) return false;
+      runtimeHeldForLifecycle = false;
+      const wakeStarted = startWake();
+      try {
+        const started = qqClient?.start();
+        return wakeStarted && (!qqClient || (started && started.ok === true));
+      } catch { return false; }
+    },
+    clearDerived() {
+      if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); }
+      refsMemo.clear();
+      try { qqState && qqState.waker && qqState.waker.clear(); } catch { /* 清理不抛 */ }
+      try {
+        const root = lifecycleRoot !== '' ? lifecycleRoot : (typeof lifecycleConfig.ledgerFile === 'string' && lifecycleConfig.ledgerFile !== '' ? path.dirname(lifecycleConfig.ledgerFile) : '');
+        if (root !== '') rmSync(path.join(root, 'derived'), { recursive: true, force: true });
+      } catch { /* 派生目录清不掉不影响重置主流程 */ }
+    },
+  });
+  try { lifecycleManager.recoverDelete(); } catch { /* interrupted deletion is reported by status */ }
+  const hasDeletionMarker = () => lifecycleRoot !== '' && (existsSync(path.join(lifecycleRoot, 'deletion-audit.json')) || existsSync(path.join(lifecycleRoot, 'deletion-in-progress.json')));
+  runtimeHeldForLifecycle = hasDeletionMarker();
+  if (runtimeHeldForLifecycle) setLifecycleWriteFence(lifecycleConfig.ledgerFile, true);
+  else {
+    lifecycleRecoveryComplete = true;
+    try { lifecycleManager.recoverReset(); } catch { /* restart recovery remains visible as failed */ }
+  }
+  if (hasDeletionMarker()) {
+    runtimeHeldForLifecycle = true;
+    lifecycleManager.stopForLifecycle();
+    runtimeHeldForLifecycle = true;
+    setLifecycleWriteFence(lifecycleConfig.ledgerFile, true);
+  } else {
+    lifecycleRecoveryComplete = true;
+    runtimeHeldForLifecycle = false;
+    startWake();
+    try { qqClient?.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ }
+  }
+  try {
+    const route = {
+      kind: 'exact',
+      path: ENTRY_PATH,
+      handler(req, res) {
+        try {
+          if (!req || req.method !== 'GET') {
+            res.statusCode = 405;
+            res.setHeader('Allow', 'GET');
+            res.end();
+            return;
+          }
+          const cfg = config || {};
+          // core-228：现查 rooms 绑定（active scope 'perch-main'）是唯一来源；无绑定 → binding=null（first/安全停止）；不回落 config.binding。
+          const binding = herActiveBinding(herRootOf(cfg));
+          const rule = continueEntry({
+            scope: 'perch-main',
+            binding,
+            authorized: cfg.authorized !== false,
+            hostSupportsOpenSession: cfg.hostSupportsOpenSession !== false,
+            requestEpoch: cfg.requestEpoch,
+          });
+          res.statusCode = 200;
+          res.setHeader('Content-Type', JSON_TYPE);
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(JSON.stringify(rule));
+        } catch { fail(res); }
+      },
+    };
+    effect(() => server.register(route), 'perch: entry route');
+  } catch { /* registration failure never propagates */ }
+  effect(() => server.register({ kind: 'exact', path: HOST_COMPAT_PATH, handler: getOnly(() => hostCompatReport(ctx)) }), 'perch: host-compat route');
+  try {
+    effect(() => server.register({ kind: 'exact', path: TODAY_PATH, handler: todayHandler(config) }), 'perch: today route');
+    effect(() => server.register({ kind: 'exact', path: BODIES_PATH, handler: bodiesHandler(config) }), 'perch: bodies route');
+    effect(() => server.register({ kind: 'exact', path: OVERVIEW_PATH, handler: overviewHandler(config) }), 'perch: overview route');
+    effect(() => server.register({ kind: 'exact', path: REVISIONS_PATH, handler: revisionsHandler(config) }), 'perch: revisions route');
+    effect(() => server.register({ kind: 'exact', path: SOURCES_PATH, handler: sourcesHandler(config) }), 'perch: sources route');
+    effect(() => server.register({ kind: 'exact', path: MEMORY_PATH, handler: memoryStatusHandler(config) }), 'perch: memory-status route');
+    effect(() => server.register({ kind: 'exact', path: CATALOG_PATH, handler: catalogHandler(config) }), 'perch: catalog route');
+    effect(() => server.register({ kind: 'exact', path: CATALOG_REF_PATH, handler: catalogRefHandler(config) }), 'perch: catalog-ref route');
+    effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
+    effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqState)) }), 'perch: qq-status route');
+    effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
+    effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config) }), 'perch: settings route');
+    const add = (path, allow, run, emptyBody = false) => effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, emptyBody) }), `perch: ${path.slice(11)} route`);
+    add(OWNER_NOTES_PATH, 'GET', notesHandler);
+    add(OWNER_NOTES_READ_PATH, 'POST', noteReadHandler);
+    add(OWNER_DM_PATH, 'GET', ownerDmHandler);
+    add(OWNER_DM_AUDIT_PATH, 'GET, DELETE', (x) => (x.req.method === 'DELETE' ? ownerDmAuditDeleteHandler(x) : ownerDmAuditHandler(x)));
+    add(OWNER_AMEND_PATH, 'POST', ownerAmendHandler);
+    add(OWNER_ALIAS_PATH, 'GET, POST', ownerAliasHandler); // wire/7a：owner-only 别名纠错（路由 35→36，disposer 37→38）
+    add(DIARIES_PATH, 'GET', diariesHandler); // R1：owner-only 只读日记清单（路由 36→37，disposer 38→39）
+    add(LIFECYCLE_PATH, 'GET, POST', lifecycleHandler); // 生命周期备份入口（重置/删除走下面 5 条 prepare/execute/status 路由）
+    add(MIGRATE_PATH, 'GET, POST', migrateHandler); // 旧账迁移：预览/迁移/退回（owner-only）
+    // 生命周期运行时（重置/完全删除）：每条路由入口自己校验身份，不依赖外围壳的默认鉴权。
+    const lifecycleOwnerDenied = (x) => {
+      const identity = x && x.identity;
+      if (!identity || identity.authenticated !== true) return reply(401, { ok: false, reason: 'unauthenticated' });
+      if (identity.viewer !== 'owner') return reply(403, { ok: false, reason: 'not-owner' });
+      if (lifecycleInstanceId === '' || identity.instanceId !== lifecycleInstanceId) return reply(403, { ok: false, reason: 'not-owner' });
+      return null;
+    };
+    const addLifecycle = (path, allow, run) => effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, false, (x) => lifecycleOwnerDenied(x)) }), `perch: ${path.slice(11)} route`);
+    const lifecyclePrepare = (action) => (x) => {
+      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
+      const b = plainObj(x.body) ? x.body : {};
+      const out = lifecycleManager.prepare(action, b.opId);
+      return out.ok === true ? reply(200, out) : reply(out.reason === 'bad-request' ? 400 : ['already-deleted', 'deletion-in-progress', 'runtime-busy'].includes(out.reason) ? 409 : 500, out);
+    };
+    const lifecycleExecute = (action) => async (x) => {
+      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
+      const out = await lifecycleManager.execute(action, x.body);
+      const status = out.ok === true ? 202 : ['bad-request', 'confirm-invalid', 'confirm-expired', 'confirm-consumed'].includes(out.reason) ? 400
+        : ['runtime-busy', 'already-deleted', 'deletion-in-progress', 'partial'].includes(out.reason) ? 409 : 500;
+      return reply(status, out.ok === true ? { ok: true, opId: out.opId, status: 'stopping' } : out);
+    };
+    addLifecycle('/perch/api/lifecycle/reset/prepare', 'POST', lifecyclePrepare('reset'));
+    addLifecycle('/perch/api/lifecycle/reset', 'POST', lifecycleExecute('reset'));
+    addLifecycle('/perch/api/lifecycle/delete/prepare', 'POST', lifecyclePrepare('delete'));
+    addLifecycle('/perch/api/lifecycle/delete', 'POST', lifecycleExecute('delete'));
+    addLifecycle('/perch/api/lifecycle/status', 'GET', (x) => {
+      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
+      const out = lifecycleManager.status(x.url.searchParams.get('opId'));
+      return reply(out.ok === true ? 200 : 400, out);
+    });
+    add(HEALTH_PATH, 'GET', healthHandler);
+    add(RESTART_PATH, 'POST', restartHandler);
+    add(RESTART_STATUS_PATH, 'GET', restartStatusHandler);
+    add(HELP_PATH, 'GET', () => reply(200, { ok: true, steps: readHelpSteps() }));
+    add(ABOUT_PATH, 'GET', aboutHandler);
+    add(DIAG_PREVIEW_PATH, 'GET', diagPreviewHandler);
+    add(DIAG_EXPORT_PATH, 'POST', diagExportHandler);
+    add(ISSUE_URL_PATH, 'POST', issueUrlHandler);
+    let login = null;
+    const mgr = () => {
+      if (login) return login;
+      const c = cfgOf(config);
+      if (plainObj(c.loginManager)) { login = c.loginManager; return login; }
+      login = createLoginManager({ biliRequest: c.biliRequest, douyinRequest: c.douyinRequest, now: () => Date.now(), onCookie: typeof c.onCookie === 'function' ? c.onCookie : undefined });
+      return login;
+    };
+    const LOGIN_ERR = reply(500, { ok: false, why: 'login-failed' });
+    add(LOGIN_STATUS_PATH, 'GET', async () => { let b = { state: 'failed', loggedIn: false }, d = { loggedIn: false }; try { const r = await mgr().biliStatus(); if (r && r.ok === true) b = { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: r.loggedIn === true }; } catch { /* 安全默认 */ } try { const r = await mgr().douyinStatus(); if (r && r.ok === true) d = { loggedIn: r.loggedIn === true }; } catch { /* 安全默认 */ } return reply(200, { ok: true, bilibili: b, douyin: d }); });
+    add(BILI_BEGIN_PATH, 'POST', async () => { try { const r = await mgr().biliBegin(); return r && r.ok === true ? reply(200, { ok: true, state: r.state, url: redactUrl(r.url), key: typeof r.key === 'string' ? r.key : null }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
+    add(BILI_CANCEL_PATH, 'POST', () => { try { const r = mgr().biliCancel(); return r && r.ok === true ? reply(200, { ok: true, state: 'idle' }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
+    add(DOUYIN_OPEN_PATH, 'POST', async () => { try { const r = await mgr().douyinOpen(); return r && r.ok === true ? reply(200, { ok: true, state: r.state }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
+    add(STICKERS_PATH, 'GET', stickersListHandler);
+    add(STICKER_IMPORT_PATH, 'POST', stickerImportHandler);
+    add(STICKER_DELETE_PATH, 'POST', stickerDeleteHandler);
+    add(ASSETS_STATUS_PATH, 'GET, POST', (x) => {
+      let speechService = null; try { speechService = ctx.get?.('speechToText') ?? null; } catch { /* optional host service */ }
+      return x.req.method === 'POST' ? speechAssetHandler(x, speechService) : assetsStatusHandler(x, speechService);
+    });
+  } catch { /* registration failure never propagates */ }
+  let tools = null;
+  try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }
+  if (!tools || typeof tools.register !== 'function') return;
+  effect(() => {
+    const offs = [];
+    const add = (off) => { if (typeof off === 'function') offs.push(off); };
+    if (typeof tools.guard !== 'function') return undefined; // fail-closed：守卫装不上就不挂工具
+    let guardOff; try { guardOff = tools.guard((execution) => toolGuard(execution, config)); } catch { try { console.warn('perch: 工具守卫装配失败，工具未注册'); } catch { /* 无 console 也不抛 */ } return undefined; }
+    add(guardOff);
+    // 2026-12-18 真机 bug（DSH 0.3.0-rc.4）：tools.restrict 是 scope 级掩码——插件在 profile scope 调用会把宿
+    // 主所有 agent 的工具面收窄成 ALLOWED_HOST_TOOLS（主人的 pwsh/subagent 等也没了、可写路径被限）。
+    // 止血：去掉全局 restrict；她的工具面由 guard 兜底（清单外工具调用一律拒）。per-agent 收窄方案另开卡。
+    for (const name of PERCH_TOOLS) {
+      const def = TOOL_DEF_BY_NAME.get(name);
+      if (!def) continue;
+      try {
+        add(tools.register({
+          name,
+          description: def.description,
+          parameters: def.parameters,
+          output: {
+            schema: { type: 'object', additionalProperties: true },
+            render: (args, value) => {
+              const blocks = [{ type: 'text', text: JSON.stringify(value) }];
+              if (name === 'perch_recall' && value && value.ok === true) {
+                try {
+                  const qp = queryPeriodFromConfig(config, args && typeof args === 'object' ? args.query : undefined);
+                  if (qp && qp.ok === true && typeof qp.text === 'string' && qp.text !== '') blocks.push({ type: 'text', text: qp.text });
+                } catch { /* 查询期附注失败不影响召回结果本身 */ }
+              }
+              return blocks;
+            },
+          },
+          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo, hostMedia),
+        }));
+      } catch { /* 单个注册失败不挡其它 */ }
+    }
+    if (typeof ctx.on === 'function') {
+      try {
+        add(ctx.on('tools/result', (exec, result) => {
+          try {
+            const c = config || {};
+            // 只把她绑定会话里成功的工具观察写进她的账本；缺会话 id 或其它 DSH 会话（lead/主人）的 read/web_search 都不能混进她的经历（fail-closed）。
+            const toolSid = execSessionKey(exec);
+            if (toolSid === null || !isHerId(toolSid, c)) return;
+            hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), now: () => new Date() });
+          } catch { /* 观察者失败不抛 */ }
+        }));
+      } catch { /* 宿主没有该事件时忽略 */ }
+      // DSH-会话自动入账：绑定会话里主人的真实消息 → see/see(owner)；她的可见回复文本 → herSpeak(utterance/say her)。
+      // 只认 rooms 当前 active 绑定（isHerId），忽略系统提醒/思考/工具块；稳定 id + seen 去重，重启补收也不会重复。
+      try {
+        const dshSeen = new Set();
+        try { const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : ''; if (lf !== '') for (const e of readEvents(lf)) { if (e && typeof e.id === 'string') dshSeen.add(e.id); } } catch { /* 旧账/坏账本不挡挂载 */ }
+        add(ctx.on('session/event', (session, sessionEvent) => {
+          try {
+            const sid = session && typeof session.id === 'string' ? session.id : '';
+            // 一轮结束：把这一轮里她的可见回复合并发回 QQ（没有 QQ 或没有 pending 时 no-op）。
+            if (sid !== '' && isHerId(sid, config) && sessionEvent && sessionEvent.type === 'turn/end') {
+              if (qqState && qqState.waker && typeof qqState.waker.onTurnEnd === 'function') {
+                try {
+                  const out = qqState.waker.onTurnEnd({ sessionId: sid });
+                  if (out && typeof out.catch === 'function') out.catch(() => {});
+                } catch { /* 回发失败不影响宿主 */ }
+              }
+              return;
+            }
+            const m = dshMessageOf(session, sessionEvent);
+            if (!m) return;
+            if (!isHerId(m.sessionId, config)) return;
+            const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : '';
+            if (lf === '') return;
+            const written = recordDshMessage({ file: lf, message: m, seen: dshSeen });
+            // QQ 自动回发：只把刚入账的她的可见回复（去重后）交 qqState.waker；没有 QQ 或没有 pending 时它是 no-op。
+            if (written && m.role === 'her' && qqState && qqState.waker && typeof qqState.waker.onAssistantMessage === 'function') {
+              try {
+                const out = qqState.waker.onAssistantMessage({ sessionId: m.sessionId, body: m.body });
+                if (out && typeof out.catch === 'function') out.catch(() => {});
+              } catch { /* 回发失败不影响入账 */ }
+            }
+          } catch { /* 单个会话事件入账失败不影响宿主 */ }
+        }));
+      } catch { /* 宿主没有该事件时忽略 */ }
+      // core-228 per-agent 收窄：只对她的 agent 调 agent.ctx.tools.restrict；禁止任何 profile/全局 scope 调 restrict。
+      try {
+        add(ctx.on('agent/created', (payload) => {
+          try {
+            const agent = payload && payload.agent;
+            if (restrictAgent(agent, config)) return;
+            // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定补收窄
+            if (!bootstrapped && agent && agent.id) pendingAgents.push(agent);
+          } catch { /* 单个 agent 收窄失败不影响 */ }
+        }));
+      } catch { /* 宿主没有该事件时忽略 */ }
+    }
+    return () => { refsMemo.clear(); for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
+  }, 'perch: tools');
+}

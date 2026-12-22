@@ -1,0 +1,234 @@
+/**
+ * 集成层 · 主链路入站（core-197）：去重键 / notice 分流 / 入站闸四类 / utterance 记录。
+ * 纯函数：零依赖（node:crypto）、不改入参、无模块级可变状态、永不抛；不写盘、不抄 seen。
+ */
+import { createHash } from 'node:crypto';
+import { makeEvent, validateEvent } from './event.js';
+import { evaluateGroup, addressedTo, GROUP_ACCESS } from './groupgate.js';
+import { groupState } from './groupstate.js';
+import { NOTICE_TYPES } from './qqadapter.js';
+/** 动作枚举（冻结）：ingestInbound / noticeDecision 的 action 取值。 */
+export const INBOUND_ACTIONS = Object.freeze(['wake', 'record', 'record-only', 'notice', 'drop', 'ignore']);
+const EPOCH = '1970-01-01T00:00:00.000Z';
+const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
+const rd = (o, k) => { try { return o === null || o === undefined ? undefined : o[k]; } catch { return undefined; } };
+const nonEmpty = (v) => typeof v === 'string' && v.trim() !== '';
+function idText(v) { if (typeof v === 'number' && Number.isFinite(v)) return String(v); return nonEmpty(v) ? v : null; }
+const sameId = (a, b) => { const x = idText(a), y = idText(b); return x !== null && y !== null && x === y; };
+const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
+function stableJson(value) {
+  const seen = new Set();
+  const walk = (v) => {
+    if (v === null || typeof v !== 'object') return v;
+    if (seen.has(v)) return '[cycle]';
+    seen.add(v); const out = Array.isArray(v) ? v.map(walk) : {};
+    if (!Array.isArray(v)) for (const k of Object.keys(v).sort()) { const x = walk(rd(v, k)); if (x !== undefined) out[k] = x; }
+    seen.delete(v); return out;
+  };
+  try { const t = JSON.stringify(walk(value)); return t === undefined ? '' : t; } catch { return ''; }
+}
+function isoOf(v) {
+  try {
+    if (typeof v === 'function') v = v();
+    if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.toISOString();
+    if (typeof v === 'number' && Number.isFinite(v) && !Number.isNaN(new Date(v).getTime())) return new Date(v).toISOString();
+    if (typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Date.parse(v))) return new Date(Date.parse(v)).toISOString();
+  } catch { /* bad time */ }
+  return null;
+}
+const timeOf = (msg, now) => isoOf(rd(msg, 'ts')) ?? isoOf(now) ?? EPOCH;
+function scopeOf(scope) {
+  if (typeof scope !== 'string') return null;
+  const m = /^(group|private):(.+)$/.exec(scope);
+  return m && m[2].trim() !== '' ? { type: m[1], id: m[2] } : null;
+}
+const audienceOf = (scope) => { const s = scopeOf(scope); return s ? { kind: s.type === 'group' ? 'group' : 'person', id: s.id } : { kind: 'public', id: null }; };
+function channelAccount(msg, opts) {
+  const channel = nonEmpty(rd(opts, 'channel')) ? rd(opts, 'channel') : (nonEmpty(rd(msg, 'channel')) ? rd(msg, 'channel') : 'qq');
+  return { channel, accountId: idText(rd(opts, 'accountId')) ?? idText(rd(msg, 'accountId')) };
+}
+function noticeRawPart(msg) {
+  const raw = rd(msg, 'raw');
+  if (raw !== undefined && raw !== null) return raw;
+  return { noticeType: rd(msg, 'noticeType'), payload: rd(msg, 'payload'), actorId: rd(msg, 'actorId'), targetId: rd(msg, 'targetId'), scope: rd(msg, 'scope'), ts: rd(msg, 'ts'), text: rd(msg, 'text'), notice: rd(msg, 'notice') };
+}
+/** 消息去重键 `channel|accountId|messageId`；缺 messageId/accountId 或坏输入 → null。两号同消息 → 异键。 */
+export function messageDedupeKey(msg, opts = {}) {
+  try {
+    if (!isObj(msg)) return null;
+    const { channel, accountId } = channelAccount(msg, opts), messageId = idText(rd(msg, 'messageId'));
+    return !nonEmpty(channel) || accountId === null || messageId === null ? null : `${channel}|${accountId}|${messageId}`;
+  } catch { return null; }
+}
+/** notice 去重键 `channel|accountId|noticeType|sha256(stableJson(raw))`；不含/不依赖顶层 messageId。 */
+export function noticeDedupeKey(msg, opts = {}) {
+  try {
+    if (!isObj(msg)) return null;
+    const { channel, accountId } = channelAccount(msg, opts);
+    const noticeType = nonEmpty(rd(msg, 'noticeType')) ? rd(msg, 'noticeType') : 'unknown';
+    if (!nonEmpty(channel) || accountId === null) return null;
+    return `${channel}|${accountId}|${noticeType}|${sha256(stableJson(noticeRawPart(msg)))}`;
+  } catch { return null; }
+}
+/** 自己回流：msg.isSelf === true 或 sender.id === accountId（字符串比较）；无 accountId 时只有 isSelf 算。 */
+export function selfLoopOf(msg, accountId) {
+  try {
+    if (!isObj(msg)) return false;
+    if (rd(msg, 'isSelf') === true) return true;
+    return idText(accountId) !== null && sameId(rd(rd(msg, 'sender'), 'id'), accountId);
+  } catch { return false; }
+}
+/** 入站消息 → 合法 utterance 事件（type utterance / action say / taint untrusted）；坏输入 → null。 */
+export function buildUtteranceEvent(input) {
+  try {
+    const { msg, scope, sourceKind, now, tags, channel: chOpt, accountId: accOpt } = isObj(input) ? input : {};
+    if (!isObj(msg)) return null;
+    const scText = scope === undefined ? rd(msg, 'scope') : scope;
+    if (!scopeOf(scText)) return null;
+    const { channel, accountId } = channelAccount(msg, { channel: chOpt, accountId: accOpt }), acc = accountId ?? 'unknown';
+    const messageId = idText(rd(msg, 'messageId')), senderId = idText(rd(rd(msg, 'sender'), 'id'));
+    const text = rd(msg, 'text'), body = typeof text === 'string' ? text : '', ts = timeOf(msg, now);
+    const id = `in:${channel}:${acc}:${messageId ?? sha256(stableJson([ts, senderId, body])).slice(0, 16)}`;
+    const kind = sourceKind === 'owner' || sourceKind === 'other' || sourceKind === 'her' ? sourceKind : 'other';
+    const tagList = ['inbound', `channel:${channel}`, `account:${acc}`];
+    if (messageId !== null) tagList.push(`msg:${messageId}`);
+    if (Array.isArray(tags)) for (const t of tags) if (typeof t === 'string' && t !== '' && !tagList.includes(t)) tagList.push(t);
+    // core-233（B8）：别的说话人随事件带显示名——sender.name（OneBot nickname 归一后的名字）与 sender.card；
+    // 空/缺不写该键；自己回流（her）不带。只进 source，不动其它字段/ACL/路由。
+    const source = kind === 'her' ? { kind: 'her', person_id: null } : { kind, person_id: senderId };
+    if (kind !== 'her') {
+      const sender = rd(msg, 'sender');
+      const nickname = rd(sender, 'name'), card = rd(sender, 'card');
+      if (nonEmpty(nickname)) source.nickname = nickname;
+      if (nonEmpty(card)) source.card = card;
+    }
+    const ev = makeEvent({
+      id, turn_id: 'inbound', type: 'utterance', action: 'say', ts, recorded_at: ts, body, body_hash: body === '' ? sha256('') : null,
+      refs: [], tags: tagList, fidelity: 'original', audience: audienceOf(scText), taint: 'untrusted', taint_refs: [`${id}:inbound`], inferred: false,
+      source,
+    });
+    return validateEvent(ev).ok ? ev : null;
+  } catch { return null; }
+}
+/** notice → 合法 see 感知事件（source system / taint untrusted / body ≤200 简短摘要，不含原始长文）。 */
+export function buildNoticeEvent(input) {
+  try {
+    const { msg, now, noticeType, channel, accountId } = isObj(input) ? input : {};
+    if (!isObj(msg)) return null;
+    const { channel: ch, accountId: accRaw } = channelAccount(msg, { channel, accountId }), acc = accRaw ?? 'unknown';
+    const nt = nonEmpty(noticeType) ? noticeType : (nonEmpty(rd(msg, 'noticeType')) ? rd(msg, 'noticeType') : 'unknown');
+    const ts = timeOf(msg, now);
+    const scope = rd(msg, 'scope');
+    const key = noticeDedupeKey(msg, { channel: ch, accountId: acc });
+    const id = `notice:${key ?? `${ch}:${acc}:${nt}:${sha256(stableJson(noticeRawPart(msg))).slice(0, 16)}`}`;
+    const body = `[notice] ${nt} scope=${typeof scope === 'string' ? scope : 'none'} actor=${idText(rd(msg, 'actorId')) ?? '-'} target=${idText(rd(msg, 'targetId')) ?? '-'}`.slice(0, 200);
+    const ev = makeEvent({
+      id, turn_id: 'notice', type: 'see', action: 'see', ts, recorded_at: ts, body, refs: [], fidelity: 'summary',
+      tags: ['notice', `notice:${nt}`, `channel:${ch}`, `account:${acc}`], source: { kind: 'system', person_id: null },
+      audience: audienceOf(scope), taint: 'untrusted', taint_refs: [`${id}:notice`], inferred: false,
+    });
+    return validateEvent(ev).ok ? ev : null;
+  } catch { return null; }
+}
+/** notice 分流（B02）：不走 message 链、不进 groupgate、不写 utterance、wake 恒 false。 */
+export function noticeDecision(msg, opts = {}) {
+  try {
+    if (!isObj(msg)) return { ok: false, action: 'ignore', wake: false, why: 'bad-input' };
+    const { channel, accountId } = channelAccount(msg, opts);
+    const noticeType = nonEmpty(rd(msg, 'noticeType')) ? rd(msg, 'noticeType') : 'unknown';
+    const base = { ok: true, dedupeKey: noticeDedupeKey(msg, { channel, accountId }), noticeType, wake: false };
+    if (!NOTICE_TYPES.includes(noticeType)) return { ...base, action: 'ignore', why: 'unknown-notice', raw: rd(msg, 'raw') ?? rd(msg, 'notice') ?? null };
+    const record = buildNoticeEvent({ msg, now: rd(opts, 'now'), noticeType, channel, accountId });
+    const out = { ...base, ...(record ? { record } : {}), action: 'notice' }, raw = isObj(rd(msg, 'raw')) ? rd(msg, 'raw') : {};
+    if (noticeType === 'friend-add') return { ...out, why: 'friend-add' };
+    if (noticeType === 'recall' || noticeType === 'ban') {
+      const ids = [rd(msg, 'actorId'), rd(msg, 'operatorId'), rd(raw, 'operator_id'), rd(msg, 'targetId'), rd(msg, 'target'), rd(raw, 'target_id'), rd(raw, 'target'), rd(raw, 'user_id')];
+      const selfOp = ids.some((v) => sameId(v, accountId));
+      if (selfOp) { out.selfOp = true; out.why = 'self-op'; } else out.why = noticeType;
+      if (noticeType === 'recall') { const cur = rd(raw, 'message_id'); out.invalidate = { messageId: cur === undefined ? null : cur }; }
+      if (noticeType === 'ban') out.canSend = false;
+      return out;
+    }
+    out.why = noticeType;
+    if (noticeType === 'increase' || noticeType === 'decrease') {
+      const sub = rd(raw, 'sub_type') ?? rd(rd(msg, 'payload'), 'subType');
+      if (rd(raw, 'kick_me') === true || (typeof sub === 'string' && sub.toLowerCase().includes('kick'))) out.hardStop = true;
+    }
+    return out;
+  } catch { return { ok: false, action: 'ignore', wake: false, why: 'bad-input' }; }
+}
+function seenHas(seen, key) {
+  if (key === null) return false;
+  try { if (seen instanceof Set) return seen.has(key); if (Array.isArray(seen)) return seen.includes(key); } catch { /* bad seen */ }
+  return false;
+}
+function listOf(v) {
+  try { if (Array.isArray(v)) return v; if (v instanceof Set) return [...v]; } catch { /* bad list */ }
+  return [];
+}
+function idsInclude(list, id) { const s = idText(id); return s !== null && list.some((x) => sameId(x, s)); }
+/**
+ * 入站主流程（B03 四类）：不准接收 → 丢弃不记；可接收不叫醒 → 写 utterance；可接收叫醒 → 写账本+叫醒；
+ * 仅维护状态（自己回流 / notice）→ 只记账不叫醒。群状态用本条之前 events 派生。纯函数、永不抛。
+ */
+export function ingestInbound(input) {
+  try {
+    if (!isObj(input)) return { ok: false, action: 'ignore', wake: false, why: 'bad-input', events: [] };
+    const { msg, deps } = input, d = isObj(deps) ? deps : {};
+    if (!isObj(msg)) return { ok: false, action: 'ignore', wake: false, why: 'bad-input', events: [] };
+    const kind = rd(msg, 'kind');
+    if (kind === 'meta' || kind === 'request') return { ok: true, action: 'ignore', wake: false, why: 'not-inbound', events: [] };
+    const channel = nonEmpty(rd(d, 'channel')) ? rd(d, 'channel') : (nonEmpty(rd(msg, 'channel')) ? rd(msg, 'channel') : 'qq');
+    const accountId = idText(rd(d, 'accountId')) ?? idText(rd(msg, 'accountId'));
+    const seen = rd(d, 'seen'), now = rd(d, 'now');
+    if (kind === 'notice') {
+      const dec = noticeDecision(msg, { accountId, channel, now });
+      if (!dec.ok) return dec;
+      if (seenHas(seen, dec.dedupeKey)) return { ok: true, action: 'drop', wake: false, why: 'duplicate', dedupeKey: dec.dedupeKey, events: [] };
+      return { ...dec, events: dec.record ? [dec.record] : [] };
+    }
+    if (kind !== 'message') return { ok: true, action: 'ignore', wake: false, why: 'not-inbound', events: [] };
+    const key = messageDedupeKey(msg, { channel, accountId });
+    if (seenHas(seen, key)) return { ok: true, action: 'drop', wake: false, why: 'duplicate', dedupeKey: key, events: [] };
+    const scope = rd(msg, 'scope'), sc = scopeOf(scope), base = key === null ? {} : { dedupeKey: key };
+    if (!sc) return { ok: true, action: 'ignore', wake: false, why: 'bad-scope', ...base, events: [] };
+    const events = Array.isArray(rd(d, 'events')) ? rd(d, 'events') : [], ownerId = idText(rd(d, 'ownerId'));
+    const senderId = idText(rd(rd(msg, 'sender'), 'id'));
+    const sisterIds = listOf(rd(d, 'sisterIds') ?? rd(d, 'sisters')), ownIds = listOf(rd(d, 'ownAccountIds'));
+    const mkRecord = (sourceKind) => buildUtteranceEvent({ msg, scope, sourceKind, now, channel, accountId });
+    const finish = (action, wake, why, record, extra = {}) => {
+      const out = { ok: true, action, wake, why, ...base, ...extra };
+      if (record) out.record = record;
+      out.events = record ? [record] : [];
+      return out;
+    };
+    if (selfLoopOf(msg, accountId) || idsInclude(ownIds, senderId)) return finish('record-only', false, 'self-loop', mkRecord('her'));
+    const sourceKind = ownerId !== null && sameId(senderId, ownerId) ? 'owner' : 'other';
+    if (sc.type === 'private') {
+      if (sourceKind === 'owner') return finish('wake', true, 'owner-private', mkRecord('owner'));
+      const allowedPersons = listOf(rd(d, 'allowedPersons'));
+      if (idsInclude(allowedPersons, senderId) || idsInclude(allowedPersons, sc.id) || rd(d, 'allowStrangerPrivate') === true) return finish('wake', true, 'person-private', mkRecord('other'));
+      return finish('drop', false, 'not-accepted', null);
+    }
+    // 群：access 由 groupAccess[gid]（串或 {access,level}）优先，其次 groupPolicy；缺省 access=ignore。
+    const gid = sc.id;
+    const ga = rd(d, 'groupAccess');
+    const per = isObj(ga) ? (rd(ga, gid) !== undefined ? rd(ga, gid) : (nonEmpty(rd(ga, 'access')) || nonEmpty(rd(ga, 'level')) ? ga : undefined)) : undefined;
+    const policy = isObj(rd(d, 'groupPolicy')) ? rd(d, 'groupPolicy') : {};
+    const pick = (...vs) => vs.find((v) => nonEmpty(v)) ?? null;
+    const access = pick(typeof per === 'string' ? per : rd(per, 'access'), rd(policy, 'access')) ?? 'ignore';
+    const level = pick(rd(per, 'level'), rd(policy, 'level')) ?? 'balanced';
+    if (!GROUP_ACCESS.includes(access) || access === 'ignore') return finish('drop', false, 'not-accepted', null);
+    const st = groupState(events, gid, { accountId, sisterIds }), okState = st && st.ok === true, accText = idText(accountId);
+    const addressed = (accText !== null && addressedTo(msg).includes(accText)) || rd(msg, 'mentionedSelf') === true;
+    const botIds = new Set([accText, ...sisterIds.map(idText), ...ownIds.map(idText)].filter((x) => x !== null));
+    const humanAnchor = senderId === null || !botIds.has(senderId);
+    const ev = evaluateGroup({ access, addressed, aiStreak: okState && typeof st.aiStreak === 'number' ? st.aiStreak : 0, sisters: okState && st.sisters === true, humanAnchor, level, roll: rd(d, 'roll') });
+    const rec = mkRecord(sourceKind);
+    if (ev.allowed === true && (ev.why === 'addressed' || ev.why === 'participation')) return finish('wake', true, ev.why, rec, { gate: ev });
+    if (ev.allowed === false && ev.why === 'group-not-allowed') return finish('drop', false, 'not-accepted', null, { gate: ev });
+    return finish('record', false, ev.why, rec, { gate: ev });
+  } catch {
+    return { ok: false, action: 'ignore', wake: false, why: 'bad-input', events: [] };
+  }
+}
