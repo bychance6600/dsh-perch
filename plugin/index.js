@@ -2051,7 +2051,23 @@ function issueUrlHandler(x) {
   if (r && r.ok === true) return reply(200, { ok: true, url: r.url });
   return reply(400, { ok: false, reason: 'bad-args' });
 }
-/** 登录/资产/表情路由：只组装白名单字段，cookie/token/绝对路径不进响应。 */
+/** 宿主附件服务（图片输出用）：ctx.get('attachments').saveImage({data,mediaType,name}) → attachment ref；缺失则 null。 */
+function imageSaverOf(ctx, config) {
+  let att = null;
+  try { if (ctx && typeof ctx.get === 'function') att = ctx.get('attachments'); } catch { att = null; }
+  try { if (!att && plainObj(config) && plainObj(config.attachments)) att = config.attachments; } catch { att = null; }
+  if (!att || typeof att.saveImage !== 'function') return null;
+  return async (image) => {
+    try {
+      const data = image && Buffer.isBuffer(image.bytes) ? image.bytes : null;
+      if (!data) return null;
+      const mediaType = typeof image.mediaType === 'string' && image.mediaType !== '' ? image.mediaType : 'image/jpeg';
+      const name = typeof image.name === 'string' && image.name !== '' ? image.name : 'storyboard.jpg';
+      const ref = await att.saveImage({ data, mediaType, name });
+      return ref && typeof ref === 'object' ? ref : null;
+    } catch { return null; }
+  };
+}
 function speechServiceOf(ctx, config) {
   try { if (typeof ctx?.get === 'function') { const s = ctx.get('speechToText'); if (s) return s; } } catch { /* 缺失服务 */ }
   try { if (ctx && ctx.speechToText) return ctx.speechToText; } catch { /* ignore */ }
@@ -2437,7 +2453,8 @@ function mount(ctx, config = {}) {
     const appDir = typeof hc.appDir === 'string' && hc.appDir !== '' ? hc.appDir : pluginRoot;
     const getFfmpegPath = () => { try { const r = resolveFfmpeg({ env: envObj, platform: process.platform, arch: process.arch, appDir, fsImpl: hc.fsImpl }); return r && r.ok === true ? r.path : null; } catch { return null; } };
     const fetchImpl = typeof hc.fetchImpl === 'function' ? hc.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
-    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
+    const saveImage = imageSaverOf(ctx, config);
+    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage: saveImage ?? undefined, extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
     hostMedia = { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
   } catch { hostMedia = null; }
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
@@ -2901,6 +2918,9 @@ function mount(ctx, config = {}) {
             schema: { type: 'object', additionalProperties: true },
             render: (args, value) => {
               const blocks = [{ type: 'text', text: JSON.stringify(value) }];
+              if (name === 'perch_watch' && value && value.ok === true && Array.isArray(value.images)) {
+                for (const img of value.images) if (img && typeof img === 'object') blocks.push({ type: 'image', attachment: img });
+              }
               if (name === 'perch_recall' && value && value.ok === true) {
                 try {
                   const qp = queryPeriodFromConfig(config, args && typeof args === 'object' ? args.query : undefined);

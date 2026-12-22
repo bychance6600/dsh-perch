@@ -193,3 +193,14 @@ test('失败形状、internal、坏账本、永不 reject、常量冻结', async
   const f = await R({ text: '' }, h.deps);
   assert.deepEqual(Object.keys(f).sort(), ['message', 'ok', 'why']); assert.equal(f.ok, false);
 });
+
+test('perchWatch：透传图片附件引用（过滤坏项）；没有图片时不加 images 字段', async (t) => {
+  const h = mk(t);
+  const ref = { attachmentId: 'att-1', mediaType: 'image/jpeg', bytes: 10 };
+  let r = await W({ url: URLV, frames: 4 }, { ...h.deps, pull: async () => ({ text: '看了画面', partial: false, images: [ref, null, 'x', { attachmentId: 'att-2' }] }) });
+  assert.equal(r.ok, true); assert.equal(r.partial, false);
+  assert.deepEqual(r.images, [ref, { attachmentId: 'att-2' }]);
+  assert.equal(h.sees().at(-1).body, '看了画面');
+  r = await W({ url: URLV }, { ...h.deps, pull: async () => ({ text: '只有字', partial: true, images: [] }) });
+  assert.equal(r.ok, true); assert.equal('images' in r, false);
+});

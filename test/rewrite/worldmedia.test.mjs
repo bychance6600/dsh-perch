@@ -256,3 +256,109 @@ test('plugin 接线：perch_watch 默认 pull 走 B 站字幕真运行时并入�
   r = await reg4.find((x) => x.name === 'perch_hear').execute({ path: 'workspace/x.wav' }, { callId: 'wm-h2' });
   assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e4.jsonl'))], [false, 'pull-failed', false]);
 });
+
+test('createWorldPull：画面故事板经 saveImage 变成图片引用；字幕/ASR 与画面可组合、partial 如实；transcript_only 不抽帧；抽帧/保存失败不拖垮字幕', async () => {
+  const seenImages = [];
+  const saveImage = async (img) => { seenImages.push(img); return { attachmentId: 'att-sb-1', mediaType: img.mediaType, bytes: img.bytes.length, width: 658, height: 498 }; };
+  const extractCalls = [];
+  const extractStoryboardImpl = async (o) => {
+    extractCalls.push(o);
+    return {
+      ok: true,
+      image: { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), mediaType: 'image/jpeg', width: 658, height: 498, name: 'perch-storyboard-test.jpg' },
+      cells: [{ cell: 1, frameNo: 1, t: 0, timecode: '00:00' }, { cell: 2, frameNo: 2, t: 15, timecode: '00:15' }],
+      grid: { cols: 2, rows: 1 }, missingCells: [],
+    };
+  };
+  // 字幕 + 画面 → 两路都有，partial=false
+  let net = fakeWatchNet('subtitle');
+  let pull = createWorldPull({ fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl });
+  let r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 2, maxMinutes: 1 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true); assert.equal(r.partial, false); assert.equal(r.transcriptSource, 'subtitle');
+  assert.equal(r.images.length, 1); assert.equal(r.images[0].attachmentId, 'att-sb-1');
+  assert.equal(seenImages.length, 1); assert.equal(seenImages[0].mediaType, 'image/jpeg');
+  assert.ok(seenImages[0].bytes.equals(Buffer.from([0xff, 0xd8, 0xff, 0xd9])));
+  assert.equal(extractCalls.length, 1);
+  assert.equal(extractCalls[0].input, 'https://upos.example/v.mp4');
+  assert.equal(extractCalls[0].durationSec, 300);
+  assert.equal(extractCalls[0].frames, 2);
+  assert.equal(extractCalls[0].ffmpegPath, 'ffmpeg-fake');
+  assert.ok(extractCalls[0].inputHeaders.includes('Referer: https://www.bilibili.com/'));
+  assert.ok(r.text.includes('【画面故事板】2 格') && r.text.includes('1 00:00') && r.text.includes('第一句字幕'));
+  assert.equal(r.text.includes('不是画面'), false);
+  assert.equal(r.storyboard.cells.length, 2);
+  // 没有字幕也没有 ASR：只要画面成功也算看到了，partial=true
+  seenImages.length = 0; extractCalls.length = 0; net = fakeWatchNet('nosub');
+  pull = createWorldPull({ fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl });
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true); assert.equal(r.transcriptSource, null); assert.equal(r.partial, true);
+  assert.ok(r.text.includes('只看画面') && r.text.includes('【画面故事板】'));
+  // 无字幕 + ASR + 画面 → partial=false
+  let decArg = null;
+  pull = createWorldPull({
+    fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl,
+    decodeImpl: async (input, o) => { decArg = { input, ...o }; return { ok: true, wav: WAV1 }; },
+    transcribeImpl: async () => ({ ok: true, text: '音轨字' }),
+  });
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 2, maxMinutes: 1 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true); assert.equal(r.transcriptSource, 'asr'); assert.equal(r.partial, false);
+  assert.ok(r.text.includes('音轨字') && r.text.includes('只转写了音轨里的语音') && r.text.includes('【画面故事板】'));
+  assert.equal(decArg.maxSeconds, 60);
+  // transcript_only：不抽帧、不保存
+  extractCalls.length = 0; seenImages.length = 0;
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', transcriptOnly: true, frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.partial, false); assert.equal(r.hasVisual, false);
+  assert.deepEqual(r.images, []); assert.equal(extractCalls.length, 0); assert.equal(seenImages.length, 0);
+  // 抽帧失败：字幕照常可用，partial=true
+  net = fakeWatchNet('subtitle');
+  pull = createWorldPull({ fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl: async () => ({ ok: false, why: 'extract-failed' }) });
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, false); assert.equal(r.partial, true); assert.deepEqual(r.images, []);
+  assert.ok(r.text.includes('不是画面') && r.text.includes('第一句字幕'));
+  // saveImage 失败：不返回图片引用，字幕仍在
+  const saveCalls = [];
+  pull = createWorldPull({ fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', saveImage: async (img) => { saveCalls.push(img); return null; }, extractStoryboardImpl });
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, false); assert.equal(r.partial, true); assert.deepEqual(r.images, []); assert.equal(saveCalls.length, 1);
+});
+
+test('plugin 接线：perch_watch 故事板经宿主 attachments.saveImage 成图片引用，output.render 追加 image block，账本正文含格号时间码', async (t) => {
+  const d = TMP(t); const file = join(d, 'events.jsonl');
+  const saved = writeSettingsStore({ root: d, patch: { world: { worldEnabled: true, windowStart: '00:00', windowEnd: '00:00' } } });
+  assert.equal(saved.ok, true);
+  const net = fakeWatchNet('subtitle');
+  const ref = { attachmentId: 'att-sb-9', mediaType: 'image/jpeg', bytes: 4, width: 658, height: 498 };
+  const savedImgs = [];
+  const reg = [];
+  const ctx = {
+    webServer: { register: () => () => {} },
+    effect(fn) { return fn(); },
+    get(name) { return name === 'attachments' ? { saveImage: async (img) => { savedImgs.push(img); return ref; } } : undefined; },
+    tools: { register(tool) { reg.push(tool); return () => {}; }, guard: () => () => {}, restrict: () => () => {} },
+  };
+  apply(ctx, {
+    settingsRoot: d, ledgerFile: file, capabilities: { web: true, files: true }, budgetOk: true, authorized: true, workspaceRoot: d,
+    fetchImpl: net.fetchImpl,
+    extractStoryboardImpl: async () => ({
+      ok: true, image: { bytes: Buffer.from([1, 2, 3, 4]), mediaType: 'image/jpeg', width: 658, height: 498, name: 'sb.jpg' },
+      cells: [{ cell: 1, frameNo: 1, t: 0, timecode: '00:00' }, { cell: 2, frameNo: 2, t: 15, timecode: '00:15' }],
+      grid: { cols: 2, rows: 1 }, missingCells: [],
+    }),
+  });
+  const watch = reg.find((x) => x.name === 'perch_watch');
+  const args = { url: `https://www.bilibili.com/video/${BV}`, frames: 2, max_minutes: 1 };
+  const r = await watch.execute(args, { callId: 'wm-img-1' });
+  assert.equal(r.ok, true); assert.equal(r.partial, false); assert.deepEqual(r.images, [ref]);
+  assert.equal(savedImgs.length, 1);
+  assert.ok(savedImgs[0].data.equals(Buffer.from([1, 2, 3, 4])));
+  assert.equal(savedImgs[0].mediaType, 'image/jpeg');
+  assert.equal(savedImgs[0].name, 'sb.jpg');
+  assert.ok(r.text.includes('【画面故事板】2 格') && r.text.includes('第一句字幕'));
+  const blocks = watch.output.render(args, r);
+  assert.equal(blocks.length, 2);
+  assert.deepEqual(blocks[0], { type: 'text', text: JSON.stringify(r) });
+  assert.deepEqual(blocks[1], { type: 'image', attachment: ref });
+  const evs = readEvents(file);
+  assert.equal(evs.length, 1);
+  assert.ok(evs[0].body.includes('画面故事板') && evs[0].body.includes('1 00:00'));
+});

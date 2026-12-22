@@ -127,7 +127,7 @@ export async function perchRead(args, deps) {
   } catch (e) { return errOf(e); }
 }
 
-/** perch_watch：url 必填；frames 1..12、max_minutes 1..30；ASR 字幕截 10 分钟；写 see（untrusted）。 */
+/** perch_watch：url 必填；frames 1..12（故事板最多格数）、max_minutes 1..30；ASR 字幕截 10 分钟；透传图片附件引用；写 see（untrusted）。 */
 export async function perchWatch(args, deps) {
   try {
     const a = readArgs(args, ['url', 'frames', 'max_minutes', 'transcript_only']);
@@ -154,7 +154,10 @@ export async function perchWatch(args, deps) {
     if (c.err) return c.err;
     const w = writeSee(d, c.text, WORLD, true);
     if (w.err) return w.err;
-    return { ok: true, seenId: w.id, text: c.text, truncated: c.truncated, partial: res.partial === true };
+    const images = Array.isArray(res.images) ? res.images.filter((x) => x && typeof x === 'object') : [];
+    const out = { ok: true, seenId: w.id, text: c.text, truncated: c.truncated, partial: res.partial === true };
+    if (images.length > 0) out.images = images;
+    return out;
   } catch (e) { return errOf(e); }
 }
 
