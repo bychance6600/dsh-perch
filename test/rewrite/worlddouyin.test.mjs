@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
-import { createDouyinCollector, createDouyinTransport, findDouyinBrowser, awemeIdOf, normalizeDouyinFeed, normalizeDouyinSearch, normalizeDouyinHot, mapDouyinDetail, normalizeDouyinComments, feedScript, searchScript, itemScript, commentScript, FEED_HOME, HOT_URL, DOUYIN_UA } from '../../src/worlddouyin.js';
+import { createDouyinCollector, createDouyinTransport, findDouyinBrowser, awemeIdOf, normalizeDouyinFeed, normalizeDouyinSearch, normalizeDouyinHot, mapDouyinDetail, normalizeDouyinComments, feedScript, searchScript, itemScript, commentScript, transportUserAgent, FEED_HOME, HOT_URL, DOUYIN_UA } from '../../src/worlddouyin.js';
 import { writeSettingsStore } from '../../src/settingsstore.js';
 import { readEvents } from '../../src/snapshot.js';
 
@@ -66,6 +66,8 @@ test('抖音采集纯函数：作品号识别、推荐流/搜索/热榜/详情/�
   assert.ok(feedScript(6).includes('/aweme/v1/web/tab/feed/') && feedScript(6).includes('credentials:\'include\'')); assert.ok(feedScript(6).includes('count=6'));
   assert.ok(searchScript(4).includes('a[href*="/video/"]')); assert.ok(itemScript().includes('video-desc')); assert.ok(commentScript(3).includes('comment-item'));
   assert.deepEqual(findDouyinBrowser('C:/definitely/not/here.exe', 'win32'), '');
+  assert.equal(transportUserAgent({}), DOUYIN_UA, 'headless 采集默认覆盖 HeadlessChrome UA');
+  assert.equal(transportUserAgent({ headless: false }), '', '可见登录窗口不覆盖 UA');
 });
 
 test('抖音采集器：home/search/video/comments 走浏览器只读；hot 走公开 fetch；返回真实映射；每次关闭浏览器', async () => {

@@ -28,6 +28,10 @@ export function browserCandidates(platform = process.platform) {
   return ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge'];
 }
 /** 找浏览器：显式给了只认它（不存在 → ''）；否则按候选序找存在文件。 */
+/** headless Edge/Chromium 的 UA 带 HeadlessChrome，抖音会直接把页面跳到验证码中间页；采集时用普通浏览器 UA 覆盖（可见登录窗口不覆盖）。 */
+export function transportUserAgent(opts = {}) {
+  try { return opts && typeof opts === 'object' && opts.headless !== false ? DOUYIN_UA : ''; } catch { return DOUYIN_UA; }
+}
 export function findDouyinBrowser(explicit = '', platform = process.platform) {
   try {
     if (typeof explicit === 'string' && explicit !== '') return fs.existsSync(explicit) ? explicit : '';
@@ -225,7 +229,16 @@ export function createDouyinTransport(opts = {}) {
         let page = null;
         try { const r = await fetch(`http://127.0.0.1:${port}/json/list`); const list = await r.json(); page = Array.isArray(list) ? list.find((t) => t && t.type === 'page' && typeof t.webSocketDebuggerUrl === 'string') ?? null : null; } catch { page = null; }
         if (!page) { await transport.close(); return { ok: false, why: 'no-page-target' }; }
-        try { await connect(page.webSocketDebuggerUrl); await send('Page.enable'); await send('Runtime.enable'); try { await send('Network.enable'); } catch { /* 旧内核可能不支持，cookies() 会再试 */ } } catch { await transport.close(); return { ok: false, why: 'cdp-connect-failed' }; }
+        try {
+          await connect(page.webSocketDebuggerUrl); await send('Page.enable'); await send('Runtime.enable');
+          try { await send('Network.enable'); } catch { /* 旧内核可能不支持，cookies() 会再试 */ }
+          const ua = transportUserAgent(o);
+          if (ua !== '') {
+            const uaOpts = { userAgent: ua, acceptLanguage: 'zh-CN,zh;q=0.9,en;q=0.8', platform: 'Win32' };
+            try { await send('Network.setUserAgentOverride', uaOpts); } catch { /* 覆盖失败仍按原 UA 试 */ }
+            try { await send('Emulation.setUserAgentOverride', uaOpts); } catch { /* 旧内核可能不支持 */ }
+          }
+        } catch { await transport.close(); return { ok: false, why: 'cdp-connect-failed' }; }
         return { ok: true };
       } catch { await transport.close(); return { ok: false, why: 'browser-failed' }; }
     },
