@@ -2,11 +2,11 @@
 // 注入 fake transport/fetch 覆盖 home/search/video/comments/hot；验证/未登录/坏响应/浏览器起不来 → ok:false 不冒充；只读（无点赞评论，不带 cookie 的公开 fetch 仅热榜）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
-import { createDouyinCollector, createDouyinTransport, findDouyinBrowser, awemeIdOf, normalizeDouyinFeed, normalizeDouyinSearch, normalizeDouyinHot, mapDouyinDetail, normalizeDouyinComments, feedScript, searchScript, itemScript, commentScript, FEED_HOME, HOT_URL, DOUYIN_UA } from '../../src/worlddouyin.js';
+import { createDouyinCollector, createDouyinTransport, createDouyinMediaResolver, findDouyinBrowser, awemeIdOf, normalizeDouyinFeed, normalizeDouyinSearch, normalizeDouyinSearchApi, normalizeDouyinHot, mapDouyinDetail, douyinMediaOf, douyinInputHeaders, normalizeDouyinComments, feedScript, searchScript, searchFocusScript, itemScript, commentScript, transportUserAgent, FEED_HOME, HOT_URL, DOUYIN_UA } from '../../src/worlddouyin.js';
 import { writeSettingsStore } from '../../src/settingsstore.js';
 import { readEvents } from '../../src/snapshot.js';
 
@@ -47,6 +47,22 @@ test('抖音采集纯函数：作品号识别、推荐流/搜索/热榜/详情/�
   const feed = normalizeDouyinFeed(JSON.stringify({ aweme_list: [{ aweme_id: VID, desc: '文案', author: { nickname: '甲' }, video: { duration: 37000 }, statistics: { digg_count: 456 } }, { aweme_id: 'bad' }, null] }));
   assert.equal(feed.length, 1); assert.deepEqual([feed[0].id, feed[0].source, feed[0].url, feed[0].title, feed[0].author, feed[0].durationSec, feed[0].likes, feed[0].extra.likes], [VID, 'douyin', `https://www.douyin.com/video/${VID}`, '文案', '甲', 37, 456, 456]);
   assert.equal(feed[0].cover, null, '不伪造封面');
+  const feed2 = normalizeDouyinFeed({ aweme_list: [
+    { aweme_id: '7300000000000000005', desc: '', author: { nickname: '无文案作者' } },
+    { aweme_id: '7300000000000000006', desc: '直播占位', author: null, cell_room: { room_id: '1' } },
+    { aweme_id: '7300000000000000007', desc: '推广', author: { nickname: '广' }, is_ads: 1 },
+    { aweme_id: '7300000000000000008', desc: '无作者', author: { nickname: '' } },
+  ] });
+  assert.deepEqual(feed2.map((x) => [x.id, x.title, x.author]), [['7300000000000000005', '无文案作者的视频', '无文案作者']], '占位卡/无作者跳过；空文案用作者回退');
+  const api = normalizeDouyinSearchApi(JSON.stringify({ status_code: 0, data: [
+    { type: 1, aweme_info: { aweme_id: '7300000000000000009', desc: '接口搜索', author: { nickname: '搜作者' } } },
+    { type: 6, aweme_info: { aweme_id: '7300000000000000012', desc: '', author: null, cell_room: {} } },
+  ] }));
+  assert.deepEqual(api.map((x) => [x.id, x.title, x.author, x.extra.kind]), [['7300000000000000009', '接口搜索', '搜作者', 'douyin-search']]);
+  const stream = '1378b ' + JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: '7300000000000000010', desc: '流式一', author: { nickname: '流作者' } } }] }) + ' 0a {"ack":1} 20 ' + JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: '7300000000000000011', desc: '流式二', author: { nickname: '流作者二' } } }] });
+  assert.deepEqual(normalizeDouyinSearchApi(stream).map((x) => [x.id, x.title]), [['7300000000000000010', '流式一'], ['7300000000000000011', '流式二']], 'stream 多块 JSON 也能取');
+  assert.deepEqual(normalizeDouyinSearchApi({ status_code: 0, aweme_list: [{ aweme_id: '7300000000000000013', desc: '顶层列表', author: { nickname: '列表作者' } }] }).map((x) => x.id), ['7300000000000000013'], '顶层 aweme_list 也能取');
+  assert.equal(normalizeDouyinSearchApi('not json'), null);
   assert.equal(normalizeDouyinFeed('<html>验证码</html>'), null); assert.equal(normalizeDouyinFeed({ status_code: 0 }), null); assert.equal(normalizeDouyinFeed({ aweme_list: [] }).length, 0); assert.equal(normalizeDouyinFeed(null), null);
   const sr = normalizeDouyinSearch(JSON.stringify([{ href: '/video/7300000000000000003', txt: '合集 03:27 4.2万 一条搜索标题' }, { href: '/video/7300000000000000003', txt: '重复' }, { href: '/user/123', txt: '用户' }]));
   assert.deepEqual(sr.map((x) => [x.id, x.title, x.author, x.durationSec]), [['7300000000000000003', '一条搜索标题', '', null]]);
@@ -64,8 +80,11 @@ test('抖音采集纯函数：作品号识别、推荐流/搜索/热榜/详情/�
   assert.equal(cm.length, 2); assert.equal(cm[0].id, cm[1].id, '同一 user+txt 同一 id（去重）'); assert.ok(cm[0].id.startsWith(`dy-comment:${VID}:`)); assert.equal(cm[0].url, undefined, '评论不共用视频 URL');
   assert.equal(normalizeDouyinComments('bad', VID), null); assert.equal(normalizeDouyinComments([], VID).length, 0);
   assert.ok(feedScript(6).includes('/aweme/v1/web/tab/feed/') && feedScript(6).includes('credentials:\'include\'')); assert.ok(feedScript(6).includes('count=6'));
+  assert.ok(feedScript(6, 3).includes('refresh_index=3')); assert.ok(searchFocusScript().includes('searchbar-input'));
   assert.ok(searchScript(4).includes('a[href*="/video/"]')); assert.ok(itemScript().includes('video-desc')); assert.ok(commentScript(3).includes('comment-item'));
   assert.deepEqual(findDouyinBrowser('C:/definitely/not/here.exe', 'win32'), '');
+  assert.equal(transportUserAgent({}), DOUYIN_UA, 'headless 采集默认覆盖 HeadlessChrome UA');
+  assert.equal(transportUserAgent({ headless: false }), '', '可见登录窗口不覆盖 UA');
 });
 
 test('抖音采集器：home/search/video/comments 走浏览器只读；hot 走公开 fetch；返回真实映射；每次关闭浏览器', async () => {
@@ -95,6 +114,35 @@ test('抖音采集器：home/search/video/comments 走浏览器只读；hot 走�
   r = await createDouyinCollector({ fetchImpl: hotFetch, sleep: async () => {}, waitMs: 0 })({ source: 'douyin', what: 'hot', limit: 4 });
   assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => x.title), ['老接口热词']);
   assert.equal(calls.length, 2, '第一个口失败 → 备用口'); assert.ok(calls.every((c) => c.headers['user-agent'] === DOUYIN_UA && c.headers.referer === 'https://www.douyin.com/' && !Object.keys(c.headers).some((k) => k.toLowerCase() === 'cookie')));
+});
+
+test('抖音采集器：搜索直开搜索页，抓新版 search/item 与旧版 general/search 响应；推荐流跳过占位卡并多批补足', async () => {
+  const log = { nav: [], closed: 0 };
+  const mk = (part, payload) => ({
+    async start() { return { ok: true }; },
+    async navigate(url) { log.nav.push(url); return { ok: true }; },
+    async evaluate() { return { ok: false }; },
+    async responseBodies(p) { return p === part ? [payload] : []; },
+    async close() { log.closed += 1; },
+  });
+  const newBody = JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: '7300000000000000020', desc: '新版搜索', author: { nickname: '搜作者' } } }] });
+  let r = await createDouyinCollector({ transport: mk('/aweme/v1/web/search/item/', newBody), sleep: async () => {}, waitMs: 0, searchRetryMs: 0 })({ source: 'douyin', what: 'search', query: '猫', limit: 4 });
+  assert.deepEqual([r.ok, r.items.map((x) => [x.id, x.title, x.author]), log.nav, log.closed], [true, [['7300000000000000020', '新版搜索', '搜作者']], ['https://www.douyin.com/search/%E7%8C%AB?type=video'], 1]);
+  const oldBody = '1378b ' + JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: '7300000000000000021', desc: '旧版搜索', author: { nickname: '旧作者' } } }] });
+  r = await createDouyinCollector({ transport: mk('/aweme/v1/web/general/search/', oldBody), sleep: async () => {}, waitMs: 0, searchRetryMs: 0 })({ source: 'douyin', what: 'search', query: '猫', limit: 4 });
+  assert.deepEqual([r.ok, r.items.map((x) => [x.id, x.title])], [true, [['7300000000000000021', '旧版搜索']]]);
+  let call = 0;
+  const t2 = {
+    async start() { return { ok: true }; }, async navigate() { return { ok: true }; }, async close() {},
+    async evaluate(expr) {
+      if (!String(expr).includes('/aweme/v1/web/tab/feed/')) return { ok: false };
+      call += 1;
+      if (call === 1) return { ok: true, value: JSON.stringify({ aweme_list: [{ aweme_id: '7300000000000000030', desc: '一', author: { nickname: '甲' } }, { aweme_id: '7713590233228380955', desc: '', author: null, cell_room: {} }] }) };
+      return { ok: true, value: JSON.stringify({ aweme_list: [{ aweme_id: '7300000000000000030', desc: '一', author: { nickname: '甲' } }, { aweme_id: '7300000000000000031', desc: '', author: { nickname: '乙' } }] }) };
+    },
+  };
+  r = await createDouyinCollector({ transport: t2, sleep: async () => {}, waitMs: 0 })({ source: 'douyin', what: 'home', limit: 2 });
+  assert.deepEqual([r.ok, r.items.map((x) => [x.id, x.title]), call], [true, [['7300000000000000030', '一'], ['7300000000000000031', '乙的视频']], 2]);
 });
 
 test('抖音采集器：搜索首屏空会等一会重试一次；浏览器起不来/验证码/未登录/空结果/页面失败/参数错 → ok:false 不冒充，且总会 close', async () => {
@@ -186,4 +234,135 @@ test('plugin 默认 look 接抖音采集器：home 成功经 lookintake 入账 s
   mode = 'ok';
   r = await look.execute({ source: 'douyin', what: 'home', limit: 1 }, { callId: 'dy-3' });
   assert.equal(r.ok, true); assert.equal(r.state.used, 2);
+});
+
+test('plugin 默认 look 抖音搜索走新版 search/item 响应（不再 collect-failed）', async (t) => {
+  const d = TMP(t); const file = join(d, 'events.jsonl');
+  assert.equal(writeSettingsStore({ root: d, patch: { world: { worldEnabled: true, dailyQuota: 6, windowStart: '00:00', windowEnd: '00:00' } } }).ok, true);
+  const body = JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: VID, desc: '新版接口搜到', author: { nickname: '搜作者' }, video: { duration: 120000 } } }] });
+  const log = { nav: [], closed: 0 };
+  const factory = () => ({
+    async start() { return { ok: true }; },
+    async navigate(url) { log.nav.push(url); return { ok: true }; },
+    async evaluate() { return { ok: false }; },
+    async responseBodies(part) { return part === '/aweme/v1/web/search/item/' ? [body] : []; },
+    async close() { log.closed += 1; },
+  });
+  const reg = [];
+  apply(mkCtx(reg), { settingsRoot: d, ledgerFile: file, capabilities: {}, lookState: { day: new Date().toLocaleDateString('en-CA'), used: 0, riskUntil: 0, riskHalved: false }, fetchImpl: async () => ({ ok: false, status: 500 }), douyinTransportFactory: factory });
+  const look = reg.find((x) => x.name === 'perch_look');
+  const r = await look.execute({ source: 'douyin', what: 'search', query: '猫', limit: 4 }, { callId: 'dy-search-1' });
+  assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => [x.id, x.title, x.author]), [[VID, '新版接口搜到', '搜作者']]);
+  assert.ok(log.nav.at(-1).startsWith('https://www.douyin.com/search/') && log.nav.at(-1).includes('type=video'));
+  assert.equal(log.closed, 1);
+});
+
+
+test('抖音媒体翻译纯函数：详情 JSON 取直链/时长/标题作者；直链优先、协议相对补齐、id 不符/无流不冒充', () => {
+  const detail = { aweme_detail: {
+    aweme_id: VID, desc: ' 电影 解读 ', author: { nickname: ' 作者 ' }, duration: 652040,
+    video: {
+      play_addr: { url_list: ['https://www.douyin.com/aweme/v1/play/?video_id=1', '//v11-weba.douyinvod.com/a/b?k=1'] },
+      download_addr: { url_list: ['https://v26-web.douyinvod.com/watermark'] },
+      bit_rate: [{ play_addr: { url_list: ['https://v26-web.douyinvod.com/low'] } }],
+    },
+  } };
+  const m = douyinMediaOf(JSON.stringify(detail), VID);
+  assert.deepEqual([m.id, m.streamUrl, m.durationSec, m.title, m.author], [VID, 'https://v11-weba.douyinvod.com/a/b?k=1', 652.04, '电影 解读', '作者']);
+  assert.equal(douyinMediaOf(JSON.stringify(detail), '7300000000000000999'), null, '作品号对不上不认');
+  assert.equal(douyinMediaOf({ aweme_detail: { aweme_id: VID, video: { play_addr: { url_list: ['blob:https://www.douyin.com/x'] } } } }, VID), null, 'blob 不算流');
+  const onlyGeneric = douyinMediaOf({ aweme_detail: { aweme_id: VID, video: { play_addr: { url_list: ['https://www.douyin.com/aweme/v1/play/?video_id=9'] } } } }, VID);
+  assert.equal(onlyGeneric.streamUrl, 'https://www.douyin.com/aweme/v1/play/?video_id=9', '只有通用口时也保留');
+  assert.equal(douyinMediaOf('not json', VID), null); assert.equal(douyinMediaOf({}, VID), null);
+  const h = douyinInputHeaders([{ name: 'sessionid', value: 'fake-dy-cookie', domain: '.douyin.com' }, { name: 'other', value: 'no', domain: '.example.com' }, { name: 'bad', value: 'a\r\nX: y', domain: '.bytedance.com' }]);
+  assert.ok(h.includes('Referer: https://www.douyin.com/') && h.includes(`User-Agent: ${DOUYIN_UA}`));
+  assert.ok(h.includes('Cookie: sessionid=fake-dy-cookie') && !h.includes('other=no'));
+  assert.ok(!h.includes('\r\nX: y'), 'cookie 值里的换行被清掉');
+});
+
+test('抖音媒体翻译器：导航详情 → 轮询 detail 响应 → 返回流/请求头 → 每次关浏览器；失败明确不冒充', async () => {
+  const detail = JSON.stringify({ aweme_detail: {
+    aweme_id: VID, desc: '详情标题', author: { nickname: '详情作者' }, duration: 37000,
+    video: { play_addr: { url_list: ['https://v11-weba.douyinvod.com/x/y?k=1'] } },
+  } });
+  const log = { started: 0, closed: 0, nav: [], reads: 0 };
+  let calls = 0;
+  const transport = {
+    async start() { log.started += 1; return { ok: true }; },
+    async navigate(u) { log.nav.push(u); return { ok: true }; },
+    async responseBodies(part) { log.reads += 1; return part === '/aweme/v1/web/aweme/detail/' && calls++ >= 1 ? [detail] : []; },
+    async cookies() { return { ok: true, cookies: [{ name: 'sessionid', value: 'fake-cookie', domain: '.douyin.com' }] }; },
+    async close() { log.closed += 1; },
+  };
+  const resolve = createDouyinMediaResolver({ transport, waitMs: 50, pollMs: 1, sleep: () => new Promise((r) => setTimeout(r, 1)) });
+  let r = await resolve(`https://www.douyin.com/video/${VID}?from=1`);
+  assert.deepEqual([r.ok, r.label, r.id, r.streamUrl, r.durationSec, r.title, r.author], [true, '抖音视频', VID, 'https://v11-weba.douyinvod.com/x/y?k=1', 37, '详情标题', '详情作者']);
+  assert.ok(r.inputHeaders.includes('Referer: https://www.douyin.com/') && r.inputHeaders.includes('Cookie: sessionid=fake-cookie'));
+  assert.deepEqual([log.nav.at(-1), log.closed, log.reads >= 2], [`https://www.douyin.com/video/${VID}`, 1, true], '导航后轮询到响应再关浏览器');
+  // 非抖音链接不启动 transport
+  r = await resolve('https://example.com/video/123');
+  assert.deepEqual([r.ok, r.why], [false, 'unsupported']); assert.equal(log.started, 1);
+  // 无 detail / 有 detail 但无流 / 启动失败 / 导航失败 → 明确失败且关闭
+  const mk = (over) => { const l = { closed: 0 }; return { l, t: { async start() { return over.start ?? { ok: true }; }, async navigate() { return over.nav ?? { ok: true }; }, async responseBodies() { return over.bodies ?? []; }, async close() { l.closed += 1; } } }; };
+  const e1 = mk({ bodies: [] }); r = await createDouyinMediaResolver({ transport: e1.t, waitMs: 0 })(`https://www.douyin.com/video/${VID}`);
+  assert.deepEqual([r.ok, r.why], [false, 'empty']); assert.equal(e1.l.closed, 1);
+  const e2 = mk({ bodies: [JSON.stringify({ aweme_detail: { aweme_id: VID, video: {} } })] }); r = await createDouyinMediaResolver({ transport: e2.t, waitMs: 0 })(`https://www.douyin.com/video/${VID}`);
+  assert.deepEqual([r.ok, r.why], [false, 'no-stream']); assert.equal(e2.l.closed, 1);
+  const e3 = mk({ start: { ok: false, why: 'no-browser' } }); r = await createDouyinMediaResolver({ transport: e3.t, waitMs: 0 })(`https://www.douyin.com/video/${VID}`);
+  assert.deepEqual([r.ok, r.why], [false, 'no-browser']); assert.equal(e3.l.closed, 1);
+  const e4 = mk({ nav: { ok: false } }); r = await createDouyinMediaResolver({ transport: e4.t, waitMs: 0 })(`https://www.douyin.com/video/${VID}`);
+  assert.deepEqual([r.ok, r.why], [false, 'navigate-failed']); assert.equal(e4.l.closed, 1);
+});
+
+test('plugin 接线：perch_watch 遇到抖音链接走翻译器→通用故事板；流地址/cookie 不进文本和账本', async (t) => {
+  const d = TMP(t); const file = join(d, 'events.jsonl');
+  const dummyFfmpeg = join(d, 'ffmpeg.exe'); writeFileSync(dummyFfmpeg, '');
+  const STREAM = 'https://v11-weba.douyinvod.com/secret-stream?k=1';
+  const detail = JSON.stringify({ aweme_detail: {
+    aweme_id: VID, desc: '电影英雄详细解读', author: { nickname: '李牧' }, duration: 652040,
+    video: { play_addr: { url_list: [STREAM] } },
+  } });
+  const log = { started: 0, closed: 0 };
+  const factory = () => ({
+    async start() { log.started += 1; return { ok: true }; },
+    async navigate() { return { ok: true }; },
+    async responseBodies() { return [detail]; },
+    async cookies() { return { ok: true, cookies: [{ name: 'sessionid', value: 'fake-dy-cookie', domain: '.douyin.com' }] }; },
+    async close() { log.closed += 1; },
+  });
+  const ref = { attachmentId: 'att-dy', mediaType: 'image/jpeg', bytes: 4, width: 658, height: 498 };
+  const extractCalls = [];
+  const reg = [];
+  const ctx = {
+    webServer: { register: () => () => {} }, effect(fn) { return fn(); },
+    get(name) {
+      if (name === 'attachments') return { saveImage: async () => ref };
+      if (name === 'llm') return { resolveModelInfo: async () => ({ inputModalities: ['image', 'text'] }) };
+      return undefined;
+    },
+    tools: { register(tool) { reg.push(tool); return () => {}; }, guard: () => () => {}, restrict: () => () => {} },
+  };
+  apply(ctx, {
+    settingsRoot: d, ledgerFile: file, capabilities: { web: true }, budgetOk: true, authorized: true, workspaceRoot: d,
+    env: { DSH_ROOST_FFMPEG: dummyFfmpeg }, douyinTransportFactory: factory,
+    extractStoryboardImpl: async (o) => {
+      extractCalls.push(o);
+      return { ok: true, image: { bytes: Buffer.from([7, 7, 7, 7]), mediaType: 'image/jpeg', width: 658, height: 498, name: 'sb.jpg' },
+        cells: [{ cell: 1, frameNo: 1, t: 30, timecode: '00:30' }], grid: { cols: 1, rows: 1 }, missingCells: [] };
+    },
+  });
+  const watch = reg.find((x) => x.name === 'perch_watch');
+  const r = await watch.execute({ url: `https://www.douyin.com/video/${VID}`, frames: 1 }, { callId: 'dy-watch-1', agent: { options: { provider: 'p', model: 'm' } } });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true);
+  assert.deepEqual(r.images, [ref]);
+  assert.equal(extractCalls.length, 1);
+  assert.equal(extractCalls[0].input, STREAM);
+  assert.equal(extractCalls[0].durationSec, 652.04);
+  assert.ok(extractCalls[0].inputHeaders.includes('Referer: https://www.douyin.com/') && extractCalls[0].inputHeaders.includes('Cookie: sessionid=fake-dy-cookie'));
+  assert.ok(r.text.includes('【抖音视频】电影英雄详细解读 — 李牧（' + VID + '）') && r.text.includes('【画面故事板】1 格') && r.text.includes('只看画面'));
+  assert.ok(!JSON.stringify(r).includes(STREAM) && !JSON.stringify(r).includes('fake-dy-cookie'), '流地址和 cookie 不对外暴露');
+  assert.deepEqual([log.started, log.closed], [1, 1]);
+  const evs = readEvents(file);
+  assert.equal(evs.length, 1);
+  assert.ok(evs[0].body.includes('【抖音视频】') && !evs[0].body.includes(STREAM) && !evs[0].body.includes('fake-dy-cookie'));
 });

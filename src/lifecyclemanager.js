@@ -46,7 +46,8 @@ function appendLine(file, record, fsImpl = fs) {
 export function createLifecycleManager(options = {}) {
   const root = str(options.root) ? path.resolve(options.root) : '';
   const ledgerFile = str(options.ledgerFile) ? path.resolve(options.ledgerFile) : '';
-  const ownerId = str(options.ownerId) ? options.ownerId : '';
+  const ownerIdOf = typeof options.ownerId === 'function' ? options.ownerId : () => (str(options.ownerId) ? options.ownerId : '');
+  const ownerIdNow = () => { try { const v = ownerIdOf(); return str(v) ? v : ''; } catch { return ''; } };
   const instanceId = str(options.instanceId) ? options.instanceId : '';
   const fsImpl = obj(options.fsImpl) ? options.fsImpl : fs;
   const now = typeof options.now === 'function' ? options.now : Date.now;
@@ -71,11 +72,11 @@ export function createLifecycleManager(options = {}) {
   // while never allowing a persisted operation state to resurrect a consumed token.
   const persist = (state) => atomicJson(vaultFile, { version: 1, tokens: state.tokens }, fsImpl) && atomicJson(stateFile, { version: 1, operations: state.operations }, fsImpl);
   const validRoot = () => {
-    if (root === '' || ledgerFile === '' || ownerId === '' || instanceId === '') return false;
+    if (root === '' || ledgerFile === '' || ownerIdNow() === '' || instanceId === '') return false;
     const rel = path.relative(root, ledgerFile);
     return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
   };
-  const binding = (opId, action) => ({ opId, action, ownerId, instanceId });
+  const binding = (opId, action) => ({ opId, action, ownerId: ownerIdNow(), instanceId });
   const fence = (on) => { if (ledgerFile) setLifecycleWriteFence(ledgerFile, on); };
   const withStateLock = (fn) => {
     fsImpl.mkdirSync(path.dirname(vaultFile), { recursive: true });
@@ -129,7 +130,7 @@ export function createLifecycleManager(options = {}) {
 
   function eventFor(action, phase, opId, epoch, scopes, auditId, reason) {
     const ts = new Date(now()).toISOString();
-    const out = lifecycleEvent({ action, phase, opId, ownerId, instanceId, ts, epoch, scopes, ...(typeof reason === 'string' && reason.trim() !== '' ? { reason } : {}) }, { now: () => new Date(now()), id: makeId });
+    const out = lifecycleEvent({ action, phase, opId, ownerId: ownerIdNow(), instanceId, ts, epoch, scopes, ...(typeof reason === 'string' && reason.trim() !== '' ? { reason } : {}) }, { now: () => new Date(now()), id: makeId });
     if (!out.ok) return null;
     const event = { ...out.event, tags: [...out.event.tags, `lifecycle-audit:${auditId}`] };
     return { event, audit: { ...out.audit, auditId } };

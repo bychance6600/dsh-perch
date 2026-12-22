@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { planMigration, previewMigration, applyMigration, rollbackMigration, convertOldEvent, mappedAudience, parseLegacyLines } from '../../src/migrator.js';
+import { planMigration, previewMigration, applyMigration, rollbackMigration, migrationPaths, migrationStatus, convertOldEvent, mappedAudience, parseLegacyLines } from '../../src/migrator.js';
 import { openLedger } from '../../src/ledger.js';
 import { makeEvent } from '../../src/event.js';
 import { readEvents } from '../../src/snapshot.js';
@@ -382,4 +382,58 @@ test('真实路由：空数据根（无旧版 events.jsonl）GET/POST preview �
   const mig = await call('POST', { action: 'migrate', discardBadLines: [] });
   assert.equal(mig.s, 400); assert.equal(mig.j.reason, 'no-legacy-ledger');
   assert.equal(fs.existsSync(path.join(newRoot, 'ledger', 'events.jsonl')), false, '空根预览/失败迁移不写新账');
+});
+
+
+function undoFixture(t) {
+  const d = tmp(t), opts = { oldRoot: path.join(d, 'old'), newRoot: path.join(d, 'new'), now: NOW };
+  const p = migrationPaths(opts), media = path.join(opts.newRoot, 'media', 'original.bin');
+  for (const root of [opts.oldRoot, opts.newRoot]) fs.mkdirSync(path.join(root, 'media'), { recursive: true });
+  fs.writeFileSync(p.sourceFile, JSON.stringify(oldEv('a', 'heard', { origin: 'owner', visibility: 'private' })) + '\n');
+  fs.writeFileSync(path.join(opts.oldRoot, 'config.json'), JSON.stringify({ wakesPerDay: 2 }));
+  fs.writeFileSync(p.configFile, JSON.stringify({ day: { wakesPerDay: 1 }, keep: true }));
+  fs.writeFileSync(path.join(opts.oldRoot, 'media', 'original.bin'), 'source media');
+  fs.writeFileSync(media, 'previous media');
+  return { opts, p, media };
+}
+
+test('参考件落盘失败不报 verified，恢复被覆盖设置和媒体，也不留下半迁移账本', (t) => {
+  const { opts, p, media } = undoFixture(t);
+  const fsImpl = { ...fs, renameSync(from, to) { if (to === p.legacyViewFile) throw new Error('injected reference failure'); return fs.renameSync(from, to); } };
+  assert.equal(applyMigration({ ...opts, fsImpl }).why, 'migration-legacy-view-write-failed');
+  assert.equal(migrationStatus(opts).phase, 'failed');
+  assert.equal(fs.existsSync(p.targetFile), false);
+  assert.equal(fs.existsSync(p.legacyViewFile), false);
+  assert.equal(fs.readFileSync(media, 'utf8'), 'previous media');
+  assert.deepEqual(JSON.parse(fs.readFileSync(p.configFile, 'utf8')), { day: { wakesPerDay: 1 }, keep: true });
+});
+
+test('回滚状态写失败时保留完整新账与迁移文件，成功重试才还原', (t) => {
+  const { opts, p, media } = undoFixture(t);
+  assert.equal(applyMigration(opts).ok, true);
+  const before = fs.readFileSync(p.targetFile, 'utf8');
+  const fsImpl = { ...fs, renameSync(from, to) { if (to === p.stateFile) throw new Error('injected state failure'); return fs.renameSync(from, to); } };
+  assert.equal(rollbackMigration({ ...opts, fsImpl }).why, 'state-write-failed');
+  assert.equal(migrationStatus(opts).phase, 'verified');
+  assert.equal(fs.readFileSync(p.targetFile, 'utf8'), before);
+  assert.equal(fs.existsSync(p.legacyViewFile), true);
+  assert.equal(fs.readFileSync(media, 'utf8'), 'source media');
+  assert.equal(JSON.parse(fs.readFileSync(p.configFile, 'utf8')).day.wakesPerDay, 2);
+  assert.equal(rollbackMigration(opts).ok, true);
+  assert.equal(migrationStatus(opts).phase, 'rollback-done');
+  assert.equal(fs.existsSync(p.targetFile), false);
+  assert.equal(fs.existsSync(p.legacyViewFile), false);
+  assert.equal(fs.existsSync(p.reportFile), false);
+  assert.equal(fs.readFileSync(media, 'utf8'), 'previous media');
+  assert.deepEqual(JSON.parse(fs.readFileSync(p.configFile, 'utf8')), { day: { wakesPerDay: 1 }, keep: true });
+});
+
+test('回滚不能覆盖迁移后改过的媒体', (t) => {
+  const { opts, p, media } = undoFixture(t);
+  assert.equal(applyMigration(opts).ok, true);
+  fs.writeFileSync(media, 'post migration change');
+  assert.equal(rollbackMigration(opts).why, 'migration-files-changed');
+  assert.equal(migrationStatus(opts).phase, 'verified');
+  assert.equal(fs.existsSync(p.targetFile), true);
+  assert.equal(fs.readFileSync(media, 'utf8'), 'post migration change');
 });

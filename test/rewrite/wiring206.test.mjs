@@ -116,7 +116,10 @@ test('health/restart/help/about：7 组件、重启身份与状态映射/安全�
   const h = host({ healthChecks: { qq: { status: 'fail', message: 'token=SECRET_TOK', checkedAt: '2026-12-16T00:00:00Z' } } }).routes;
   const hj = (await call(h['/perch/api/health'], 'GET', '/perch/api/health')).j;
   assert.equal(hj.ok, true); assert.equal(hj.items.length, 7); assert.equal(hj.items.find((i) => i.key === 'qq').retryable, true); assert.ok(!JSON.stringify(hj).includes('SECRET_TOK'));
-  assert.ok((await call(host({}).routes['/perch/api/health'], 'GET', '/perch/api/health')).j.items.every((i) => i.status === 'unknown'));
+  const liveDir = TMP(t), live = await call(host({ appDir: liveDir, env: { PATH: '' } }).routes['/perch/api/health'], 'GET', '/perch/api/health');
+  const by = Object.fromEntries(live.j.items.map((i) => [i.key, i]));
+  assert.equal(by.panel.status, 'ok'); assert.equal(by.qq.status, 'unknown'); assert.equal(by.bilibili.status, 'unknown'); assert.equal(by.douyin.status, 'unknown'); assert.equal(by.voiceprint.status, 'unknown');
+  assert.equal(by.ffmpeg.status, 'fail'); assert.equal(by.asr.status, 'warn'); assert.ok(live.j.items.every((i) => typeof i.checkedAt === 'string' && i.checkedAt !== ''));
   const calls = []; let mode = 'ok';
   const restartFn = async (ch) => { calls.push(ch); return { ok: mode === 'ok' }; };
   const statusFn = () => (mode === 'running' ? { status: 'running' } : 'idle');
@@ -127,7 +130,8 @@ test('health/restart/help/about：7 组件、重启身份与状态映射/安全�
   const guest = await call(rr['/perch/api/restart'], 'POST', '/perch/api/restart', { channelId: 'qq' }, GUEST);
   assert.deepEqual([guest.s, guest.j], [403, { ok: false, reason: 'forbidden' }]); assert.deepEqual(calls, ['qq'], 'guest 不调 restartFn');
   assert.equal((await call(rr['/perch/api/restart'], 'POST', '/perch/api/restart', { channelId: 'discord' })).s, 400);
-  assert.deepEqual((await call(host({}).routes['/perch/api/restart'], 'POST', '/perch/api/restart', { channelId: 'qq' })).j.reason, 'not-configured');
+  const liveRestart = await call(host({}).routes['/perch/api/restart'], 'POST', '/perch/api/restart', { channelId: 'qq' });
+  assert.equal(liveRestart.s, 200); assert.equal(liveRestart.j.ok, true); assert.equal(liveRestart.j.channelId, 'qq');
   mode = 'running';
   const run = await call(rr['/perch/api/restart'], 'POST', '/perch/api/restart', { channelId: 'qq' });
   assert.deepEqual([run.s, run.j.reason], [409, 'already-running']);
@@ -185,5 +189,8 @@ test('diagnostic/issue：预览白名单、导出须 confirm 且只走注入写�
   const iu = await call(ir, 'POST', '/perch/api/issue-url', { title: 'Bug', body: '详情', labels: ['bug'] });
   assert.equal(iu.s, 200); assert.ok(iu.j.url.startsWith('https://github.com/acme/perch/issues/new?')); assert.ok(iu.j.url.includes('title=Bug')); assert.ok(iu.j.url.includes('labels=bug'));
   assert.equal((await call(ir, 'POST', '/perch/api/issue-url', { title: '', body: 'x' })).s, 400);
-  assert.equal((await call(host({}).routes['/perch/api/issue-url'], 'POST', '/perch/api/issue-url', { title: 't', body: 'b' })).s, 400);
+  const defIssue = await call(host({}).routes['/perch/api/issue-url'], 'POST', '/perch/api/issue-url', { title: 't', body: 'b' });
+  assert.equal(defIssue.s, 200); assert.ok(defIssue.j.url.startsWith('https://github.com/bychance6600/dsh-perch/issues/new?'));
+  const defAbout = await call(host({}).routes['/perch/api/about'], 'GET', '/perch/api/about');
+  assert.equal(defAbout.j.info.links.qqGroup, 'https://qm.qq.com/q/6oaKwUtwis'); assert.equal(defAbout.j.info.links.repo, 'https://github.com/bychance6600/dsh-perch'); assert.equal(defAbout.j.info.links.githubIssue, 'https://github.com/bychance6600/dsh-perch/issues');
 });

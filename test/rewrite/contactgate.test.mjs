@@ -29,7 +29,7 @@ test('常量：四组枚举冻结且内容正确，导出固定，无 score', ()
   assert.deepEqual([...HARD_STOPS], ['block', 'kicked']);
   assert.deepEqual([...REPAIR_STATUSES], ['proposed', 'accepted', 'declined', 'unanswered']);
   assert.deepEqual([...CONTACT_MODES], ['passive', 'proactive', 'scheduled']);
-  assert.deepEqual(Object.keys(mod).sort(), ['CONTACT_MODES', 'HARD_STOPS', 'REPAIR_STATUSES', 'STOP_REASONS', 'blockCategory', 'canContact', 'contactStatus', 'deliveryIssue', 'repairState'].sort());
+  assert.deepEqual(Object.keys(mod).sort(), ['CONTACT_MODES', 'HARD_STOPS', 'REPAIR_STATUSES', 'STOP_REASONS', 'blockCategory', 'canContact', 'contactRecordsOf', 'contactStatus', 'deliveryIssue', 'noticeContactRecord', 'repairState'].sort());
   const src = readFileSync(new URL('../../src/contactgate.js', import.meta.url), 'utf8');
   assert.equal(/\bscore\b/i.test(src), false);
   for (const out of [contactStatus([], A), deliveryIssue({ kind: 'duplicate' }), { r: repairState({}, undefined) }]) assert.equal(Object.keys(out).some((k) => /score/i.test(k)), false);

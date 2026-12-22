@@ -128,8 +128,24 @@ export function createRoomStore(options = {}) {
     bind(scope, sessionId, epoch) { return commit((st) => planBind({ rows: st.rows, scope, sessionId, epoch, now: clock() })); },
     swap(scope, fromSessionId, toSessionId, epoch) { return commit((st) => planSwap({ rows: st.rows, scope, fromSessionId, toSessionId, epoch, now: clock() })); },
     appendInbox(scope, entry) { return commit((st) => planInboxAppend({ inbox: st.inbox, scope, entry })); },
+    peekInbox(scope, sessionId) {
+      const l = load();
+      if (!l.ok || indexRows(l.state.rows)[scope] !== sessionId) return [];
+      const rows = l.state.inbox[scopeInboxKey(scope)];
+      return Array.isArray(rows) ? rows : [];
+    },
+    acknowledgeInbox(scope, sessionId, ids) { return commit((st) => {
+      if (indexRows(st.rows)[scope] !== sessionId || !Array.isArray(ids)) return bad('stale-session');
+      const key = scopeInboxKey(scope), rows = st.inbox[key];
+      if (!Array.isArray(rows)) return { ok: true };
+      const seen = new Set(ids), left = rows.filter((r) => !seen.has(r?.message?.id));
+      if (left.length === rows.length) return { ok: true };
+      const inbox = { ...st.inbox };
+      if (left.length) inbox[key] = left; else delete inbox[key];
+      return { ok: true, inbox };
+    }); },
     drainInbox(scope) { return commit((st) => planInboxDrain({ inbox: st.inbox, scope })); },
-    lateAppend(a, b, c, d) { const inp = isObj(a) ? a : { scope: a, sessionId: b, epoch: c, message: d }; return commit((st) => { const p = planLateAppend({ rows: st.rows, scope: inp.scope, sessionId: inp.sessionId, epoch: inp.epoch, message: inp.message }); if (!p.ok) return p; const mi = planInboxAppend({ inbox: st.inbox, scope: p.mirror.scope, entry: p.mirror }); return mi.ok ? { ...p, inbox: mi.inbox } : mi; }); },
+    lateAppend(a, b, c, d) { const inp = isObj(a) ? a : { scope: a, sessionId: b, epoch: c, message: d }; return commit((st) => { const p = planLateAppend({ rows: st.rows, scope: inp.scope, sessionId: inp.sessionId, epoch: inp.epoch, message: inp.message }); if (!p.ok) return p; const key = scopeInboxKey(p.mirror.scope); if (str(inp.message?.id) && st.inbox[key]?.some?.((entry) => entry?.message?.id === inp.message.id)) return { ...p, append: false }; const mi = planInboxAppend({ inbox: st.inbox, scope: p.mirror.scope, entry: p.mirror }); return mi.ok ? { ...p, inbox: mi.inbox } : mi; }); },
     recover() { return commit((st) => planRecover({ rows: st.rows, now: clock() })); },
   };
 }

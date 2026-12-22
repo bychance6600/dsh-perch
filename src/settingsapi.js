@@ -30,7 +30,7 @@ export function assetsStatus(opts = {}) {
     const o = opts && typeof opts === 'object' ? opts : {};
     const c = cfgOf(o.config);
     let ff = null;
-    try { ff = resolveFfmpeg({ env: c.env ?? process.env, platform: process.platform, arch: process.arch, appDir: c.appDir ?? '.', fsImpl: o.fsImpl }); } catch { ff = null; }
+    try { ff = resolveFfmpeg({ env: c.env ?? process.env, platform: process.platform, arch: process.arch, appDir: c.appDir ?? o.appDir ?? '.', fsImpl: o.fsImpl }); } catch { ff = null; }
     const ok = !!(ff && ff.ok === true);
     const ffItem = { key: 'ffmpeg', label: 'ffmpeg', available: ok, detail: ok ? ff.source : '看视频用不了' };
     if (ok && typeof ff.source === 'string' && ff.source !== '') ffItem.source = ff.source;

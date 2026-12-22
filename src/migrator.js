@@ -8,14 +8,14 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { makeEvent } from './event.js';
 import { openLedger } from './ledger.js';
+import { withLedgerAppendLock } from './ledgerlock.js';
 import { readEvents } from './snapshot.js';
 import { pathsFor } from './home.js';
 import { spacePreflight, snapshotDigest, sourceUnchanged } from './migpreflight.js';
 import { cleanupStaleMigrateTemps } from './ledgerimport.js';
-import { STATE_FILE, readPhase, writePhase, acquireMigrationLock, releaseMigrationLock, canRollback } from './migrationstate.js';
+import { STATE_FILE, readPhase, writePhase, acquireMigrationLock, releaseMigrationLock, canRollback, rollbackMarkerOf } from './migrationstate.js';
 import { buildLegacyView, legacyViewFile, legacyWorldbookEntries, readLegacyReferenceInputs, writeLegacyView } from './legacyview.js';
 import { deriveNameState, LEGACY_NAME_TYPE_TAG, LEGACY_NAME_VALUE_PREFIX, LEGACY_NAME_SOURCE_PREFIX } from './names.js';
-import { writeSettingsStore } from './settingsstore.js';
 
 export const MIGRATION_VERSION = 'migrator-v2:2026-12-21';
 export const LEGACY_TYPES = Object.freeze([
@@ -478,7 +478,7 @@ function rollbackInfo(paths, fsImpl) {
     try { if (fsImpl.existsSync(paths.targetFile)) targetCount = readEvents(paths.targetFile).length; } catch { targetCount = null; }
     let written = null;
     try { const m = JSON.parse(fsImpl.readFileSync(paths.reportFile, 'utf8')); written = Number.isInteger(m?.counts?.migratedTotal) ? m.counts.migratedTotal : null; } catch { written = null; }
-    const unchanged = targetCount === null || written === null || targetCount === written;
+    const unchanged = targetCount !== null && written !== null && targetCount === written && fsImpl.existsSync(undoPath(paths)) && !fsImpl.existsSync(rollbackMarkerOf(paths.stateFile));
     return { canRollback: gate.ok === true && unchanged, phase: st.phase, targetCount, written };
   } catch { return { canRollback: false, phase: null }; }
 }
@@ -504,22 +504,6 @@ function migrateLegacyConfig({ oldRoot, newRoot, oldConfig, fsImpl = fs }) {
       cfg = JSON.parse(fsImpl.readFileSync(file, 'utf8'));
     }
     if (!isObj(cfg)) return { ...result, ok: false, why: 'bad-config' };
-    const sameRoot = path.resolve(oldRoot) === path.resolve(newRoot);
-    const sanitizeExisting = () => {
-      if (!sameRoot) return 0;
-      try {
-        const file = path.join(newRoot, 'config.json');
-        if (!fsImpl.existsSync(file)) return 0;
-        const existing = JSON.parse(fsImpl.readFileSync(file, 'utf8'));
-        if (!isObj(existing)) return 0;
-        const dropped = stripLegacyConfigSecrets(existing);
-        if (dropped > 0) {
-          writeJsonAtomic(fsImpl, file, existing);
-          try { if (typeof fsImpl.chmodSync === 'function') fsImpl.chmodSync(file, 0o600); } catch { /* 忽略 */ }
-        }
-        return dropped;
-      } catch { return 0; }
-    };
     const patch = {};
     if (Number.isInteger(cfg.wakesPerDay) && cfg.wakesPerDay >= 0 && cfg.wakesPerDay <= 4) { patch['day.wakesPerDay'] = cfg.wakesPerDay; result.migrated.push('wakesPerDay'); }
     if (Array.isArray(cfg.window) && cfg.window.length === 2 && cfg.window.every((x) => isStr(x) && /^([01]\d|2[0-3]):[0-5]\d$/.test(x))) {
@@ -530,24 +514,25 @@ function migrateLegacyConfig({ oldRoot, newRoot, oldConfig, fsImpl = fs }) {
     if (nonEmpty(qq.wsUrl) && /^wss?:\/\/\S+$/.test(qq.wsUrl)) result.qqBridgeNotMigrated = true;
     if (nonEmpty(qq.accessToken)) result.secrets = 1; // 凭据不搬明文，只计数
     result.unknownCount = Object.keys(cfg).filter((k) => !['wakesPerDay', 'window', 'channels'].includes(k)).length;
-    if (Object.keys(patch).length === 0) {
-      result.strippedPlaintextSecrets = sanitizeExisting();
-      result.skipped = true;
-      return result;
+    const file = path.join(newRoot, 'config.json');
+    const existing = fsImpl.existsSync(file) ? JSON.parse(fsImpl.readFileSync(file, 'utf8')) : {};
+    if (!isObj(existing)) return { ...result, ok: false, why: 'bad-config' };
+    result.strippedPlaintextSecrets = stripLegacyConfigSecrets(existing);
+    if (result.strippedPlaintextSecrets === 0 && Object.keys(patch).length === 0) return result;
+    if (Object.keys(patch).length > 0) {
+      existing.day = { ...(isObj(existing.day) ? existing.day : {}) };
+      for (const [key, value] of Object.entries(patch)) existing.day[key.slice(4)] = value;
+      // 与新版配置原有口径一致：不把桥接参数从旧 channels 复制进 qq。
+      if (!isObj(existing.qq)) existing.qq = {};
     }
+    writeJsonAtomic(fsImpl, file, existing);
     result.skipped = false;
-    if (!sameRoot) {
-      try { fsImpl.mkdirSync(newRoot, { recursive: true }); } catch { /* 下面写会报 */ }
-    }
-    const w = writeSettingsStore({ root: newRoot, patch, fsImpl });
-    if (!w || w.ok !== true) return { ...result, ok: false, why: (w && w.why) || 'config-write-failed' };
-    result.strippedPlaintextSecrets = sanitizeExisting();
     return result;
   } catch { return { ok: false, why: 'config-failed', migrated: [], secrets: 0, unknownCount: 0, strippedPlaintextSecrets: 0 }; }
 }
 
-function copyMediaIfNeeded({ oldRoot, newRoot, fsImpl = fs }) {
-  const out = { copied: 0, bytes: 0, skipped: true };
+function copyMediaIfNeeded({ oldRoot, newRoot, fsImpl = fs, remember }) {
+  const out = { ok: true, copied: 0, bytes: 0, skipped: true };
   try {
     if (path.resolve(oldRoot) === path.resolve(newRoot)) return out;
     const src = path.join(oldRoot, 'media');
@@ -557,20 +542,97 @@ function copyMediaIfNeeded({ oldRoot, newRoot, fsImpl = fs }) {
       for (const ent of fsImpl.readdirSync(from, { withFileTypes: true })) {
         const s = path.join(from, ent.name), d = path.join(to, ent.name);
         if (ent.isDirectory()) walk(s, d);
-        else if (ent.isFile()) { fsImpl.copyFileSync(s, d); out.copied += 1; out.bytes += Number(fsImpl.statSync(s).size) || 0; }
+        else if (ent.isFile()) { remember(d); fsImpl.copyFileSync(s, d); out.copied += 1; out.bytes += Number(fsImpl.statSync(s).size) || 0; }
       }
     };
     walk(src, path.join(newRoot, 'media'));
     out.skipped = false;
-  } catch { /* 媒体复制失败只报告，不破坏账本切换 */ }
+  } catch { out.ok = false; }
   return out;
 }
 
 function writeJsonAtomic(fsImpl, file, data) {
   fsImpl.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}`;
-  fsImpl.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
-  fsImpl.renameSync(tmp, file);
+  try {
+    fsImpl.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fsImpl.renameSync(tmp, file);
+  } catch (error) { try { fsImpl.unlinkSync(tmp); } catch { /* 未写出 */ } throw error; }
+}
+
+const undoDir = (p) => path.join(p.migrationDir, 'undo-v1');
+const undoPath = (p) => path.join(undoDir(p), 'manifest.json');
+const DAY_KEYS = ['wakesPerDay', 'windowStart', 'windowEnd'];
+function undoTarget(p, rel) {
+  if (typeof rel !== 'string' || path.isAbsolute(rel)) throw new Error('bad-undo-path');
+  const file = path.resolve(p.newRoot, rel);
+  if (![p.targetFile, p.configFile, p.legacyViewFile, p.extrasFile, p.reportFile].includes(file) && !file.startsWith(path.join(p.newRoot, 'media') + path.sep)) throw new Error('bad-undo-path');
+  return file;
+}
+function isRegular(fsImpl, file) {
+  try { if (!fsImpl.lstatSync(file).isFile()) throw new Error('not-regular-file'); return true; }
+  catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+}
+function fingerprint(f, file) {
+  if (!isRegular(f, file)) return null;
+  const fd = f.openSync(file, 'r'), hash = createHash('sha256'), buf = Buffer.alloc(64 * 1024);
+  try { for (let n; (n = f.readSync(fd, buf, 0, buf.length, null)) > 0;) hash.update(buf.subarray(0, n)); }
+  finally { f.closeSync(fd); }
+  return hash.digest('hex');
+}
+function filePath(p, i, suffix) { return path.join(undoDir(p), `${i}.${suffix}`); }
+function priorDay(cfg) {
+  if (!isObj(cfg) || ('day' in cfg && !isObj(cfg.day)) || ('qq' in cfg && !isObj(cfg.qq))) throw new Error('bad-config');
+  const day = {};
+  for (const key of DAY_KEYS) {
+    if (!Object.hasOwn(cfg.day ?? {}, key)) continue;
+    const val = cfg.day[key];
+    const valid = key === 'wakesPerDay' ? Number.isInteger(val) && val >= 0 && val <= 4 : isStr(val) && /^([01]\d|2[0-3]):[0-5]\d$/.test(val);
+    if (!valid) throw new Error('bad-config');
+    day[key] = val;
+  }
+  return { hadDay: 'day' in cfg, hadQq: 'qq' in cfg, day };
+}
+function restoreConfig(f, file, cfg, previous) {
+  const day = { ...(cfg.day ?? {}) };
+  for (const key of DAY_KEYS) delete day[key];
+  Object.assign(day, priorDay({ day: previous.day }).day);
+  if (previous.hadDay || Object.keys(day).length) cfg.day = day; else delete cfg.day;
+  if (!previous.hadQq && isObj(cfg.qq) && Object.keys(cfg.qq).length === 0) delete cfg.qq;
+  stripLegacyConfigSecrets(cfg);
+  writeJsonAtomic(f, file, cfg);
+}
+function restoreCopy(f, source, file) {
+  const tmp = `${file}.tmp-migrate-restore-${process.pid}`;
+  try { f.copyFileSync(source, tmp); f.renameSync(tmp, file); }
+  catch (error) { try { f.unlinkSync(tmp); } catch { /* 未写出 */ } throw error; }
+}
+function createUndo(p, f) {
+  f.mkdirSync(undoDir(p), { mode: 0o700 });
+  const entries = [];
+  const save = () => writeJsonAtomic(f, undoPath(p), { version: 1, entries });
+  return { entries, save, remember(file) {
+    const rel = path.relative(p.newRoot, file);
+    undoTarget(p, rel);
+    if (entries.some((e) => e.rel === rel)) return;
+    const existed = isRegular(f, file);
+    const entry = { rel, existed };
+    if (file === p.configFile) {
+      // 配置备份只允许三个校验过的日程值，不复制配置原文，也不记录凭据。
+      if (existed) entry.previous = priorDay(JSON.parse(f.readFileSync(file, 'utf8')));
+    } else if (existed) f.copyFileSync(file, filePath(p, entries.length, 'before'));
+    entries.push(entry);
+    save();
+  } };
+}
+function clearUndo(p, f) { try { f.rmSync(undoDir(p), { recursive: true, force: true }); } catch { /* 残留不覆盖 */ } }
+function restoreBefore(p, f, entries) {
+  for (const [i, entry] of [...entries.entries()].reverse()) {
+    const file = undoTarget(p, entry.rel);
+    if (!entry.existed) { if (f.existsSync(file)) f.unlinkSync(file); }
+    else if (file === p.configFile) restoreConfig(f, file, JSON.parse(f.readFileSync(file, 'utf8')), entry.previous);
+    else restoreCopy(f, filePath(p, i, 'before'), file);
+  }
 }
 
 /** 执行迁移：校验、自检、写候选、切换、写报告/参考件/配置；失败不留下半截新账。 */
@@ -583,7 +645,7 @@ export function applyMigration({ root, oldRoot, newRoot, now = new Date(), disca
   try { lock = acquireMigrationLock(path.dirname(paths.targetFile), fsImpl, { now: () => new Date(at), ...(isObj(lockOptions) ? lockOptions : {}) }); }
   catch { return { ok: false, why: 'lock-failed' }; }
   if (!lock || lock.ok !== true) return { ok: false, why: (lock && lock.why) || 'lock-held' };
-  let tmpFile = null, replaced = false, backup = null;
+  let tmpFile = null, undo = null, failure = 'io-error';
   const unlinkQuiet = (f) => { try { if (f && fsImpl.existsSync(f)) fsImpl.unlinkSync(f); } catch { /* 忽略 */ } };
   try {
     const st = readPhase(paths.stateFile, fsImpl);
@@ -606,7 +668,12 @@ export function applyMigration({ root, oldRoot, newRoot, now = new Date(), disca
     const preflight = spacePreflight({ targetFile: paths.targetFile, sourceBytes: Buffer.byteLength(data.rawText, 'utf8'), fsImpl });
     if (preflight.ok !== true) return { ok: false, why: preflight.why || 'insufficient-space', preflight };
     cleanupStaleMigrateTemps(path.dirname(paths.targetFile), { fsImpl });
-    writePhase(paths.stateFile, fsImpl, 'preparing', { converterVersion: MIGRATION_VERSION, now: new Date(at) });
+    const prepared = withLedgerAppendLock(paths.targetFile, () => {
+      if (fsImpl.existsSync(rollbackMarkerOf(paths.stateFile))) return { ok: false, why: 'rollback-recovery-required' };
+      if (fsImpl.existsSync(paths.targetFile) && fsImpl.statSync(paths.targetFile).size > 0) return { ok: false, why: 'target-exists' };
+      return writePhase(paths.stateFile, fsImpl, 'preparing', { converterVersion: MIGRATION_VERSION, now: new Date(at) });
+    }, { fsImpl });
+    if (!prepared.ok) return { ok: false, why: prepared.why };
     // 候选临时账本
     tmpFile = `${paths.targetFile}.tmp-migrate-${process.pid}`;
     unlinkQuiet(tmpFile);
@@ -625,18 +692,15 @@ export function applyMigration({ root, oldRoot, newRoot, now = new Date(), disca
         return { ok: false, why: 'candidate-mismatch' };
       }
     }
-    writePhase(paths.stateFile, fsImpl, 'committing', { converterVersion: MIGRATION_VERSION, now: new Date(at) });
+    if (!writePhase(paths.stateFile, fsImpl, 'committing', { converterVersion: MIGRATION_VERSION, now: new Date(at) }).ok) throw new Error('state-write-failed');
     const recheck = sourceUnchanged(paths.sourceFile, data.sourceDigest, fsImpl);
     if (recheck.ok !== true) {
       unlinkQuiet(tmpFile); writePhase(paths.stateFile, fsImpl, 'failed', { converterVersion: MIGRATION_VERSION, now: new Date(at) });
       return { ok: false, why: 'source-changed' };
     }
-    // 切换
-    if (fsImpl.existsSync(paths.targetFile)) {
-      backup = `${paths.targetFile}.bak-migrate-${at.replace(/[:.]/g, '-')}`;
-      fsImpl.copyFileSync(paths.targetFile, backup);
-    }
-    fsImpl.renameSync(tmpFile, paths.targetFile); tmpFile = null; replaced = true;
+    undo = createUndo(paths, fsImpl);
+    undo.remember(paths.targetFile);
+    fsImpl.renameSync(tmpFile, paths.targetFile); tmpFile = null;
     const commit = writePhase(paths.stateFile, fsImpl, 'committed', { converterVersion: MIGRATION_VERSION, now: new Date(at) });
     if (commit.ok !== true) throw new Error('state-committed-failed');
     // 切换后严格读 + 链校验
@@ -652,17 +716,33 @@ export function applyMigration({ root, oldRoot, newRoot, now = new Date(), disca
       worldbook: { enabled: data.counts.worldbookEnabled, disabled: data.counts.worldbookDisabled },
       config: null, media: null,
     };
-    try {
-      const lines = data.extras.map((x) => JSON.stringify(x)).join('\n');
-      fsImpl.writeFileSync(paths.extrasFile, lines + (lines ? '\n' : ''), 'utf8');
-    } catch { /* extras 写失败不破坏迁移结果 */ }
+    failure = 'migration-extras-write-failed';
+    undo.remember(paths.extrasFile);
+    const lines = data.extras.map((x) => JSON.stringify(x)).join('\n');
+    fsImpl.writeFileSync(paths.extrasFile, lines + (lines ? '\n' : ''), 'utf8');
+    failure = 'migration-config-write-failed';
+    undo.remember(paths.configFile);
     const cfg = migrateLegacyConfig({ oldRoot: paths.oldRoot, newRoot: paths.newRoot, oldConfig: data.oldConfig, fsImpl });
-    const media = copyMediaIfNeeded({ oldRoot: paths.oldRoot, newRoot: paths.newRoot, fsImpl });
-    report.config = { ok: cfg.ok === true, migrated: cfg.migrated || [], secrets: cfg.secrets || 0, unknownCount: cfg.unknownCount || 0, strippedPlaintextSecrets: cfg.strippedPlaintextSecrets || 0, qqBridgeNotMigrated: cfg.qqBridgeNotMigrated === true };
+    if (!cfg.ok) throw new Error(failure);
+    failure = 'migration-media-copy-failed';
+    const media = copyMediaIfNeeded({ oldRoot: paths.oldRoot, newRoot: paths.newRoot, fsImpl, remember: undo.remember });
+    if (!media.ok) throw new Error(failure);
+    report.config = { ok: true, migrated: cfg.migrated || [], secrets: cfg.secrets || 0, unknownCount: cfg.unknownCount || 0, strippedPlaintextSecrets: cfg.strippedPlaintextSecrets || 0, qqBridgeNotMigrated: cfg.qqBridgeNotMigrated === true };
     report.media = media;
+    failure = 'migration-legacy-view-write-failed';
+    undo.remember(paths.legacyViewFile);
     const lv = writeLegacyView({ root: paths.newRoot, view: data.legacyView, fsImpl, now: new Date(at) });
-    report.legacyViewWritten = lv.ok === true;
+    if (!lv.ok) throw new Error(failure);
+    report.legacyViewWritten = true;
+    failure = 'migration-report-write-failed';
+    undo.remember(paths.reportFile);
     writeJsonAtomic(fsImpl, paths.reportFile, report);
+    for (const entry of undo.entries) {
+      const file = undoTarget(paths, entry.rel);
+      entry.after = file === paths.configFile && isRegular(fsImpl, file) ? priorDay(JSON.parse(fsImpl.readFileSync(file, 'utf8'))) : fingerprint(fsImpl, file);
+    }
+    undo.save();
+    failure = 'state-write-failed';
     const verified = writePhase(paths.stateFile, fsImpl, 'verified', { converterVersion: MIGRATION_VERSION, newEventsCount: 0, selfCheckPassed: true, now: new Date(at) });
     if (verified.ok !== true) throw new Error('state-verified-failed');
     return {
@@ -671,17 +751,13 @@ export function applyMigration({ root, oldRoot, newRoot, now = new Date(), disca
     };
   } catch {
     if (tmpFile) unlinkQuiet(tmpFile);
-    if (replaced) {
-      try {
-        if (backup && fsImpl.existsSync(backup)) fsImpl.copyFileSync(backup, paths.targetFile);
-        else if (fsImpl.existsSync(paths.targetFile)) fsImpl.unlinkSync(paths.targetFile);
-      } catch { /* 恢复失败仍报错 */ }
+    if (undo) {
+      try { restoreBefore(paths, fsImpl, undo.entries); clearUndo(paths, fsImpl); }
+      catch { return { ok: false, why: 'migration-recovery-required' }; }
     }
-    try {
-      const st = readPhase(paths.stateFile, fsImpl);
-      if (st.ok && ['preparing', 'committing', 'committed'].includes(st.phase)) writePhase(paths.stateFile, fsImpl, 'failed', { converterVersion: MIGRATION_VERSION, now: new Date(at) });
-    } catch { /* 忽略 */ }
-    return { ok: false, why: 'io-error' };
+    const st = readPhase(paths.stateFile, fsImpl);
+    if (st.ok && ['preparing', 'committing', 'committed'].includes(st.phase) && !writePhase(paths.stateFile, fsImpl, 'failed', { converterVersion: MIGRATION_VERSION, now: new Date(at) }).ok) return { ok: false, why: 'migration-recovery-required' };
+    return { ok: false, why: failure };
   } finally {
     try { releaseMigrationLock(path.dirname(paths.targetFile), fsImpl, lock.token); } catch { /* 忽略 */ }
   }
@@ -695,33 +771,64 @@ export function rollbackMigration({ root, oldRoot, newRoot, fsImpl = fs } = {}) 
   try { lock = acquireMigrationLock(path.dirname(paths.targetFile), fsImpl); } catch { return { ok: false, why: 'lock-failed' }; }
   if (!lock || lock.ok !== true) return { ok: false, why: (lock && lock.why) || 'lock-held' };
   try {
-    const st = readPhase(paths.stateFile, fsImpl);
-    if (!st.ok) return { ok: false, why: st.why || 'bad-state', phase: st.phase };
-    if (st.phase === 'rollback-done' && !fsImpl.existsSync(paths.targetFile)) return { ok: true, phase: 'rollback-done' };
-    const gate = canRollback(st.raw);
-    if (!gate.ok) return { ok: false, why: gate.why === 'new-events-exist' ? 'new-events-exist' : gate.why, phase: st.phase };
-    let report = null;
-    try { report = JSON.parse(fsImpl.readFileSync(paths.reportFile, 'utf8')); } catch { report = null; }
-    const expected = report && Number.isInteger(report?.counts?.migratedTotal) ? report.counts.migratedTotal : null;
-    if (fsImpl.existsSync(paths.targetFile)) {
-      let actual = null;
-      try { actual = readEvents(paths.targetFile).length; } catch { actual = null; }
-      if (expected !== null && actual !== null && actual > expected) return { ok: false, why: 'new-events-exist', phase: st.phase, count: actual - expected };
-      if (Number.isInteger(st.raw?.newEventsCount) && st.raw.newEventsCount > 0) return { ok: false, why: 'new-events-exist', phase: st.phase };
-    }
-    // 之前切换时若备份过旧目标则还原，否则移除新账
-    let backup = null;
-    try {
-      const bakDir = path.dirname(paths.targetFile);
-      const names = fsImpl.readdirSync(bakDir).filter((n) => String(n).startsWith('events.jsonl.bak-migrate-')).sort();
-      if (names.length > 0) backup = path.join(bakDir, names[names.length - 1]);
-    } catch { backup = null; }
-    if (fsImpl.existsSync(paths.targetFile)) {
-      if (backup && fsImpl.existsSync(backup)) fsImpl.copyFileSync(backup, paths.targetFile);
-      else fsImpl.unlinkSync(paths.targetFile);
-    }
-    writePhase(paths.stateFile, fsImpl, 'rollback-done', { converterVersion: MIGRATION_VERSION, now: new Date() });
-    return { ok: true, phase: 'rollback-done' };
+    return withLedgerAppendLock(paths.targetFile, () => {
+      const st = readPhase(paths.stateFile, fsImpl);
+      if (!st.ok) return { ok: false, why: st.why || 'bad-state', phase: st.phase };
+      const marker = rollbackMarkerOf(paths.stateFile);
+      if (fsImpl.existsSync(marker)) return { ok: false, why: 'rollback-recovery-required', phase: st.phase };
+      if (st.phase === 'rollback-done') return { ok: true, phase: st.phase };
+      const gate = canRollback(st.raw);
+      if (!gate.ok) return { ok: false, why: gate.why, phase: st.phase };
+      if (!fsImpl.existsSync(undoPath(paths))) return { ok: false, why: 'rollback-journal-missing', phase: st.phase };
+      const journal = JSON.parse(fsImpl.readFileSync(undoPath(paths), 'utf8'));
+      if (journal.version !== 1 || !Array.isArray(journal.entries)) return { ok: false, why: 'rollback-journal-invalid', phase: st.phase };
+      const changes = journal.entries.map((entry, i) => ({ ...entry, i, target: undoTarget(paths, entry.rel), parked: filePath(paths, i, 'after') }));
+      if (!changes.some((e) => e.target === paths.targetFile) || new Set(changes.map((e) => e.target)).size !== changes.length) return { ok: false, why: 'rollback-journal-invalid', phase: st.phase };
+      for (const e of changes) {
+        if (fsImpl.existsSync(e.parked)) return { ok: false, why: 'rollback-recovery-required', phase: st.phase };
+        if (e.target === paths.configFile) {
+          // 失败时的临时恢复只在内存，绝不另写完整配置备份。
+          e.config = isRegular(fsImpl, e.target) ? JSON.parse(fsImpl.readFileSync(e.target, 'utf8')) : null;
+          if (JSON.stringify(e.config ? priorDay(e.config) : null) !== JSON.stringify(e.after)) return { ok: false, why: 'migration-files-changed', phase: st.phase };
+          continue;
+        }
+        if (fingerprint(fsImpl, e.target) !== e.after) return { ok: false, why: e.target === paths.targetFile ? 'new-events-exist' : 'migration-files-changed', phase: st.phase };
+        if (e.existed && !isRegular(fsImpl, filePath(paths, e.i, 'before'))) return { ok: false, why: 'rollback-journal-invalid', phase: st.phase };
+      }
+      fsImpl.writeFileSync(marker, 'rollback-pending\n', { flag: 'wx', mode: 0o600 });
+      const changed = [];
+      let failure = 'rollback-io-error';
+      try {
+        for (const e of changes) {
+          if (e.target === paths.configFile) {
+            if (!e.config) continue;
+            if (e.existed) restoreConfig(fsImpl, e.target, structuredClone(e.config), e.previous);
+            else if (Object.keys(e.config).every((k) => k === 'day' || (k === 'qq' && Object.keys(e.config.qq).length === 0)) && Object.keys(e.config.day ?? {}).every((k) => DAY_KEYS.includes(k))) fsImpl.unlinkSync(e.target);
+            else throw new Error('config-changed');
+            changed.push(e);
+            continue;
+          }
+          if (e.after !== null) fsImpl.renameSync(e.target, e.parked);
+          changed.push(e);
+          if (e.existed) restoreCopy(fsImpl, filePath(paths, e.i, 'before'), e.target);
+        }
+        failure = 'state-write-failed';
+        if (!writePhase(paths.stateFile, fsImpl, 'rollback-done', { converterVersion: MIGRATION_VERSION, now: new Date() }).ok) throw new Error(failure);
+      } catch {
+        try {
+          for (const e of changed.reverse()) {
+            if (e.target === paths.configFile) { stripLegacyConfigSecrets(e.config); writeJsonAtomic(fsImpl, e.target, e.config); }
+            else if (e.after !== null) fsImpl.renameSync(e.parked, e.target);
+            else if (fsImpl.existsSync(e.target)) fsImpl.unlinkSync(e.target);
+          }
+          fsImpl.unlinkSync(marker);
+        } catch { return { ok: false, why: 'rollback-recovery-required', phase: st.phase }; }
+        return { ok: false, why: failure, phase: st.phase };
+      }
+      try { fsImpl.unlinkSync(marker); } catch { return { ok: false, why: 'rollback-recovery-required', phase: 'rollback-done' }; }
+      clearUndo(paths, fsImpl);
+      return { ok: true, phase: 'rollback-done' };
+    }, { fsImpl });
   } catch { return { ok: false, why: 'io-error' }; }
   finally {
     try { releaseMigrationLock(path.dirname(paths.targetFile), fsImpl, lock.token); } catch { /* 忽略 */ }

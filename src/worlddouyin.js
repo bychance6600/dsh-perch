@@ -28,6 +28,10 @@ export function browserCandidates(platform = process.platform) {
   return ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge'];
 }
 /** 找浏览器：显式给了只认它（不存在 → ''）；否则按候选序找存在文件。 */
+/** headless Edge/Chromium 的 UA 带 HeadlessChrome，抖音会直接把页面跳到验证码中间页；采集时用普通浏览器 UA 覆盖（可见登录窗口不覆盖）。 */
+export function transportUserAgent(opts = {}) {
+  try { return opts && typeof opts === 'object' && opts.headless !== false ? DOUYIN_UA : ''; } catch { return DOUYIN_UA; }
+}
 export function findDouyinBrowser(explicit = '', platform = process.platform) {
   try {
     if (typeof explicit === 'string' && explicit !== '') return fs.existsSync(explicit) ? explicit : '';
@@ -56,19 +60,70 @@ export function normalizeDouyinFeed(raw) {
     for (const a of list) {
       try {
         if (!a || typeof a !== 'object') continue;
+        if (a.cell_room || a.is_ads === 1 || a.is_ads === true) continue;
+        if (!a.author || typeof a.author !== 'object') continue;
         const id = String(a.aweme_id ?? '').trim();
         if (!/^\d{6,25}$/.test(id)) continue;
-        const desc = String(a.desc ?? '').replace(/\s+/g, ' ').trim();
+        const desc = String(a.desc ?? a.caption ?? a.item_title ?? '').replace(/\s+/g, ' ').trim();
         const author = String(a.author?.nickname ?? '').trim();
+        if (author === '') continue;
         const dms = Number(a.video?.duration);
         const durationSec = Number.isFinite(dms) && dms > 0 ? Math.round(dms / 1000) : null;
         const likes = Number(a.statistics?.digg_count);
         const extra = { kind: 'douyin-video' };
         if (Number.isFinite(likes) && likes >= 0) extra.likes = likes;
-        out.push({ id, source: 'douyin', url: `https://www.douyin.com/video/${id}`, title: desc || '（没有文案）', author, uploader: author, durationSec, desc, cover: null, likes: Number.isFinite(likes) ? likes : null, extra });
+        out.push({ id, source: 'douyin', url: `https://www.douyin.com/video/${id}`, title: desc || `${author}的视频`, author, uploader: author, durationSec, desc, cover: null, likes: Number.isFinite(likes) ? likes : null, extra });
       } catch { /* 跳过坏条 */ }
     }
     return out;
+  } catch { return null; }
+}
+/** 从流式搜索响应文本里按花括号配平提取 JSON 对象（前面可能带十六进制块长前缀）。 */
+function extractJsonObjects(text) {
+  const out = [];
+  let i = 0;
+  while (i < text.length) {
+    const start = text.indexOf('{', i);
+    if (start < 0) break;
+    let depth = 0; let inStr = false; let esc = false; let end = -1;
+    for (let j = start; j < text.length; j += 1) {
+      const ch = text[j];
+      if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{') depth += 1;
+      else if (ch === '}') { depth -= 1; if (depth === 0) { end = j; break; } }
+    }
+    if (end < 0) break;
+    try { out.push(JSON.parse(text.slice(start, end + 1))); } catch { /* 跳过坏块 */ }
+    i = end + 1;
+  }
+  return out;
+}
+/** 搜索接口（single JSON 或 stream 多块文本）→ 采集项；解析失败/无 data 数组 → null。 */
+export function normalizeDouyinSearchApi(raw) {
+  try {
+    let docs = [];
+    if (typeof raw === 'string') {
+      const t = raw.trim();
+      let direct = null;
+      try { direct = JSON.parse(t); } catch { direct = null; }
+      docs = direct && typeof direct === 'object' ? [direct] : extractJsonObjects(t);
+    } else if (raw && typeof raw === 'object') docs = [raw];
+    const awemes = [];
+    for (const data of docs) {
+      if (!data || typeof data !== 'object') continue;
+      if (Array.isArray(data.aweme_list)) for (const a of data.aweme_list) if (a && typeof a === 'object') awemes.push(a);
+      if (!Array.isArray(data.data)) continue;
+      for (const it of data.data) {
+        if (!it || typeof it !== 'object') continue;
+        if (it.aweme_info && typeof it.aweme_info === 'object') awemes.push(it.aweme_info);
+        else if (Array.isArray(it.aweme_list)) for (const a of it.aweme_list) if (a && typeof a === 'object') awemes.push(a);
+      }
+    }
+    if (awemes.length === 0) return Array.isArray(docs) && docs.some((d) => d && Array.isArray(d.data)) ? [] : null;
+    const feed = normalizeDouyinFeed({ aweme_list: awemes });
+    if (feed === null) return null;
+    return feed.map((it) => ({ ...it, extra: { ...(it.extra || {}), kind: 'douyin-search' } }));
   } catch { return null; }
 }
 /** 搜索页 DOM 结果 [{href,txt}] → 采集项；解析失败/非数组 → null。 */
@@ -147,17 +202,82 @@ export function normalizeDouyinComments(raw, videoId) {
 }
 
 /** 页面内脚本：站内只读推荐流（借页面登录态 GET；只读不改）。 */
-export function feedScript(count = 6) {
+export function feedScript(count = 6, refreshIndex = 1) {
   const n = Math.max(1, Math.min(24, Number(count) || 6));
-  return `fetch('${FEED_PATH}${n}&refresh_index=1',{credentials:'include'}).then(function(r){return r.text()})`;
+  const idx = Math.max(0, Math.min(9, Math.floor(Number(refreshIndex) || 0)));
+  return `fetch('${FEED_PATH}${n}&refresh_index=${idx}',{credentials:'include'}).then(function(r){return r.text()})`;
 }
 export function searchUrl(keyword = '') { return `${SEARCH_HOME}${encodeURIComponent(String(keyword ?? '').trim().slice(0, 30))}?type=video`; }
+/** 首页搜索框聚焦脚本（界面搜索先走首页，直链常被验证码拦住）。 */
+export function searchFocusScript() {
+  return `(function(){var i=document.querySelector('input[data-e2e="searchbar-input"]')||document.querySelector('input[placeholder*="搜索"]');if(!i)return 'no-input';i.focus();i.click();return 'focused'})()`;
+}
 export function searchScript(limit = 8) {
   const n = Math.max(1, Math.min(20, Number(limit) || 8));
   return `JSON.stringify([...document.querySelectorAll('a[href*="/video/"]')].slice(0,${n}).map(function(a){return {href:a.getAttribute('href'),txt:(a.innerText||'').replace(/\\s+/g,' ').trim().slice(0,160)}}))`;
 }
 export function itemScript() {
   return `JSON.stringify((function(){var q=function(s){var e=document.querySelector(s);return e?(e.innerText||'').trim():''};var v=document.querySelector('video');var m=document.querySelector('meta[property="og:description"]');return {desc:(q('[data-e2e="video-desc"]')||q('h1')||(m&&m.content)||'').replace(/\\s+/g,' ').slice(0,200),author:q('[data-e2e="video-author-name"]')||q('[data-e2e="user-info"]'),src:(v&&v.currentSrc)||'',dur:(v&&Math.round(v.duration||0))||0}})())`;
+}
+/** 详情接口 JSON（aweme_detail）→ 视频播放信息：直链、时长、标题、作者；认不出/无可用直链 → null。不暴露给日志。 */
+export function douyinMediaOf(raw, id) {
+  try {
+    let data = raw;
+    if (typeof data === 'string') { try { data = JSON.parse(data); } catch { return null; } }
+    if (!data || typeof data !== 'object') return null;
+    const d = data.aweme_detail && typeof data.aweme_detail === 'object'
+      ? data.aweme_detail
+      : (data.data && typeof data.data === 'object' && data.data.aweme_detail && typeof data.data.aweme_detail === 'object'
+        ? data.data.aweme_detail
+        : (data.video && typeof data.video === 'object' ? data : null));
+    if (!d) return null;
+    const aid = String(d.aweme_id ?? '').trim();
+    if (id !== undefined && id !== null && String(id) !== '' && aid !== '' && aid !== String(id)) return null;
+    const video = d.video && typeof d.video === 'object' ? d.video : null;
+    if (!video) return null;
+    const norm = (u) => {
+      const s = String(u ?? '').trim();
+      if (s === '') return '';
+      if (s.startsWith('//')) return `https:${s}`;
+      return /^https?:\/\//i.test(s) ? s : '';
+    };
+    const direct = []; const generic = [];
+    const addAddr = (addr) => {
+      if (!addr || typeof addr !== 'object' || !Array.isArray(addr.url_list)) return;
+      for (const rawU of addr.url_list) {
+        const u = norm(rawU);
+        if (u === '') continue;
+        if (/\/aweme\/v1\/play\//i.test(u)) generic.push(u); else direct.push(u);
+      }
+    };
+    addAddr(video.play_addr); addAddr(video.play_addr_h264); addAddr(video.play_addr_265);
+    if (Array.isArray(video.bit_rate)) for (const b of video.bit_rate) addAddr(b && b.play_addr);
+    addAddr(video.download_addr);
+    const streamUrl = direct[0] || generic[0] || '';
+    if (streamUrl === '') return null;
+    const ms = Number(d.duration) > 0 ? Number(d.duration) : Number(video.duration);
+    const title = String(d.desc ?? d.caption ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const author = String(d.author?.nickname ?? d.author?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    return { id: aid || String(id ?? ''), streamUrl, durationSec: Number.isFinite(ms) && ms > 0 ? ms / 1000 : null, title, author };
+  } catch { return null; }
+}
+/** 抖音 profile cookie → ffmpeg Cookie 头值（只留抖音/字节域；绝不写日志/返回给模型）。 */
+function douyinCookieHeader(cookies) {
+  try {
+    if (!Array.isArray(cookies)) return '';
+    const map = new Map();
+    for (const c of cookies) {
+      if (!c || typeof c.name !== 'string' || c.name === '' || typeof c.value !== 'string') continue;
+      if (!/douyin|iesdouyin|toutiao|bytedance/i.test(String(c.domain ?? ''))) continue;
+      map.set(c.name, c.value.replace(/[\r\n]/g, ''));
+    }
+    return [...map].map(([k, v]) => `${k}=${v}`).join('; ');
+  } catch { return ''; }
+}
+/** ffmpeg -headers 用的请求头：带页面 Referer、普通浏览器 UA 和 profile 登录态 cookie。 */
+export function douyinInputHeaders(cookies) {
+  const ck = douyinCookieHeader(cookies);
+  return `Referer: https://www.douyin.com/\r\nUser-Agent: ${DOUYIN_UA}\r\n${ck ? `Cookie: ${ck}\r\n` : ''}`;
 }
 export function commentScript(count = 10) {
   const n = Math.max(1, Math.min(20, Number(count) || 10));
@@ -181,7 +301,7 @@ export function createDouyinTransport(opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {};
   const profileDir = typeof o.profileDir === 'string' && o.profileDir !== '' ? o.profileDir : '';
   const startTimeoutMs = Number.isFinite(o.startTimeoutMs) && o.startTimeoutMs > 0 ? o.startTimeoutMs : 15000;
-  let child = null; let ws = null; let port = 0; let nextId = 1; const pending = new Map();
+  let child = null; let ws = null; let port = 0; let nextId = 1; const pending = new Map(); const netResponses = [];
   const send = (method, params = {}, timeoutMs = 15000) => new Promise((resolve, reject) => {
     if (!ws) { reject(new Error('cdp-not-connected')); return; }
     const id = nextId++;
@@ -197,7 +317,17 @@ export function createDouyinTransport(opts = {}) {
       sock.addEventListener('open', () => { clearTimeout(timer); ws = sock; resolve(true); });
       sock.addEventListener('error', () => { clearTimeout(timer); reject(new Error('cdp-connect-failed')); });
       sock.addEventListener('close', () => { ws = null; for (const [, p] of pending) p.reject(new Error('cdp-closed')); pending.clear(); });
-      sock.addEventListener('message', (ev) => { let msg; try { msg = JSON.parse(String(ev.data)); } catch { return; } const p = pending.get(msg.id); if (!p) return; pending.delete(msg.id); if (msg.error) p.reject(new Error('cdp-error')); else p.resolve(msg.result); });
+      sock.addEventListener('message', (ev) => {
+        let msg; try { msg = JSON.parse(String(ev.data)); } catch { return; }
+        if (msg.method === 'Network.responseReceived') {
+          const r = msg.params?.response; const rid = msg.params?.requestId;
+          if (typeof rid === 'string' && r && typeof r.url === 'string') {
+            netResponses.push({ requestId: rid, url: r.url, mime: String(r.mimeType || ''), status: r.status });
+            if (netResponses.length > 600) netResponses.shift();
+          }
+        }
+        const p = pending.get(msg.id); if (!p) return; pending.delete(msg.id); if (msg.error) p.reject(new Error('cdp-error')); else p.resolve(msg.result);
+      });
     });
   }
   const transport = {
@@ -225,7 +355,17 @@ export function createDouyinTransport(opts = {}) {
         let page = null;
         try { const r = await fetch(`http://127.0.0.1:${port}/json/list`); const list = await r.json(); page = Array.isArray(list) ? list.find((t) => t && t.type === 'page' && typeof t.webSocketDebuggerUrl === 'string') ?? null : null; } catch { page = null; }
         if (!page) { await transport.close(); return { ok: false, why: 'no-page-target' }; }
-        try { await connect(page.webSocketDebuggerUrl); await send('Page.enable'); await send('Runtime.enable'); } catch { await transport.close(); return { ok: false, why: 'cdp-connect-failed' }; }
+        try {
+          await connect(page.webSocketDebuggerUrl); await send('Page.enable'); await send('Runtime.enable');
+          netResponses.length = 0;
+          try { await send('Network.enable'); } catch { /* 旧内核可能不支持，cookies() 会再试 */ }
+          const ua = transportUserAgent(o);
+          if (ua !== '') {
+            const uaOpts = { userAgent: ua, acceptLanguage: 'zh-CN,zh;q=0.9,en;q=0.8', platform: 'Win32' };
+            try { await send('Network.setUserAgentOverride', uaOpts); } catch { /* 覆盖失败仍按原 UA 试 */ }
+            try { await send('Emulation.setUserAgentOverride', uaOpts); } catch { /* 旧内核可能不支持 */ }
+          }
+        } catch { await transport.close(); return { ok: false, why: 'cdp-connect-failed' }; }
         return { ok: true };
       } catch { await transport.close(); return { ok: false, why: 'browser-failed' }; }
     },
@@ -239,13 +379,53 @@ export function createDouyinTransport(opts = {}) {
         return { ok: true, value: r?.result?.value };
       } catch { return { ok: false, why: 'evaluate-failed' }; }
     },
+    async insertText(text) {
+      try { await send('Input.insertText', { text: String(text ?? '') }); return { ok: true }; } catch { return { ok: false, why: 'input-failed' }; }
+    },
+    async pressEnter() {
+      try {
+        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+        await send('Input.dispatchKeyEvent', { type: 'char', text: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+        return { ok: true };
+      } catch { return { ok: false, why: 'key-failed' }; }
+    },
+    async responseBodies(pathPart) {
+      const out = []; const want = String(pathPart ?? '');
+      if (want === '') return out;
+      for (const r of netResponses) {
+        if (!r.url.includes(want)) continue;
+        try {
+          const b = await send('Network.getResponseBody', { requestId: r.requestId });
+          let t = typeof b?.body === 'string' ? b.body : '';
+          if (b?.base64Encoded) { try { t = Buffer.from(t, 'base64').toString('utf8'); } catch { /* 原样 */ } }
+          if (t !== '') out.push(t);
+        } catch { /* 响应体已回收就跳过 */ }
+      }
+      return out;
+    },
+    async cookies() {
+      try {
+        const r = await send('Network.getAllCookies');
+        const list = Array.isArray(r?.cookies) ? r.cookies : [];
+        return { ok: true, cookies: list.map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path, expires: c.expires, httpOnly: c.httpOnly, secure: c.secure })) };
+      } catch { return { ok: false, why: 'cookies-failed' }; }
+    },
     async close() {
       try { ws?.close?.(); } catch { /* ignore */ }
       ws = null;
-      try { if (child) child.kill(); } catch { /* ignore */ }
-      child = null;
+      const proc = child; child = null;
       for (const [, p] of pending) { try { p.reject(new Error('cdp-closed')); } catch { /* ignore */ } }
       pending.clear();
+      try { if (proc && proc.exitCode === null && proc.signalCode === null) proc.kill(); } catch { /* ignore */ }
+      if (proc && proc.exitCode === null && proc.signalCode === null) {
+        await new Promise((resolve) => {
+          let done = false;
+          const fin = () => { if (!done) { done = true; clearTimeout(timer); resolve(); } };
+          const timer = setTimeout(fin, 3000); timer?.unref?.();
+          try { proc.once('exit', fin); } catch { fin(); }
+        });
+      }
     },
   };
   return transport;
@@ -300,25 +480,61 @@ export function createDouyinCollector(opts = {}) {
       if (what === 'home') {
         if (!(await navSafe(FEED_HOME))) return { ok: false, why: 'navigate-failed' };
         if (waitMs > 0) await nap(waitMs);
-        const got = await evalSafe(feedScript(want * 2));
-        if (!got) return { ok: false, why: 'page-failed' };
-        const items = normalizeDouyinFeed(got.value);
-        if (items === null) return { ok: false, why: 'verify-or-login' };
-        return items.length > 0 ? { ok: true, items } : { ok: false, why: 'empty' };
+        const seenIds = new Set(); const merged = []; let firstGot = null; let sawNull = false;
+        for (let batch = 1; batch <= 3 && merged.length < want; batch += 1) {
+          if (batch > 1) await nap(300);
+          const got = await evalSafe(feedScript(want * 2, batch));
+          if (!got) continue;
+          if (firstGot === null) firstGot = got;
+          const items = normalizeDouyinFeed(got.value);
+          if (items === null) { sawNull = true; continue; }
+          for (const it of items) { if (seenIds.has(it.id)) continue; seenIds.add(it.id); merged.push(it); if (merged.length >= want) break; }
+        }
+        if (firstGot === null) return { ok: false, why: 'page-failed' };
+        if (merged.length === 0 && sawNull) return { ok: false, why: 'verify-or-login' };
+        return merged.length > 0 ? { ok: true, items: merged.slice(0, want) } : { ok: false, why: 'empty' };
       }
       if (what === 'search') {
+        // 直开搜索页，同时抓新版 /aweme/v1/web/search/item/ 与旧版 general/search 响应；接口没给再用页面链接兜底。
+        // 首页输入框 + 回车在 headless 里并不总会真正提交，旧路线容易一直等到空结果。
+        const readSearchApi = async () => {
+          const seen = new Set(); const out = []; let sawBody = false;
+          if (typeof transport.responseBodies === 'function') {
+            for (const part of ['/aweme/v1/web/search/item/', '/aweme/v1/web/general/search/']) {
+              let bodies = [];
+              try { bodies = await transport.responseBodies(part); } catch { bodies = []; }
+              for (const b of bodies) {
+                const parsed = normalizeDouyinSearchApi(b);
+                if (!Array.isArray(parsed)) continue;
+                sawBody = true;
+                for (const it of parsed) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); }
+              }
+            }
+          }
+          return { items: out, sawBody };
+        };
+        const readSearchDom = async () => {
+          const got = await evalSafe(searchScript(want * 2));
+          return got ? { ok: true, items: normalizeDouyinSearch(got.value) } : { ok: false, items: null };
+        };
+        const collectSearch = async () => {
+          const api = await readSearchApi();
+          if (api.items.length > 0) return { items: api.items, apiSawBody: api.sawBody, domOk: true, domItems: null };
+          const dom = await readSearchDom();
+          if (dom.ok && Array.isArray(dom.items) && dom.items.length > 0) return { items: dom.items, apiSawBody: api.sawBody, domOk: true, domItems: dom.items };
+          return { items: [], apiSawBody: api.sawBody, domOk: dom.ok, domItems: dom.items };
+        };
         if (!(await navSafe(searchUrl(kw)))) return { ok: false, why: 'navigate-failed' };
         if (waitMs > 0) await nap(waitMs);
-        let got = await evalSafe(searchScript(want * 2));
-        let items = got ? normalizeDouyinSearch(got.value) : null;
-        if ((!items || items.length === 0) && searchRetryMs > 0) {
+        let res = await collectSearch();
+        if (res.items.length === 0 && searchRetryMs > 0) {
           await nap(searchRetryMs);
-          got = await evalSafe(searchScript(want * 2));
-          items = got ? normalizeDouyinSearch(got.value) : items;
+          res = await collectSearch();
         }
-        if (!got) return { ok: false, why: 'page-failed' };
-        if (items === null) return { ok: false, why: 'bad-response' };
-        return items.length > 0 ? { ok: true, items } : { ok: false, why: 'empty' };
+        if (res.items.length > 0) return { ok: true, items: res.items.slice(0, want) };
+        if (!res.domOk && !res.apiSawBody) return { ok: false, why: 'page-failed' };
+        if (res.domItems === null && !res.apiSawBody) return { ok: false, why: 'bad-response' };
+        return { ok: false, why: 'empty' };
       }
       if (what === 'video') {
         if (!(await navSafe(`https://www.douyin.com/video/${id}`))) return { ok: false, why: 'navigate-failed' };
@@ -337,6 +553,66 @@ export function createDouyinCollector(opts = {}) {
       if (items === null) return { ok: false, why: 'bad-response' };
       return items.length > 0 ? { ok: true, items } : { ok: false, why: 'empty' };
     } catch { return { ok: false, why: 'collector-error' }; }
+    finally { if (transport && typeof transport.close === 'function') { try { await transport.close(); } catch { /* ignore */ } transport = null; } }
+  };
+}
+
+/** 抖音媒体翻译器（只给 perch_watch 用）：作品链接 → 详情接口响应里的视频直链 + 时长 + 标题/作者 + 请求头。
+ * 复用本机 headless Edge/Chromium + <root>/douyin-profile 登录态，只读导航并读 /aweme/v1/web/aweme/detail/ 响应；
+ * 不下载、不点赞、不评论；流地址/cookie 只在内存里交给 ffmpeg，不进文本/日志。
+ * opts {transport?, transportFactory?, profileDir, browserPath, platform, startTimeoutMs, waitMs=8000, pollMs=250, sleep?}。
+ * 返回 async resolve(url) → {ok:true, label, id, streamUrl, durationSec, title, author, inputHeaders} 或 {ok:false, why, message?}；永不抛。 */
+export function createDouyinMediaResolver(opts = {}) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const nap = typeof o.sleep === 'function' ? o.sleep : sleepMs;
+  const waitMs = Number.isFinite(o.waitMs) && o.waitMs >= 0 ? o.waitMs : 8000;
+  const pollMs = Number.isFinite(o.pollMs) && o.pollMs > 0 ? o.pollMs : 250;
+  const unreachable = (why) => ({ ok: false, why, message: '抖音这条没打开（没拿到视频流）' });
+  return async function resolveDouyinMedia(rawUrl) {
+    let transport = null;
+    try {
+      const id = awemeIdOf(rawUrl);
+      if (id === null) return { ok: false, why: 'unsupported' };
+      if (typeof o.transport === 'object' && o.transport !== null) transport = o.transport;
+      else {
+        if (typeof o.profileDir !== 'string' || o.profileDir === '') return unreachable('no-profile-dir');
+        const factory = typeof o.transportFactory === 'function' ? o.transportFactory : createDouyinTransport;
+        transport = factory({ browserPath: o.browserPath ?? '', profileDir: o.profileDir, platform: o.platform, startTimeoutMs: o.startTimeoutMs });
+      }
+      if (!transport || typeof transport.navigate !== 'function' || typeof transport.responseBodies !== 'function') return unreachable('no-transport');
+      if (typeof transport.start === 'function') {
+        let st; try { st = await transport.start(); } catch { st = null; }
+        if (!st || st.ok !== true) return unreachable(typeof st?.why === 'string' && st.why !== '' ? st.why : 'browser-failed');
+      }
+      let nv; try { nv = await transport.navigate(`https://www.douyin.com/video/${id}`); } catch { nv = null; }
+      if (!nv || nv.ok === false) return unreachable('navigate-failed');
+      let media = null; let sawBody = false;
+      const read = async () => {
+        let bodies = [];
+        try { bodies = await transport.responseBodies('/aweme/v1/web/aweme/detail/'); } catch { bodies = []; }
+        if (Array.isArray(bodies) && bodies.length > 0) sawBody = true;
+        for (const b of bodies) { const m = douyinMediaOf(b, id); if (m) return m; }
+        return null;
+      };
+      media = await read();
+      if (!media && waitMs > 0) {
+        const deadline = Date.now() + waitMs;
+        while (!media && Date.now() < deadline) {
+          await nap(Math.min(pollMs, Math.max(0, deadline - Date.now())));
+          media = await read();
+        }
+      }
+      if (!media) return unreachable(sawBody ? 'no-stream' : 'empty');
+      let cookies = [];
+      if (typeof transport.cookies === 'function') {
+        try { const ck = await transport.cookies(); if (ck && ck.ok === true && Array.isArray(ck.cookies)) cookies = ck.cookies; } catch { cookies = []; }
+      }
+      return {
+        ok: true, label: '抖音视频', id: media.id,
+        streamUrl: media.streamUrl, durationSec: media.durationSec, title: media.title, author: media.author,
+        inputHeaders: douyinInputHeaders(cookies),
+      };
+    } catch { return unreachable('resolver-error'); }
     finally { if (transport && typeof transport.close === 'function') { try { await transport.close(); } catch { /* ignore */ } transport = null; } }
   };
 }

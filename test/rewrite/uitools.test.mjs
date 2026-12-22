@@ -108,7 +108,7 @@ test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单�
   assert.equal(bad.seen.registered.length, 11);
   assert.equal(bad.seen.guards.length, 1);
   for (const d of bad.seen.disposers) if (typeof d === 'function') d();
-  assert.equal(bad.seen.disposed, 56, 'wire/7a owner-alias + R1 diaries + lifecycle + migrate 各多一条路由 disposer');
+  assert.equal(bad.seen.disposed, 56, 'R1 diaries + lifecycle + migrate 各多一条路由 disposer');
 
   for (const d of seen.disposers) if (typeof d === 'function') d();
   assert.equal(seen.disposed, 56);

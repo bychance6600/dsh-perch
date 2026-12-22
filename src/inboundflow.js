@@ -7,6 +7,8 @@ import { makeEvent, validateEvent } from './event.js';
 import { evaluateGroup, addressedTo, GROUP_ACCESS } from './groupgate.js';
 import { groupState } from './groupstate.js';
 import { NOTICE_TYPES } from './qqadapter.js';
+import { ownerIdsOf } from './ownerids.js';
+import { noticeContactRecord } from './contactgate.js';
 /** 动作枚举（冻结）：ingestInbound / noticeDecision 的 action 取值。 */
 export const INBOUND_ACTIONS = Object.freeze(['wake', 'record', 'record-only', 'notice', 'drop', 'ignore']);
 const EPOCH = '1970-01-01T00:00:00.000Z';
@@ -157,6 +159,29 @@ export function noticeDecision(msg, opts = {}) {
     return out;
   } catch { return { ok: false, action: 'ignore', wake: false, why: 'bad-input' }; }
 }
+/** notice 触发的接触停止/恢复 → 合法账本事件（contact-stop-requested / contact-resumed），失败返回 null。 */
+function buildNoticeContactEvent(msg, rec, dec, opts = {}) {
+  try {
+    if (!isObj(msg) || !isObj(rec)) return null;
+    const { channel, accountId } = channelAccount(msg, opts);
+    const ch = channel, acc = accountId ?? 'unknown';
+    const scope = rd(msg, 'scope');
+    const sc = scopeOf(scope);
+    if (!sc) return null;
+    const ts = timeOf(msg, opts.now);
+    const baseId = dec && dec.record && typeof dec.record.id === 'string' && dec.record.id !== '' ? dec.record.id : `notice:${ch}:${acc}:${rd(msg, 'noticeType') ?? 'unknown'}`;
+    const type = rec.kind === 'stop' ? 'contact-stop-requested' : 'contact-resumed';
+    const reason = rec.kind === 'stop' && typeof rec.reason === 'string' ? rec.reason : null;
+    const body = `[contact] ${rec.kind} scope=${typeof scope === 'string' ? scope : 'none'} reason=${reason ?? '-'}`.slice(0, 200);
+    const tags = ['contact', `contact:${rec.kind}`, `notice:${rd(msg, 'noticeType') ?? 'unknown'}`];
+    if (reason !== null) tags.push(`reason:${reason}`);
+    const ev = makeEvent({
+      id: `${baseId}:contact`, turn_id: 'notice', type, ts, recorded_at: ts, body, refs: [], fidelity: 'summary',
+      tags, source: { kind: 'system', person_id: null }, audience: audienceOf(scope), taint: 'untrusted', taint_refs: [`${baseId}:notice`], inferred: false,
+    });
+    return validateEvent(ev).ok ? ev : null;
+  } catch { return null; }
+}
 function seenHas(seen, key) {
   if (key === null) return false;
   try { if (seen instanceof Set) return seen.has(key); if (Array.isArray(seen)) return seen.includes(key); } catch { /* bad seen */ }
@@ -185,14 +210,23 @@ export function ingestInbound(input) {
       const dec = noticeDecision(msg, { accountId, channel, now });
       if (!dec.ok) return dec;
       if (seenHas(seen, dec.dedupeKey)) return { ok: true, action: 'drop', wake: false, why: 'duplicate', dedupeKey: dec.dedupeKey, events: [] };
-      return { ...dec, events: dec.record ? [dec.record] : [] };
+      const events = dec.record ? [dec.record] : [];
+      const contact = noticeContactRecord(msg, dec, { accountId, channel });
+      if (contact !== null) {
+        const ce = buildNoticeContactEvent(msg, contact, dec, { now, channel, accountId });
+        if (ce) events.push(ce);
+      }
+      return { ...dec, ...(contact !== null ? { contact } : {}), events };
     }
     if (kind !== 'message') return { ok: true, action: 'ignore', wake: false, why: 'not-inbound', events: [] };
     const key = messageDedupeKey(msg, { channel, accountId });
     if (seenHas(seen, key)) return { ok: true, action: 'drop', wake: false, why: 'duplicate', dedupeKey: key, events: [] };
     const scope = rd(msg, 'scope'), sc = scopeOf(scope), base = key === null ? {} : { dedupeKey: key };
     if (!sc) return { ok: true, action: 'ignore', wake: false, why: 'bad-scope', ...base, events: [] };
-    const events = Array.isArray(rd(d, 'events')) ? rd(d, 'events') : [], ownerId = idText(rd(d, 'ownerId'));
+    const events = Array.isArray(rd(d, 'events')) ? rd(d, 'events') : [];
+    const ownerIdsRaw = ownerIdsOf(rd(d, 'ownerIds'));
+    const ownerId = idText(rd(d, 'ownerId'));
+    const ownerIds = ownerIdsRaw.length > 0 ? ownerIdsRaw : (ownerId === null ? [] : ownerIdsOf(ownerId));
     const senderId = idText(rd(rd(msg, 'sender'), 'id'));
     const sisterIds = listOf(rd(d, 'sisterIds') ?? rd(d, 'sisters')), ownIds = listOf(rd(d, 'ownAccountIds'));
     const mkRecord = (sourceKind) => buildUtteranceEvent({ msg, scope, sourceKind, now, channel, accountId });
@@ -203,7 +237,7 @@ export function ingestInbound(input) {
       return out;
     };
     if (selfLoopOf(msg, accountId) || idsInclude(ownIds, senderId)) return finish('record-only', false, 'self-loop', mkRecord('her'));
-    const sourceKind = ownerId !== null && sameId(senderId, ownerId) ? 'owner' : 'other';
+    const sourceKind = senderId !== null && ownerIds.some((x) => sameId(senderId, x)) ? 'owner' : 'other';
     if (sc.type === 'private') {
       if (sourceKind === 'owner') return finish('wake', true, 'owner-private', mkRecord('owner'));
       const allowedPersons = listOf(rd(d, 'allowedPersons'));

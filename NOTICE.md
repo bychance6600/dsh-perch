@@ -2,13 +2,14 @@
 
 ## 代码
 
-本项目的设计前提与早期实现参考过若干以 **MIT** 许可发布的同人项目。经过 0.1.0 的重建，它已经是独立的一套东西；但若其中仍有沿用的片段，版权归原作者，许可仍为 MIT。
+1.x 的 `plugin/`、`src/` 按九层重写，`LICENSE` 只保留本项目（bychance6600）的 MIT 版权行。仓库里的 `lib/` 是旧 0.6.x 线源码留档，**不进 1.x 的 npm 包**；旧线的来源记录在 `CHANGELOG.md`，旧线源码与早期参考过的同人项目版权归原作者，按 MIT 许可保留。`install.ps1` 与 `tools/setup-ffmpeg.mjs` 保留为本项目的安装/资产脚本并随 npm 包分发。
 
-第三方源码只有一处，且只在仓库里（旧 0.6.x 的 `lib/`，**不进 rewrite v1.0.0 的 npm 包**）：
+第三方源码为 **uqr@0.1.2**（MIT，Anthony Fu）：
 
-- `lib/vendor/uqr.mjs` 来自 **uqr@0.1.2**（MIT，Anthony Fu），作为源码留在仓库随旧线源码分发；它**不构成运行时依赖**——`package.json` 的三个依赖字段永远是 `{}`。
+- `lib/vendor/uqr.mjs`：旧 0.6.x 线留档，只在仓库里，不进 npm 包。
+- `src/vendor/uqr.mjs`：rewrite 用的同一版本副本，只用于在本地把 B 站扫码登录链接渲染成 SVG 二维码；随 npm 包分发，不联网，不构成运行时依赖——`package.json` 的三个依赖字段永远是 `{}`。
 
-rewrite v1.0.0 的 npm 包（`plugin/`、`src/`、素材与文档）不含 `lib/`，因此**包里没有第三方源码**。
+rewrite npm 包不含 `lib/`、旧 0.6.x 源码或旧工具链。
 
 ## 理论引用
 

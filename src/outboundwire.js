@@ -38,9 +38,11 @@ export function targetOfAudience(aud, ownerId) {
 }
 
 /**
- * 近期私聊对照池：账本里她说过/收到的私聊正文（utterance / speech-intent），按 ACL key 标 audience；
+ * 近期私聊对照池：账本里别人对她说过的私聊正文（utterance / speech-intent），按 ACL key 标 audience；
  * 群/公开文本不入池（群不是私聊受众）；贴纸不计；近 POOL_DAYS 天、最多 POOL_MAX 条（crossaudience.recentPool）。
  * 只读投影，不改账本。now 非有限数 / 坏 events → 空池。
+ * 她自己在私聊里说过的话不入池：真实语料里同一位她在私聊和群里重复“大家好，我是云雀……”这类自我介绍/口头禅
+ * 会被 6 字窗口误判成跨人泄露；别人私聊递来的内容才是要防的外泄源（原文重复仍会被 6 字窗口抓到）。
  */
 export function outboundPoolOf(events, options = {}) {
   try {
@@ -55,6 +57,8 @@ export function outboundPoolOf(events, options = {}) {
         if (type !== 'utterance' && type !== 'speech-intent') continue;
         const tags = Array.isArray(e.tags) ? e.tags : [];
         if (tags.includes('sticker')) continue;
+        // 她自己说出的话不是“别人的私聊内容”；排除以免把重复的自我介绍/常用话当泄露。
+        if (e.source && typeof e.source === 'object' && e.source.kind === 'her') continue;
         const a = e.audience;
         if (!a || typeof a !== 'object') continue;
         if (a.kind !== 'owner' && a.kind !== 'person' && a.kind !== 'private') continue;

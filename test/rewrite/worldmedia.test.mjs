@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
-import { canonicalWav, wavDurationSec, decodeToWav, createWorldHear, createWorldPull, createSpeechTranscriber, ensureSpeechReady } from '../../src/worldmedia.js';
+import { canonicalWav, wavDurationSec, decodeToWav, createWorldHear, createWorldPull, createSpeechTranscriber, ensureSpeechReady, splitWavChunks } from '../../src/worldmedia.js';
 import { writeSettingsStore } from '../../src/settingsstore.js';
 import { readEvents } from '../../src/snapshot.js';
 
@@ -85,6 +85,18 @@ test('createSpeechTranscriber：宿主服务 resolve/transcribe 真调用、文�
   assert.deepEqual(await createSpeechTranscriber({ resolve: () => ({}), transcribe: async () => ({ text: '   ' }) })(WAV1), { ok: false, why: 'empty-text' });
   assert.deepEqual(await createSpeechTranscriber({ resolve: () => ({}), transcribe: async () => { throw new Error('boom'); } })(WAV1), { ok: false, why: 'transcribe-failed' });
   assert.deepEqual(await createSpeechTranscriber({ resolve: () => ({}), transcribe: async () => ({ text: 'x' }) })(Buffer.alloc(0)), { ok: false, why: 'empty-audio' });
+  // 长音频分块：宿主单次只收 <=4MB/<=120s；170s WAV 切成多块逐段转写再拼回
+  const longWav = makeWav(170);
+  const seenSizes = []; const seenDurs = [];
+  const chunkSvc = {
+    snapshot: () => ({ providers: [{ id: 'sensevoice-local', preparation: { phase: 'ready' } }] }),
+    resolve: (input) => { seenSizes.push(input.audio.length); seenDurs.push(wavDurationSec(input.audio)); if (input.audio.length > 4 * 1024 * 1024 || wavDurationSec(input.audio) > 120) throw new Error('host limit'); return { audio: input.audio }; },
+    transcribe: async (spec) => ({ text: '第' + (seenSizes.length) + '段' }),
+  };
+  const chunks = splitWavChunks(longWav);
+  assert.ok(chunks.length >= 2 && chunks.every((c) => c.length <= 4 * 1024 * 1024 && wavDurationSec(c) <= 120), '每块都低于宿主上限');
+  let lr = await createSpeechTranscriber(chunkSvc)(longWav, { language: 'zh' });
+  assert.equal(lr.ok, true); assert.ok(lr.text.includes('第1段') && lr.text.includes('第' + seenSizes.length + '段')); assert.ok(seenSizes.length >= 2);
   // prepare 失败相 → prepare-failed
   const bad = { snapshot: () => ({ providers: [{ id: 'sensevoice-local', preparation: { phase: 'failed' } }] }), prepare: () => {} };
   assert.deepEqual(await ensureSpeechReady(bad, { sleepImpl: async () => {} }), { ok: false, why: 'prepare-failed' });
@@ -185,8 +197,8 @@ test('createWorldPull（perch_watch 真运行时）：B 站字幕轨 → 字幕�
   pull = createWorldPull({ fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', decodeImpl: async () => ({ ok: true, wav: WAV1 }), transcribeImpl: async () => ({ ok: true, text: 'x' }) });
   r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video' });
   assert.deepEqual([r.ok, r.why], [false, 'no-transcript']);
-  // 6) 非 B 站 URL / 坏响应 / HTTP 错 / 抛错 → 明确失败，永不抛
-  r = await pull('https://example.com/video.mp4', { operation: 'video' });
+  // 6) 坏协议 / 坏响应 / HTTP 错 / 抛错 → 明确失败，永不抛
+  r = await pull('ftp://example.com/video.mp4', { operation: 'video' });
   assert.deepEqual([r.ok, r.why], [false, 'unsupported']);
   pull = createWorldPull({ fetchImpl: async () => ({ ok: true, status: 200, text: async () => '<html>' }), getFfmpegPath: () => null });
   assert.equal((await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video' })).ok, false);
@@ -243,4 +255,284 @@ test('plugin 接线：perch_watch 默认 pull 走 B 站字幕真运行时并入�
   apply(mkCtx(reg4, null), { settingsRoot: d, ledgerFile: join(d, 'e4.jsonl'), capabilities: { files: true }, workspaceRoot: d, env: { DSH_ROOST_FFMPEG: process.execPath }, decodeImpl: async () => ({ ok: false, why: 'decode-failed' }), transcribeImpl: async () => ({ ok: true, text: '不该到这一步' }) });
   r = await reg4.find((x) => x.name === 'perch_hear').execute({ path: 'workspace/x.wav' }, { callId: 'wm-h2' });
   assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e4.jsonl'))], [false, 'pull-failed', false]);
+});
+
+test('createWorldPull：画面故事板经 saveImage 变成图片引用；字幕/ASR 与画面可组合、partial 如实；transcript_only 不抽帧；抽帧/保存失败不拖垮字幕', async () => {
+  const seenImages = [];
+  const saveImage = async (img) => { seenImages.push(img); return { attachmentId: 'att-sb-1', mediaType: img.mediaType, bytes: img.bytes.length, width: 658, height: 498 }; };
+  const extractCalls = [];
+  const extractStoryboardImpl = async (o) => {
+    extractCalls.push(o);
+    return {
+      ok: true,
+      image: { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), mediaType: 'image/jpeg', width: 658, height: 498, name: 'perch-storyboard-test.jpg' },
+      cells: [{ cell: 1, frameNo: 1, t: 0, timecode: '00:00' }, { cell: 2, frameNo: 2, t: 15, timecode: '00:15' }],
+      grid: { cols: 2, rows: 1 }, missingCells: [],
+    };
+  };
+  // 字幕 + 画面 → 两路都有，partial=false
+  let net = fakeWatchNet('subtitle');
+  let pull = createWorldPull({ fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl });
+  let r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 2, maxMinutes: 1 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true); assert.equal(r.partial, false); assert.equal(r.transcriptSource, 'subtitle');
+  assert.equal(r.images.length, 1); assert.equal(r.images[0].attachmentId, 'att-sb-1');
+  assert.equal(seenImages.length, 1); assert.equal(seenImages[0].mediaType, 'image/jpeg');
+  assert.ok(seenImages[0].bytes.equals(Buffer.from([0xff, 0xd8, 0xff, 0xd9])));
+  assert.equal(extractCalls.length, 1);
+  assert.equal(extractCalls[0].input, 'https://upos.example/v.mp4');
+  assert.equal(extractCalls[0].durationSec, 300);
+  assert.equal(extractCalls[0].frames, 2);
+  assert.equal(extractCalls[0].ffmpegPath, 'ffmpeg-fake');
+  assert.ok(extractCalls[0].inputHeaders.includes('Referer: https://www.bilibili.com/'));
+  assert.ok(r.text.includes('【画面故事板】2 格') && r.text.includes('1 00:00') && r.text.includes('第一句字幕'));
+  assert.equal(r.text.includes('不是画面'), false);
+  assert.equal(r.storyboard.cells.length, 2);
+  // 没有字幕也没有 ASR：只要画面成功也算看到了，partial=true
+  seenImages.length = 0; extractCalls.length = 0; net = fakeWatchNet('nosub');
+  pull = createWorldPull({ fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl });
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true); assert.equal(r.transcriptSource, null); assert.equal(r.partial, true);
+  assert.ok(r.text.includes('只看画面') && r.text.includes('【画面故事板】'));
+  // 无字幕 + ASR + 画面 → partial=false
+  let decArg = null;
+  pull = createWorldPull({
+    fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl,
+    decodeImpl: async (input, o) => { decArg = { input, ...o }; return { ok: true, wav: WAV1 }; },
+    transcribeImpl: async () => ({ ok: true, text: '音轨字' }),
+  });
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 2, maxMinutes: 1 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true); assert.equal(r.transcriptSource, 'asr'); assert.equal(r.partial, false);
+  assert.ok(r.text.includes('音轨字') && r.text.includes('只转写了音轨里的语音') && r.text.includes('【画面故事板】'));
+  assert.equal(decArg.maxSeconds, 60);
+  // transcript_only：不抽帧、不保存
+  extractCalls.length = 0; seenImages.length = 0;
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', transcriptOnly: true, frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.partial, false); assert.equal(r.hasVisual, false);
+  assert.deepEqual(r.images, []); assert.equal(extractCalls.length, 0); assert.equal(seenImages.length, 0);
+  // 抽帧失败：字幕照常可用，partial=true
+  net = fakeWatchNet('subtitle');
+  pull = createWorldPull({ fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl: async () => ({ ok: false, why: 'extract-failed' }) });
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, false); assert.equal(r.partial, true); assert.deepEqual(r.images, []);
+  assert.ok(r.text.includes('不是画面') && r.text.includes('第一句字幕'));
+  // saveImage 失败：不返回图片引用，字幕仍在
+  const saveCalls = [];
+  pull = createWorldPull({ fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake', saveImage: async (img) => { saveCalls.push(img); return null; }, extractStoryboardImpl });
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, false); assert.equal(r.partial, true); assert.deepEqual(r.images, []); assert.equal(saveCalls.length, 1);
+});
+
+test('plugin 接线：perch_watch 故事板经宿主 attachments.saveImage 成图片引用，output.render 追加 image block，账本正文含格号时间码', async (t) => {
+  const d = TMP(t); const file = join(d, 'events.jsonl');
+  const saved = writeSettingsStore({ root: d, patch: { world: { worldEnabled: true, windowStart: '00:00', windowEnd: '00:00' } } });
+  assert.equal(saved.ok, true);
+  const net = fakeWatchNet('subtitle');
+  const ref = { attachmentId: 'att-sb-9', mediaType: 'image/jpeg', bytes: 4, width: 658, height: 498 };
+  const savedImgs = [];
+  const reg = [];
+  const ctx = {
+    webServer: { register: () => () => {} },
+    effect(fn) { return fn(); },
+    get(name) { return name === 'attachments' ? { saveImage: async (img) => { savedImgs.push(img); return ref; } } : undefined; },
+    tools: { register(tool) { reg.push(tool); return () => {}; }, guard: () => () => {}, restrict: () => () => {} },
+  };
+  apply(ctx, {
+    settingsRoot: d, ledgerFile: file, capabilities: { web: true, files: true }, budgetOk: true, authorized: true, workspaceRoot: d,
+    fetchImpl: net.fetchImpl,
+    extractStoryboardImpl: async () => ({
+      ok: true, image: { bytes: Buffer.from([1, 2, 3, 4]), mediaType: 'image/jpeg', width: 658, height: 498, name: 'sb.jpg' },
+      cells: [{ cell: 1, frameNo: 1, t: 0, timecode: '00:00' }, { cell: 2, frameNo: 2, t: 15, timecode: '00:15' }],
+      grid: { cols: 2, rows: 1 }, missingCells: [],
+    }),
+  });
+  const watch = reg.find((x) => x.name === 'perch_watch');
+  const args = { url: `https://www.bilibili.com/video/${BV}`, frames: 2, max_minutes: 1 };
+  const r = await watch.execute(args, { callId: 'wm-img-1' });
+  assert.equal(r.ok, true); assert.equal(r.partial, false); assert.deepEqual(r.images, [ref]);
+  assert.equal(savedImgs.length, 1);
+  assert.ok(savedImgs[0].data.equals(Buffer.from([1, 2, 3, 4])));
+  assert.equal(savedImgs[0].mediaType, 'image/jpeg');
+  assert.equal(savedImgs[0].name, 'sb.jpg');
+  assert.ok(r.text.includes('【画面故事板】2 格') && r.text.includes('第一句字幕'));
+  const blocks = watch.output.render(args, r);
+  assert.equal(blocks.length, 2);
+  assert.deepEqual(blocks[0], { type: 'text', text: JSON.stringify(r) });
+  assert.deepEqual(blocks[1], { type: 'image', attachment: ref });
+  const evs = readEvents(file);
+  assert.equal(evs.length, 1);
+  assert.ok(evs[0].body.includes('画面故事板') && evs[0].body.includes('1 00:00'));
+});
+
+test('createWorldPull：公网视频直链走通用看画面（探测时长+故事板）；只听不抽帧；ASR/画面可组合；无图片通道/模型看不了图不白抽', async () => {
+  const URLD = 'https://cdn.example/clip.mp4';
+  const ref = { attachmentId: 'att-direct', mediaType: 'image/jpeg', bytes: 4, width: 658, height: 498 };
+  const saved = []; const extractCalls = []; const probeCalls = [];
+  const saveImage = async (img) => { saved.push(img); return ref; };
+  const extractStoryboardImpl = async (o) => {
+    extractCalls.push(o);
+    return { ok: true, image: { bytes: Buffer.from([1, 2, 3, 4]), mediaType: 'image/jpeg', width: 658, height: 498, name: 'sb.jpg' },
+      cells: [{ cell: 1, frameNo: 1, t: 5, timecode: '00:05' }, { cell: 2, frameNo: 2, t: 15, timecode: '00:15' }],
+      grid: { cols: 2, rows: 1 }, missingCells: [] };
+  };
+  const probeImpl = async (url, o) => { probeCalls.push({ url, ...o }); return { ok: true, durationSec: 20 }; };
+  // 只有画面（没注入 ASR）：partial=true，文本说明只看画面
+  let pull = createWorldPull({ getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl, probeImpl });
+  let r = await pull(URLD, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true); assert.equal(r.partial, true); assert.deepEqual(r.images, [ref]);
+  assert.equal(saved.length, 1); assert.ok(saved[0].bytes.equals(Buffer.from([1, 2, 3, 4])));
+  assert.match(r.text, /【视频】cdn\.example\/clip\.mp4/);
+  assert.ok(r.text.includes('【画面故事板】2 格') && r.text.includes('1 00:05') && r.text.includes('只看画面'));
+  assert.equal(probeCalls[0].url, URLD); assert.ok(probeCalls[0].inputHeaders.includes('User-Agent:'));
+  assert.equal(extractCalls[0].input, URLD); assert.equal(extractCalls[0].durationSec, 20); assert.equal(extractCalls[0].frames, 2);
+  // transcript_only：不抽帧、不保存，只听音轨
+  const decCalls = []; const seenImages = []; const extractBefore = extractCalls.length;
+  pull = createWorldPull({
+    getFfmpegPath: () => 'ffmpeg-fake', saveImage: async (img) => { seenImages.push(img); return ref; },
+    extractStoryboardImpl, probeImpl,
+    decodeImpl: async (input, o) => { decCalls.push({ input, ...o }); return { ok: true, wav: WAV1 }; },
+    transcribeImpl: async () => ({ ok: true, text: '直链音轨字' }),
+  });
+  r = await pull(URLD, { operation: 'video', transcriptOnly: true, maxMinutes: 1 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, false); assert.equal(r.transcriptSource, 'asr'); assert.equal(r.partial, false);
+  assert.deepEqual(r.images, []); assert.equal(seenImages.length, 0); assert.equal(extractCalls.length, extractBefore);
+  assert.ok(r.text.includes('直链音轨字') && r.text.includes('不是画面'));
+  assert.equal(decCalls[0].input, URLD); assert.equal(decCalls[0].maxSeconds, 60);
+  // 画面 + ASR 都有 → partial=false
+  pull = createWorldPull({
+    getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl, probeImpl,
+    decodeImpl: async () => ({ ok: true, wav: WAV1 }), transcribeImpl: async () => ({ ok: true, text: '直链字' }),
+  });
+  r = await pull(URLD, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.partial, false); assert.equal(r.transcriptSource, 'asr');
+  assert.ok(r.text.includes('直链字') && r.text.includes('【画面故事板】'));
+  // 缺 ffmpeg → no-ffmpeg；坏协议 → unsupported；无图片通道且无 ASR → 明确失败
+  r = await createWorldPull({})(URLD, { operation: 'video' });
+  assert.deepEqual([r.ok, r.why], [false, 'no-ffmpeg']);
+  r = await pull('ftp://cdn.example/clip.mp4', { operation: 'video' });
+  assert.deepEqual([r.ok, r.why], [false, 'unsupported']);
+  r = await createWorldPull({ getFfmpegPath: () => 'ffmpeg-fake' })(URLD, { operation: 'video', frames: 2 });
+  assert.deepEqual([r.ok, r.why], [false, 'no-image-channel']);
+  // 模型看不了图片：不抽帧/不保存，但 ASR 照常出文字并如实说明
+  let extractN = 0;
+  pull = createWorldPull({
+    getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl: async (o) => { extractN += 1; return extractStoryboardImpl(o); },
+    probeImpl, imageChannel: async () => ({ ok: false, why: 'no-image-model' }),
+    decodeImpl: async () => ({ ok: true, wav: WAV1 }), transcribeImpl: async () => ({ ok: true, text: '只有声音' }),
+  });
+  r = await pull(URLD, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, false); assert.equal(r.partial, true); assert.equal(extractN, 0);
+  assert.ok(r.text.includes('只有声音') && r.text.includes('当前模型看不了图片'));
+});
+
+test('createWorldPull：模型看不了图片时 B 站有字幕也不白拉 playurl、不抽帧，如实注明画面没抽到', async () => {
+  const net = fakeWatchNet('subtitle');
+  let extractN = 0;
+  const pull = createWorldPull({
+    fetchImpl: net.fetchImpl, getFfmpegPath: () => 'ffmpeg-fake',
+    saveImage: async () => ({ attachmentId: 'x' }),
+    imageChannel: async () => ({ ok: false, why: 'no-image-model' }),
+    extractStoryboardImpl: async () => { extractN += 1; return { ok: false, why: 'should-not-run' }; },
+  });
+  const r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 4 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, false); assert.equal(r.partial, true); assert.equal(extractN, 0);
+  assert.ok(r.text.includes('第一句字幕') && r.text.includes('画面没抽到：当前模型看不了图片') && r.text.includes('不是画面'));
+  assert.equal(net.calls.some((c) => c.url.includes('/x/player/playurl')), false, '没图片通道时不拉 playurl');
+});
+
+test('plugin 接线：附件服务 apply 后才就绪也能懒取；模型不支持图片时不抽帧不保存，字幕照常并如实说明', async (t) => {
+  const d = TMP(t);
+  const ref = { attachmentId: 'att-lazy', mediaType: 'image/jpeg', bytes: 4, width: 658, height: 498 };
+  const savedImgs = []; const extractCalls = [];
+  let attReady = false; let modelTextOnly = false;
+  const net = fakeWatchNet('subtitle');
+  const reg = [];
+  const ctx = {
+    webServer: { register: () => () => {} }, effect(fn) { return fn(); },
+    get(name) {
+      if (name === 'speechToText') return undefined;
+      if (name === 'attachments') return attReady ? { saveImage: async (img) => { savedImgs.push(img); return ref; } } : undefined;
+      if (name === 'llm') return { resolveModelInfo: async () => ({ inputModalities: modelTextOnly ? ['text'] : ['image', 'text'] }) };
+      return undefined;
+    },
+    tools: { register(tool) { reg.push(tool); return () => {}; }, guard: () => () => {}, restrict: () => () => {} },
+  };
+  apply(ctx, {
+    settingsRoot: d, ledgerFile: join(d, 'events.jsonl'), capabilities: { web: true }, budgetOk: true, authorized: true, workspaceRoot: d,
+    fetchImpl: net.fetchImpl,
+    extractStoryboardImpl: async (o) => {
+      extractCalls.push(o);
+      return { ok: true, image: { bytes: Buffer.from([9, 8, 7, 6]), mediaType: 'image/jpeg', width: 658, height: 498, name: 'sb.jpg' },
+        cells: [{ cell: 1, frameNo: 1, t: 5, timecode: '00:05' }], grid: { cols: 1, rows: 1 }, missingCells: [] };
+    },
+  });
+  attReady = true; // apply 时还没有 attachments，执行工具时才有
+  const watch = reg.find((x) => x.name === 'perch_watch');
+  const exec = (id) => ({ callId: id, agent: { options: { provider: 'p', model: 'm' } } });
+  let r = await watch.execute({ url: `https://www.bilibili.com/video/${BV}`, frames: 1 }, exec('lazy-1'));
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true); assert.equal(savedImgs.length, 1); assert.equal(extractCalls.length, 1);
+  assert.deepEqual(r.images, [ref]);
+  // 模型只收文字：不抽帧、不保存，字幕照常
+  modelTextOnly = true; savedImgs.length = 0; extractCalls.length = 0;
+  r = await watch.execute({ url: `https://www.bilibili.com/video/${BV}`, frames: 1 }, exec('lazy-2'));
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, undefined); assert.equal('images' in r, false);
+  assert.equal(savedImgs.length, 0); assert.equal(extractCalls.length, 0);
+  assert.ok(r.text.includes('第一句字幕') && r.text.includes('画面没抽到：当前模型看不了图片'));
+});
+
+
+test('createWorldPull：平台 translator 钩子（抖音）→ 通用故事板/ASR；流地址/Cookie 不对外；失败与直链回落明确', async () => {
+  const DY = 'https://www.douyin.com/video/7300000000000000001';
+  const STREAM = 'https://v11-weba.douyinvod.com/secret/clip?k=1';
+  const ref = { attachmentId: 'att-dy2', mediaType: 'image/jpeg', bytes: 4, width: 658, height: 498 };
+  const extractCalls = []; const decCalls = []; const probeCalls = [];
+  let trMode = 'ok';
+  const resolveVideo = async (url) => {
+    if (!String(url).includes('douyin.com')) return { ok: false, why: 'unsupported' };
+    if (trMode === 'fail') return { ok: false, why: 'empty', message: '抖音这条没打开（没拿到视频流）' };
+    return {
+      ok: true, label: '抖音视频', id: '7300000000000000001', streamUrl: STREAM,
+      durationSec: trMode === 'nodur' ? null : 40, title: '解读标题', author: '解读作者',
+      inputHeaders: 'Referer: https://www.douyin.com/\r\nCookie: sessionid=fake-dy-secret\r\n',
+    };
+  };
+  const saveImage = async () => ref;
+  const extractStoryboardImpl = async (o) => {
+    extractCalls.push(o);
+    return { ok: true, image: { bytes: Buffer.from([1, 2, 3, 4]), mediaType: 'image/jpeg', width: 658, height: 498, name: 'sb.jpg' },
+      cells: [{ cell: 1, frameNo: 1, t: 10, timecode: '00:10' }], grid: { cols: 1, rows: 1 }, missingCells: [] };
+  };
+  const probeImpl = async (url, o) => { probeCalls.push({ url, ...o }); return { ok: true, durationSec: 40 }; };
+  let pull = createWorldPull({
+    resolveVideo, getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl, probeImpl,
+    decodeImpl: async (input, o) => { decCalls.push({ input, ...o }); return { ok: true, wav: WAV1 }; },
+    transcribeImpl: async () => ({ ok: true, text: '抖音音轨字' }),
+  });
+  // 画面 + ASR 同一条翻译后的流；时长来自翻译器，不再探；请求头带到抽帧和解码
+  let r = await pull(DY, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true); assert.equal(r.partial, false); assert.equal(r.transcriptSource, 'asr');
+  assert.deepEqual(r.images, [ref]);
+  assert.ok(r.text.includes('【抖音视频】解读标题 — 解读作者（7300000000000000001）') && r.text.includes('【画面故事板】1 格') && r.text.includes('抖音音轨字'));
+  assert.ok(!JSON.stringify(r).includes(STREAM) && !JSON.stringify(r).includes('fake-dy-secret'), '输出不含流地址和 cookie');
+  assert.equal(extractCalls[0].input, STREAM); assert.equal(extractCalls[0].durationSec, 40); assert.equal(probeCalls.length, 0);
+  assert.equal(decCalls[0].input, STREAM); assert.ok(extractCalls[0].inputHeaders.includes('Cookie: sessionid=fake-dy-secret'));
+  assert.ok(decCalls[0].inputHeaders.includes('Referer: https://www.douyin.com/'));
+  // transcript_only：只解翻译后的流，不抽帧不探测
+  const extractBefore = extractCalls.length;
+  r = await pull(DY, { operation: 'video', transcriptOnly: true, maxMinutes: 1 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, false); assert.equal(r.transcriptSource, 'asr'); assert.equal(extractCalls.length, extractBefore);
+  assert.equal(decCalls.at(-1).input, STREAM); assert.equal(decCalls.at(-1).maxSeconds, 60);
+  // 翻译器没给时长 → 对翻译后的流探测时长再抽帧
+  trMode = 'nodur';
+  r = await pull(DY, { operation: 'video', frames: 1 });
+  assert.equal(r.ok, true); assert.equal(probeCalls.length, 1); assert.equal(probeCalls[0].url, STREAM); assert.equal(probeCalls[0].inputHeaders, extractCalls.at(-1).inputHeaders);
+  // 翻译器失败 → 原样失败、不回落直链（不拿网页地址喂 ffmpeg）
+  trMode = 'fail';
+  const extractN = extractCalls.length;
+  r = await pull(DY, { operation: 'video', frames: 1 });
+  assert.deepEqual([r.ok, r.why, r.message], [false, 'empty', '抖音这条没打开（没拿到视频流）']);
+  assert.equal(extractCalls.length, extractN);
+  // 翻译器不认（unsupported）→ 回落公网直链
+  r = await pull('https://cdn.example/clip.mp4', { operation: 'video', frames: 1 });
+  assert.equal(r.ok, true); assert.equal(probeCalls.at(-1).url, 'https://cdn.example/clip.mp4');
+  assert.equal(extractCalls.at(-1).input, 'https://cdn.example/clip.mp4');
 });

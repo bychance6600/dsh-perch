@@ -46,6 +46,7 @@ export function guardWrite(state) {
 
 /** 迁移状态文件默认名。 */
 export const STATE_FILE = 'migration-state.json';
+export const rollbackMarkerOf = (stateFile) => `${stateFile}.rollback-pending`;
 
 export function readPhase(stateFile, fsImpl) {
   try {
@@ -94,6 +95,7 @@ export function migrationWriteGate(ledgerFile, opts = {}) {
     let exists = false;
     try { exists = typeof fsImpl.existsSync === 'function' && fsImpl.existsSync(stateFile) === true; }
     catch { return { ok: false, enforced: true, phase: null, why: 'state-unreadable' }; }
+    if (fsImpl.existsSync(rollbackMarkerOf(stateFile))) return { ok: false, enforced: true, phase: null, why: 'rollback-recovery-required' };
     if (!exists) return { ok: true, enforced: false, phase: null, why: null };
     const st = readPhase(stateFile, fsImpl);
     if (!st.ok) return { ok: false, enforced: true, phase: st.phase ?? null, why: st.why || 'state-unreadable' };
@@ -119,8 +121,11 @@ export function writePhase(stateFile, fsImpl, phase, info = {}) {
     const at = typeof info.now === 'function' ? info.now() : info.now ?? new Date();
     const ts = at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : new Date().toISOString();
     const o = { phase, at: ts, converterVersion: isStr(info.converterVersion) ? info.converterVersion : null, newEventsCount: Number.isInteger(info.newEventsCount) ? info.newEventsCount : 0, selfCheckPassed: phase === 'verified' && info.selfCheckPassed === true };
-    fsImpl.writeFileSync(stateFile, JSON.stringify(o), 'utf8');
+    if (typeof fsImpl.renameSync === 'function' && typeof fsImpl.unlinkSync === 'function') {
+      if (!writeStateAtomic(stateFile, fsImpl, o).ok) return { ok: false, why: 'state-write-failed' };
+    } else fsImpl.writeFileSync(stateFile, JSON.stringify(o), 'utf8');
     return { ok: true, state: o };
+
   } catch { return { ok: false, why: 'state-write-failed' }; }
 }
 

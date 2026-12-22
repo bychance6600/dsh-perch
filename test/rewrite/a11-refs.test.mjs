@@ -165,7 +165,7 @@ test('A11-显式 args.refs：有效 refs 原样、空/缺失/无效加前缀、�
 test('A11-留话（无 activeConversation）也走 outputCheck：空上下文前缀入账、有上下文原样入账；A1 硬禁与跨人替换仍优先', async (t) => {
   const { dir, ledgerFile, indexFile } = tmp(t, 'leave');
   seed(ledgerFile, 'ev-owner-fact', '主人上周说过绣球的事');
-  seed(ledgerFile, 'ev-private', SECRET, { kind: 'person', id: OTHER_A });
+  seed(ledgerFile, 'ev-private', SECRET, { kind: 'person', id: OTHER_A }, { source: { kind: 'other', person_id: OTHER_A } });
   const m = mount({ ledgerFile, indexFile, workspaceRoot: dir, conversation: { kind: 'owner', id: null }, activeConversation: null });
   // 1) 空上下文 → 留话正文前缀
   const r1 = await m.tool('perch_say').execute({ to: 'owner', text: '留一句没依据的话' }, herExec('l1'));

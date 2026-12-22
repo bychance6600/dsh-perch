@@ -50,7 +50,7 @@ window.__ModuleLoader__.load({
       ' .perch-app .perch-star{position:relative;width:100%;height:min(62vh,560px);min-height:280px;margin:12px 0;border:1px solid rgba(255,218,158,.25);border-radius:12px;overflow:hidden;background:#071727} .perch-app .perch-star-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab} .perch-app .perch-star-canvas-off{display:none} .perch-app .perch-star-note{padding:10px 14px;margin:0} .perch-app .perch-star-off{height:auto;min-height:0}' +
       '@keyframes perch-float{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-8px) rotate(3deg)}}' +
       '@media (max-width:600px){.perch-app{padding:16px 14px;line-height:1.7;overflow-x:hidden} .perch-app .perch-hero{grid-template-columns:minmax(0,1fr);gap:12px} .perch-app .perch-title{font-size:24px} .perch-app .perch-nav{gap:6px;margin:6px 0} .perch-app .perch-btn{margin-top:4px;padding:7px 16px} .perch-app .perch-art{max-width:100%} .perch-app .perch-art-feather{display:none} .perch-app .perch-art-window{width:22%} .perch-app .perch-btn,.perch-app .perch-entry,.perch-app .perch-cat-item,.perch-app .perch-graph-item{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere} .perch-app .perch-star{height:min(52vh,400px);min-height:220px} .perch-app .perch-rel-side{flex-basis:100%}}' +
-      '.perch-app .perch-set-group{margin:14px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-set-h{font-size:18px;margin:0 0 8px;font-weight:500;color:#FFDA9E} .perch-app .perch-set-field{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0} .perch-app .perch-set-label{min-width:150px;color:#C1D6E1;font-size:13px} .perch-app .perch-set-in{font:inherit;flex:1 1 180px;min-width:0;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid rgba(255,218,158,.35);border-radius:8px;background:#081729;color:#FFF3DC} .perch-app .perch-set-ro{margin:4px 0;color:#C1D6E1;font-size:13px;overflow-wrap:anywhere} .perch-app .perch-set-ok{color:#BCE6DD;font-size:13px} .perch-app .perch-set-item{margin:10px 0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px;overflow-wrap:anywhere} .perch-app .perch-set-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-set-link{color:#FFDA9E}' +
+      '.perch-app .perch-set-group{margin:14px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-set-h{font-size:18px;margin:0 0 8px;font-weight:500;color:#FFDA9E} .perch-app .perch-set-field{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0} .perch-app .perch-set-label{min-width:150px;color:#C1D6E1;font-size:13px} .perch-app .perch-set-in{font:inherit;flex:1 1 180px;min-width:0;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid rgba(255,218,158,.35);border-radius:8px;background:#081729;color:#FFF3DC} .perch-app .perch-set-ro{margin:4px 0;color:#C1D6E1;font-size:13px;overflow-wrap:anywhere} .perch-app .perch-set-ok{color:#BCE6DD;font-size:13px} .perch-app .perch-set-item{margin:10px 0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px;overflow-wrap:anywhere} .perch-app .perch-set-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-set-link{color:#FFDA9E} .perch-app .perch-set-qr{display:block;width:220px;height:220px;margin:8px 0;padding:8px;background:#fff;border-radius:8px} .perch-app .perch-set-review{margin:10px 0;padding-top:10px;border-top:1px solid rgba(255,218,158,.2)} .perch-app .perch-set-review-status{color:#BCE6DD}' +
       '@media (max-width:600px){.perch-app .perch-set-label{min-width:0;flex-basis:100%} .perch-app .perch-set-in{flex-basis:100%}}' +
       ' .perch-app .perch-notes-sec{margin:14px 0} .perch-app .perch-notes-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-notes-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-notes-item{margin:0 0 12px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-notes-ts{color:#C1D6E1;font-size:12px;margin:0 0 4px} .perch-app .perch-notes-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-notes-src{color:#C1D6E1;font-size:12px;margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-notes-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}' +
       '@media (max-width:600px){.perch-app .perch-notes-item{padding:10px 12px} .perch-app .perch-notes-act .perch-btn{flex:1 1 auto;margin-top:0}}' +
@@ -1655,7 +1655,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'lt-control' }, field(f), h('span', { className: 'lt-unit' }, '至'), field(nf)));
     }
     function SettingsView(props) {
-      const alive = useRef(true), seq = useRef(0), assetTimer = useRef(null), assetPolls = useRef(0), lcTimer = useRef(null), lcPolls = useRef(0);
+      const alive = useRef(true), seq = useRef(0), assetTimer = useRef(null), assetPolls = useRef(0), lcTimer = useRef(null), lcPolls = useRef(0), reviewTimer = useRef(null), reviewPolls = useRef(0), loginTimer = useRef(null), loginPolls = useRef(0);
       const [st, setSt] = useState({ busy: true }), [form, setForm] = useState({}), [sec, setSec] = useState({}), [imp, setImp] = useState({ scope: 'owner' }), [saving, setSaving] = useState('');
       const put = (k, v) => setSec((s) => Object.assign({}, s, { [k]: v }));
       const patch = (k, p) => setSec((s) => Object.assign({}, s, { [k]: Object.assign({}, s[k] && typeof s[k] === 'object' ? s[k] : {}, p) }));
@@ -1664,6 +1664,7 @@ window.__ModuleLoader__.load({
       const ld = (p, k, pick) => { const mine = seq.current; getJson(p).then((d) => { if (!alive.current || seq.current !== mine) return; if (deniedOf(d)) { denySt(); return; } put(k, d && d.ok === true ? pick(d) : { fail: true }); }); };
       const impMsg = (m) => setImp((s) => Object.assign({}, s, { msg: m }));
       const change = (k, v) => setForm((f) => Object.assign({}, f, { [k]: v }));
+      function loginClearTimer() { if (loginTimer.current !== null) { clearTimeout(loginTimer.current); loginTimer.current = null; } }
       function loadLogin() {
         const mine = seq.current;
         getJson('/perch/api/login/status').then((d) => {
@@ -1671,7 +1672,21 @@ window.__ModuleLoader__.load({
           if (deniedOf(d)) { denySt(); return; }
           if (!d || d.ok !== true) { put('login', { fail: true }); return; }
           const b = d.bilibili && typeof d.bilibili === 'object' ? d.bilibili : {}, y = d.douyin && typeof d.douyin === 'object' ? d.douyin : {};
-          setSec((s) => { const o = s.login && typeof s.login === 'object' ? s.login : {}; return Object.assign({}, s, { login: { fail: false, bili: { state: typeof b.state === 'string' ? b.state : 'idle', loggedIn: b.loggedIn === true }, douyin: { loggedIn: y.loggedIn === true }, url: typeof o.url === 'string' ? o.url : '', key: typeof o.key === 'string' ? o.key : '', msg: typeof o.msg === 'string' ? o.msg : '' } }); });
+          setSec((s) => { const o = s.login && typeof s.login === 'object' ? s.login : {}; const loggedB = b.loggedIn === true; return Object.assign({}, s, { login: { fail: false, bili: { state: typeof b.state === 'string' ? b.state : 'idle', loggedIn: loggedB }, douyin: { loggedIn: y.loggedIn === true }, url: loggedB ? '' : (typeof o.url === 'string' ? o.url : ''), key: loggedB ? '' : (typeof o.key === 'string' ? o.key : ''), svg: loggedB ? '' : (typeof o.svg === 'string' ? o.svg : ''), msg: typeof o.msg === 'string' ? o.msg : '' } }); });
+        });
+      }
+      function pollLogin() {
+        if (!alive.current || loginPolls.current >= 90) return;
+        loginPolls.current += 1;
+        const mine = seq.current;
+        getJson('/perch/api/login/status').then((d) => {
+          if (!alive.current || seq.current !== mine) return;
+          if (deniedOf(d)) { denySt(); return; }
+          if (!d || d.ok !== true) return;
+          const b = d.bilibili && typeof d.bilibili === 'object' ? d.bilibili : {}, y = d.douyin && typeof d.douyin === 'object' ? d.douyin : {};
+          const loggedB = b.loggedIn === true;
+          setSec((s) => { const o = s.login && typeof s.login === 'object' ? s.login : {}; return Object.assign({}, s, { login: { fail: false, bili: { state: typeof b.state === 'string' ? b.state : 'idle', loggedIn: loggedB }, douyin: { loggedIn: y.loggedIn === true }, url: loggedB ? '' : (typeof o.url === 'string' ? o.url : ''), key: loggedB ? '' : (typeof o.key === 'string' ? o.key : ''), svg: loggedB ? '' : (typeof o.svg === 'string' ? o.svg : ''), msg: loggedB ? '' : (typeof o.msg === 'string' ? o.msg : '') } }); });
+          if (!loggedB && alive.current) { loginTimer.current = setTimeout(() => { loginTimer.current = null; pollLogin(); }, 2000); }
         });
       }
       function loadStickers() { ld('/perch/api/stickers', 'stickers', (d) => Array.isArray(d.items) ? { items: d.items, rules: d.rules && typeof d.rules === 'object' ? d.rules : {} } : { fail: true }); }
@@ -1703,6 +1718,18 @@ window.__ModuleLoader__.load({
           else patch('data', { busy: false, msg: '没备份成，稍后再试' });
         });
       }
+      function rotateNow() {
+        if (sec.rotate && sec.rotate.busy === true) return;
+        patch('rotate', { busy: true, msg: '' });
+        postJson('/perch/api/rotate', {}).then((r) => {
+          if (!alive.current) return;
+          if (deniedOf(r)) { denySt(); return; }
+          if (r && r.ok === true && r.rotated === true) patch('rotate', { busy: false, msg: '已换到新会话；旧会话已归档，不会删除。' });
+          else if (r && r.ok === true && r.deferred === 'drain') patch('rotate', { busy: false, msg: '这一轮还在跑；等这一轮结束会自动换房。' });
+          else if (r && r.ok === true) patch('rotate', { busy: false, msg: '现在没到换房的时候。' });
+          else patch('rotate', { busy: false, msg: '这次没换成功，稍后再试。' });
+        });
+      }
       function loadMigration() {
         const mine = seq.current;
         getJson('/perch/api/migrate').then((d) => {
@@ -1727,7 +1754,7 @@ window.__ModuleLoader__.load({
             loadMigration();
           } else {
             const why = r && typeof r.reason === 'string' ? r.reason : '';
-            const text = why === 'bad-lines-unconfirmed' ? '坏行还没确认丢弃' : why === 'unsupported-types' ? '有旧事件类型还没对好，先停下来看清单' : why === 'selfcheck-failed' ? '本机核对没过，旧账没动' : '这次没迁成，旧账没动，稍后再试';
+            const text = why === 'migration-recovery-required' || why === 'rollback-recovery-required' ? '磁盘操作中断，先保留现有文件，不要重复迁移。' : why === 'migration-legacy-view-write-failed' ? '旧判断参考没有写成，迁移没有完成。' : why === 'bad-lines-unconfirmed' ? '坏行还没确认丢弃' : why === 'unsupported-types' ? '有旧事件类型还没对好，先停下来看清单' : why === 'selfcheck-failed' ? '本机核对没过，旧账没动' : '这次没迁成，旧账没动，稍后再试';
             patch('migration', { busy: false, msg: text });
           }
         });
@@ -1740,7 +1767,78 @@ window.__ModuleLoader__.load({
           if (!alive.current) return;
           if (deniedOf(r)) { denySt(); return; }
           if (r && r.ok === true) { put('migration', Object.assign({}, m, { busy: false, msg: '已经退回旧账本。' })); loadMigration(); }
-          else patch('migration', { busy: false, msg: r && r.reason === 'new-events-exist' ? '新账本里已经有新写的内容，只能向前，不能退回。' : '没退回成，稍后再试' });
+          else {
+            const why = r && r.reason;
+            const msg = why === 'new-events-exist' ? '新账本里已经有新写的内容，只能向前，不能退回。'
+              : why === 'rollback-journal-missing' ? '这次迁移没有完整的回退记录，未改动文件。'
+              : why === 'migration-files-changed' ? '迁移后的文件有改动，已停止退回，避免覆盖改动。'
+              : why === 'rollback-recovery-required' ? '退回中断，先保留现有文件，不要重复操作。' : '没退回成，稍后再试';
+            patch('migration', { busy: false, msg });
+          }
+        });
+      }
+      function putReviewRv(rv) {
+        if (!rv || typeof rv !== 'object') return;
+        setSec((s) => { const m = s.migration && typeof s.migration === 'object' ? s.migration : {}; return Object.assign({}, s, { migration: Object.assign({}, m, { legacyReview: rv }) }); });
+      }
+      function pollReview() {
+        if (!alive.current || reviewPolls.current >= 7200) return;
+        reviewPolls.current += 1;
+        getJson('/perch/api/migrate?review=1').then((d) => {
+          if (!alive.current) return;
+          if (deniedOf(d)) { denySt(); return; }
+          if (!d || d.ok !== true || !d.legacyReview || typeof d.legacyReview !== 'object') { patch('review', { msg: '续批状态没读出来，稍后再试' }); return; }
+          setSec((s) => {
+            const m = s.migration && typeof s.migration === 'object' ? s.migration : {}, rv = s.review && typeof s.review === 'object' ? s.review : {};
+            const prev = m.legacyReview && typeof m.legacyReview === 'object' ? m.legacyReview : {};
+            const next = d.legacyReview;
+            const merged = Object.assign({}, prev, next, { sessions: Array.isArray(next.sessions) && next.sessions.length > 0 ? next.sessions : (Array.isArray(prev.sessions) ? prev.sessions : []) });
+            return Object.assign({}, s, { migration: Object.assign({}, m, { legacyReview: merged }), review: Object.assign({}, rv, { msg: '' }) });
+          });
+          if (d.legacyReview.status === 'running' && alive.current) reviewTimer.current = setTimeout(() => { reviewTimer.current = null; pollReview(); }, 2000);
+        });
+      }
+      function reviewStart() {
+        const m = sec.migration && typeof sec.migration === 'object' ? sec.migration : {};
+        const rv = m.legacyReview && typeof m.legacyReview === 'object' ? m.legacyReview : {};
+        const sessions = Array.isArray(rv.sessions) ? rv.sessions : [];
+        const stored = sec.review && typeof sec.review === 'object' && typeof sec.review.sel === 'string' ? sec.review.sel : '';
+        const sid = stored !== '' && sessions.some((s) => s && s.id === stored) ? stored : (sessions[0] && typeof sessions[0].id === 'string' ? sessions[0].id : '');
+        if (sid === '') { patch('review', { msg: '还没有绑定「跟她说话」的会话，先完成绑定' }); return; }
+        patch('review', { busy: true, sel: sid, msg: '' });
+        postJson('/perch/api/migrate', { action: 'legacy-review/start', sessionId: sid }).then((r) => {
+          if (!alive.current) return;
+          if (deniedOf(r)) { denySt(); return; }
+          if (r && r.ok === true && r.legacyReview && typeof r.legacyReview === 'object') {
+            patch('review', { busy: false, msg: '' });
+            putReviewRv(r.legacyReview);
+            if (r.legacyReview.status === 'running') {
+              reviewPolls.current = 0;
+              if (reviewTimer.current !== null) { clearTimeout(reviewTimer.current); reviewTimer.current = null; }
+              reviewTimer.current = setTimeout(() => { reviewTimer.current = null; pollReview(); }, 1500);
+            }
+            return;
+          }
+          if (r && r.legacyReview && typeof r.legacyReview === 'object') putReviewRv(r.legacyReview);
+          const why = r && typeof r.reason === 'string' ? r.reason : '';
+          const msg = why === 'already-running' ? '已经在自动续批了' : why === 'no-bound' ? '还没有绑定「跟她说话」的会话' : why === 'not-bound' ? '只能送进「跟她说话」的会话' : why === 'no-legacy-view' ? '还没找到旧判断参考件，先完成迁移' : '没开始成，稍后再试';
+          patch('review', { busy: false, msg });
+        });
+      }
+      function reviewStop() {
+        patch('review', { busy: true, msg: '' });
+        postJson('/perch/api/migrate', { action: 'legacy-review/stop' }).then((r) => {
+          if (!alive.current) return;
+          if (deniedOf(r)) { denySt(); return; }
+          if (r && r.ok === true && r.legacyReview && typeof r.legacyReview === 'object') {
+            patch('review', { busy: false, msg: '' });
+            putReviewRv(r.legacyReview);
+            if (r.legacyReview.status === 'running') {
+              if (reviewTimer.current === null) reviewTimer.current = setTimeout(() => { reviewTimer.current = null; pollReview(); }, 1500);
+            } else reviewPolls.current = 7200;
+            return;
+          }
+          patch('review', { busy: false, msg: '没停下成，稍后再试' });
         });
       }
       function lcPatch(p) { setSec((s) => Object.assign({}, s, { lc: Object.assign({}, s.lc && typeof s.lc === 'object' ? s.lc : {}, p) })); }
@@ -1818,62 +1916,6 @@ window.__ModuleLoader__.load({
           lcTimer.current = setTimeout(() => { lcTimer.current = null; lcPoll(outOp, action); }, 300);
         }).catch(() => { if (alive.current) lcPatch({ step: 'failed', busy: false, msg: '没开始成，稍后再试。' }); });
       }
-      function splitIds(v) { return String(v == null ? '' : v).split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean); }
-      function loadOwnerAlias() {
-        const mine = seq.current;
-        getJson('/perch/api/owner-alias').then((d) => {
-          if (!alive.current || seq.current !== mine) return;
-          if (deniedOf(d)) { denySt(); return; }
-          if (d && d.ok === true) {
-            setSec((s) => { const old = s.oa && typeof s.oa === 'object' ? s.oa : {}; return Object.assign({}, s, { oa: { aliases: d.aliases && typeof d.aliases === 'object' ? d.aliases : {}, proposals: Array.isArray(d.proposals) ? d.proposals : [], corrections: Array.isArray(d.corrections) ? d.corrections : [], fail: false, busy: old.busy === true, msg: typeof old.msg === 'string' ? old.msg : '' } }); });
-          } else put('oa', Object.assign({}, sec.oa && typeof sec.oa === 'object' ? sec.oa : {}, { fail: true }));
-        });
-      }
-      function oaSet(k, v) { setSec((s) => Object.assign({}, s, { oaForm: Object.assign({}, s.oaForm && typeof s.oaForm === 'object' ? s.oaForm : {}, { [k]: v }) })); }
-      function ownerAliasSubmit(op) {
-        const oa = sec.oa && typeof sec.oa === 'object' ? sec.oa : {}, f = sec.oaForm && typeof sec.oaForm === 'object' ? sec.oaForm : {};
-        if (oa.busy === true) return;
-        const alias = typeof f.alias === 'string' ? f.alias.trim() : '', canonical = typeof f.canonical === 'string' ? f.canonical.trim() : '', refs = splitIds(f.refs);
-        if (alias === '') { patch('oa', { msg: '先填别名' }); return; }
-        if (op === 'confirm' && canonical === '') { patch('oa', { msg: '确认别名要填规范名' }); return; }
-        if (refs.length === 0) { patch('oa', { msg: '要填原文编号（至少一条依据）' }); return; }
-        const body = op === 'confirm' ? { op: 'confirm', alias, canonical, input_refs: refs } : { op: 'reject', alias, input_refs: refs };
-        patch('oa', { busy: true, msg: '' });
-        postJson('/perch/api/owner-alias', body).then((r) => {
-          if (!alive.current) return;
-          if (deniedOf(r)) { denySt(); return; }
-          if (r && r.ok === true) { patch('oa', { busy: false, msg: op === 'confirm' ? '已确认别名' : '已拒绝别名' }); loadOwnerAlias(); }
-          else {
-            const why = r && r.reason;
-            patch('oa', { busy: false, msg: why === 'bad-refs' ? '原文编号对不上，请换一条能看到的原文' : why === 'bad-proposal' ? '这条别名依据不够，先看看原文' : why === 'bad-canonical' ? '规范名不能和别名一样' : '没改成，稍后再试' });
-          }
-        });
-      }
-      function amSet(k, v) { setSec((s) => Object.assign({}, s, { amForm: Object.assign({}, s.amForm && typeof s.amForm === 'object' ? s.amForm : {}, { [k]: v }), am: Object.assign({}, s.am && typeof s.am === 'object' ? s.am : {}, { confirm: false, msg: '' }) })); }
-      function ownerAmendSubmit() {
-        const am = sec.am && typeof sec.am === 'object' ? sec.am : {}, f = sec.amForm && typeof sec.amForm === 'object' ? sec.amForm : {};
-        if (am.busy === true) return;
-        const targetSeq = Number(f.targetSeq);
-        if (!Number.isInteger(targetSeq) || targetSeq < 1) { patch('am', { msg: '先填要更正的编号（从 1 开始）' }); return; }
-        const patchObj = {};
-        if (typeof f.body === 'string' && f.body.trim() !== '') patchObj.body = f.body;
-        if (typeof f.tags === 'string' && f.tags.trim() !== '') patchObj.tags = f.tags.split(/[,，\n]+/).map((x) => x.trim()).filter(Boolean);
-        if (typeof f.refs === 'string' && f.refs.trim() !== '') patchObj.refs = splitIds(f.refs);
-        if (Object.keys(patchObj).length === 0) { patch('am', { msg: '至少改一项：正文、标签或依据编号' }); return; }
-        const reason = typeof f.reason === 'string' ? f.reason.trim() : '';
-        if (reason === '') { patch('am', { msg: '请写明更正缘由' }); return; }
-        if (am.confirm !== true) { patch('am', { confirm: true, msg: '再点一次确认：只追加一条更正记录，原记录不会改。' }); return; }
-        patch('am', { busy: true, msg: '' });
-        postJson('/perch/api/owner-amend', { targetSeq, patch: patchObj, reason, confirm: true }).then((r) => {
-          if (!alive.current) return;
-          if (deniedOf(r)) { denySt(); return; }
-          if (r && r.ok === true) patch('am', { busy: false, confirm: false, msg: '已追加更正记录' + (r.correction && Number.isInteger(r.correction.seq) ? '（新条目 #' + r.correction.seq + '）' : '') });
-          else {
-            const why = r && r.reason;
-            patch('am', { busy: false, confirm: false, msg: why === 'confirm-required' ? '需要二次确认' : why === 'reason-required' ? '请写明更正缘由' : why === 'bad-patch' ? '要改的内容不符合要求' : why === 'bad-target' ? '要更正的编号不对' : '没更正成，稍后再试' });
-          }
-        });
-      }
       function pollAssets() {
         if (!alive.current || assetPolls.current >= 600) { patch('assets', { actionMessage: '准备仍在进行，可稍后重新打开本页查看状态' }); return; }
         assetPolls.current += 1;
@@ -1887,9 +1929,26 @@ window.__ModuleLoader__.load({
           else if (phase === 'failed') patch('assets', { actionMessage: 'ASR 准备失败，检查网络或空间后可重试' });
         });
       }
-      function biliBegin() { postJson('/perch/api/login/bilibili/begin', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'pending', loggedIn: false }, url: typeof r.url === 'string' ? r.url : '', key: typeof r.key === 'string' ? r.key : '', msg: '' }); else patch('login', { msg: '扫码没开始，稍后再试' }); }); }
-      function biliCancel() { postJson('/perch/api/login/bilibili/cancel', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: false }, url: '', key: '', msg: '' }); else patch('login', { msg: '没取消成，稍后再试' }); }); }
+      function biliBegin() { loginClearTimer(); loginPolls.current = 0; postJson('/perch/api/login/bilibili/begin', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) { patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'pending', loggedIn: false }, url: typeof r.url === 'string' ? r.url : '', key: typeof r.key === 'string' ? r.key : '', svg: typeof r.svg === 'string' ? r.svg : '', msg: '' }); if (alive.current) loginTimer.current = setTimeout(() => { loginTimer.current = null; pollLogin(); }, 1500); } else patch('login', { msg: '扫码没开始，稍后再试' }); }); }
+      function biliCancel() { loginClearTimer(); postJson('/perch/api/login/bilibili/cancel', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: false }, url: '', key: '', svg: '', msg: '' }); else patch('login', { msg: '没取消成，稍后再试' }); }); }
       function douyinOpen() { postJson('/perch/api/login/douyin/open', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) { patch('login', { msg: '已在默认浏览器打开，完成后刷新' }); loadLogin(); } else patch('login', { msg: '没打开浏览器，稍后再试' }); }); }
+      function worldPush(source) {
+        const cur = sec.worldPush && typeof sec.worldPush === 'object' ? sec.worldPush : {};
+        if (typeof cur.busy === 'string' && cur.busy !== '') return;
+        patch('worldPush', { busy: source, msg: '' });
+        postJson('/perch/api/world/push', { source }).then((r) => {
+          if (!alive.current) return;
+          if (deniedOf(r)) { denySt(); return; }
+          if (r && r.ok === true) {
+            const name = source === 'bilibili' ? 'B 站' : '抖音';
+            patch('worldPush', { busy: '', msg: '已把 ' + String(Number(r.items) || 0) + ' 条' + name + '内容推给她看（不占今天次数）。' });
+            return;
+          }
+          const reason = r && typeof r.reason === 'string' ? r.reason : '';
+          const msgs = { busy: '她正在忙，等这一轮结束再推。', 'no-agent': '她现在不在线，先打开「跟她说话」再推。', 'no-binding': '还没有绑定「跟她说话」的会话。', 'world-off': '上网总闸关着，先打开总闸。', 'capability-off': '当前环境不能上网。', 'collect-failed': '这次没取到内容，稍后再试。', 'no-safe-titles': '取到的内容都被过滤了，没推。', io: '写账本失败，稍后再试。' };
+          patch('worldPush', { busy: '', msg: msgs[reason] || '这次没推成，稍后再试。' });
+        });
+      }
       function stickerDel(id) { postJson('/perch/api/stickers/delete', { id }).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) loadStickers(); else put('stkErr', '没删成，稍后再试'); }); }
       function stickerFile(e) {
         const file = e && e.target && e.target.files && e.target.files[0]; if (!file) return;
@@ -1918,6 +1977,7 @@ window.__ModuleLoader__.load({
           if (r && r.ok === true && r.settings && typeof r.settings === 'object') {
             setSt((s) => Object.assign({}, s, { settings: r.settings, hasToken: r.hasAccessToken === true })); setForm((old) => Object.assign({}, old, setFormOf(st.schema, r.settings, g.id)));
             setSec((s) => Object.assign({}, s, { saved: g.id }));
+            if (g.id === 'qq') ld('/perch/api/qq-status', 'qq', (d) => d.status && typeof d.status === 'object' ? { status: d.status } : { fail: true });
             return;
           }
           const texts = [];
@@ -1941,8 +2001,8 @@ window.__ModuleLoader__.load({
         loadLogin(); ld('/perch/api/qq-status', 'qq', (d) => d.status && typeof d.status === 'object' ? { status: d.status } : { fail: true });
         ld('/perch/api/assets-status', 'assets', (d) => Array.isArray(d.items) ? { items: d.items } : { fail: true });
         ld('/perch/api/about', 'about', (d) => d.info && typeof d.info === 'object' ? { info: d.info } : { fail: true });
-        loadStickers(); loadMigration(); loadOwnerAlias();
-        return () => { alive.current = false; if (assetTimer.current !== null) { clearTimeout(assetTimer.current); assetTimer.current = null; } if (lcTimer.current !== null) { clearTimeout(lcTimer.current); lcTimer.current = null; } };
+        loadStickers(); loadMigration();
+        return () => { alive.current = false; loginClearTimer(); if (assetTimer.current !== null) { clearTimeout(assetTimer.current); assetTimer.current = null; } if (lcTimer.current !== null) { clearTimeout(lcTimer.current); lcTimer.current = null; } if (reviewTimer.current !== null) { clearTimeout(reviewTimer.current); reviewTimer.current = null; } };
       }, []);
       function loginBlock() {
         const lg = sec.login;
@@ -1951,14 +2011,21 @@ window.__ModuleLoader__.load({
         const b = lg.bili || {}, dy = lg.douyin || {}, scanning = (typeof lg.url === 'string' && lg.url !== '') || b.state === 'pending' || b.state === 'scanned';
         return h('div', { className: 'perch-set-login' },
           h('p', null, 'B 站：' + biliTextOf(b)),
+          typeof lg.svg === 'string' && lg.svg !== '' ? h('img', { className: 'perch-set-qr', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(lg.svg), alt: 'B 站登录二维码' }) : null,
           lg.url ? h('p', null, h('a', { className: 'perch-set-link', href: lg.url, target: '_blank', rel: 'noopener noreferrer' }, '打开二维码')) : null,
           typeof lg.key === 'string' && lg.key !== '' ? h('p', { className: 'perch-note' }, 'key：' + lg.key) : null,
           h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn', onClick: biliBegin }, '扫码登录'), scanning ? h('button', { type: 'button', className: 'perch-btn', onClick: biliCancel }, '取消') : null, h('button', { type: 'button', className: 'perch-btn', onClick: loadLogin }, '刷新登录状态')),
           h('p', null, '抖音：' + (dy.loggedIn === true ? '已登录' : '未登录')),
           h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn', onClick: douyinOpen }, '抖音用默认浏览器登录')),
-          lg.msg ? h('p', { className: 'perch-note' }, lg.msg) : null);
+          lg.msg ? h('p', { className: 'perch-note' }, lg.msg) : null,
+          h('div', { className: 'perch-set-world-push' },
+            h('p', { className: 'perch-note' }, '手动推流：立刻让她看一屏（不占今天看世界次数和叫醒次数）。'),
+            h('div', { className: 'perch-actions' },
+              h('button', { type: 'button', className: 'perch-btn perch-world-push-bilibili', disabled: typeof (sec.worldPush && sec.worldPush.busy) === 'string' && sec.worldPush.busy !== '', onClick: () => worldPush('bilibili') }, sec.worldPush && sec.worldPush.busy === 'bilibili' ? 'B 站推流中…' : 'B 站推流'),
+              h('button', { type: 'button', className: 'perch-btn perch-world-push-douyin', disabled: typeof (sec.worldPush && sec.worldPush.busy) === 'string' && sec.worldPush.busy !== '', onClick: () => worldPush('douyin') }, sec.worldPush && sec.worldPush.busy === 'douyin' ? '抖音推流中…' : '抖音推流')),
+            sec.worldPush && typeof sec.worldPush.msg === 'string' && sec.worldPush.msg !== '' ? h('p', { className: 'perch-note perch-set-world-push-msg', role: 'status' }, sec.worldPush.msg) : null));
       }
-      function qqBlock() { const q = sec.qq; if (!q) return note('正在读 QQ 状态…'); if (q.fail) return fail(); const s = q.status || {}; return h('div', { className: 'perch-set-qq' }, note('QQ 桥的地址、令牌与是否启用由宿主插件配置（config.qq）管理，这里只显示连接状态；当前请勿在本页更改桥配置。'), SET_QQ.map(([k, l]) => h('p', { key: k, className: 'perch-note' }, l + '：' + (s[k] === true ? '是' : '否')))); }
+      function qqBlock() { const q = sec.qq; if (!q) return note('正在读 QQ 状态…'); if (q.fail) return fail(); const s = q.status || {}; return h('div', { className: 'perch-set-qq' }, note('QQ 桥连接状态（修改上面的配置并保存后会自动重连）'), SET_QQ.map(([k, l]) => h('p', { key: k, className: 'perch-note' }, l + '：' + (s[k] === true ? '是' : '否')))); }
       function stickersBlock() {
         const sk = sec.stickers; let body;
         if (!sk) body = note('正在读表情库…');
@@ -2068,50 +2135,30 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'perch-btn perch-life-status', onClick: () => lcPoll(lc.opId, mode) }, '查看状态'),
             step === 'failed' ? h('button', { type: 'button', className: 'perch-btn perch-life-retry', disabled: busy, onClick: () => lcPrepare(mode) }, '重新准备') : null) : null);
       }
-      function ownerAliasBlock() {
-        const oa = sec.oa && typeof sec.oa === 'object' ? sec.oa : null, f = sec.oaForm && typeof sec.oaForm === 'object' ? sec.oaForm : {};
-        if (!oa) return h('div', { className: 'perch-set-extra perch-owner-alias' }, note('正在读别名…'));
-        if (oa.fail) return h('div', { className: 'perch-set-extra perch-owner-alias' }, fail());
-        const aliasRows = Object.keys(oa.aliases || {}).map((a) => h('li', { key: 'alias-' + a, className: 'perch-set-item' }, String(a) + ' → ' + String(oa.aliases[a])));
-        const propRows = (oa.proposals || []).slice(-10).reverse().map((p) => {
-          let parsed = {}; try { parsed = JSON.parse(typeof p.body === 'string' ? p.body : '{}'); } catch { parsed = {}; }
-          const label = (p.type === 'entity-alias-confirmed' ? '已确认' : p.type === 'entity-alias-rejected' ? '已拒绝' : '提案') + ' #' + String(p.seq) + '：' + String(parsed.alias || '') + (parsed.canonical ? ' → ' + String(parsed.canonical) : '');
-          return h('li', { key: String(p.id), className: 'perch-set-item perch-owner-alias-prop' }, label,
-            h('button', { type: 'button', className: 'perch-btn perch-owner-alias-use', onClick: () => setSec((s) => Object.assign({}, s, { oaForm: { alias: typeof parsed.alias === 'string' ? parsed.alias : '', canonical: typeof parsed.canonical === 'string' ? parsed.canonical : '', refs: Array.isArray(p.refs) ? p.refs.join(', ') : '' } })) }, '带入表单'));
-        });
-        const corrRows = (oa.corrections || []).slice(-5).reverse().map((c) => h('li', { key: String(c.id), className: 'perch-set-item' }, '索引纠错 #' + String(c.seq) + '：' + String(c.body || '')));
-        const fld = (label, node) => h('label', { className: 'perch-set-field' }, h('span', { className: 'perch-set-label' }, label), node);
-        return h('div', { className: 'perch-set-extra perch-owner-alias' },
-          h('p', { className: 'perch-set-label' }, '别名确认'),
-          note('把叫过的叫法对到规范名；只追加一条纠错记录，旧记录不动。'),
-          aliasRows.length > 0 ? h('ul', { className: 'perch-set-list perch-owner-alias-table' }, aliasRows) : note('还没有生效别名'),
-          propRows.length > 0 ? h('ul', { className: 'perch-set-list perch-owner-alias-props' }, propRows) : null,
-          corrRows.length > 0 ? h('ul', { className: 'perch-set-list perch-owner-alias-corrections' }, corrRows) : null,
-          h('div', { className: 'perch-set-import' },
-            fld('别名', h('input', { type: 'text', name: 'owner-alias.alias', className: 'perch-set-in', value: typeof f.alias === 'string' ? f.alias : '', placeholder: '别人怎么叫的', onChange: (e) => oaSet('alias', e && e.target ? e.target.value : '') })),
-            fld('规范名', h('input', { type: 'text', name: 'owner-alias.canonical', className: 'perch-set-in', value: typeof f.canonical === 'string' ? f.canonical : '', placeholder: '确认时填，规范到哪一位', onChange: (e) => oaSet('canonical', e && e.target ? e.target.value : '') })),
-            fld('原文编号', h('input', { type: 'text', name: 'owner-alias.refs', className: 'perch-set-in', value: typeof f.refs === 'string' ? f.refs : '', placeholder: '至少一条，逗号分隔', onChange: (e) => oaSet('refs', e && e.target ? e.target.value : '') }))),
+      function legacyReviewBlock() {
+        const m = sec.migration && typeof sec.migration === 'object' ? sec.migration : null;
+        const rv = m && m.legacyReview && typeof m.legacyReview === 'object' ? m.legacyReview : null;
+        if (!rv || rv.available !== true) return null;
+        const sessions = Array.isArray(rv.sessions) ? rv.sessions : [];
+        const stored = sec.review && typeof sec.review === 'object' && typeof sec.review.sel === 'string' ? sec.review.sel : '';
+        const sel = stored !== '' && sessions.some((s) => s && s.id === stored) ? stored : (sessions[0] && typeof sessions[0].id === 'string' ? sessions[0].id : '');
+        const busy = rv.status === 'running';
+        const processed = Number(rv.processed) || 0, total = Number(rv.total) || 0, remaining = Number(rv.remaining) || 0;
+        const off = Number.isInteger(rv.offset) ? rv.offset : 0;
+        const summary = rv.done === true ? '旧判断复核：共 ' + total + ' 条，已全部处理完。' : '旧判断复核：已处理 ' + processed + ' / 共 ' + total + ' 条，剩余 ' + remaining + ' 条' + (busy ? '' : '，下一批 offset=' + off) + '。';
+        const opts = sessions.map((s) => { const id = s && typeof s.id === 'string' ? s.id : ''; if (id === '') return null; const title = typeof s.title === 'string' && s.title !== '' ? s.title : ('会话 ' + id.slice(-8)); return h('option', { key: id, value: id }, title + (s.running === true ? '（正在跑）' : '')); }).filter(Boolean);
+        const reviewBusy = sec.review && sec.review.busy === true;
+        return h('div', { className: 'perch-set-review' },
+          h('p', { className: 'perch-note' }, summary),
+          h('label', { className: 'perch-set-field' }, h('span', { className: 'perch-set-label' }, '复核会话（她本人）'),
+            opts.length > 0 ? h('select', { name: 'legacy-review.session', className: 'perch-set-in', value: sel, disabled: busy || reviewBusy, onChange: (e) => patch('review', { sel: e && e.target ? e.target.value : '', msg: '' }) }, opts)
+              : h('span', { className: 'perch-set-ro' }, '还没有绑定「跟她说话」的会话')),
+          h('p', { className: 'perch-note' }, '只把标准提示词送进「跟她说话」的会话，由她本人一条条读、一条条写（每轮最多 3 页）；只有她本人写的判断才计入复核进度，插件不替她写、不会自动认领。'),
           h('div', { className: 'perch-actions' },
-            h('button', { type: 'button', className: 'perch-btn perch-owner-alias-confirm', disabled: oa.busy === true, onClick: () => ownerAliasSubmit('confirm') }, '确认别名'),
-            h('button', { type: 'button', className: 'perch-btn perch-owner-alias-reject', disabled: oa.busy === true, onClick: () => ownerAliasSubmit('reject') }, '拒绝别名'),
-            h('button', { type: 'button', className: 'perch-btn perch-owner-alias-refresh', onClick: loadOwnerAlias }, '刷新别名')),
-          typeof oa.msg === 'string' && oa.msg !== '' ? h('p', { className: 'perch-note', role: 'status' }, oa.msg) : null);
-      }
-      function ownerAmendBlock() {
-        const am = sec.am && typeof sec.am === 'object' ? sec.am : {}, f = sec.amForm && typeof sec.amForm === 'object' ? sec.amForm : {};
-        const fld = (label, node) => h('label', { className: 'perch-set-field' }, h('span', { className: 'perch-set-label' }, label), node);
-        return h('div', { className: 'perch-set-extra perch-owner-amend' },
-          h('p', { className: 'perch-set-label' }, '记录更正'),
-          note('只追加一条更正记录；原记录一个字节不动，之后读出来按更正后的内容。'),
-          h('div', { className: 'perch-set-import' },
-            fld('要更正的编号', h('input', { type: 'number', min: 1, name: 'owner-amend.targetSeq', className: 'perch-set-in', value: typeof f.targetSeq === 'string' ? f.targetSeq : '', placeholder: '账本条目编号', onChange: (e) => amSet('targetSeq', e && e.target ? e.target.value : '') })),
-            fld('更正后的正文', h('textarea', { name: 'owner-amend.body', className: 'perch-set-in', rows: 2, value: typeof f.body === 'string' ? f.body : '', placeholder: '不改正文可留空', onChange: (e) => amSet('body', e && e.target ? e.target.value : '') })),
-            fld('标签', h('input', { type: 'text', name: 'owner-amend.tags', className: 'perch-set-in', value: typeof f.tags === 'string' ? f.tags : '', placeholder: '可选，逗号分隔', onChange: (e) => amSet('tags', e && e.target ? e.target.value : '') })),
-            fld('依据编号', h('input', { type: 'text', name: 'owner-amend.refs', className: 'perch-set-in', value: typeof f.refs === 'string' ? f.refs : '', placeholder: '可选，逗号分隔', onChange: (e) => amSet('refs', e && e.target ? e.target.value : '') })),
-            fld('更正缘由', h('input', { type: 'text', name: 'owner-amend.reason', className: 'perch-set-in', value: typeof f.reason === 'string' ? f.reason : '', placeholder: '必填', onChange: (e) => amSet('reason', e && e.target ? e.target.value : '') }))),
-          h('div', { className: 'perch-actions' },
-            h('button', { type: 'button', className: 'perch-btn perch-owner-amend-submit', disabled: am.busy === true, onClick: ownerAmendSubmit }, am.busy === true ? '正在追加…' : (am.confirm === true ? '再点一次确认更正' : '追加更正'))),
-          typeof am.msg === 'string' && am.msg !== '' ? h('p', { className: 'perch-note', role: 'status' }, am.msg) : null);
+            !busy ? h('button', { type: 'button', className: 'perch-btn perch-set-review-start', disabled: reviewBusy || opts.length === 0, onClick: reviewStart }, reviewBusy ? '正在发出…' : '开始自动续批') : null,
+            busy ? h('button', { type: 'button', className: 'perch-btn perch-set-review-stop', disabled: rv.stopping === true || reviewBusy, onClick: reviewStop }, rv.stopping === true ? '正在停止…' : '停止自动续批') : null),
+          rv.message ? h('p', { className: 'perch-note perch-review-status', role: 'status' }, rv.message) : null,
+          sec.review && typeof sec.review.msg === 'string' && sec.review.msg !== '' ? h('p', { className: 'perch-note perch-error', role: 'alert' }, sec.review.msg) : null);
       }
       function extraOf(g) {
         if (g.id === 'world') return loginBlock();
@@ -2141,9 +2188,13 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', className: 'perch-btn perch-set-dm', onClick: props.onDm }, '主动查阅私聊')),
             m && typeof m.msg === 'string' && m.msg !== '' ? h('p', { className: 'perch-note', role: 'status' }, m.msg) : null,
             sec.data && typeof sec.data.msg === 'string' && sec.data.msg !== '' ? h('p', { className: 'perch-note', role: 'status' }, sec.data.msg) : null,
+            h('div', { className: 'perch-set-rotate-wrap' },
+              note('换房：新开一个「跟她说话」的会话，带上近来的记忆；旧会话归档不删除。'),
+              h('div', { className: 'perch-actions' },
+                h('button', { type: 'button', className: 'perch-btn perch-set-rotate', disabled: sec.rotate && sec.rotate.busy === true, onClick: rotateNow }, sec.rotate && sec.rotate.busy === true ? '正在换房…' : '现在换房')),
+              sec.rotate && typeof sec.rotate.msg === 'string' && sec.rotate.msg !== '' ? h('p', { className: 'perch-note', role: 'status' }, sec.rotate.msg) : null),
             lifecycleBlock(),
-            ownerAliasBlock(),
-            ownerAmendBlock());
+            legacyReviewBlock());
         }
         if (g.id === 'assets') return assetsBlock();
         if (g.id === 'other') return otherBlock();
@@ -2163,8 +2214,6 @@ window.__ModuleLoader__.load({
           const meta = SET_META[g.id] || [two(gi + 1), ''], fs = Array.isArray(g.fields) ? g.fields : [], fnodes = [], open = (x) => x && x.fixed !== true && x.readOnly !== true && x.secret !== true;
           for (let fi = 0; fi < fs.length; fi += 1) {
             const f = fs[fi], nf = fs[fi + 1];
-            // QQ 桥地址/令牌由宿主的 config.qq（wsUrl/accessToken/enabled）管理；设置页里这两个历史字段是死设置，隐藏不再提供编辑，避免两套配置打架。
-            if (g.id === 'qq' && f && (f.key === 'bridgeUrl' || f.key === 'accessToken')) continue;
             if (open(f) && open(nf) && f.type === 'hhmm' && nf.type === 'hhmm' && typeof f.label === 'string' && typeof nf.label === 'string') {
               const base = f.label.replace(/(开始|起始)$/, '');
               if (base !== f.label && base !== '' && nf.label.indexOf(base) === 0) { fnodes.push(setPairNode(g, f, nf, form, change, base)); fi += 1; continue; }
@@ -2174,7 +2223,7 @@ window.__ModuleLoader__.load({
           return h('section', { key: g.id, className: 'perch-set-group perch-set-' + g.id },
             h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-set-h' }, typeof g.label === 'string' && g.label !== '' ? g.label : g.id), meta[1] ? h('p', { className: 'lt-sub' }, meta[1]) : null), h('span', { className: 'lt-group-tag' }, meta[0])),
             fnodes,
-            fs.some((f) => open(f) && !(g.id === 'qq' && f && (f.key === 'bridgeUrl' || f.key === 'accessToken'))) ? h('div', { className: 'lt-save-row' }, h('button', { type: 'button', className: 'perch-btn perch-set-save lt-primary', disabled: saving === g.id, onClick: () => saveGroup(g) }, saving === g.id ? '正在保存…' : '保存'), sec.saved === g.id ? h('span', { className: 'perch-set-ok lt-saved' }, '已保存') : null) : null,
+            fs.some((f) => open(f)) ? h('div', { className: 'lt-save-row' }, h('button', { type: 'button', className: 'perch-btn perch-set-save lt-primary', disabled: saving === g.id, onClick: () => saveGroup(g) }, saving === g.id ? '正在保存…' : '保存'), sec.saved === g.id ? h('span', { className: 'perch-set-ok lt-saved' }, '已保存') : null) : null,
             err ? h('p', { className: 'perch-note perch-error lt-err', role: 'alert' }, err) : null, extraOf(g));
         });
       }

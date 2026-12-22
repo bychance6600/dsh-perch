@@ -1,6 +1,6 @@
 /** 集成层 · 她的家/会话 bootstrap + session 绑定（core-228）：锚= session id，只读 <root>/rooms/rooms.json 的 active 行（'perch-main'）；工作区独立于数据根（<root>-workbench）；写盘沿 roomtx bind/swap（CAS+epoch）；永不抛，失败返回 {ok:false,why}。 */
 import fs from 'node:fs'; import path from 'node:path';
-import { createRoomStore } from './roomtx.js';
+import { createRoomStore, planRecover } from './roomtx.js';
 import { beginRoomRotation, finishRoomRotation } from './roomwire.js';
 
 export const HER_SCOPE = 'perch-main';
@@ -115,7 +115,12 @@ export function ensureTalkSession(opts = {}) {
   try {
     const key = str(opts.root) ? pathKey(opts.root) : '';
     if (!key) return Promise.resolve({ ok: false, why: 'no-root' });
-    if (inflight.has(key)) return inflight.get(key);
+    if (inflight.has(key)) {
+      const prev = inflight.get(key);
+      // 强制换房必须等上一次 ensure/换房收尾后再按最新绑定做，不能复用旧 promise 的结果。
+      if (opts && opts.forceRotate === true) return prev.then(() => ensureTalkSession(opts), () => ensureTalkSession(opts));
+      return prev;
+    }
     const p = ensureTalkOnce(opts).catch(() => ({ ok: false, why: 'failed' })).finally(() => { inflight.delete(key); });
     inflight.set(key, p);
     return p;
@@ -128,19 +133,25 @@ const writeJson = (file, p) => { try { const t = file + '.tmp-' + process.pid; f
 const rebindFallback = new Map();
 const delJson = (file) => { try { fs.unlinkSync(file); } catch { /* 无 */ } };
 
-async function ensureTalkOnce({ workspaceRegistry, sessionController, root, title = HER_SESSION_TITLE, rotation, ledgerFile } = {}) {
+async function ensureTalkOnce({ workspaceRegistry, sessionController, root, title = HER_SESSION_TITLE, rotation, ledgerFile, forceRotate = false } = {}) {
   if (!workspaceRegistry || typeof workspaceRegistry.create !== 'function') return { ok: false, why: 'no-workspace-registry', dir: herWorkspaceDir(root) };
   if (!sessionController || typeof sessionController.create !== 'function') return { ok: false, why: 'no-session-controller' };
   if (typeof sessionController.rename !== 'function') return { ok: false, why: 'no-session-rename' }; // 缺失 rename → 不 create（会话/工作区都不建）
   const ws = await ensureHerWorkspace({ workspaceRegistry, root });
   if (ws.ok !== true) return ws;
   const store = createRoomStore({ root }), wsId = ws.workspaceId;
+  // 启动/挂载恢复：把超时未完成的 provisioning/retiring 推进到一致状态（无 active 的 provisioning 恢复成 active）。
+  try {
+    const rows0 = store.table();
+    const rp = planRecover({ rows: rows0, now: Date.now() });
+    if (rp && rp.ok === true && rp.recover.length > 0) await store.recover();
+  } catch { /* 恢复失败不拦 ensure */ }
   const active = store.table().find((x) => isObj(x) && x.scope === HER_SCOPE && x.state === 'active');
   const fbKey = pathKey(root); if (ws.created && active && writeJson(rebindFile(root), { scope: HER_SCOPE, workspaceId: wsId, oldSessionId: active.sessionId, oldEpoch: active.epoch }) !== true) rebindFallback.set(fbKey, { workspaceId: wsId, oldSessionId: active.sessionId, oldEpoch: active.epoch }); // 写失败内存兜底（带旧绑定版本）
   const rb = readJson(rebindFile(root)); const rbStale = !!(rb && active && (rb.oldSessionId === undefined || rb.oldSessionId !== active.sessionId || (rb.oldEpoch !== undefined && String(rb.oldEpoch) !== String(active.epoch)))); if (rbStale) delJson(rebindFile(root));
   const fb = rebindFallback.get(fbKey); const fbStale = !!(fb && active && (fb.oldSessionId !== active.sessionId || String(fb.oldEpoch) !== String(active.epoch))); if (fbStale) rebindFallback.delete(fbKey);
   const forceRebind = !!(fb && !fbStale) || !!(rb && !rbStale && (rb.workspaceId === wsId || rb.scope === HER_SCOPE));
-  if (active && !ws.created && !forceRebind && str(active.sessionId) && await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, workspace: ws.workspace, sessionId: active.sessionId })) { delJson(pendFile(root)); return { ok: true, workspaceId: wsId, sessionId: active.sessionId, reused: true }; }
+  if (!forceRotate && active && !ws.created && !forceRebind && str(active.sessionId) && await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, workspace: ws.workspace, sessionId: active.sessionId })) { delJson(pendFile(root)); return { ok: true, workspaceId: wsId, sessionId: active.sessionId, reused: true }; }
   let pend = readJson(pendFile(root)); if (!(pend && str(pend.sessionId))) pend = null;
   if (pend && (ws.created || pend.scope !== HER_SCOPE || pend.workspaceId !== wsId)) { delJson(pendFile(root)); pend = null; } // 归属不符/新工作区：清掉、不用旧 session
   if (pend && !(await sessionAlive({ sessionController, workspaceRegistry, workspaceId: wsId, workspace: ws.workspace, sessionId: pend.sessionId }))) { delJson(pendFile(root)); pend = null; }

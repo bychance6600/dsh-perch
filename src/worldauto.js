@@ -2,7 +2,7 @@
  * 每次现读世界设置（worldSettingsOf）；只有来自真实设置（file / memory）才启用（嵌入/单测无设置 → null，不联网）。
  * 规则：
  *   - 总闸关 / 时段外 / 配额已满 / 风控冷却中 → null（不采、不扣）。
- *   - perchLook(bilibili home) 走与工具同一套：已见去重、黑名单、太短(<60s) 过滤、配额前置校验。
+ *   - B 站和抖音按日期与排期槽轮换，优先源不可用时尝试另一源；风控则立即停止。同一轮只记一屏。
  *   - 失败 / 没有新条目 → {screenOk:false, allOk:false, dailyQuota}（不写 see、不扣配额、不动已见）。
  *   - 有新条目 → ingestLookSeen 写一条 see（source=world，taint=untrusted，tags host-see/look/untrusted，summary 正文）→ 成功才更新 lookMemo.seen；
  *     配额不在这里加：交给 wakeruntime 的 settleWorldScreen 统一 +1 并 saveWorldState 落回 lookMemo.state（全成功才扣 1）。
@@ -37,15 +37,17 @@ export function createWorldAutoCollector(opts = {}) {
         now: () => t, lookDay: date, lookState: { day: date, used: pre.used, riskUntil: pre.riskUntil, riskHalved: pre.riskHalved },
         lookSeen: Array.isArray(lookMemo.seen) ? lookMemo.seen : [], look, lookQuota: w.lookQuota, lookWindow: w.lookWindow, lookBlacklist: w.lookBlacklist, worldEnabled: true,
       };
-      let r = null;
-      try { r = await perchLook({ source: 'bilibili', what: 'home', limit: 10 }, deps); } catch { r = null; }
       const fail = { screenOk: false, partial: false, allOk: false, dailyQuota: w.lookQuota };
-      if (!r || r.ok !== true) {
-        // 风控冷却态（markRisk）可以记下：used 不变，只标冷却，避免下一轮又去撞。
-        if (r && r.state && typeof r.state === 'object' && r.state.riskUntil > t) lookMemo.state = r.state;
-        return fail;
+      const slot = Number.isInteger(c.slotIndex) ? c.slotIndex : 0;
+      const dayIndex = Math.floor(Date.parse(date) / 86400000);
+      const sources = (dayIndex + slot) % 2 ? ['douyin', 'bilibili'] : ['bilibili', 'douyin'];
+      let r;
+      for (const source of sources) {
+        const result = await perchLook({ source, what: 'home', limit: 10 }, deps);
+        if (result.state?.riskUntil > t) { lookMemo.state = result.state; return fail; }
+        if (result.ok === true && result.items.length > 0) { r = result; break; }
       }
-      if (!Array.isArray(r.items) || r.items.length === 0) return fail; // 没新东西：不写 see、不扣配额
+      if (!r) return fail;
       const file = typeof config.ledgerFile === 'string' && config.ledgerFile !== '' ? config.ledgerFile : '';
       if (file === '') return fail;
       const ing = ingestLookSeen({
@@ -54,7 +56,7 @@ export function createWorldAutoCollector(opts = {}) {
       });
       if (!ing || ing.ok !== true) return fail; // 入账失败：不当作成功、不扣配额、不推进已见
       lookMemo.seen = Array.isArray(r.seenIds) ? r.seenIds : lookMemo.seen;
-      return { screenOk: true, partial: false, allOk: true, dailyQuota: w.lookQuota, items: r.items.length, source: r.source, what: r.what };
+      return { screenOk: true, partial: false, allOk: true, dailyQuota: w.lookQuota, items: r.items.length, source: r.source, what: r.what, eventId: ing.event.id };
     } catch { return { screenOk: false, partial: false, allOk: false, dailyQuota: 0 }; }
   };
 }

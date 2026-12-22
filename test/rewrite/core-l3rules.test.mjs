@@ -68,7 +68,7 @@ test('rules → 身份提示词：只有契约层两条进提示词，物理静�
   assert.ok(buildIdentityDoc({ facts: ['我住在一台常开的电脑里。'] }).includes('## 做事的分寸'));
 });
 
-test('scaffold → 真实外发路径：perch_say 剥 DSML/工具汇报/括号旁白；纯脚手架不发不落原文；合法不确定前缀不被误剥', async (t) => {
+test('scaffold → 真实外发路径：perch_say 剥 DSML/工具汇报、保留括号动作；纯工具脚手架不发不落原文；合法不确定前缀不被误剥', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'perch-l3rules-say-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const calls = [];
@@ -88,17 +88,22 @@ test('scaffold → 真实外发路径：perch_say 剥 DSML/工具汇报/括号�
 
   const r2 = await say.execute({ to: 'owner', text: '嗯。（他好像在试探我）' }, { callId: 'c-sc-2' });
   assert.deepEqual(r2, { ok: true, outcome: 'delivered' });
-  assert.equal(calls[1].text, '嗯。');
+  assert.equal(calls[1].text, '嗯。（他好像在试探我）', '括号动作与全角标点原样发出');
 
   const r3 = await say.execute({ to: 'owner', text: '（他好像在试探我）' }, { callId: 'c-sc-3' });
-  assert.deepEqual(r3, { ok: false, why: 'blocked-outgate', reasons: [] });
-  assert.equal(calls.length, 2, '纯脚手架不调用 send');
+  assert.deepEqual(r3, { ok: true, outcome: 'delivered' });
+  assert.equal(calls[2].text, '（他好像在试探我）', '纯括号动作也保留');
   const evs = readEvents(join(dir, 'events.jsonl'));
-  assert.equal(evs.some((e) => e.body.includes('他好像在试探我')), false, '原文不进账本');
-  const sup = evs.find((e) => e.id === 'c-sc-3:outgate');
+  assert.equal(evs.some((e) => e.id === 'c-sc-3:intent' && e.body === '（他好像在试探我）'), true);
+  // 纯工具汇报仍整条不发、原文不进账本
+  const r4 = await say.execute({ to: 'owner', text: '调用：search_recall → 3 条' }, { callId: 'c-sc-4' });
+  assert.deepEqual(r4, { ok: false, why: 'blocked-outgate', reasons: [] });
+  assert.equal(calls.length, 3, '纯工具汇报不调用 send');
+  const evs4 = readEvents(join(dir, 'events.jsonl'));
+  assert.equal(evs4.some((e) => e.body.includes('search_recall')), false);
+  const sup = evs4.find((e) => e.id === 'c-sc-4:outgate');
   assert.ok(sup && sup.type === 'speech-suppressed' && sup.body === '（已隐去）');
   assert.deepEqual(sup.tags.filter((t) => t !== 'account:900000009'), ['outgate']);
-  assert.equal(evs.some((e) => e.id === 'c-sc-3:intent'), false);
 
   // hostSend 最后兜底同样剥；outputcheck 的合法前缀保留
   const envs = [];
@@ -108,8 +113,10 @@ test('scaffold → 真实外发路径：perch_say 剥 DSML/工具汇报/括号�
   assert.equal(envs[0].segments[0].data.text, '（我不确定）也许吧');
   assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'owner', id: null }, text: '调用：search_recall → 3 条\n正文' }), { status: 'sent', messageId: 'm2' });
   assert.equal(envs[1].segments[0].data.text, '正文');
-  assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'owner', id: null }, text: '（旁白）' }), { ok: false, why: 'outgate-blocked', reasons: [] });
-  assert.equal(envs.length, 2, 'hostSend 纯脚手架不调用 sendEnvelope');
+  assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'owner', id: null }, text: '（叹气）净给你添活了' }), { status: 'sent', messageId: 'm2' });
+  assert.equal(envs[2].segments[0].data.text, '（叹气）净给你添活了', 'hostSend 兜底也不剥括号动作');
+  assert.deepEqual(await hostSend(qqState, cfg, { audience: { kind: 'owner', id: null }, text: '调用：search_recall → 3 条' }), { ok: false, why: 'outgate-blocked', reasons: [] });
+  assert.equal(envs.length, 3, 'hostSend 纯工具汇报不调用 sendEnvelope');
 });
 
 test('affectpresent → 提示词读呈现：先按 reader 过滤，只出她自己的证词与时间，无标签/当前状态；无账本不注册', (t) => {

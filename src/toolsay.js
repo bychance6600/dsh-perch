@@ -35,7 +35,7 @@ export function guardOutgoingText(text, options = {}) {
     if (v.action === 'block') return { blocked: true, action: 'block', reasons, text: '', audit: outboundAudit(text, v), echo: null };
     let outgoing = v.text;
     if (typeof outgoing !== 'string') return blockedFallback(original);
-    // 第 3 层 scaffold 接线：外发前精确剥除脚手架（DSML 块 / 工具汇报口吻 / 括号旁白）。
+    // 第 3 层 scaffold 接线：外发前精确剥除脚手架（DSML 块 / 工具汇报口吻）；括号动作保留。
     // 只有 strip/block 才动文本：pass 保持 outgate 产出的原文，不引入无谓的归一化改写；纯脚手架整条不发、不留原文。
     // outputcheck 的「（我不确定）」是上游给她的话加的合法前缀（toolsay→hostSend 会二次过闸），先摘下、剥完再放回，不当作旁白。
     let uncertainPrefix = '';
@@ -213,7 +213,10 @@ export async function perchSay(args, deps) {
     const ownerId = deps.ownerId ?? null;
     const aud = to === 'owner' || (to === 'person' && ownerId !== null && target === ownerId) ? { kind: 'owner', id: null } : { kind: to, id: target };
     const ac = deps.activeConversation ?? null;
-    if (!(aud.kind === 'owner' && ac === null) && typeof send !== 'function') return INT();
+    // 主人 QQ 通道可用时，没在 QQ 对话轮里也能直接发到主人 QQ；只有通道不可用才落留话。
+    const directOwnerQq = aud.kind === 'owner' && ac === null && deps.ownerQqReady === true;
+    const leavePath = aud.kind === 'owner' && ac === null && !directOwnerQq;
+    if (!leavePath && typeof send !== 'function') return INT();
     if (ac && sameAud(ac.audience, aud)) return { ok: false, why: 'bad-args', message: '现在正在跟对方说话，直接回复就行' };
     const channel = argCh ?? deps.channel ?? 'default';
     const fp = idemFingerprint(args);
@@ -223,7 +226,7 @@ export async function perchSay(args, deps) {
     const outgateId = toolUseId + ':outgate';
     const done = (extra) => { if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', ...extra })) throw new Error('idem'); };
     const doneRes = (e) => e.queued === true ? { ok: true, queued: true, intentId: e.intentId ?? intentId } : { ok: true, outcome: e.outcome ?? 'delivery_unknown' };
-    if (aud.kind === 'owner' && ac === null) {
+    if (leavePath) {
       const leaveEvs = currentEpochEvents(readEvents(file));
       if (accountConflict(leaveEvs, deps)) return DENIED();
       const look = lookupIdem(indexFile, toolUseId, fp);
@@ -310,7 +313,10 @@ export async function perchSay(args, deps) {
           } else gv = { allowed: false, reason: 'bad-input' };
           if (gv.allowed !== true) return await defer([String(gv.reason ?? 'deferred')]);
         } else if (aud.kind === 'owner') {
-          const plan = planDelivery({ channel: 'own-turn', content: outgoing, target: wire.target, sentThisRound, sinceLastOwnerMin: sp.sinceLastContactMin, hour, policy: deps.policy, events: evs, refs, audience: wire.key, pool: wire.pool });
+          // 主人正在本会话里直接跟她说话时，发到主人 QQ 是应答不是冷启动，不受主动说话冷却限制；其余仍走策略。
+          const plan = directOwnerQq && deps.ownerInteractive === true
+            ? { allowed: true, reason: null }
+            : planDelivery({ channel: 'own-turn', content: outgoing, target: wire.target, sentThisRound, sinceLastOwnerMin: sp.sinceLastContactMin, hour, policy: deps.policy, events: evs, refs, audience: wire.key, pool: wire.pool });
           if (plan.allowed !== true) return await defer([String(plan.reason ?? 'deferred')]);
         } else {
           const verdict = proactiveVerdict({ targetKind: 'acquaintance', sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);

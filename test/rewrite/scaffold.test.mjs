@@ -58,18 +58,18 @@ test('scrubScaffold：工具汇报口吻行剥与整段剥', () => {
   assert.equal(d.text, '正文');
   assert.ok(d.removed.includes('tool-report'));
 });
-test('scrubScaffold：纯括号整条拦、混合括号只留正文', () => {
+test('scrubScaffold：括号里的动作/旁白保留，不再当脚手架过滤', () => {
   const a = scrubScaffold('（他好像在试探我）');
-  assert.equal(a.action, 'block');
-  assert.equal(a.text, '');
-  assert.deepEqual(a.removed, ['bracket-only']);
+  assert.equal(a.action, 'pass');
+  assert.equal(a.text, '(他好像在试探我)');
+  assert.deepEqual(a.removed, []);
   const b = scrubScaffold('嗯。（他好像在试探我）');
-  assert.equal(b.action, 'strip');
-  assert.equal(b.text, '嗯。');
-  assert.deepEqual(b.removed, ['bracket']);
+  assert.equal(b.action, 'pass');
+  assert.equal(b.text, '嗯。(他好像在试探我)');
+  assert.deepEqual(b.removed, []);
   const c = scrubScaffold('（旁白）');
-  assert.equal(c.action, 'block');
-  assert.equal(c.text, '');
+  assert.equal(c.action, 'pass');
+  assert.equal(c.text, '(旁白)');
 });
 test('scrubScaffold：空/非字符串失败关闭，归一化去零宽控制符', () => {
   for (const bad of ['', '  \n\t ', null, undefined, 123, {}, []]) {
@@ -94,7 +94,6 @@ test('scrubScaffold：不误伤引用与正文工具名；幂等', () => {
   assert.deepEqual(t.removed, []);
   for (const input of [
     '调用：search_recall → 3 条\n你好',
-    '嗯。（他好像在试探我）',
     '<|a|>x<|b|>\n正文',
   ]) {
     const first = scrubScaffold(input);
@@ -104,8 +103,8 @@ test('scrubScaffold：不误伤引用与正文工具名；幂等', () => {
     assert.equal(second.text, first.text);
     assert.deepEqual(second.removed, []);
   }
-  const blocked = scrubScaffold('（他好像在试探我）');
-  assert.equal(scrubScaffold(blocked.text).action, 'block');
+  const kept = scrubScaffold('（他好像在试探我）');
+  assert.equal(scrubScaffold(kept.text).action, 'pass');
 });
 test('scrubScaffold：代码块/行内代码/「…」引用受保护不误伤', () => {
   const fence = '```';
@@ -129,10 +128,10 @@ test('scrubScaffold：代码块/行内代码/「…」引用受保护不误伤',
   assert.equal(inside.action, 'pass');
   assert.equal(inside.text, '```\n调用：x\n(旁白)\n```');
 });
-test('scrubScaffold：嵌套括号/括号+工具行循环剥到稳定，纯括号嵌套 block', () => {
+test('scrubScaffold：嵌套括号保留原文，幂等；工具行仍剥', () => {
   const a = scrubScaffold('正文((旁白))');
-  assert.equal(a.action, 'strip');
-  assert.equal(a.text, '正文');
+  assert.equal(a.action, 'pass');
+  assert.equal(a.text, '正文((旁白))');
   const b = scrubScaffold(a.text);
   assert.equal(b.text, a.text);
   assert.deepEqual(b.removed, []);
@@ -142,11 +141,11 @@ test('scrubScaffold：嵌套括号/括号+工具行循环剥到稳定，纯括�
     assert.equal(second.text, first.text);
     assert.deepEqual(second.removed, []);
   }
-  assert.equal(scrubScaffold('(aside) Tool Result: ok\nhello').text, 'hello');
+  assert.equal(scrubScaffold('(aside) Tool Result: ok\nhello').text, '(aside) Tool Result: ok\nhello');
   for (const nested of ['((旁白))', '（旁白（内））']) {
     const r = scrubScaffold(nested);
-    assert.equal(r.action, 'block');
-    assert.equal(r.text, '');
+    assert.equal(r.action, 'pass');
+    assert.deepEqual(r.removed, []);
   }
 });
 test('toPublicIntake：drop 出池文案、pass 出正文、reasonCode 只旁路', () => {
