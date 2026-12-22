@@ -136,3 +136,85 @@ export function repairState(proposal, response) {
     return 'unanswered';
   } catch { return 'unanswered'; }
 }
+
+const CONTACT_AUD = /^(group|private|person):(.+)$/;
+function audTextOfScope(scope) {
+  try {
+    if (typeof scope !== 'string') return null;
+    const m = CONTACT_AUD.exec(scope);
+    if (!m || m[2].trim() === '') return null;
+    return (m[1] === 'group' ? 'group:' : 'person:') + m[2];
+  } catch { return null; }
+}
+function audTextOfAudience(aud) {
+  try {
+    if (!isObject(aud)) return null;
+    if (aud.kind === 'owner') return 'owner';
+    if (aud.kind === 'public') return 'public';
+    if ((aud.kind === 'person' || aud.kind === 'group') && isNonEmptyString(aud.id)) return aud.kind + ':' + aud.id;
+  } catch { /* 坏受众 */ }
+  return null;
+}
+function idOf(v) {
+  if (typeof v === 'string' && v.trim() !== '') return v.trim();
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  return null;
+}
+/**
+ * 适配器 notice → contactgate 记录（集成层落账）：被踢是硬停 kicked；自己在该群被禁言/解禁 → stop muted / resume（byOther）。
+ * 其余 notice（撤回/进退群/管理/名片/好友）不产生接触停止记录。坏输入 → null。
+ */
+export function noticeContactRecord(msg, decision, opts = {}) {
+  try {
+    if (!isObject(msg) || !isObject(decision)) return null;
+    const audience = audTextOfScope(msg.scope);
+    if (audience === null) return null;
+    const accountId = idOf(msg.accountId) ?? idOf(opts.accountId);
+    const targetId = idOf(msg.targetId);
+    const ts = msg.ts;
+    const nt = typeof decision.noticeType === 'string' ? decision.noticeType : msg.noticeType;
+    if (decision.hardStop === true) return { kind: 'stop', audience, ts, reason: 'kicked', byOther: true };
+    if (nt === 'ban' && accountId !== null && targetId === accountId) {
+      const payload = isObject(msg.payload) ? msg.payload : {};
+      const lift = payload.lift === true || payload.duration === 0;
+      return lift
+        ? { kind: 'resume', audience, ts, reason: null, byOther: true }
+        : { kind: 'stop', audience, ts, reason: 'muted', byOther: true };
+    }
+  } catch { /* 坏 notice */ }
+  return null;
+}
+/**
+ * 账本事件 → contactgate records：notice 写入的 contact-stop-requested / contact-resumed，
+ * 以及交互事件里的 contact-paused（软停）/ contact-resumed。按事件顺序输出；坏项跳过；永不抛。
+ */
+export function contactRecordsOf(events) {
+  const out = [];
+  try {
+    if (!Array.isArray(events)) return out;
+    for (const e of events) {
+      try {
+        if (!isObject(e) || Array.isArray(e)) continue;
+        const aud = audTextOfAudience(e.audience);
+        if (aud === null) continue;
+        const type = e.type;
+        const byOther = !(isObject(e.source) && e.source.kind === 'her');
+        if (type === 'contact-stop-requested' || type === 'contact-paused') {
+          let reason = type === 'contact-paused' ? 'stop-request' : 'stop-request';
+          if (Array.isArray(e.tags)) {
+            for (const t of e.tags) {
+              if (typeof t === 'string' && t.startsWith('reason:')) {
+                const r = t.slice(7);
+                if (STOP_REASONS.includes(r)) reason = r;
+              }
+            }
+          }
+          out.push({ kind: 'stop', audience: aud, ts: e.ts, reason, byOther });
+        } else if (type === 'contact-resumed') {
+          out.push({ kind: 'resume', audience: aud, ts: e.ts, reason: null, byOther });
+        }
+      } catch { /* 单条跳过 */ }
+    }
+  } catch { /* 坏列表 */ }
+  return out;
+}

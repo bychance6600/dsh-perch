@@ -99,7 +99,7 @@ test('apply 真挂载：写 running.json 与 perch.log；selfcheck 真写 logs.p
   assert.equal(asset.ctx.ok, false);
   assert.match(asset.msg, /看视频用不了/);
   assert.ok(lines.some((l) => l.event === 'start.ready'));
-  // 对外契约不变：34 条路由、其中 3 条匿名 / 无 peer；她的自有工具 11 个（独立清单，不是与生产共享的常量）。
+  // 对外契约不变：42 条路由、其中 3 条匿名 / 无 peer；她的自有工具 11 个（独立清单，不是与生产共享的常量）。
   assert.equal(h.routes.length, 44);
   assert.equal(EXPECTED_ANON_ROUTES.length, 3);
   const registeredPaths = new Set(h.routes.map((r) => r.path));
@@ -635,14 +635,14 @@ test('TH-245-05 同步屏障逐轮观测：writer 每写一次新标记，持旧
   assert.equal(existsSync(`${markerPath(root)}.lock.reap`), false, '回收守卫不残留');
 });
 
-test('TH-245-06 匿名面实测：显式未认证 peer 下只有 entry/host-compat/qq-status 三条匿名路由仍返回 200 业务体；其余 34 条 API 全部按 unauthenticated 拒绝（不执行）', async (t) => {
+test('TH-245-06 匿名面实测：显式未认证 peer 下只有 entry/host-compat/qq-status 三条匿名路由仍返回 200 业务体；其余 40 条 API 全部按 unauthenticated 拒绝（不执行）', async (t) => {
   const root = tmpRoot(t);
   const h = harness(t, govCfg(root));
   const paths = h.routes.map((r) => String(r.path));
   assert.equal(new Set(paths).size, paths.length, '注册路由路径唯一');
   for (const r of h.routes) assert.equal(r.kind, 'exact', `${r.path} 必须是 exact 路由`);
   const apiPaths = paths.filter((p) => p.startsWith('/perch/api/'));
-  assert.equal(apiPaths.length, 43, '43 条 API 路由 = 3 条匿名 + 40 条非匿名（含 R1 diaries、lifecycle、migrate、lifecycle 运行时 5 条）');
+  assert.equal(apiPaths.length, 43, '43 条 API 路由 = 3 条匿名 + 40 条非匿名（含 R1 diaries、lifecycle、migrate、world/push、lifecycle 运行时 5 条）');
   assert.deepEqual(paths.filter((p) => !apiPaths.includes(p)), ['/perch/assets'], '唯一不是 API 的注册路由是静态资产路由');
   const nonAnonApi = apiPaths.filter((p) => !EXPECTED_ANON_ROUTES.includes(p));
   assert.equal(nonAnonApi.length, 40);

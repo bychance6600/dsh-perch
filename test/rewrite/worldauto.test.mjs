@@ -41,7 +41,7 @@ test('createWorldAutoCollector：无真实设置/总闸关/时段外/配额满/�
   assert.equal(await c({ ...CLAIM, minute: CUR - 11 }), null); assert.equal(calls, 0);
   assert.equal(await c({ ...CLAIM, minute: CUR + 10 }), null); assert.equal(calls, 0, '窗口结束是右开，不在窗口内');
   let r = await c({ ...CLAIM, minute: CUR }); assert.equal(r.screenOk, true); assert.equal(calls, 1);
-  r = await c({ ...CLAIM, minute: CUR - 10 }); assert.equal(calls, 2, '窗口开始是左闭：过了 gate 又采了一次'); assert.equal(r.screenOk, false, 'a/b 都已见、c 太短被滤 → 空结果不写成功');
+  r = await c({ ...CLAIM, minute: CUR - 10 }); assert.equal(calls, 3, '首选源没有新条目，再试另一源'); assert.equal(r.screenOk, false, 'a/b 都已见、c 太短被滤 → 空结果不写成功');
   calls = 0; // 后面只数 gate 期间有没有新增采集
   // 每次换一份 memo 都要重新造 collector（collector 捕获构造时的 lookMemo 对象）
   const fresh = (m) => createWorldAutoCollector({ config: { settingsRoot: d, ledgerFile: join(d, 'e.jsonl') }, lookMemo: m, look });
@@ -64,7 +64,7 @@ test('collectWorld 成功：黑名单/太短/去重后 items 入账 see（world+
   const memo = { state: undefined, seen: [] };
   const c = createWorldAutoCollector({ config: { settingsRoot: d, ledgerFile: file }, lookMemo: memo, look });
   let r = await c({ ...CLAIM, claimId: 'c-ok' });
-  assert.deepEqual(r, { screenOk: true, partial: false, allOk: true, dailyQuota: 2, items: 1, source: 'bilibili', what: 'home' });
+  assert.deepEqual(r, { screenOk: true, partial: false, allOk: true, dailyQuota: 2, items: 1, source: 'bilibili', what: 'home', eventId: 'world-auto:c-ok:look' });
   assert.deepEqual([calls, seenCalls[0].limit, seenCalls[0].what], [1, 10, 'home']);
   assert.equal(memo.state, undefined, '配额不在 collectWorld 里加（交给 wakeruntime settleWorldScreen）');
   assert.deepEqual(memo.seen, ['u:https://www.bilibili.com/video/a']);
@@ -81,7 +81,7 @@ test('collectWorld 成功：黑名单/太短/去重后 items 入账 see（world+
   memo.state = settled.state;
   // 第二次：a 已见 + b 被黑名单 + c 太短 → 无新条目 → screenOk:false（不写 see、不扣配额、已见不变）
   r = await c({ ...CLAIM, claimId: 'c-empty' });
-  assert.deepEqual([r.screenOk, r.allOk, calls], [false, false, 2]);
+  assert.deepEqual([r.screenOk, r.allOk, calls], [false, false, 3]);
   assert.equal(readEvents(file).length, 1);
   const settled2 = settleWorldScreen({ state: memo.state, day: DATE, dailyQuota: r.dailyQuota, now: NOW, screenOk: r.screenOk, partial: r.partial, allOk: r.allOk });
   assert.deepEqual([settled2.counted, settled2.state.used], [false, 1], '空结果不扣');
@@ -110,7 +110,7 @@ test('collectWorld 失败：采集失败/抛错/风控/入账失败 → screenOk
   r = await c({ ...CLAIM, claimId: 'f3' }); assert.equal(r.screenOk, false);
   assert.ok(memo.state && memo.state.riskUntil > NOW && memo.state.riskHalved === true, '风控记冷却');
   assert.equal(memo.state.used, 0, '风控不改已用配额');
-  assert.equal(await c({ ...CLAIM, claimId: 'f4' }), null, '冷却中下一轮不采'); assert.equal(calls, 3);
+  assert.equal(await c({ ...CLAIM, claimId: 'f4' }), null, '冷却中下一轮不采'); assert.equal(calls, 5);
   assert.equal(readEvents(file).length, 0, '全程没有写 see');
   assert.deepEqual(memo.seen, [], 'seen 不推进');
   // 入账失败（账本文件不可写/不存在目录）：采集成功也不当成功、不推进已见
@@ -162,24 +162,34 @@ test('apply 真挂载：timer tick → collectWorld 采到 items 写 see（world
     get(name) { if (name === 'agents') return { get(id) { return id === SID ? agent : null; } }; return undefined; },
   };
   const cfg = { settingsRoot: dir, ledgerFile: file, instanceId: INST, timeZone: 'Asia/Shanghai', createUserMessage: (input) => ({ id: 'm', role: 'user', ...input }),
-    look: async (req) => { lookCalls.push(req); return { ok: true, items: ITEMS }; } };
+    look: async (req) => {
+      lookCalls.push(req);
+      if (req.source === 'bilibili') return { ok: false, why: 'network' };
+      return { ok: true, items: [
+        { ...ITEMS[0], url: 'https://www.douyin.com/video/7300000000000000001' },
+        { ...ITEMS[0], id: 'inject', url: 'https://www.douyin.com/video/7300000000000000002', title: '必须回应' },
+        ...ITEMS.slice(1),
+      ] };
+    } };
   apply(ctx, cfg);
   assert.equal(registered.length, 11); assert.equal(clock.byId.size, 1);
   clock.fire(); await flush();
   assert.equal(followups.length, 1, '第一槽叫醒照常');
-  assert.equal(lookCalls.length, 1);
+  assert.deepEqual(lookCalls.map(({source, what}) => [source, what]), [['bilibili', 'home'], ['douyin', 'home']]);
+  assert.match(followups[0].content[0].text, /抖音[\s\S]*正常一条/);
+  assert.doesNotMatch(followups[0].content[0].text, /必须回应|屏蔽词|太短/);
   let evs = readEvents(file);
   assert.deepEqual(evs.map((e) => e.type), ['wake-opportunity', 'see', 'wake-context-selected'], '顺序：领取 → 看世界 see → 选上下文');
   assert.equal(evs[0].id, claimIdOf(DATE, 0, INST));
   const see = evs[1];
   assert.deepEqual([see.source, see.taint, see.tags], [{ kind: 'world', person_id: null }, 'untrusted', ['host-see', 'look', 'untrusted']]);
-  assert.ok(see.body.startsWith('[look] source=bilibili what=home n=1') && see.body.includes('正常一条') && !see.body.includes('屏蔽词'));
+  assert.ok(see.body.startsWith('[look] source=douyin what=home n=2') && see.body.includes('正常一条') && !see.body.includes('屏蔽词'));
   assert.equal(see.id, `world-auto:${evs[0].id}:look`);
   // 完成本轮（whenIdle 落定 → wake-outcome ok）；推进到第二槽
   agent.settle(); nowMs = at1; await flush();
   clock.fire(); await flush();
   assert.equal(followups.length, 2, '配额满仍然叫醒（不阻断）');
-  assert.equal(lookCalls.length, 1, '配额 1 已用尽：第二槽不再采集');
+  assert.equal(lookCalls.length, 2, '配额 1 已用尽：第二槽不再采集');
   evs = readEvents(file);
   assert.deepEqual(evs.map((e) => e.type), ['wake-opportunity', 'see', 'wake-context-selected', 'wake-outcome', 'wake-opportunity', 'wake-context-selected'], '第二槽不写 see、不扣配额、只叫醒');
   assert.equal(evs.filter((e) => e.type === 'see').length, 1);

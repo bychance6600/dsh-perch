@@ -125,6 +125,15 @@ test('A15 localDayMinute / 常量：时区换算、跨日、边界、坏入参',
   for (const bad of BAD) assert.doesNotThrow(() => localDayMinute(bad, bad));
 });
 
+test('A15 d.agent 返回 Promise（会话不在线时自动恢复）→ 解析后照常领取并 followup', async (t) => {
+  const agent = fakeAgent();
+  const h = harness(t, { agent: async () => { await new Promise((r) => setImmediate(r)); return agent; } });
+  const r = await h.rt.tick();
+  assert.equal(r.action, 'followup');
+  assert.equal(r.ok, true);
+  assert.equal(agent.calls.length, 1);
+});
+
 test('A15 一次完整叫醒：到点才领；空候选也写合法 wake-context-selected；followup 只发一次；whenIdle 落定写 ok', async (t) => {
   const h = harness(t);
   assert.equal(PLAN.length, 4);

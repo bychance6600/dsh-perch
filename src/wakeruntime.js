@@ -55,6 +55,27 @@ export function createFallbackUserMessage(input) {
   } catch { return null; }
 }
 
+/** 手动推流也走这里交宿主：构造 her 自己的回合消息并 followup（插件不直接调宿主 followup）。永不抛。 */
+export function deliverOwnTurnMessage(input) {
+  try {
+    const o = input && typeof input === 'object' ? input : {};
+    const agent = o.agent;
+    if (!agent || typeof agent !== 'object' || typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') return { ok: false, why: 'no-agent' };
+    if (agent.status !== 'idle') return { ok: false, why: 'busy' };
+    const text = typeof o.text === 'string' ? o.text : '';
+    if (text === '') return { ok: false, why: 'bad-content' };
+    const factory = typeof o.createUserMessage === 'function' ? o.createUserMessage : createFallbackUserMessage;
+    let message = null;
+    try { message = factory({ content: [{ type: 'text', text }], source: { kind: WAKE_SOURCE_KIND } }); } catch { message = null; }
+    if (!message) return { ok: false, why: 'create-message' };
+    try { agent.followup(message); } catch { return { ok: false, why: 'followup' }; }
+    let settled = null;
+    try { settled = agent.whenIdle(); } catch { settled = null; }
+    if (settled && typeof settled.then === 'function') { try { settled.then(() => undefined, () => undefined); } catch { /* ignore */ } }
+    return { ok: true, message };
+  } catch { return { ok: false, why: 'internal' }; }
+}
+
 /** 本地日期与分钟：nowMs（UTC 毫秒）+ tzOffsetMin（相对 UTC 的分钟，东八区 480）→ { date:'YYYY-MM-DD', minute:0..1439 }；坏入参 → null。永不抛。 */
 export function localDayMinute(nowMs, tzOffsetMin) {
   try {
@@ -140,7 +161,7 @@ export function createWakeRuntime(deps = {}) {
       // 2) 宿主接口与她的 agent 就绪性（缺消息工厂 / agent 不在线 → 不领取，不浪费今天的次数）。
       if (!isFn(d.agent) || !isFn(d.createUserMessage)) return done({ ok: true, action: 'skip', why: 'host-unavailable' });
       let agent;
-      try { agent = d.agent(); } catch { agent = null; }
+      try { agent = d.agent(); if (agent && typeof agent.then === 'function') agent = await agent; } catch { agent = null; }
       if (!agent || typeof agent !== 'object' || !isFn(agent.followup) || !isFn(agent.whenIdle)) return done({ ok: true, action: 'skip', why: 'no-agent' });
 
       const dm = localDayMinute(now, tz);
@@ -168,7 +189,7 @@ export function createWakeRuntime(deps = {}) {
 
       // 5) 取世界 + 逛一屏结算（缺省无素材：不采、不扣、不阻断）。采集失败/抛错不扣次。
       let world = null;
-      if (isFn(d.collectWorld)) { try { world = await d.collectWorld({ claimId, date, minute, nowMs: now }); } catch { world = null; } }
+      if (isFn(d.collectWorld)) { try { world = await d.collectWorld({ claimId, date, minute, nowMs: now, slotIndex: decision.slotIndex }); } catch { world = null; } }
       let roam = null;
       if (isObj(world) && isFn(d.worldState) && isFn(d.saveWorldState)) {
         try {
@@ -195,7 +216,7 @@ export function createWakeRuntime(deps = {}) {
       }
       // S4 BLOCK 修复：取世界后重新取 agent（可能已掉线/切换）；取不到或接口不全按 busy 处理 → 走 abandoned，不向过期 agent 发 followup。
       let agentNow = null;
-      try { agentNow = d.agent(); } catch { agentNow = null; }
+      try { agentNow = d.agent(); if (agentNow && typeof agentNow.then === 'function') agentNow = await agentNow; } catch { agentNow = null; }
       const agentReady = !!agentNow && typeof agentNow === 'object' && isFn(agentNow.followup) && isFn(agentNow.whenIdle);
       let busyNow = true;
       if (agentReady) { try { busyNow = agentNow.status !== 'idle'; } catch { busyNow = true; } }

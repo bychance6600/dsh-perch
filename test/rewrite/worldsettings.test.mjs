@@ -71,7 +71,7 @@ test('perch_look：worldEnabled=false / 坏配置 → 拒且不采集不记账�
   assert.equal(m.calls.look, 0, '总闸关：不采集');
   assert.equal(existsSync(file), false, '总闸关：不记账（账本文件都没建）');
   for (const name of ['perch_watch', 'perch_hear']) {
-    const res = await m.tool(name).execute(name === 'perch_watch' ? { url: 'https://www.bilibili.com/video/BV1xx411c7mD' } : { path: 'a.wav' }, { callId: 'ws-off-' + name });
+    const res = await m.tool(name).execute(name === 'perch_watch' ? { url: 'https://www.bilibili.com/video/BV1xx411c7mD' } : { url: 'https://example.invalid/a.wav' }, { callId: 'ws-off-' + name });
     assert.deepEqual([res.ok, res.why], [false, 'denied'], name);
   }
   assert.deepEqual([m.calls.pull, m.calls.hear], [0, 0], '总闸关：pull/hear 都没被调');
@@ -80,8 +80,13 @@ test('perch_look：worldEnabled=false / 坏配置 → 拒且不采集不记账�
   // 直接调用执行器同样拒（不依赖 plugin 层）
   const deps = { file, toolUseId: 'ws-direct', capabilities: { web: true, files: true }, workspaceRoot: d, budgetOk: true, authorized: true, worldEnabled: false,
     pull: async () => { m.calls.pull += 1; return { ok: true, text: 'x' }; }, hear: async () => { m.calls.hear += 1; return { ok: true, text: 'x' }; }, readBytes: async () => Buffer.from('x') };
-  assert.deepEqual([(await perchWatch({ url: 'https://www.bilibili.com/video/BV1xx411c7mD' }, deps)).why, (await perchHear({ path: 'a.wav' }, deps)).why, (await perchHear({ url: 'https://example.com/a.wav' }, deps)).why], ['denied', 'denied', 'denied']);
+  assert.deepEqual([(await perchWatch({ url: 'https://www.bilibili.com/video/BV1xx411c7mD' }, deps)).why, (await perchHear({ url: 'https://example.com/a.wav' }, deps)).why], ['denied', 'denied']);
   assert.deepEqual([m.calls.pull, m.calls.hear, existsSync(file)], [0, 0, false]);
+  let localHeard = 0;
+  const localFile = join(d, 'local-events.jsonl');
+  const localHear = await perchHear({ path: 'workspace/a.wav' }, { ...deps, file: localFile, hear: async () => { localHeard += 1; return { ok: true, text: '本地音频转写' }; } });
+  assert.equal(localHear.ok, true, '本地 workspace 音频不受上网总闸影响');
+  assert.equal(localHeard, 1);
 
   // quota=0：逛列表拒（不采集），点名看详情不算逛不扣仍可看
   save(d, { worldEnabled: true, dailyQuota: 0 });

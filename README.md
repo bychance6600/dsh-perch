@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.1.0-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.1-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
@@ -14,7 +14,7 @@
 npm install dsh-perch
 ```
 
-准备 DSH `>=0.2.0-rc.1` 与 Node `>=22`，安装后重启宿主。默认从 DSH 会话开始，QQ、看世界和语音是按宿主与本机资产启用的可选入口。
+准备 DSH `>=0.2.0-rc.1` 与 Node `>=22`，安装后重启宿主。默认从 DSH 会话开始，QQ、看世界、B 站/抖音登录和语音是按宿主与本机资产启用的可选入口。npm 包会带上打包机已有的 `bin/` ffmpeg；缺 ffmpeg 时可在仓库运行 `node tools/setup-ffmpeg.mjs <ffmpeg.zip>`，或用 `install.ps1` 把插件装进 DSH profile 并顺带装 ffmpeg（`-LocalPath` / `-FfmpegZip` 可选）。
 
 ## 她不是一段提示词
 
@@ -60,21 +60,20 @@ npm install dsh-perch
 
 ## 关于旧数据迁移
 
-旧版 0.6.x 数据可以在设置 → 数据里迁移：先看预览和本机核对结果；坏行会逐条列出（第几行、为什么），要你确认丢弃后才继续；旧账只读不改，新账另写到 `<数据目录>/ledger/events.jsonl`。旧系统流水（`meta`）不进新账；旧派生看法放进只读的「旧版看法」参考件（标明可能不准、附原话和编号，只有主人会话能看，她可以用 `perch_recall` 的 `kind=legacy` 重新核对）；旧日记按日期成为日记事件，旧世界书启用条目成为知识事件。凭据不搬明文；旧 QQ 桥地址与令牌不写进设置（桥配置归宿主 `config.qq`），旧令牌只计数不搬。新账本写入新事件之前可以退回旧账，写过之后只能向前。
+旧版 0.6.x 数据可以在设置 → 数据里迁移：先看预览和本机核对结果；坏行会逐条列出（第几行、为什么），要你确认丢弃后才继续；旧账只读不改，新账另写到 `<数据目录>/ledger/events.jsonl`。旧系统流水（`meta`）不进新账；旧派生看法放进只读的「旧版看法」参考件（标明可能不准、附原话和编号，只有主人会话能看，她可以用 `perch_recall` 的 `kind=legacy` 重新核对）；旧日记按日期成为日记事件，旧世界书启用条目成为知识事件。凭据不搬明文；旧令牌不搬明文（只计数，设置 → QQ 渠道里需重新填令牌）；旧 `channels.qq` 的桥地址/主人号/机器人号只在设置页作为旧配置初值显示，保存 QQ 组后才写入新设置。新账本写入新事件之前可以退回旧账，写过之后只能向前。
 
-迁移完成后，想让她自己把旧判断重新判断一遍：点 DSH 左侧「新会话」，在未绑定会话里按 [使用指南](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md) 的步骤发提示词，只用 `perch_recall(kind=legacy, category=judgment, offset, limit)` 翻旧判断、`perch_remember(kind=judgment, ...)` 自己写；不要在默认的「跟她说话」会话里做，否则聊天和宿主工具读取会自动记进账本。
+迁移完成后，想让她自己把旧判断重新判断一遍：按 [使用指南](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md) 的步骤，在她本人的绑定会话（「跟她说话」）里发提示词，或在 设置 → 数据 的「旧判断复核」点「开始自动续批」，只把标准提示词送进绑定会话；她只用 `perch_recall(kind=legacy, category=judgment, offset, limit)` 翻旧判断、`perch_remember(kind=judgment, ...)` 自己写。只有她本人在绑定会话里写的新 `judgment`（工具自动带 `legacy-review:self` 标记）计入复核进度；别的会话代写引用旧判断出处的 `judgment` 会被拒绝。
 
 也可以直接调用 owner-only 接口 `/perch/api/migrate`（GET 预览；POST `preview` / `migrate` / `rollback`）。迁移口径见 [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md)。
 
 ## 现在还不能做什么
 
-- `1.1.0` 正式版已发布；新增旧判断重新判断入口（`perch_recall(kind=legacy)` 分页、按原始时间排序与旧时间显示）和操作说明，并统一 UI 视觉；已在隔离真机环境复测叫醒、QQ 私聊入站/唤醒/回发、忙时排队、重启 pending 回发与出站拦截，真实 `~/.dsh-perch` 未动、真实旧账未迁移；设置 → 数据里的「现在备份」会真实写到数据目录的 `backups/`（滚动保留最近 3 份，不含令牌）。
+- `1.2.1` 补丁已发布：QQ 唤醒带上刚聊过的前情，减少刚说完就忘；`1.2.0` 正式版新增看视频抽帧故事板（B 站 / 公网直链 / 抖音）、QQ 入站图片多模态看图、ComfyUI 画图经 QQ 出站发回主人、抖音推荐流/搜索/详情链路修复，以及出站括号动作保留和主人 QQ 直发；1.1.0 的旧判断重新判断入口、操作说明与 UI 视觉统一继续保留。
 - 设置 → 数据已开放「重置她」与「完全删除」：先看范围预览、重置需填原因、删除需输入「完全删除」，均需二次点击，执行后轮询状态；重置后旧 epoch 默认不可见（owner 接口可显式 `includeHistory`），完全删除后数据根只保留根级 `deletion-audit.json`，中断会留恢复标记并在重启后续删，期间不启动叫醒与 QQ。
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
-- QQ 渠道：入站消息落账后，如果她的绑定会话和 agent 可用，会唤醒她；她忙碌时先排队等空闲，同一轮多条可见回复会合并后经出站闸发回同一个 QQ 目标，待回发目标落盘保留 5 分钟。无绑定会话、无宿主消息工厂或超时只落账不回发。群聊仍按群规则决定是否唤醒（默认只接点名）；真实群聊与超过 5 分钟过期仅单测覆盖。
-- 设置 → 数据里还提供主人补录的「记录更正」和「别名确认 / 拒绝」入口（只追加纠错事件，原记录不动）；对应的 owner-only 接口是 `/perch/api/owner-amend` 与 `/perch/api/owner-alias`。
-- 关于与反馈页的 GitHub / QQ 群链接来自插件配置 links（repo / githubIssue / qqGroup），未配置时不显示；仓库不内置任何个人 token。
-- 测试基线：全量 `node --test` 3983 条（3980 过 / 1 红为既有 Windows 符号链接权限环境项 / 2 skip）；`node tools/test-rewrite.mjs` 2144 条（2143 过 / 0 红 / 1 skip）。
+- QQ 渠道：入站消息落账后会唤醒她；重启后绑定会话不在线时会先经宿主恢复该会话再唤醒；她忙碌时先排队等空闲，同一轮多条可见回复会合并后经出站闸发回同一个 QQ 目标，待回发目标落盘保留 5 分钟。无绑定会话、无宿主消息工厂或超时只落账不回发。群聊仍按群规则决定是否唤醒（默认只接点名）；真实群聊与超过 5 分钟过期仅单测覆盖。
+- 关于与反馈页默认显示项目仓库、GitHub 反馈、QQ 群与 GitHub Star 入口；可用插件配置 `links`（repo / githubIssue / qqGroup）覆盖；仓库不内置任何个人 token。
+- 测试基线：最近一次全量 `node --test` 2223 条（2222 过 / 0 红 / 1 skip）；当前 `node tools/test-rewrite.mjs` 2222 条（2221 过 / 0 红 / 1 skip）。
 
 ## 推广与分享
 

@@ -242,7 +242,7 @@ test('plugin 接线：tools/result 监听器存在，read 成功入账，perch_r
   assert.equal(all[1].taint, 'untrusted');
   assert.deepEqual(all[1].taint_refs, ['c4:host-source']);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.onOff, 3, 'tools/result + session/event（DSH 对话自动入账）+ agent/created');
+  assert.equal(seen.onOff, 4, 'tools/result + session/event + agent/created + agent/pre-step');
   assert.equal(seen.disposed, 44 + 1 + 11);
 });
 

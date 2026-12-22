@@ -99,10 +99,10 @@ test('设置：页头/强调条/8 组卡片与徽标/紧凑控件/保存仍 POST
   assert.ok(groups().every((g) => byC(g, 'lt-card-top').length === 1 && byC(g, 'lt-card-top')[0].props.children.length === 2), '每组 card-top 标题区 + 组标');
   const perms = byC(el, 'perm').map((e) => text(e)); assert.ok(perms.includes('可改') && perms.includes('只读') && perms.includes('固定'), '权限徽标');
   assert.ok(byC(el, 'lt-switch').length >= 4 && byC(el, 'lt-in').length >= 8 && byC(el, 'lt-time').length >= 2, '开关/紧凑输入/时间输入');
-  assert.equal(byC(el, 'perch-set-save').length, 3, '只读/无设置项的组（QQ/数据/运行资产/其它等）不显示保存按钮'); assert.ok(byC(el, 'perch-set-save').every((b) => hasC(b, 'lt-primary')));
+  assert.equal(byC(el, 'perch-set-save').length, 4, '可改组（她的一天/说话·群/看世界/QQ）显示保存按钮；只读组不显示'); assert.ok(byC(el, 'perch-set-save').every((b) => hasC(b, 'lt-primary')));
   assert.equal(btn(groups().find((g) => /perch-set-assets/.test(g.props.className)), '保存'), null, '运行资产无可改项不显示保存');
   assert.equal(btn(groups().find((g) => /perch-set-data/.test(g.props.className)), '保存'), null, '数据只读入口不显示保存');
-  assert.equal(btn(groups().find((g) => /perch-set-qq/.test(g.props.className)), '保存'), null, 'QQ 桥配置归宿主，不显示保存');
+  assert.ok(btn(groups().find((g) => /perch-set-qq/.test(g.props.className)), '保存'), 'QQ 渠道配置可在设置页修改并保存');
   const sw = find(groups()[0], (e) => e.type === 'button' && e.props.name === 'day.eveningSummary'); assert.equal(sw.props.role, 'switch'); sw.props.onClick(); el = B.render();
   const posts = () => calls.filter((c) => c.url === '/perch/api/settings' && c.method === 'POST'); const before = posts().length;
   btn(groups()[0], '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();

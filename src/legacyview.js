@@ -30,6 +30,21 @@ function chronologicalJudgments(items) {
     .map((x) => x.item);
 }
 
+/** 旧判断条目的顺序与编号（与 legacyViewPage(category:'judgment') 的分页 offset 一致），
+ *  供旧判断复核进度推导使用；只读、不写账。 */
+export function legacyJudgmentEntries(view) {
+  if (!isObj(view)) return [];
+  const out = [];
+  let index = 0;
+  for (const it of chronologicalJudgments(view.judgments)) {
+    if (!isObj(it) || textOf(it.text) === null) continue;
+    const sourceId = textOf(it.sourceId);
+    out.push({ index, entryId: `judgment:${sourceId || index + 1}`, sourceId });
+    index += 1;
+  }
+  return out;
+}
+
 export function legacyViewFile(root) {
   try { return path.join(pathsFor(root).memory, 'legacy-view.json'); } catch { return ''; }
 }
@@ -242,16 +257,20 @@ export function legacyViewItems(view, { limit = 20, maxChars = 4000, offset = 0,
 }
 
 export function writeLegacyView({ root, view, fsImpl = fs, now = new Date() } = {}) {
+  let tmp = null;
   try {
     const file = legacyViewFile(root);
     if (!file) return { ok: false, why: 'bad-root' };
     const data = { ...view, generatedAt: view && typeof view.generatedAt === 'string' ? view.generatedAt : (now instanceof Date ? now.toISOString() : new Date().toISOString()) };
-    const tmp = `${file}.tmp-${process.pid}`;
+    tmp = `${file}.tmp-${process.pid}`;
     fsImpl.mkdirSync(path.dirname(file), { recursive: true });
     fsImpl.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
     fsImpl.renameSync(tmp, file);
     return { ok: true, file };
-  } catch { return { ok: false, why: 'io' }; }
+  } catch {
+    try { if (tmp !== null) fsImpl.unlinkSync(tmp); } catch { /* 临时文件尚未生成 */ }
+    return { ok: false, why: 'io' };
+  }
 }
 
 export function readLegacyViewFile(file, fsImpl = fs) {

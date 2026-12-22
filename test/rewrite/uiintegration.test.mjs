@@ -12,7 +12,7 @@ import { createRoomStore } from '../../src/roomtx.js';
 // 第 7 层端到端联调：真实 plugin/index.js + 假 ctx + 真实临时账本（只走真实路由 handler / 工具 execute）。
 const PATHS = ['/perch/api/entry', '/perch/api/host-compat', '/perch/api/today', '/perch/api/bodies', '/perch/api/overview', '/perch/api/revisions',
   '/perch/api/sources', '/perch/api/memory-status', '/perch/api/catalog', '/perch/api/catalog-ref', '/perch/api/graph', '/perch/api/qq-status', '/perch/assets', '/perch/api/settings',
-  '/perch/api/owner-notes', '/perch/api/owner-notes/read', '/perch/api/owner-dm', '/perch/api/owner-dm/audit', '/perch/api/owner-amend', '/perch/api/owner-alias', '/perch/api/diaries', '/perch/api/lifecycle', '/perch/api/migrate', '/perch/api/lifecycle/reset/prepare', '/perch/api/lifecycle/reset', '/perch/api/lifecycle/delete/prepare', '/perch/api/lifecycle/delete', '/perch/api/lifecycle/status', '/perch/api/health', '/perch/api/restart', '/perch/api/restart-status',
+  '/perch/api/owner-notes', '/perch/api/owner-notes/read', '/perch/api/owner-dm', '/perch/api/owner-dm/audit', '/perch/api/diaries', '/perch/api/lifecycle', '/perch/api/migrate', '/perch/api/world/push', '/perch/api/rotate', '/perch/api/lifecycle/reset/prepare', '/perch/api/lifecycle/reset', '/perch/api/lifecycle/delete/prepare', '/perch/api/lifecycle/delete', '/perch/api/lifecycle/status', '/perch/api/health', '/perch/api/restart', '/perch/api/restart-status',
   '/perch/api/help', '/perch/api/about', '/perch/api/diagnostic-preview', '/perch/api/diagnostic-export', '/perch/api/issue-url',
   '/perch/api/login/status', '/perch/api/login/bilibili/begin', '/perch/api/login/bilibili/cancel', '/perch/api/login/douyin/open',
   '/perch/api/stickers', '/perch/api/stickers/import', '/perch/api/stickers/delete', '/perch/api/assets-status'];
@@ -63,7 +63,8 @@ test('装配：假 ctx 上 34 条路由 + 工具/监听器，空账本 entry fir
   assert.equal(typeof seen.listeners['session/event'], 'function', 'DSH 绑定会话消息自动入账监听器');
   assert.equal(seen.disposers.length, 46);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 59, '44 路由（含 wire/7a owner-alias + R1 diaries + lifecycle + migrate + lifecycle 5 条）+ guard + 11 工具 + tools/result + session/event + agent/created 监听器（ctx.on 的 off 不挂 disposers 数组，但清理计数含它们；core-229 bootstrap 重试 effect 的清理不计入这些 off）');
+  assert.equal(typeof seen.listeners['agent/pre-step'], 'function', '新房的主人回合取用旧房迟到消息');
+  assert.equal(seen.disposed, 60, '43 路由 + guard + 11 工具 + tools/result、session/event、agent/created、agent/pre-step 四个监听器');
   assert.equal(existsSync(file), false, '只读路由不写账本');
 });
 

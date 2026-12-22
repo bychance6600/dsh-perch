@@ -34,13 +34,13 @@ const SPEC = {
     since: STR, until: STR, offset: INT, category: ENUM('judgment', 'impression', 'note', 'boundary', 'self', 'initial', 'identity', 'name'),
   }],
   perch_diary: ['写想写的日记（text/date）。', { text: STR, date: STR }],
-  perch_say: ['主动找谁说话；没在聊时对主人说（to=owner）就是留话（text/to/target/channel/refs）。refs 是说过的事的出处（账本里的事件 id）。', {
+  perch_say: ['主动找谁说话；没在聊天时对主人说（to=owner）会经 QQ 发给主人，QQ 没连上时留话（text/to/target/channel/refs）。refs 是说过的事的出处（账本里的事件 id）。', {
     text: STR, to: ENUM('owner', 'person', 'group'), target: STR, channel: STR, refs: ARR,
   }],
   perch_read: ['读一段文字：网页、文件或原文（source_type/url/path/text/limit）。', {
     source_type: ENUM('url', 'path', 'text'), url: STR, path: STR, text: STR, limit: INT,
   }],
-  perch_watch: ['看一段视频：读公开字幕或语音转写（url/max_minutes/transcript_only）。目前只拉字幕/音频转写，不抽画面；frames 参数仅为兼容保留。', {
+  perch_watch: ['看一段视频：抽画面拼成带格号/时间码的故事板，同时读公开字幕或语音转写（url/frames/max_minutes/transcript_only）。支持 B 站视频、抖音视频和公网视频直链；frames 控制故事板最多格数（1–12）；transcript_only=true 时只听不看画面。', {
     url: STR, frames: INT, max_minutes: INT, transcript_only: BOOL,
   }],
   perch_sticker: ['在聊天回复里发一个表情（name）。', { name: STR }],

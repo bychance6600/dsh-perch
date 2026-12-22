@@ -17,7 +17,8 @@ import { visibleStatements } from './fade.js';
 import { ruleGates, revisionHistory } from './stance.js';
 import { willState } from './will.js';
 import { deriveNameState, nameEvidenceIds, NAME_RESPONSE_KINDS } from './names.js';
-import { legacyViewPage, readLegacyViewFile, LEGACY_VIEW_CATEGORIES } from './legacyview.js';
+import { legacyViewPage, readLegacyViewFile, legacyJudgmentEntries, LEGACY_VIEW_CATEGORIES } from './legacyview.js';
+import { LEGACY_REVIEW_SELF_TAG } from './legacyreview.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
 export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy']);
 export const RECALL_KIND_MAP = Object.freeze({
@@ -59,7 +60,7 @@ function depsOf(deps) {
   if (!isObj(deps)) return { err: fail('denied', '现在不能写') };
   let raw;
   // selfTestimonyImpl 仅供测试注入 render/visible 实现，用来证明证词管线的 fail-closed（生产调用不传）。
-  try { raw = { file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants, allowedScopes: deps.allowedScopes, selfTestimonyImpl: deps.selfTestimonyImpl, legacyViewFile: deps.legacyViewFile }; }
+  try { raw = { file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants, allowedScopes: deps.allowedScopes, selfTestimonyImpl: deps.selfTestimonyImpl, legacyViewFile: deps.legacyViewFile, herSelf: deps.herSelf === true }; }
   catch { return { err: fail('internal', INTERNAL_MSG) }; }
   if (typeof raw.file !== 'string' || raw.file === '') return { err: fail('internal', INTERNAL_MSG) };
   if (!readerOk(raw.reader)) return { err: fail('denied', '现在不能写') };
@@ -67,7 +68,7 @@ function depsOf(deps) {
   if (typeof now !== 'function') return { err: fail('internal', INTERNAL_MSG) };
   const tu = raw.toolUseId;
   return {
-    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], allowedScopes: raw.allowedScopes, recallTaintRefs: raw.recallTaintRefs, selfTestimonyImpl: raw.selfTestimonyImpl, legacyViewFile: raw.legacyViewFile,
+    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], allowedScopes: raw.allowedScopes, recallTaintRefs: raw.recallTaintRefs, selfTestimonyImpl: raw.selfTestimonyImpl, legacyViewFile: raw.legacyViewFile, herSelf: raw.herSelf === true,
     id: typeof tu === 'string' && tu.trim() !== '' ? `${tu}:result` : undefined,
   };
 }
@@ -78,6 +79,17 @@ function memoryZoneAllows(d) {
   try { return writeVerdict(d.reader.viewer, 'memory').ok === true; } catch { return false; }
 }
 const memoryWriteDenied = () => fail('denied', '现在不能写');
+/** 旧判断参考件里的 judgment 出处编号集合（读不到返回空集合，不挡其它写入）。只用来识别「针对旧判断的重判」。 */
+function legacyJudgmentIdsOf(d) {
+  const out = new Set();
+  try {
+    if (typeof d.legacyViewFile !== 'string' || d.legacyViewFile === '') return out;
+    const view = readLegacyViewFile(d.legacyViewFile);
+    if (!view) return out;
+    for (const item of legacyJudgmentEntries(view)) if (typeof item.sourceId === 'string' && item.sourceId !== '') out.add(item.sourceId);
+  } catch { /* 参考件读不出来时按没有旧判断处理 */ }
+  return out;
+}
 /** 同一 toolUseId 重放：事件 id（<toolUseId>:result）已在账本 → 不重复写，按原成功返回。 */
 function alreadyWritten(d) {
   if (typeof d.id !== 'string' || d.id === '') return false;
@@ -212,6 +224,14 @@ export function perchRemember(args, deps) {
     } else if (CLOSE_KINDS.includes(kind) || NAME_RESPONSE_KINDS.includes(kind)) {
       if (refs.length === 0) return bad();
     }
+    let selfReviewTags = [];
+    if (kind === 'judgment' && refs.length > 0) {
+      const legacyIds = legacyJudgmentIdsOf(d);
+      if (refs.some((id) => legacyIds.has(id))) {
+        if (!d.herSelf) return fail('denied', '旧判断复核只能由她本人在跟她说话的会话里写');
+        selfReviewTags = [LEGACY_REVIEW_SELF_TAG];
+      }
+    }
     const ctx = contextOf(d);
     if (!checkRefs(ctx, refs, kind === 'revise') || !checkRefs(ctx, [...(evRefs ?? []), ...(ceRefs ?? [])])) {
       return fail('bad-refs', REF_MSG);
@@ -226,7 +246,7 @@ export function perchRemember(args, deps) {
       file: d.file, kind, body: a.text, refs, unsure: a.unsure, verdict: a.verdict, stance: a.stance,
       scope: a.scope, about: a.about, permit: a.permit, survived: a.survived, contradicts: a.contradicts,
       evidence_refs: evRefs, counterevidence_refs: ceRefs, uncertainty: a.uncertainty,
-      happened_at: a.happened_at, tags: hazardTags, now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
+      happened_at: a.happened_at, tags: [...hazardTags, ...selfReviewTags], now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
     });
     return { ok: true, written: true, eventId: event.id };
   });

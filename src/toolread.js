@@ -127,7 +127,7 @@ export async function perchRead(args, deps) {
   } catch (e) { return errOf(e); }
 }
 
-/** perch_watch：url 必填；frames 1..12、max_minutes 1..30；ASR 字幕截 10 分钟；写 see（untrusted）。 */
+/** perch_watch：url 必填；frames 1..12（故事板最多格数）、max_minutes 1..30；ASR 字幕截 10 分钟；透传图片附件引用；写 see（untrusted）。 */
 export async function perchWatch(args, deps) {
   try {
     const a = readArgs(args, ['url', 'frames', 'max_minutes', 'transcript_only']);
@@ -154,7 +154,14 @@ export async function perchWatch(args, deps) {
     if (c.err) return c.err;
     const w = writeSee(d, c.text, WORLD, true);
     if (w.err) return w.err;
-    return { ok: true, seenId: w.id, text: c.text, truncated: c.truncated, partial: res.partial === true };
+    const images = Array.isArray(res.images) ? res.images.filter((x) => x && typeof x === 'object') : [];
+    const out = { ok: true, seenId: w.id, text: c.text, truncated: c.truncated, partial: res.partial === true };
+    if (images.length > 0) out.images = images;
+    if (res.hasVisual === true) out.hasVisual = true;
+    if (typeof res.transcriptSource === 'string' && res.transcriptSource !== '') out.transcriptSource = res.transcriptSource;
+    if (res.storyboard && typeof res.storyboard === 'object') out.storyboard = res.storyboard;
+    if (res.coverage && typeof res.coverage === 'object') out.coverage = res.coverage;
+    return out;
   } catch (e) { return errOf(e); }
 }
 
@@ -165,11 +172,11 @@ export async function perchHear(args, deps) {
     if (!a) return bad();
     const d = readDeps(deps);
     if (!d) return internal();
-    // 世界总闸关闭（world settings）：听声音一律拒绝，不下音频、不解码、不转写、不写 see。
-    if (d.worldEnabled === false) return denied('现在不上网');
     const hasUrl = a.url !== undefined && a.url !== null;
     const hasPath = a.path !== undefined && a.path !== null;
     if (hasUrl === hasPath) return bad('path 和 url 必须恰好给一个');
+    // 世界总闸关闭（world settings）：只拦联网拉取（url）；本地 workspace 文件不受「上网」总闸影响。
+    if (hasUrl && d.worldEnabled === false) return denied('现在不上网');
     const minutes = a.max_minutes === undefined ? HEAR_MINUTES_MAX : a.max_minutes;
     if (!intIn(minutes, 1, HEAR_MINUTES_MAX)) return bad('max_minutes 必须是 1–10 的整数');
     const capMinutes = Math.min(minutes, HEAR_MINUTES_MAX);

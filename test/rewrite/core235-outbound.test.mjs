@@ -115,8 +115,8 @@ test('downgrade + 回声打码：hostSend / apply→perch_say 都先降级再剥
 
 test('crossAudience 真实生效（hostSend）：从账本投影私聊对照池；跨人命中换 CROSS_REFUSAL，同人/同私聊/短文本/过期豁免', async (t) => {
   const { ledgerFile } = tmp(t);
-  seed(ledgerFile, 'seed-a', SECRET_TEXT, { kind: 'person', id: OTHER_A });
-  seed(ledgerFile, 'seed-owner', '主人私聊里的独特暗号甲乙丙丁', { kind: 'person', id: OWNER }, { type: 'utterance' });
+  seed(ledgerFile, 'seed-a', SECRET_TEXT, { kind: 'person', id: OTHER_A }, { source: { kind: 'other', person_id: OTHER_A } });
+  seed(ledgerFile, 'seed-owner', '主人私聊里的独特暗号甲乙丙丁', { kind: 'person', id: OWNER }, { source: { kind: 'owner', person_id: OWNER } }, { type: 'utterance' });
   seed(ledgerFile, 'seed-old', '很久以前在另一个私聊里说过的独特长句子', { kind: 'person', id: 'pOld' }, { ts: nowIso(40 * 86400000) });
   assert.equal(audienceKeyOf({ kind: 'owner', id: null }, OWNER), `person:${OWNER}`);
   assert.equal(audienceKeyOf({ kind: 'person', id: OWNER }, OWNER), `person:${OWNER}`);
@@ -150,10 +150,25 @@ test('crossAudience 真实生效（hostSend）：从账本投影私聊对照池�
   assert.equal(h.envs.length, 6, '每条一次 envelope，不重复发');
 });
 
+test('crossAudience 真实语料回归：她自己私聊里的自我介绍/常用话再到群里说不被误拦；别人私聊原文仍拦', async (t) => {
+  const { ledgerFile } = tmp(t);
+  seed(ledgerFile, 'own-intro', '来了。大家好，我是云雀，叫我雀雀就行。', { kind: 'owner', id: null });
+  seed(ledgerFile, 'other-secret', SECRET_TEXT, { kind: 'person', id: OTHER_A }, { source: { kind: 'other', person_id: OTHER_A } });
+  const pool = outboundPoolOf(readEvents(ledgerFile), { now: Date.now(), ownerId: OWNER });
+  assert.equal(pool.some((p) => p.text.includes('大家好，我是云雀')), false, '她自己的私聊原话不入跨人对照池');
+  assert.equal(pool.some((p) => p.text === SECRET_TEXT), true, '别人私聊来的内容仍在池里');
+  const h = host({ ledgerFile });
+  const intro = '能了。大家好，我是云雀，叫我雀雀。\n\n这回出得去了吗？';
+  await hostSend(h.qqState, h.cfg, pay(intro, { audience: { kind: 'group', id: 'g-intro' } }));
+  assert.equal(envText(h.envs[0]), intro, '重复自我介绍原样发出，不被替换成软拒绝');
+  await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'group', id: 'g-intro' } }));
+  assert.equal(envText(h.envs[1]), CROSS_REFUSAL, '别人私聊原文跨人仍被拦');
+});
+
 test('crossAudience 真实生效（perchSay 主路径 + 留话路径）：命中换文本后照常入账/发送一次；留话也先替换', async (t) => {
   const { ledgerFile, indexFile } = tmp(t);
-  seed(ledgerFile, 'seed-a', SECRET_TEXT, { kind: 'person', id: OTHER_A });
-  seed(ledgerFile, 'seed-owner', '主人私聊里的独特暗号甲乙丙丁', { kind: 'person', id: OWNER });
+  seed(ledgerFile, 'seed-a', SECRET_TEXT, { kind: 'person', id: OTHER_A }, { source: { kind: 'other', person_id: OTHER_A } });
+  seed(ledgerFile, 'seed-owner', '主人私聊里的独特暗号甲乙丙丁', { kind: 'person', id: OWNER }, { source: { kind: 'owner', person_id: OWNER } });
   const mk = (over = {}) => {
     const calls = [], audits = [];
     const deps = { file: ledgerFile, indexFile, toolUseId: 'tu-' + Math.random().toString(16).slice(2), now: () => new Date(), ownerId: OWNER, send: async (p) => { calls.push(p); return { ok: true, confirmed: true }; }, speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 10 }, policy: { acquaintanceEnabled: true }, onOutboundAudit: (a) => audits.push(a), ...over };
@@ -224,7 +239,7 @@ test('outboundflow + outputCheck 真接线：config.refs（apply→perch_say）�
 test('hostSend 带 payload.refs：outboundflow 全链（有效 refs 原样 / 空 refs 前缀 / 与 crossAudience、outgate 组合仍正确）', async (t) => {
   const { ledgerFile } = tmp(t);
   seed(ledgerFile, 'ev-ref', '她以前读到的证据事件', { kind: 'owner', id: null });
-  seed(ledgerFile, 'ev-secret', SECRET_TEXT, { kind: 'person', id: OTHER_A });
+  seed(ledgerFile, 'ev-secret', SECRET_TEXT, { kind: 'person', id: OTHER_A }, { source: { kind: 'other', person_id: OTHER_A } });
   const h = host({ ledgerFile });
   await hostSend(h.qqState, h.cfg, pay('引用证据的回话', { refs: ['ev-ref'] }));
   assert.equal(envText(h.envs[0]), '引用证据的回话');

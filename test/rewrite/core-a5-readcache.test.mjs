@@ -103,8 +103,6 @@ test('① 命中缓存：同一账本重复请求及跨路由共享不重读全�
   // 走 ledgerEvents 的 owner 路由同样命中
   const notes = await call(h.routes.get('/perch/api/owner-notes'), '/perch/api/owner-notes', OWNER);
   assert.equal(notes.status, 200); assert.equal(notes.json.ok, true, 'owner-notes 正常');
-  const alias = await call(h.routes.get('/perch/api/owner-alias'), '/perch/api/owner-alias', OWNER);
-  assert.equal(alias.status, 200); assert.equal(alias.json.ok, true, 'owner-alias 正常');
   const dm = await call(h.routes.get('/perch/api/owner-dm'), '/perch/api/owner-dm', OWNER);
   assert.equal(dm.status, 200); assert.equal(dm.json.ok, true, 'owner-dm 正常');
   assert.equal(spy.reads, 1, 'ledgerEvents 路由命中同一缓存，未重读');

@@ -1,6 +1,6 @@
 /** 集成层 · 看世界只读采集器（B 站公开只读接口；零依赖：内置 fetch + node:crypto md5 WBI 签名）。
  * 只读：不带登录 cookie、不带账号凭据，只用普通浏览器 UA + Referer。
- * 覆盖 bilibili：home → popular；rank → ranking/v2；search → search/type（WBI 签名）；video → view；comments → view(aid) + reply(type=1&oid=aid)。
+ * 覆盖 bilibili：home → popular；rank → ranking/v2；search → search/all/v2（WBI 签名，取 video 模块）；video → view；comments → view(aid) + reply(type=1&oid=aid)。
  * 映射为 sourcepolicy.normalizeItem / filterRoamItems 认得的形状：{id,source,url,title,author/uploader,durationSec,desc,cover,extra:{views,likes,bvid,aid}}。
  * 返回 {ok:true, items} 或 {ok:false, why}（why: risk（风控码，交 toollook 标冷却）/ http / timeout / network / bad-response / api-error / empty / bad-args / no-wbi）。
  * 永不抛；不读写盘、不记事件（入账由 toollook → lookintake 统一做）。 */
@@ -207,16 +207,20 @@ export function createBilibiliCollector(opts = {}) {
       if (what === 'search') {
         const kw = String(req?.query ?? '').trim().slice(0, 40);
         if (kw === '') return { ok: false, why: 'bad-args' };
-        const params = { search_type: 'video', keyword: kw, page: 1, page_size: Math.min(20, Math.max(want * 2, want)) };
-        let r = await api('/x/web-interface/search/type', params, true);
+        // 实测 search/type 对未登录请求直接返回 HTTP 412（request was banned）；all/v2 用同一 WBI 签名可正常返回视频模块。
+        const params = { keyword: kw, page: 1 };
+        let r = await api('/x/web-interface/search/all/v2', params, true);
         if (!r.ok && r.why === 'risk') { // 签名接口 -412 可能是 WBI 过期：刷新密钥重试一次
           const mk = await wbiKey(true);
-          if (mk !== '') { const q = signQuery(params, mk, Math.floor(now() / 1000)); const rr = await getJson(`/x/web-interface/search/type?${q}`); r = rr.ok ? (rr.json.code === 0 ? { ok: true, data: rr.json.data } : { ok: false, why: RISK_CODES.has(rr.json.code) ? 'risk' : 'api-error' }) : rr; }
+          if (mk !== '') { const q = signQuery(params, mk, Math.floor(now() / 1000)); const rr = await getJson(`/x/web-interface/search/all/v2?${q}`); r = rr.ok ? (rr.json.code === 0 ? { ok: true, data: rr.json.data } : { ok: false, why: RISK_CODES.has(rr.json.code) ? 'risk' : 'api-error' }) : rr; }
         }
         if (!r.ok) return r;
-        const list = Array.isArray(r.data?.result) ? r.data.result : null;
-        if (list === null) return { ok: false, why: 'bad-response' };
-        return { ok: true, items: list.map(mapBiliVideo).filter(Boolean) };
+        const modules = Array.isArray(r.data?.result) ? r.data.result : null;
+        if (modules === null) return { ok: false, why: 'bad-response' };
+        const videoMod = modules.find((m) => m && m.result_type === 'video' && Array.isArray(m.data));
+        const list = videoMod ? videoMod.data : [];
+        const items = list.map(mapBiliVideo).filter(Boolean).slice(0, want);
+        return items.length > 0 ? { ok: true, items } : { ok: false, why: 'empty' };
       }
       if (what === 'video') {
         const id = biliVideoIdOf(req?.id);

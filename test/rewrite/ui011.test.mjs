@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import { getSettingsSchema, readSettings } from '../../src/settingsschema.js';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8'), client = read('../../plugin/client.js');
-const SCHEMA = getSettingsSchema(), SETTINGS = readSettings({ day: { windowStart: '09:00' }, speech: { groupWhitelist: ['g1'], groupLevels: { g1: 'quiet' } }, qq: { bridgeUrl: 'wss://bridge', accessToken: 'TOP-SECRET' } }).settings;
+const SCHEMA = getSettingsSchema(), SETTINGS = readSettings({ day: { windowStart: '09:00' }, speech: { groupWhitelist: ['g1'], groupLevels: { g1: 'quiet' } }, qq: { enabled: true, bridgeUrl: 'wss://bridge', accessToken: 'TOP-SECRET' } }).settings;
 const tick = () => new Promise((r) => setTimeout(r, 0)), J = (d, ok = true) => ({ ok, status: ok ? 200 : 400, async json() { return d; } });
 const all = (el, pred, out = []) => { if (!el || typeof el !== 'object') return out; if (Array.isArray(el)) { for (const c of el) all(c, pred, out); return out; } if (pred(el)) out.push(el); if (el.props) all(el.props.children, pred, out); return out; };
 const find = (el, pred) => all(el, pred)[0] || null, text = (el) => (el == null ? '' : typeof el !== 'object' ? String(el) : Array.isArray(el) ? el.map(text).join('') : text(el.props && el.props.children));
@@ -18,7 +18,7 @@ const ABOUT = { version: '0.2.0', versionLabel: '版本 0.2.0', system: { os: 'w
 const DEF = {
   '/perch/api/settings': (c) => c.method === 'POST' ? J({ ok: true, settings: SETTINGS, hasAccessToken: true }) : J({ ok: true, schema: SCHEMA, settings: SETTINGS, hasAccessToken: true }),
   '/perch/api/login/status': () => J({ ok: true, bilibili: { state: 'idle', loggedIn: false }, douyin: { loggedIn: false } }), '/perch/api/qq-status': () => J({ ok: true, status: { connected: true, bridge: false, accountOnline: true, identityMatch: false, canSend: true } }),
-  '/perch/api/login/bilibili/begin': () => J({ ok: true, state: 'pending', url: 'https://example.test/qr', key: 'KEY-1' }), '/perch/api/login/bilibili/cancel': () => J({ ok: true, state: 'idle' }), '/perch/api/login/douyin/open': () => J({ ok: true, state: 'opened' }),
+  '/perch/api/login/bilibili/begin': () => J({ ok: true, state: 'pending', url: 'https://example.test/qr', key: 'KEY-1', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>' }), '/perch/api/login/bilibili/cancel': () => J({ ok: true, state: 'idle' }), '/perch/api/login/douyin/open': () => J({ ok: true, state: 'opened' }),
   '/perch/api/stickers': () => J({ ok: true, items: [{ id: 's1', label: '笑脸', caption: '开心', visibility: 'private', usedCount: 3, mime: 'image/png', addedAt: 1, lastUsedAt: 2, scope: 'owner' }], rules: { limit: 300, idleDays: 30 } }),
   '/perch/api/stickers/import': () => J({ ok: true, status: 'added', sticker: { id: 's2' } }), '/perch/api/stickers/delete': () => J({ ok: true, removed: true }),
   '/perch/api/assets-status': () => J({ ok: true, items: [{ key: 'ffmpeg', label: 'ffmpeg', available: true, detail: '随包' }, { key: 'asr', label: '语音转写', available: false, detail: '听不了语音', effect: '听不了语音', optional: true }, { key: 'voiceprint', label: '声纹', available: false, detail: '认不出谁说的', effect: '认不出谁说的', optional: true }] }),
@@ -26,7 +26,6 @@ const DEF = {
   '/perch/api/restart': () => J({ ok: true, jobId: 'j1', channelId: 'qq', status: 'running', startedAt: 1, message: '正在重启' }), '/perch/api/restart-status': () => J({ ok: true, job: { jobId: 'j1', channelId: 'qq', status: 'done', message: '重启好了' } }),
   '/perch/api/help': () => J({ ok: true, steps: [{ step: 1, title: '看自检红条', detail: '先看哪项红了' }, { step: 2, title: '重启对应渠道', detail: '只短暂影响渠道' }] }), '/perch/api/about': () => J({ ok: true, info: ABOUT }), '/perch/api/lifecycle': (c) => J({ ok: true, action: 'backup', kept: 1, pruned: 0 }),
   '/perch/api/migrate': () => J({ ok: true, ready: false, migrated: false, targetExists: false, badLines: [], unavailableTypes: [], counts: {} }),
-  '/perch/api/owner-alias': () => J({ ok: true, aliases: {}, proposals: [], corrections: [] }),
 };
 function mkFetch(over = {}) {
   const calls = [];
@@ -81,26 +80,33 @@ test('八组 schema/控件/固定只读无输入/保存点号全键/secret 只�
   const mf = mkFetch(), B = boot(mf.fetchImpl); let el = await B.enterSettings();
   assert.equal(text(find(el, (e) => e.type === 'h1')), '设置'); assert.deepEqual(GROUPS(el).map((s) => text(find(s, (e) => e.type === 'h2'))), SCHEMA.groups.map((g) => g.label));
   for (const k of ['speech.perRoundMax', 'speech.neverProactiveStrangers', 'world.shortVideoSeconds', 'stickers.libraryLimit', 'stickers.idleDays', 'other.updateMode']) assert.equal(named(el, k), null, '固定项无输入 ' + k);
-  for (const k of ['qq.tokenConfigured', 'qq.bridgeUrl', 'qq.accessToken', 'data.allowBackup', 'data.allowReset', 'data.allowDelete', 'assets.ffmpegBundled', 'assets.asrInstalled', 'assets.voiceprintInstalled', 'other.version']) assert.equal(named(el, k), null, '只读/废弃项无输入 ' + k);
+  for (const k of ['qq.tokenConfigured', 'data.allowBackup', 'data.allowReset', 'data.allowDelete', 'assets.ffmpegBundled', 'assets.asrInstalled', 'assets.voiceprintInstalled', 'other.version']) assert.equal(named(el, k), null, '只读/废弃项无输入 ' + k);
+  assert.equal(named(el, 'qq.bridgeUrl').props.type, 'text'); assert.equal(named(el, 'qq.bridgeUrl').props.value, 'wss://bridge');
+  assert.equal(named(el, 'qq.accessToken').props.type, 'password'); assert.equal(named(el, 'qq.accessToken').props.value, '');
   const perms = cls(el, 'perm').map((e) => text(e)); assert.ok(perms.includes('可改') && perms.includes('固定') && perms.includes('只读'), '行内权限徽标');
   assert.ok(cls(el, 'lt-switch').length > 0 && cls(el, 'perch-set-save').every((b) => cls(b, 'lt-primary').length === 1), '紧凑开关与主保存按钮'); assert.equal(named(el, 'day.windowStart').props.placeholder, 'HH:MM'); assert.equal(named(el, 'day.windowStart').props.value, '09:00');
   const wakes = named(el, 'day.wakesPerDay'); assert.equal(wakes.props.type, 'number'); assert.equal(wakes.props.min, 0); assert.equal(wakes.props.max, 4); assert.equal(wakes.props.value, '4');
   const boolDay = ctl(el, 'day.eveningSummary'); assert.equal(boolDay.type, 'button'); assert.equal(boolDay.props.role, 'switch'); assert.equal(boolDay.props['aria-checked'], 'true'); assert.equal(boolDay.props['aria-label'], '晚间总结');
   assert.equal(named(el, 'speech.groupLevels').type, 'textarea'); assert.equal(named(el, 'speech.groupLevels').props.value, 'g1:quiet'); assert.equal(named(el, 'speech.groupWhitelist').props.value, 'g1');
-  const qt = text(section(el, 'qq')); assert.ok(qt.includes('QQ 桥的地址、令牌与是否启用由宿主插件配置'), 'QQ 桥死字段不再提供编辑，只显示来源说明与连接状态'); assert.ok(!text(el).includes('TOP-SECRET') && !B.css().includes('TOP-SECRET'));
+  const qt = text(section(el, 'qq')); assert.ok(qt.includes('QQ 桥连接状态') && qt.includes('保存后会自动重连'), 'QQ 组提供桥配置编辑并显示连接状态'); assert.equal(ctl(el, 'qq.enabled').props['aria-checked'], 'true'); assert.equal(named(el, 'qq.ownerId').props.value, ''); assert.ok(!text(el).includes('TOP-SECRET') && !B.css().includes('TOP-SECRET'));
   named(el, 'speech.ownerCooldownMin').props.onChange({ target: { value: '20' } }); ctl(el, 'speech.strangerPrivate').props.onClick(); el = B.render();
   named(el, 'speech.groupWhitelist').props.onChange({ target: { value: 'g1, g2\n g3' } }); named(el, 'speech.groupLevels').props.onChange({ target: { value: 'g1:quiet\ng2:balanced' } }); named(el, 'speech.quietStart').props.onChange({ target: { value: '24:00' } });
   el = B.render(); btn(section(el, 'speech'), '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   let post = mf.calls.filter((c) => c.url === '/perch/api/settings' && c.method === 'POST').pop();
   assert.deepEqual(Object.keys(post.body).sort(), ['speech.acquaintanceEnabled', 'speech.groupDailyLimit', 'speech.groupLevels', 'speech.groupWhitelist', 'speech.othersCooldownMin', 'speech.ownerCooldownMin', 'speech.quietEnd', 'speech.quietStart', 'speech.sisterIds', 'speech.strangerPrivate']);
   assert.equal(post.body['speech.ownerCooldownMin'], 20); assert.equal(post.body['speech.strangerPrivate'], false); assert.equal(post.body['speech.quietStart'], '24:00'); assert.deepEqual(post.body['speech.groupWhitelist'], ['g1', 'g2', 'g3']); assert.deepEqual(post.body['speech.groupLevels'], { g1: 'quiet', g2: 'balanced' }); assert.ok(text(section(el, 'speech')).includes('已保存'));
-  assert.equal(btn(section(el, 'qq'), '保存'), null, 'QQ 组无可改项（桥配置归宿主），不显示保存按钮'); assert.equal(named(el, 'qq.bridgeUrl'), null); assert.equal(named(el, 'qq.accessToken'), null);
+  // QQ 配置可保存：发 POST（令牌随正文只走请求、不回显），保存后刷新连接状态。
+  named(el, 'qq.bridgeUrl').props.onChange({ target: { value: 'wss://bridge2.example/ws' } }); named(el, 'qq.accessToken').props.onChange({ target: { value: 'NEW-TOKEN' } }); el = B.render();
+  const qqBtn = btn(section(el, 'qq'), '保存'); assert.ok(qqBtn, 'QQ 组显示保存按钮'); qqBtn.props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  const qqPost = mf.calls.filter((c) => c.url === '/perch/api/settings' && c.method === 'POST').pop();
+  assert.equal(qqPost.body['qq.bridgeUrl'], 'wss://bridge2.example/ws'); assert.equal(qqPost.body['qq.accessToken'], 'NEW-TOKEN'); assert.equal(qqPost.body['qq.enabled'], true);
+  assert.ok(mf.calls.filter((c) => c.url === '/perch/api/qq-status').length >= 2, '保存 QQ 后刷新 QQ 状态');
 });
 
 test('保存 400 映射用户文案；读失败通用文案；未配置占位', async () => {
   const bad = { ok: false, why: 'fixed-field', errors: [{ field: 'speech.perRoundMax', why: 'fixed-field' }, { field: 'day.wakesPerDay', why: 'invalid' }] };
   const mf = mkFetch({ '/perch/api/settings': (c) => c.method === 'POST' ? J(bad, false) : J({ ok: true, schema: SCHEMA, settings: SETTINGS, hasAccessToken: false }) }), B = boot(mf.fetchImpl); let el = await B.enterSettings();
-  assert.equal(named(el, 'qq.accessToken'), null, 'QQ 桥令牌不由设置页编辑'); btn(section(el, 'day'), '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  assert.equal(named(el, 'qq.accessToken').props.type, 'password'); assert.equal(named(el, 'qq.accessToken').props.value, ''); btn(section(el, 'day'), '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   const dayText = text(section(el, 'day')); assert.ok(dayText.includes('固定项不能改') && dayText.includes('每天最多醒几次：格式或范围不对'), dayText); assert.ok(!dayText.includes('fixed-field') && !dayText.includes('invalid') && !dayText.includes('stack'));
   const el2 = await boot(mkFetch({ '/perch/api/settings': () => J({ ok: false }, false) }).fetchImpl).enterSettings(); assert.ok(text(el2).includes('没读出来，稍后再试')); assert.equal(GROUPS(el2).length, 0);
 });
@@ -109,8 +115,10 @@ test('登录/QQ/表情/资产/数据/其它 + 设置页不再含自检区', asyn
   const over = {}, mf = mkFetch(over), B = boot(mf.fetchImpl); let el = await B.enterSettings(); const world = () => section(el, 'world');
   assert.ok(text(world()).includes('B 站：未登录') && text(world()).includes('抖音：未登录') && mf.calls.some((c) => c.url === '/perch/api/login/status'));
   btn(world(), '扫码登录').props.onClick(); el = B.render(); await B.settle(); el = B.render(); assert.ok(mf.calls.some((c) => c.url === '/perch/api/login/bilibili/begin' && c.method === 'POST'));
-  const link = find(world(), (e) => e.type === 'a' && text(e.props.children) === '打开二维码'); assert.ok(link && link.props.href === 'https://example.test/qr'); assert.ok(text(world()).includes('B 站：扫码中') && text(world()).includes('key：KEY-1') && !text(world()).includes('TOP-SECRET'));
-  btn(world(), '取消').props.onClick(); await B.settle(); el = B.render(); assert.ok(mf.calls.some((c) => c.url === '/perch/api/login/bilibili/cancel' && c.method === 'POST')); assert.equal(find(world(), (e) => e.type === 'a' && text(e.props.children) === '打开二维码'), null);
+  const link = find(world(), (e) => e.type === 'a' && text(e.props.children) === '打开二维码'); assert.ok(link && link.props.href === 'https://example.test/qr');
+  const qr = find(world(), (e) => e.type === 'img' && e.props.className === 'perch-set-qr'); assert.ok(qr && qr.props.src.startsWith('data:image/svg+xml;charset=utf-8,') && decodeURIComponent(qr.props.src.slice('data:image/svg+xml;charset=utf-8,'.length)).includes('<svg'));
+  assert.ok(text(world()).includes('B 站：扫码中') && text(world()).includes('key：KEY-1') && !text(world()).includes('TOP-SECRET'));
+  btn(world(), '取消').props.onClick(); await B.settle(); el = B.render(); assert.ok(mf.calls.some((c) => c.url === '/perch/api/login/bilibili/cancel' && c.method === 'POST')); assert.equal(find(world(), (e) => e.type === 'a' && text(e.props.children) === '打开二维码'), null); assert.equal(find(world(), (e) => e.type === 'img' && e.props.className === 'perch-set-qr'), null, '取消后清掉二维码');
   btn(world(), '抖音用默认浏览器登录').props.onClick(); await B.settle(); el = B.render(); assert.ok(mf.calls.some((c) => c.url === '/perch/api/login/douyin/open' && c.method === 'POST'));
   const qt = text(section(el, 'qq')); for (const s of ['已连接：是', '桥：否', '账号在线：是', '身份匹配：否', '可发送：是']) assert.ok(qt.includes(s), s);
   const st = text(section(el, 'stickers')); for (const s of ['上限 300 个', '30 天未用淘汰', '笑脸', '开心', '可见性：private', '用过 3 次']) assert.ok(st.includes(s), s);
@@ -118,7 +126,7 @@ test('登录/QQ/表情/资产/数据/其它 + 设置页不再含自检区', asyn
   named(el, 'stickers.file').props.onChange({ target: { files: [{ name: 'a.png', type: 'image/png' }] } }); el = B.render(); named(el, 'stickers.scope').props.onChange({ target: { value: 'public' } }); el = B.render(); named(el, 'stickers.label').props.onChange({ target: { value: '新表情' } }); el = B.render();
   btn(section(el, 'stickers'), '导入').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.deepEqual(mf.calls.find((c) => c.url === '/perch/api/stickers/import' && c.method === 'POST').body, { bytesBase64: 'QQ==', mime: 'image/png', scope: 'public', label: '新表情' });
-  const dSec = section(el, 'data'); assert.deepEqual(all(dSec, (e) => e.type === 'button' || e.type === 'a').map((e) => text(e.props.children)), ['现在备份', '主动查阅私聊', '重置她', '完全删除', '确认别名', '拒绝别名', '刷新别名', '追加更正']);
+  const dSec = section(el, 'data'); assert.deepEqual(all(dSec, (e) => e.type === 'button' || e.type === 'a').map((e) => text(e.props.children)), ['现在备份', '主动查阅私聊', '现在换房', '重置她', '完全删除']);
   btn(dSec, '现在备份').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.ok(mf.calls.some((c) => c.url === '/perch/api/lifecycle' && c.method === 'POST' && c.body.action === 'backup'), '备份按钮发 POST');
   assert.ok(text(section(el, 'data')).includes('已备份'), '备份结果显示');
@@ -198,54 +206,68 @@ test('旧版迁移入口：空数据根显示不用迁移，不显示读取失�
   assert.equal(btn(section(el, 'data'), '开始迁移旧版数据'), null, '空根不显示迁移按钮');
 });
 
-test('主人纠正入口：别名带入/确认/拒绝；记录更正二次确认才追加', async () => {
-  const aliasPosts = [], amendPosts = [];
+test('旧判断复核自动续批：只送绑定会话（她本人）、开始/停止、轮询进度与提示文案', async () => {
+  let phase = 'idle';
+  const posts = [];
+  const reviewOf = (over = {}) => Object.assign({
+    available: true, total: 100, processed: 10, remaining: 90, offset: 10, done: false,
+    status: 'idle', stopping: false, sessionId: null, batch: 0, startedAt: null, updatedAt: null, message: '',
+    sessions: [{ id: 'her-1', title: '跟她说话', updatedAt: 9, running: false }],
+  }, over);
   const mf = mkFetch({
-    '/perch/api/owner-alias': (c) => {
-      if (c.method === 'POST') { aliasPosts.push(c.body); return J({ ok: true, eventId: 'owner-alias:x', seq: 5, status: c.body.op === 'confirm' ? 'confirmed' : 'rejected', usage: c.body.op === 'confirm' ? 'deterministic' : 'unusable' }); }
-      return J({ ok: true, aliases: { 阿林: '林檎' }, proposals: [{ id: 'owner-alias:p1', seq: 4, type: 'entity-alias-proposed', refs: ['ev-1', 'ev-2'], body: JSON.stringify({ alias: '阿林', canonical: '林檎' }) }], corrections: [{ id: 'ev-ic-1', seq: 8, refs: ['ev-1'], body: '改回原文' }] });
+    '/perch/api/migrate': (c) => {
+      if (c.method === 'POST') {
+        posts.push(c.body);
+        if (c.body.action === 'legacy-review/start') { phase = 'running'; return J({ ok: true, legacyReview: reviewOf({ status: 'running', sessionId: c.body.sessionId, batch: 1, message: '第 1 批已发出（offset=10），等她处理完…' }) }); }
+        if (c.body.action === 'legacy-review/stop') { phase = 'stopped'; return J({ ok: true, legacyReview: reviewOf({ status: 'stopped', sessionId: 'her-1', message: '已停止自动续批。' }) }); }
+        return J({ ok: false, reason: 'bad-args' }, false);
+      }
+      if (phase === 'running') return J({ ok: true, ready: false, migrated: true, targetExists: true, badLines: [], unavailableTypes: [], counts: {}, legacyReview: Object.assign(reviewOf({ status: 'running', processed: 12, remaining: 88, offset: 12, sessionId: 'her-1', batch: 1, message: '第 1 批已发出（offset=10），等她处理完…' }), { sessions: [] }) });
+      return J({ ok: true, ready: false, migrated: true, targetExists: true, badLines: [], unavailableTypes: [], counts: {}, legacyReview: reviewOf({ status: phase === 'stopped' ? 'stopped' : 'idle', sessionId: phase === 'stopped' ? 'her-1' : null }) });
     },
-    '/perch/api/owner-amend': (c) => { amendPosts.push(c.body); return J({ ok: true, correction: { id: 'ev-c', seq: 9, type: 'correction' } }); },
   });
-  const B = boot(mf.fetchImpl); let el = await B.enterSettings();
-  const d = () => section(B.render(), 'data');
-  let txt = text(d());
-  assert.ok(txt.includes('别名确认') && txt.includes('阿林 → 林檎') && txt.includes('提案 #4：阿林 → 林檎') && txt.includes('索引纠错 #8：改回原文'));
-  btn(d(), '带入表单').props.onClick(); el = B.render();
-  assert.equal(named(section(el, 'data'), 'owner-alias.alias').props.value, '阿林');
-  assert.equal(named(section(el, 'data'), 'owner-alias.canonical').props.value, '林檎');
-  assert.equal(named(section(el, 'data'), 'owner-alias.refs').props.value, 'ev-1, ev-2');
-  btn(section(el, 'data'), '拒绝别名').props.onClick(); el = B.render(); await B.settle(); el = B.render();
-  assert.deepEqual(aliasPosts[0], { op: 'reject', alias: '阿林', input_refs: ['ev-1', 'ev-2'] });
-  assert.ok(text(section(el, 'data')).includes('已拒绝别名'));
-  named(section(el, 'data'), 'owner-alias.canonical').props.onChange({ target: { value: '林檎' } }); el = B.render();
-  btn(section(el, 'data'), '确认别名').props.onClick(); el = B.render(); await B.settle(); el = B.render();
-  assert.deepEqual(aliasPosts[1], { op: 'confirm', alias: '阿林', canonical: '林檎', input_refs: ['ev-1', 'ev-2'] });
-  assert.ok(text(section(el, 'data')).includes('已确认别名'));
-  // 缺必填不发请求
-  named(section(el, 'data'), 'owner-alias.refs').props.onChange({ target: { value: '' } }); el = B.render();
-  btn(section(el, 'data'), '确认别名').props.onClick(); el = B.render();
-  assert.equal(aliasPosts.length, 2);
-  assert.ok(text(section(el, 'data')).includes('要填原文编号'));
-
-  // 记录更正：填表 → 第一次点击只进入确认态，第二次才 POST
-  named(section(el, 'data'), 'owner-amend.targetSeq').props.onChange({ target: { value: '1' } }); el = B.render();
-  named(section(el, 'data'), 'owner-amend.body').props.onChange({ target: { value: '改后的正文' } }); el = B.render();
-  named(section(el, 'data'), 'owner-amend.tags').props.onChange({ target: { value: '补录, 更正' } }); el = B.render();
-  named(section(el, 'data'), 'owner-amend.reason').props.onChange({ target: { value: '修正错字' } }); el = B.render();
-  btn(section(el, 'data'), '追加更正').props.onClick(); el = B.render();
-  assert.equal(amendPosts.length, 0, '第一次点击只确认');
-  assert.ok(btn(section(el, 'data'), '再点一次确认更正'));
-  btn(section(el, 'data'), '再点一次确认更正').props.onClick(); el = B.render(); await B.settle(); el = B.render();
-  assert.deepEqual(amendPosts[0], { targetSeq: 1, patch: { body: '改后的正文', tags: ['补录', '更正'] }, reason: '修正错字', confirm: true });
-  assert.ok(text(section(el, 'data')).includes('已追加更正记录（新条目 #9）'));
-  // 少缘由不发
-  named(section(el, 'data'), 'owner-amend.reason').props.onChange({ target: { value: '' } }); el = B.render();
-  btn(section(el, 'data'), '追加更正').props.onClick(); el = B.render();
-  assert.equal(amendPosts.length, 1);
-  assert.ok(text(section(el, 'data')).includes('请写明更正缘由'));
+  const B = boot(mf.fetchImpl); let el = await B.enterSettings(); const ds = () => section(B.render(), 'data');
+  const txt = () => text(ds());
+  assert.ok(txt().includes('旧判断复核：已处理 10 / 共 100 条，剩余 90 条，下一批 offset=10。'), txt());
+  assert.ok(txt().includes('每轮最多 3 页') && txt().includes('不会自动认领'));
+  assert.ok(txt().includes('由她本人') && txt().includes('跟她说话'));
+  const sel = named(ds(), 'legacy-review.session');
+  assert.ok(sel, '有复核会话下拉框');
+  assert.equal(sel.props.value, 'her-1');
+  btn(section(el, 'data'), '开始自动续批').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  assert.deepEqual(posts[0], { action: 'legacy-review/start', sessionId: 'her-1' });
+  assert.ok(text(section(el, 'data')).includes('第 1 批已发出（offset=10）'));
+  assert.ok(btn(section(el, 'data'), '停止自动续批'), '运行中显示停止按钮');
+  assert.equal(btn(section(el, 'data'), '开始自动续批'), null, '运行中不显示开始按钮');
+  await B.runTimers(); el = B.render();
+  assert.ok(mf.calls.some((c) => c.url === '/perch/api/migrate?review=1' && c.method === 'GET'), '轮询走轻量状态查询');
+  assert.ok(text(section(el, 'data')).includes('已处理 12 / 共 100 条，剩余 88 条'), '轮询刷新进度');
+  assert.equal(named(section(el, 'data'), 'legacy-review.session').props.value, 'her-1', '轻量轮询不丢会话选择');
+  btn(section(el, 'data'), '停止自动续批').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  assert.deepEqual(posts.at(-1), { action: 'legacy-review/stop' });
+  assert.ok(text(section(el, 'data')).includes('已停止自动续批。'));
+  assert.ok(btn(section(el, 'data'), '开始自动续批'), '停止后可再次开始');
 });
 
+test('旧判断复核完成后仍显示自动续批按钮并说明已完成', async () => {
+  const doneRv = { available: true, total: 2929, processed: 2929, remaining: 0, offset: 2929, done: true, status: 'done', stopping: false, sessionId: 'her-1', batch: 0, startedAt: null, updatedAt: null, message: '旧判断已经全部复核完。', sessions: [{ id: 'her-1', title: '跟她说话', updatedAt: 9, running: false }] };
+  const mf = mkFetch({ '/perch/api/migrate': () => J({ ok: true, ready: false, migrated: true, targetExists: true, badLines: [], unavailableTypes: [], counts: {}, legacyReview: doneRv }) });
+  const B = boot(mf.fetchImpl); const el = await B.enterSettings();
+  const d = section(el, 'data');
+  assert.ok(text(d).includes('旧判断复核：共 2929 条，已全部处理完。'));
+  assert.ok(btn(d, '开始自动续批'), '完成后仍保留自动续批按钮');
+});
+
+test('数据页不提供别名确认 / 记录更正等直接改写入口', async () => {
+  const mf = mkFetch();
+  const B = boot(mf.fetchImpl);
+  await B.enterSettings();
+  const d = text(section(B.render(), 'data'));
+  for (const s of ['别名确认', '确认别名', '拒绝别名', '刷新别名', '记录更正', '追加更正', '更正缘由']) assert.ok(!d.includes(s), '数据页不应出现「' + s + '」');
+  assert.equal(mf.calls.some((c) => /\/perch\/api\/owner-(alias|amend)/.test(c.url)), false, '不请求已撤销的改写接口');
+  assert.equal(client.includes('/perch/api/owner-alias') || client.includes('/perch/api/owner-amend'), false, 'client 不含已撤销接口');
+  assert.equal(/ownerAliasBlock|ownerAmendBlock/.test(client), false, 'client 不渲染改写口子');
+});
 
 test('重置她与完全删除：范围预览、必填原因/输入确认、二次点击才执行、状态轮询与恢复提示', async () => {
   const calls = [];
@@ -313,4 +335,22 @@ test('重置她与完全删除：范围预览、必填原因/输入确认、二�
   deleteStatus = 'done';
   btn(ds(), '查看状态').props.onClick(); await B.settle(); el = B.render();
   assert.match(status(), /已完成.*已完全删除/);
+});
+
+test('设置页世界区：手动 B 站/抖音推流按钮立刻发 POST，不占次数文案与失败提示', async () => {
+  let reply = { ok: true, items: 4, pushed: true };
+  const mf = mkFetch({ '/perch/api/world/push': (c) => J(reply, reply.ok === true) });
+  const B = boot(mf.fetchImpl); let el = await B.enterSettings();
+  const w = () => section(el, 'world');
+  assert.ok(text(w()).includes('手动推流') && text(w()).includes('不占今天看世界次数'));
+  btn(w(), 'B 站推流').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  let call = mf.calls.filter((c) => c.url === '/perch/api/world/push').pop();
+  assert.deepEqual(call.body, { source: 'bilibili' }); assert.ok(text(w()).includes('已把 4 条B 站内容推给她看'));
+  reply = { ok: false, reason: 'busy' };
+  btn(w(), '抖音推流').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  call = mf.calls.filter((c) => c.url === '/perch/api/world/push').pop();
+  assert.deepEqual(call.body, { source: 'douyin' }); assert.ok(text(w()).includes('她正在忙'));
+  reply = { ok: false, reason: 'collect-failed' };
+  btn(w(), 'B 站推流').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  assert.ok(text(w()).includes('这次没取到内容'));
 });

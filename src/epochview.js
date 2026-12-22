@@ -51,3 +51,16 @@ export function readEventsFor(file, includeHistory = false) {
   const raw = readEvents(file);
   return includeHistory === true ? historyEpochEvents(raw) : currentEpochEvents(raw);
 }
+
+/** 用于携带提示等派生读面；只过滤视图，不改账本。 */
+export function memoryView(events) {
+  const all = Array.isArray(events) ? events : [];
+  const current = currentEpochEvents(all);
+  const deleted = new Set();
+  let revision = null;
+  for (const e of all) {
+    if (e?.type === 'deleted' && Array.isArray(e.refs)) for (const ref of e.refs) deleted.add(ref);
+    if (e?.type === 'reset-completed' || e?.type === 'deleted') revision = e.id ?? e.seq ?? e.ts ?? true;
+  }
+  return { revision, deleted, current, visible: current.filter((e) => e && e.type !== 'deleted' && !deleted.has(e.id)) };
+}

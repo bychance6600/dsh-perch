@@ -204,10 +204,14 @@ test('能力收窄：restrict 只给可见宿主工具 + 自有工具；guard �
   assert.equal(guard({ name: 'perch_remember', agent: { id: 'her-s' } }), undefined, '自有工具放行');
 });
 
-test('perch_watch 描述如实：只拉字幕/音频转写，不声称关键画面', () => {
+test('perch_watch 描述如实：抽画面故事板 + 字幕/转写，frames 控格数，transcript_only 只听', () => {
   const d = TOOL_DEFINITIONS.find((x) => x.name === 'perch_watch');
-  assert.ok(d.description.includes('不抽画面'));
-  assert.equal(/关键画面/.test(d.description), false);
+  assert.ok(d.description.includes('故事板'));
+  assert.ok(d.description.includes('格号') && d.description.includes('时间码'));
+  assert.ok(d.description.includes('frames'));
+  assert.ok(d.description.includes('transcript_only'));
+  assert.ok(d.description.includes('抖音'));
+  assert.equal(/关键格/.test(d.description), false, '还没做关键格单图放大，描述不冒充');
 });
 
 test('生命周期路由：owner-only；备份现在真写 backups/；重置/删除走独立生命周期运行时路由', async (t) => {
