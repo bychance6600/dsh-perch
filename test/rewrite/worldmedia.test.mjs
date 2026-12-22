@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
-import { canonicalWav, wavDurationSec, decodeToWav, createWorldHear, createWorldPull, createSpeechTranscriber, ensureSpeechReady } from '../../src/worldmedia.js';
+import { canonicalWav, wavDurationSec, decodeToWav, createWorldHear, createWorldPull, createSpeechTranscriber, ensureSpeechReady, splitWavChunks } from '../../src/worldmedia.js';
 import { writeSettingsStore } from '../../src/settingsstore.js';
 import { readEvents } from '../../src/snapshot.js';
 
@@ -85,6 +85,18 @@ test('createSpeechTranscriber：宿主服务 resolve/transcribe 真调用、文�
   assert.deepEqual(await createSpeechTranscriber({ resolve: () => ({}), transcribe: async () => ({ text: '   ' }) })(WAV1), { ok: false, why: 'empty-text' });
   assert.deepEqual(await createSpeechTranscriber({ resolve: () => ({}), transcribe: async () => { throw new Error('boom'); } })(WAV1), { ok: false, why: 'transcribe-failed' });
   assert.deepEqual(await createSpeechTranscriber({ resolve: () => ({}), transcribe: async () => ({ text: 'x' }) })(Buffer.alloc(0)), { ok: false, why: 'empty-audio' });
+  // 长音频分块：宿主单次只收 <=4MB/<=120s；170s WAV 切成多块逐段转写再拼回
+  const longWav = makeWav(170);
+  const seenSizes = []; const seenDurs = [];
+  const chunkSvc = {
+    snapshot: () => ({ providers: [{ id: 'sensevoice-local', preparation: { phase: 'ready' } }] }),
+    resolve: (input) => { seenSizes.push(input.audio.length); seenDurs.push(wavDurationSec(input.audio)); if (input.audio.length > 4 * 1024 * 1024 || wavDurationSec(input.audio) > 120) throw new Error('host limit'); return { audio: input.audio }; },
+    transcribe: async (spec) => ({ text: '第' + (seenSizes.length) + '段' }),
+  };
+  const chunks = splitWavChunks(longWav);
+  assert.ok(chunks.length >= 2 && chunks.every((c) => c.length <= 4 * 1024 * 1024 && wavDurationSec(c) <= 120), '每块都低于宿主上限');
+  let lr = await createSpeechTranscriber(chunkSvc)(longWav, { language: 'zh' });
+  assert.equal(lr.ok, true); assert.ok(lr.text.includes('第1段') && lr.text.includes('第' + seenSizes.length + '段')); assert.ok(seenSizes.length >= 2);
   // prepare 失败相 → prepare-failed
   const bad = { snapshot: () => ({ providers: [{ id: 'sensevoice-local', preparation: { phase: 'failed' } }] }), prepare: () => {} };
   assert.deepEqual(await ensureSpeechReady(bad, { sleepImpl: async () => {} }), { ok: false, why: 'prepare-failed' });

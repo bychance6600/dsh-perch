@@ -2301,6 +2301,7 @@ function mount(ctx, config = {}) {
   const initialLookState = config?.lookState !== undefined ? config.lookState : readLookStateFile(lookStateFile);
   const lookMemo = { state: initialLookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [], stateFile: lookStateFile };
   let worldPushInFlight = false;
+  const worldPushMemo = { bilibili: { sig: '', offset: 0 }, douyin: { sig: '', offset: 0 } };
   let wake = null, wakeTimer = null;
   let legacyReviewRunner = null;
   // 自动续批在绑定会话里跑，但它的标准提示词和她的汇报不是聊天：这一轮不自动入账（只留她用 perch_remember 写的 judgment）。
@@ -2430,9 +2431,7 @@ function mount(ctx, config = {}) {
   let hostMedia = null;
   try {
     const hc = plainObj(config) ? config : {};
-    let speechSvc = null;
-    try { speechSvc = typeof ctx.get === 'function' ? ctx.get('speechToText') : null; } catch { speechSvc = null; }
-    if (!speechSvc) { try { speechSvc = ctx.speechToText ?? null; } catch { speechSvc = null; } }
+    const speechSvc = speechServiceOf(ctx, config);
     const pluginRoot = PLUGIN_ROOT;
     const envObj = plainObj(hc.env) ? hc.env : process.env;
     const appDir = typeof hc.appDir === 'string' && hc.appDir !== '' ? hc.appDir : pluginRoot;
@@ -2673,19 +2672,25 @@ function mount(ctx, config = {}) {
         try { look = typeof c.look === 'function' ? c.look : defaultWorldLookOf(c); } catch { look = null; }
         if (typeof look !== 'function') return reply(409, { ok: false, reason: 'capability-off' });
         let res = null;
-        try { res = await look({ source, what: 'home', limit: 6 }); } catch { res = null; }
+        try { res = await look({ source, what: 'home', limit: 10 }); } catch { res = null; }
         if (!res || res.ok !== true) {
           const why = res && typeof res.why === 'string' && /^[a-z0-9-]{1,40}$/.test(res.why) ? res.why : '';
           return reply(502, Object.assign({ ok: false, reason: 'collect-failed' }, why !== '' ? { why } : {}));
         }
         const raw = Array.isArray(res.items) ? res.items : [];
         const blacklist = w.lookBlacklist && typeof w.lookBlacklist === 'object' ? w.lookBlacklist : { keywords: [], uploaders: [] };
-        const filt = filterRoamItems(raw, { blacklist, source, what: 'home', max: 10 });
+        const filt = filterRoamItems(raw, { blacklist, source, what: 'home', max: 20 });
         const kept = filt && filt.ok === true && Array.isArray(filt.items) ? filt.items : raw;
         const normalized = [];
         for (const it of kept) { const n = normalizeItem(it, source); if (n !== null) normalized.push(n); }
-        const items = dedupeSeen(normalized, []).items.slice(0, 6);
-        if (items.length === 0) return reply(422, { ok: false, reason: 'no-safe-titles' });
+        const allItems = dedupeSeen(normalized, []).items;
+        if (allItems.length === 0) return reply(422, { ok: false, reason: 'no-safe-titles' });
+        const sig = allItems.map((it) => it.id || it.url || '').join('|');
+        const memo = worldPushMemo[source];
+        let offset = memo && memo.sig === sig && allItems.length > 6 ? memo.offset % allItems.length : 0;
+        const ordered = offset > 0 ? [...allItems.slice(offset), ...allItems.slice(0, offset)] : allItems;
+        const items = ordered.slice(0, 6);
+        if (memo) { memo.sig = sig; memo.offset = allItems.length > 6 ? (offset + 4) % allItems.length : 0; }
         const pushId = `world-push:${randomUUID()}`;
         const pushNow = new Date();
         const built = buildLookEvents({ items, source, what: 'home', now: pushNow, audience: { kind: 'owner', id: null }, taintRefs: [pushId], toolUseId: pushId });

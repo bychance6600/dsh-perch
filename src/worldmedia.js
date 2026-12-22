@@ -116,7 +116,35 @@ export async function ensureSpeechReady(svc, { waitMs = 15 * 60 * 1000, sleepImp
   }
   return { ok: false, why: 'prepare-failed' };
 }
-/** 把宿主 speechToText 服务包成 transcriber(wav, {language, timeoutMs}) → {ok:true,text}|{ok:false,why}。 */
+/** 宿主 speechToText 单次录音上限保守值：默认 4MB / 120s；按 90s 切块（约 2.88MB）稳过。 */
+export const SPEECH_CHUNK_SECONDS = 90;
+export const SPEECH_CHUNK_MAX_BYTES = 3 * 1024 * 1024;
+/** canonical WAV → 多个不超过上限的 WAV 分块（16k 单声道 PCM16）；短音频原样一块；坏头/短音原样返回。 */
+export function splitWavChunks(wav, opts = {}) {
+  try {
+    if (!Buffer.isBuffer(wav) || wav.length <= 44) return Buffer.isBuffer(wav) && wav.length > 0 ? [wav] : [];
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const byteRate = wav.readUInt32LE(28), blockAlign = wav.readUInt16LE(32), dataSize = wav.readUInt32LE(40);
+    if (!(byteRate > 0) || !(blockAlign > 0) || dataSize <= 0) return [wav];
+    const dataLen = Math.min(dataSize, wav.length - 44);
+    const maxSec = Number.isFinite(o.maxSeconds) && o.maxSeconds > 0 ? o.maxSeconds : SPEECH_CHUNK_SECONDS;
+    const maxBytes = Number.isFinite(o.maxBytes) && o.maxBytes > 0 ? o.maxBytes : SPEECH_CHUNK_MAX_BYTES;
+    const perSecBytes = Math.min(byteRate, maxBytes / maxSec);
+    let chunkBytes = Math.floor(maxSec * perSecBytes / blockAlign) * blockAlign;
+    if (!(chunkBytes > 0)) return [wav];
+    if (dataLen <= chunkBytes) return [wav];
+    const chunks = [];
+    for (let off = 0; off < dataLen; off += chunkBytes) {
+      const len = Math.min(chunkBytes, dataLen - off);
+      const head = Buffer.from(wav.subarray(0, 44));
+      head.writeUInt32LE(36 + len, 4); head.writeUInt32LE(len, 40);
+      chunks.push(Buffer.concat([head, wav.subarray(44 + off, 44 + off + len)]));
+    }
+    return chunks;
+  } catch { return Buffer.isBuffer(wav) && wav.length > 0 ? [wav] : []; }
+}
+/** 把宿主 speechToText 服务包成 transcriber(wav, {language, timeoutMs}) → {ok:true,text}|{ok:false,why}。
+ * 超过宿主单次限制的长录音自动切块逐段转写，再按顺序拼回。 */
 export function createSpeechTranscriber(service, opts = {}) {
   return async function transcribe(wav, o = {}) {
     try {
@@ -125,16 +153,25 @@ export function createSpeechTranscriber(service, opts = {}) {
       if (!wav || !wav.length) return { ok: false, why: 'empty-audio' };
       const ready = await ensureSpeechReady(svc, opts);
       if (!ready.ok) return { ok: false, why: ready.why };
+      const chunks = splitWavChunks(wav, opts);
+      if (chunks.length === 0) return { ok: false, why: 'empty-audio' };
+      const perTimeout = Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : TRANSCRIBE_TIMEOUT_MS;
       const ac = new AbortController();
-      const timeout = Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : TRANSCRIBE_TIMEOUT_MS;
-      const timer = setTimeout(() => { try { ac.abort(new Error('转写超时')); } catch { /* ignore */ } }, timeout); timer?.unref?.();
+      const timer = setTimeout(() => { try { ac.abort(new Error('转写超时')); } catch { /* ignore */ } }, perTimeout * chunks.length); timer?.unref?.();
+      const language = typeof o.language === 'string' && o.language !== '' ? o.language : (opts.language ?? 'zh');
+      const parts = []; let failed = '';
       try {
-        const spec = svc.resolve({ audio: wav, language: typeof o.language === 'string' && o.language !== '' ? o.language : (opts.language ?? 'zh') });
-        const res = await svc.transcribe(spec, ac.signal);
-        const text = typeof res?.text === 'string' ? res.text.replace(/\s+/g, ' ').trim() : '';
-        if (text === '') return { ok: false, why: 'empty-text' };
-        return { ok: true, text };
+        for (const chunk of chunks) {
+          try {
+            const spec = svc.resolve({ audio: chunk, language });
+            const res = await svc.transcribe(spec, ac.signal);
+            const text = typeof res?.text === 'string' ? res.text.replace(/\s+/g, ' ').trim() : '';
+            if (text !== '') parts.push(text);
+          } catch { failed = 'transcribe-failed'; }
+        }
       } finally { clearTimeout(timer); }
+      if (parts.length > 0) return { ok: true, text: parts.join(' ') };
+      return { ok: false, why: failed || 'empty-text' };
     } catch { return { ok: false, why: 'transcribe-failed' }; }
   };
 }

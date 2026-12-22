@@ -36,7 +36,10 @@ function fakeNet(calls = []) {
     if (p === '/x/web-interface/popular') return J({ code: 0, message: '0', data: { list: [listVideo, rankVideo] } });
     if (p === '/x/web-interface/ranking/v2') return J({ code: 0, data: { list: [rankVideo, listVideo] } });
     if (p === '/x/web-interface/nav') return J({ code: -101, data: { wbi_img: navItem } });
-    if (p === '/x/web-interface/search/type') return J({ code: 0, data: { result: [searchVideo] } });
+    if (p === '/x/web-interface/search/all/v2') return J({ code: 0, data: { result: [
+      { result_type: 'media_bangumi', data: [{ season_id: 1, title: '番剧不是视频' }] },
+      { result_type: 'video', data: [searchVideo] },
+    ] } });
     if (p === '/x/web-interface/view') {
       if (u.searchParams.get('aid') === '777000' || u.searchParams.get('bvid') === 'BV1aa411c7mG') return J({ code: 0, data: viewData });
       if (u.searchParams.get('bvid') === BV) return J({ code: 0, data: { ...listVideo, pages: [{ cid: 111 }] } });
@@ -85,15 +88,15 @@ test('B 站采集器：home/rank/search/video/comments 五动作真解析；只�
   r = await look({ source: 'bilibili', what: 'rank', limit: 2 });
   assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => x.id), ['BV1yy411c7mE', BV]);
   assert.ok(calls.at(-1).url.startsWith(`${BILI_API}/x/web-interface/ranking/v2?rid=0&type=all`));
-  // search → nav(WBI) + search/type
+  // search → nav(WBI) + search/all/v2 的 video 模块
   const before = calls.length;
   r = await look({ source: 'bilibili', what: 'search', query: '猫 狗', limit: 4 });
   assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => x.id), ['BV1zz411c7mF']);
   assert.deepEqual([r.items[0].title, r.items[0].author, r.items[0].durationSec, r.items[0].views, r.items[0].likes, r.items[0].cover, r.items[0].desc], ['猫 & 狗 的日常', '搜索UP', 785, 12345, 678, 'https://i0.hdslb.com/cover2.jpg', '搜索简介']);
   const newCalls = calls.slice(before);
-  assert.equal(newCalls.length, 2); assert.ok(newCalls[0].url.includes('/x/web-interface/nav')); assert.ok(newCalls[1].url.includes('/x/web-interface/search/type?'));
+  assert.equal(newCalls.length, 2); assert.ok(newCalls[0].url.includes('/x/web-interface/nav')); assert.ok(newCalls[1].url.includes('/x/web-interface/search/all/v2?'));
   const sq = new URL(newCalls[1].url);
-  assert.deepEqual([sq.searchParams.get('search_type'), sq.searchParams.get('keyword'), sq.searchParams.get('wts'), /^[0-9a-f]{32}$/.test(sq.searchParams.get('w_rid') || '')], ['video', '猫 狗', String(Math.floor(1700000000000 / 1000)), true]);
+  assert.deepEqual([sq.searchParams.get('keyword'), sq.searchParams.get('wts'), /^[0-9a-f]{32}$/.test(sq.searchParams.get('w_rid') || '')], ['猫 狗', String(Math.floor(1700000000000 / 1000)), true]);
   // 第二次 search 复用 WBI 缓存（不再打 nav）
   const b2 = calls.length;
   r = await look({ source: 'bilibili', what: 'search', query: '猫', limit: 4 });

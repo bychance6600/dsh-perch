@@ -109,3 +109,15 @@ test('手动推流：采集失败/全被过滤/她忙/不在线都明确拒绝�
   assert.deepEqual([r.status, r.json.reason], [409, 'no-agent']);
   assert.equal(h.pushed.length, 0); assert.equal(readEvents(h.file).length, before);
 });
+
+test('手动推流：同一批列表连续推会轮换，第二次不重复上一批', async (t) => {
+  const h = await mountPush(t);
+  const list = Array.from({ length: 10 }, (_, i) => ({ id: `bv-${i}`, source: 'bilibili', url: `https://www.bilibili.com/video/BV1xx000000${i}`, title: `第${i + 1}条`, author: 'UP', durationSec: 120 }));
+  h.setLookResult({ ok: true, items: list });
+  const r1 = await h.call({ source: 'bilibili' });
+  const r2 = await h.call({ source: 'bilibili' });
+  assert.deepEqual([r1.status, r1.json.ok, r2.status, r2.json.ok], [200, true, 200, true]);
+  assert.equal(h.lookCalls[0].limit, 10);
+  const t1 = h.pushed[0].content[0].text, t2 = h.pushed[1].content[0].text;
+  assert.ok(t1.includes('第1条') && t2.includes('第5条') && !t2.includes('"第1条"'), '第二批轮换到后面条目');
+});
