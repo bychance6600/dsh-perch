@@ -1,4 +1,4 @@
-## 未发布
+## 1.2.0（2026-12-22）
 
 - **抖音搜索采集修复（2026-12-22）**：搜索改为直接打开搜索页，同时捕获新版 `/aweme/v1/web/search/item/` 与旧版 `/aweme/v1/web/general/search/` 响应，并兼容顶层 `aweme_list` 与 `data[].aweme_info`；接口没返回时用页面视频链接兜底并重试一次。修复首页搜索框回车在 headless 里不一定提交、且只等旧接口路径导致搜索报 `collect-failed`。
 - **QQ 出站图片补认工作台目录（2026-12-22）**：ComfyUI 按会话 cwd 把图落在 `<root>-workbench/media/qq/comfy/`，而 QQ 出站之前只在数据根 `<root>/media/` 里找，找不到图片行就只发了正文。现在 `hostSend` 会按同一套 `media/` 边界依次查数据根和工作台根，路径越界/软链接逃逸校验不变。
@@ -34,7 +34,7 @@
   - **换房输入与账本**：`rotationInputsFromRoot` 从上次 `rooms/residents.json`、`derived/room-split` 笔记/成本与账本里的承诺/风格样本组装 `l0Items/residentPool/derivedNotes/costs`，`rotationRuntime.rotationExtra` 合并显式 `config.rotation`（显式优先）并传给 `ensure`；换房 `rotation-started/completed/failed` 在提供 `ledgerFile` 时同时追加进账本；`ensureTalkSession` 恢复过期 provisioning/retiring；旧会话晚到消息走 `lateAppend` 镜像进 scope 收件箱并带 `late` 标记补账；`buildRoomDebug` 摘要落 `rooms/debug/<sid>.json`；换房后对新/复用 agent 重新 `restrict`。
   - **表情库与低危项**：已有表情目录挂载时先 `rebuildStickerLibrary`（缺索引）再 `pruneStickerLibrary`（30 天/300 上限）；QQ 入站 `image` 段异步按来源 scope 收进表情库（≤5MB，失败不影响入站）。`perch_hear` 的 `worldEnabled=false` 只拦 url 不拦本地 workspace 文件；`ownerDmHandler` 的 `now` 改传 `opts`；主动看世界 `collectWorld` 在 `web=false` 时不采集；`schedule_*` 守卫与 `ownToolVerdict` 运行时生效（`perch_look` web 关闭时拒）。匿名只读路由（entry/host-compat/qq-status）与缺设置时陌生人私聊 fail-closed 保持既有契约。
   - **测试**：新增 `remainder-wiring.test.mjs`（notice→contactgate、晚间总结、换房输入与账本事件/调试快照、入站表情收库与启动 prune、离线等空闲）；更新 worldsettings 本地音频用例。
-- **验证**：`node tools/test-rewrite.mjs` 2185 条（2184 过 / 0 红 / 1 skip，2026-12-22 补修后实测）；全量 `node --test` 4012 条（4009 过 / 1 红为既有 Windows 符号链接权限环境项 / 2 skip）；`release-check --strict` 15 PASS / 0 FAIL。真实 `~/.dsh-perch` 只读核对：旧判断 2929 条，带本人标记的复核进度为 0（旧 179 条无标记不计），未写真实账本。
+- **验证**：`node tools/test-rewrite.mjs` 2221 条（2220 过 / 0 红 / 1 skip，2026-12-22 发版前实测）；全量 `node --test` 2222 条（2221 过 / 0 红 / 1 skip）；`release-check --strict --run-tests` 通过；真实抖音 profile 复测搜索 4 个关键词均取到结果，真实工作台图片路径可被 QQ 出站读取。
 
 ## 1.1.0（2026-12-22）
 

@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.1.0-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.0-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
@@ -68,12 +68,12 @@ npm install dsh-perch
 
 ## 现在还不能做什么
 
-- `1.1.0` 正式版已发布；新增旧判断重新判断入口（`perch_recall(kind=legacy)` 分页、按原始时间排序与旧时间显示）和操作说明，并统一 UI 视觉；已在隔离真机环境复测叫醒、QQ 私聊入站/唤醒/回发、忙时排队、重启 pending 回发与出站拦截，真实 `~/.dsh-perch` 未动、真实旧账未迁移；设置 → 数据里的「现在备份」会真实写到数据目录的 `backups/`（滚动保留最近 3 份，不含令牌）。
+- `1.2.0` 正式版已发布；新增看视频抽帧故事板（B 站 / 公网直链 / 抖音）、QQ 入站图片多模态看图、ComfyUI 画图经 QQ 出站发回主人、抖音推荐流/搜索/详情链路修复，以及出站括号动作保留和主人 QQ 直发；1.1.0 的旧判断重新判断入口、操作说明与 UI 视觉统一继续保留。
 - 设置 → 数据已开放「重置她」与「完全删除」：先看范围预览、重置需填原因、删除需输入「完全删除」，均需二次点击，执行后轮询状态；重置后旧 epoch 默认不可见（owner 接口可显式 `includeHistory`），完全删除后数据根只保留根级 `deletion-audit.json`，中断会留恢复标记并在重启后续删，期间不启动叫醒与 QQ。
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
 - QQ 渠道：入站消息落账后会唤醒她；重启后绑定会话不在线时会先经宿主恢复该会话再唤醒；她忙碌时先排队等空闲，同一轮多条可见回复会合并后经出站闸发回同一个 QQ 目标，待回发目标落盘保留 5 分钟。无绑定会话、无宿主消息工厂或超时只落账不回发。群聊仍按群规则决定是否唤醒（默认只接点名）；真实群聊与超过 5 分钟过期仅单测覆盖。
 - 关于与反馈页默认显示项目仓库、GitHub 反馈、QQ 群与 GitHub Star 入口；可用插件配置 `links`（repo / githubIssue / qqGroup）覆盖；仓库不内置任何个人 token。
-- 测试基线：最近一次全量 `node --test` 4012 条（4009 过 / 1 红为既有 Windows 符号链接权限环境项 / 2 skip）；当前 `node tools/test-rewrite.mjs` 2185 条（2184 过 / 0 红 / 1 skip）。
+- 测试基线：最近一次全量 `node --test` 2222 条（2221 过 / 0 红 / 1 skip）；当前 `node tools/test-rewrite.mjs` 2221 条（2220 过 / 0 红 / 1 skip）。
 
 ## 推广与分享
 
