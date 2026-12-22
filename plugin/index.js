@@ -410,6 +410,28 @@ function restrictAgent(agent, config) {
   } catch { /* 无 scoped systemPrompt 跳过 */ }
   return true;
 }
+
+/** G01：非她的 agent 只从自己的 scoped context 隐藏 11 个 perch_* 工具（host 文档：agent.ctx.tools.restrict 保持 schema/查找/执行一致）；不碰全局、不碰宿主工具面。 */
+function hidePerchToolsFromAgent(agent) {
+  if (!agent || typeof agent !== 'object') return false;
+  try {
+    const t = agent.ctx && agent.ctx.tools;
+    if (t && typeof t.restrict === 'function') { t.restrict({ deny: [...PERCH_TOOLS] }); return true; }
+  } catch { /* 单个 agent 隐藏失败不影响；执行仍由 toolGuard 拒绝 */ }
+  return false;
+}
+
+/** 列出已在线 agent（宿主 ctx.agents.list()；取不到当空），用于给插件挂载前已存在的 agent 补工具面掩码。 */
+function liveAgentsOf(ctx) {
+  try {
+    const reg = (ctx && ctx.agents) || (ctx && typeof ctx.get === 'function' ? ctx.get('agents') : null);
+    if (!reg || typeof reg.list !== 'function') return [];
+    const list = reg.list();
+    if (Array.isArray(list)) return list;
+    if (list && typeof list[Symbol.iterator] === 'function') { try { return Array.from(list); } catch { return []; } }
+    return [];
+  } catch { return []; }
+}
 function sessionIdOf(context) {
   try { const s = context && context.session; return s && typeof s.id === 'string' ? s.id : ''; } catch { return ''; }
 }
@@ -443,9 +465,15 @@ function isHerToolGuardScope(execution, config = {}) {
 function toolGuard(execution, config = {}) {
   const name = execution?.name;
   if (typeof name !== 'string') return undefined;
-  if (OWN_TOOL_SET.has(name)) return undefined; // 自有工具能力闸由工具执行器处理（capability-off）
+  // G01：自有工具只属于她——必须锚定她的绑定点会话；非她或拿不到 session id 一律拒绝（fail-closed）。
+  // 她的会话里 capability-off 仍由工具执行器按既有口径处理。
+  if (OWN_TOOL_SET.has(name)) {
+    if (isHerToolGuardScope(execution, config)) return undefined;
+    try { if (!(execution && execution.agent && execution.agent.id)) console.warn('perch: 自有工具守卫缺少 session id，按非她的会话拒绝'); } catch { /* 无 console 也不抛 */ }
+    return { reason: '这个工具现在不能用' };
+  }
   if (HOST_TOOL_SET.has(name) && allowedHostToolsOf(config).includes(name)) return undefined; // 清单内且能力开启
-  // 只对她的会话生效（fail-closed 拒清单外/能力关闭工具）；其余会话（lead/主人）用宿主自己的工具面（fail-open）。
+  // 宿主/调度工具只对她的会话收紧（fail-closed 拒清单外/能力关闭工具）；其余会话（lead/主人）用宿主自己的工具面（fail-open）。
   if (!isHerToolGuardScope(execution, config)) {
     try { if (!(execution && execution.agent && execution.agent.id)) console.warn('perch: 工具守卫缺少 session id，按非她的会话放行'); } catch { /* 无 console 也不抛 */ }
     return undefined;
@@ -2447,21 +2475,25 @@ function mount(ctx, config = {}) {
   const affectCacheFile = (() => { try { return config && typeof config.ledgerFile === 'string' && config.ledgerFile !== '' ? config.ledgerFile : null; } catch { return null; } })();
   const settleBootstrap = (out) => {
     bootstrapped = true;
-    for (const a of pendingAgents.splice(0)) restrictAgent(a, config);
+    const maskOne = (a) => { if (!restrictAgent(a, config)) hidePerchToolsFromAgent(a); };
+    const seen = new Set();
+    for (const a of pendingAgents.splice(0)) { seen.add(a); maskOne(a); }
+    // G01：挂载前已在线/挂载瞬间已存在的 agent 也补一次掩码（她的 → allow 收窄；别的 → 只 deny perch_*）。
+    for (const a of liveAgentsOf(ctx)) { if (!seen.has(a)) maskOne(a); }
     try { if (out && out.ok !== true && !['no-root', 'no-workspace-registry', 'no-session-controller'].includes(out.why)) console.warn('perch: 她的家/会话 bootstrap 未完成：' + String(out.why)); } catch { /* 无 console 也不抛 */ }
   };
   const runBootstrap = () => {
     if (bootDisposed) return;
     let p = null;
     try { p = ensureHerHome(ctx, config); } catch { /* 降级不阻断 */ }
-    if (!p || typeof p.then !== 'function') { bootstrapped = true; return; }
+    if (!p || typeof p.then !== 'function') { settleBootstrap(null); return; }
     p.then((out) => {
       const why = out && out.why;
       // core-229：真机 rc.4 实测 apply 瞬间 workspaceRegistry/sessionController 尚未 provide（ctx.get 为 undefined）→ 有界重试。
       const wantRetry = !!out && out.ok !== true && (why === 'no-workspace-registry' || why === 'no-session-controller') && typeof ctx.get === 'function' && bootTries < BOOT_RETRY_DELAYS.length && !bootDisposed;
       if (wantRetry) { const d = BOOT_RETRY_DELAYS[bootTries]; bootTries += 1; bootTimer = setTimeout(() => { bootTimer = null; runBootstrap(); }, d); return; }
       settleBootstrap(out);
-    }).catch(() => { bootstrapped = true; });
+    }).catch(() => { settleBootstrap(null); });
   };
   runBootstrap();
   // 第 8 层运行时换房：每轮结束（drain 后）按宿主投影的水位/轮数触发；生命周期未就绪/停摆时不换。
@@ -2984,7 +3016,7 @@ function mount(ctx, config = {}) {
     add(guardOff);
     // 2026-12-18 真机 bug（DSH 0.3.0-rc.4）：tools.restrict 是 scope 级掩码——插件在 profile scope 调用会把宿
     // 主所有 agent 的工具面收窄成 ALLOWED_HOST_TOOLS（主人的 pwsh/subagent 等也没了、可写路径被限）。
-    // 止血：去掉全局 restrict；她的工具面由 guard 兜底（清单外工具调用一律拒）。per-agent 收窄方案另开卡。
+    // 因此绝不全局 restrict；只在她/别的 agent 各自的 scoped context 上收窄（见 restrictAgent / hidePerchToolsFromAgent）。
     for (const name of PERCH_TOOLS) {
       const def = TOOL_DEF_BY_NAME.get(name);
       if (!def) continue;
@@ -3108,14 +3140,16 @@ function mount(ctx, config = {}) {
           } catch { /* 单个会话事件入账失败不影响宿主 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }
-      // core-228 per-agent 收窄：只对她的 agent 调 agent.ctx.tools.restrict；禁止任何 profile/全局 scope 调 restrict。
+      // core-228 per-agent 收窄：她的 agent 在 scoped context 上 allow 收窄；别的 agent 只 deny 11 个 perch_*（G01）。禁止任何 profile/全局 scope 调 restrict。
       try {
         add(ctx.on('agent/created', (payload) => {
           try {
             const agent = payload && payload.agent;
             if (restrictAgent(agent, config)) return;
-            // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定补收窄
-            if (!bootstrapped && agent && agent.id) pendingAgents.push(agent);
+            // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定定夺（她 → allow；别的 → 隐藏 perch_*）
+            if (!bootstrapped && agent && agent.id) { pendingAgents.push(agent); return; }
+            // G01：已是她的之外的新 agent，只在其 scoped context 隐藏 11 个 perch_* 工具。
+            hidePerchToolsFromAgent(agent);
           } catch { /* 单个 agent 收窄失败不影响 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }
