@@ -23,6 +23,7 @@ import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
 import { createQqWaker } from '../src/qqwake.js';
 import { qqImageUrlsOf, prepareQqImageBlocks } from '../src/qqimages.js';
+import { prepareOutboundImages } from '../src/qqoutimages.js';
 import { scanHotEntities } from '../src/hot.js';
 import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
 import { openLedger, setLifecycleWriteFence } from '../src/ledger.js';
@@ -888,33 +889,46 @@ export async function hostSend(qqState, config, payload) {
       if (id !== '') scope = 'private:' + id;
     }
     if (scope === null) return { ok: false, why: 'bad-target' };
-    const text = payload && typeof payload === 'object' ? payload.text : undefined;
-    if (typeof text !== 'string' || text.trim() === '') return { ok: false, why: 'empty' };
-    // A1：hostSend 是最后兜底——任何绕过 perch_say 的直连云 client 也先过成品闸：硬禁 block（不发）、软规则降级、提示词回声打码。
-    // 提示词片段只认调用方随 payload 带来的可选 promptFragments（兼容别名 echoFragments）；非数组/坏项由 scrubEcho 忽略。
-    let guarded;
-    try {
-      const fragments = payload.promptFragments !== undefined ? payload.promptFragments : payload.echoFragments;
-      guarded = guardOutgoingText(text, { fragments });
-    } catch {
-      guarded = { blocked: true, action: 'block', reasons: ['internal-error'], text: '', audit: { kind: 'outgate', action: 'block', reasons: ['internal-error'], chars: typeof text === 'string' ? text.length : 0, sample: '' } };
+    const rawText = payload && typeof payload === 'object' ? payload.text : undefined;
+    if (typeof rawText !== 'string') return { ok: false, why: 'empty' };
+    // 出站图片标记（独占一行的 `[图片]media/...`）先拆出来读成 OneBot image 段；剩余文字再过隐私闸/出站链。
+    const media = prepareOutboundImages(rawText, { root: herRootOf(c) });
+    const text = media.text;
+    const hasCaption = text.trim() !== '';
+    if (!hasCaption && media.images.length === 0) return { ok: false, why: media.issues.length > 0 ? (media.issues[0].why || 'image-missing') : 'empty' };
+    let outgoingText = '';
+    if (hasCaption) {
+      // A1：hostSend 是最后兜底——任何绕过 perch_say 的直连云 client 也先过成品闸：硬禁 block（不发）、软规则降级、提示词回声打码。
+      // 提示词片段只认调用方随 payload 带来的可选 promptFragments（兼容别名 echoFragments）；非数组/坏项由 scrubEcho 忽略。
+      let guarded;
+      try {
+        const fragments = payload.promptFragments !== undefined ? payload.promptFragments : payload.echoFragments;
+        guarded = guardOutgoingText(text, { fragments });
+      } catch {
+        guarded = { blocked: true, action: 'block', reasons: ['internal-error'], text: '', audit: { kind: 'outgate', action: 'block', reasons: ['internal-error'], chars: typeof text === 'string' ? text.length : 0, sample: '' } };
+      }
+      if (guarded.blocked) {
+        reportOutboundAudit(c.onOutboundAudit, guarded.audit);
+        return { ok: false, why: 'outgate-blocked', reasons: guarded.reasons.slice() };
+      }
+      // core-235 G1：A1 放行后接出站链增量（跨人检测默认生效；payload 带了 refs 时走 outboundflow 全链）。失败关闭不发。
+      let ledgerEvents = [];
+      try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = currentEpochEvents(readEvents(c.ledgerFile)); } catch { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'outbound-pool-unavailable' }; }
+      let nowMs = NaN; try { nowMs = typeof c.now === 'function' ? c.now() : Date.now(); } catch { nowMs = NaN; }
+      const ownerId = c.ownerId ?? (qqState && qqState.ownerId);
+      const pool = outboundPoolOf(ledgerEvents, { now: nowMs, ownerId });
+      const adv = advanceOutgoing({ text: guarded.text, audienceKey: audienceKeyOf(aud, ownerId), pool, events: ledgerEvents, refs: payload.refs, target: targetOfAudience(aud, ownerId) });
+      if (adv.ok !== true) { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'send-failed' }; }
+      reportOutboundAudit(c.onOutboundAudit, adv.text === guarded.text ? guarded.audit : { ...guarded.audit, sample: adv.text.slice(0, 40) });
+      outgoingText = adv.text;
     }
-    if (guarded.blocked) {
-      reportOutboundAudit(c.onOutboundAudit, guarded.audit);
-      return { ok: false, why: 'outgate-blocked', reasons: guarded.reasons.slice() };
-    }
-    // core-235 G1：A1 放行后接出站链增量（跨人检测默认生效；payload 带了 refs 时走 outboundflow 全链）。失败关闭不发。
-    let ledgerEvents = [];
-    try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = currentEpochEvents(readEvents(c.ledgerFile)); } catch { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'outbound-pool-unavailable' }; }
-    let nowMs = NaN; try { nowMs = typeof c.now === 'function' ? c.now() : Date.now(); } catch { nowMs = NaN; }
-    const ownerId = c.ownerId ?? (qqState && qqState.ownerId);
-    const pool = outboundPoolOf(ledgerEvents, { now: nowMs, ownerId });
-    const adv = advanceOutgoing({ text: guarded.text, audienceKey: audienceKeyOf(aud, ownerId), pool, events: ledgerEvents, refs: payload.refs, target: targetOfAudience(aud, ownerId) });
-    if (adv.ok !== true) { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'send-failed' }; }
-    reportOutboundAudit(c.onOutboundAudit, adv.text === guarded.text ? guarded.audit : { ...guarded.audit, sample: adv.text.slice(0, 40) });
-    const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments: [{ type: 'text', data: { text: adv.text } }] };
+    const segments = [];
+    if (outgoingText.trim() !== '') segments.push({ type: 'text', data: { text: outgoingText } });
+    for (const img of media.images) segments.push({ type: 'image', data: { file: img.file } });
+    if (segments.length === 0) return { ok: false, why: 'empty' };
+    const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments };
     const r = await client.sendEnvelope(envelope);
-    if (r && r.ok === true && r.result) return r.result;
+    if (r && r.ok === true && r.result) return media.issues.length > 0 ? { ...r.result, imageIssues: media.issues.map((x) => x.why) } : r.result;
     return { ok: false, why: r && typeof r.why === 'string' && r.why !== '' ? r.why : 'send-failed' };
   } catch { return { ok: false, why: 'send-failed' }; }
 }
@@ -1114,6 +1128,11 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   const pendingAud = liveQq ? qqActiveAudienceOf(qqState, exec) : null;
   const liveEventsOf = () => { try { return typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? cachedReadEvents(c.ledgerFile) : []; } catch { return []; } };
   const activeConversation = plainObj(c.activeConversation) ? c.activeConversation : (pendingAud ? { audience: pendingAud } : null);
+  const execSid = execSessionKey(exec);
+  const ownerInteractive = (() => { try { return execSid !== null && qqState && typeof qqState.ownerTurnActive === 'function' && qqState.ownerTurnActive(execSid) === true; } catch { return false; } })();
+  const qqCanSend = (() => { try { if (!qqState || !qqState.client || typeof qqState.client.status !== 'function') return false; const st = qqState.client.status(); return !!(st && st.canSend === true); } catch { return false; } })();
+  const qqOwnerId = c.ownerId ?? qqState?.ownerId ?? null;
+  const ownerQqReady = qqCanSend && qqOwnerId !== null && qqOwnerId !== undefined && String(qqOwnerId).trim() !== '';
   // 真实 QQ 回复轮（有 pending 目标）只带群白名单/参与度，冷却/配额/静默时段留给主动回合，避免卡住正常对话。
   const speechInput = plainObj(c.speech) ? c.speech : (liveQq && pendingAud === null ? speechInputOf(c, liveEventsOf(), Date.now()) : {});
   const groupInput = c.groupInput !== undefined ? c.groupInput : (liveQq
@@ -1148,6 +1167,8 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     channel: c.channel ?? 'default',
     accountId: c.accountId ?? qqState?.accountId,
     activeConversation,
+    ownerQqReady,
+    ownerInteractive,
     speech: speechInput,
     contact: plainObj(c.contact) ? c.contact : (liveQq ? { records: contactRecordsOf(liveEventsOf()) } : null),
     // core-235 G2（A4）：deliveryflow/speechgate 的可选内部输入直通（同 refs，工具 schema 不改）：调用方已持有会话信号时原样交给
@@ -2344,6 +2365,8 @@ function mount(ctx, config = {}) {
   let legacyReviewRunner = null;
   // 自动续批在绑定会话里跑，但它的标准提示词和她的汇报不是聊天：这一轮不自动入账（只留她用 perch_remember 写的 judgment）。
   const reviewQuiet = { prompts: new Map(), turns: new Set() };
+  // 主人正在 DSH 里直接跟她说话的那些回合（source.kind==='user'）；让她把内容主动发到主人 QQ 时不被当成冷启动冷却。
+  const liveOwnerTurns = new Set();
   const secretRoot = settingsRootOf(config);
   const secretKeyFor = (ensure = false) => {
     try {
@@ -2509,7 +2532,7 @@ function mount(ctx, config = {}) {
       const baseOwnerIds = ownerIdsOf(baseCfg.ownerId);
       const ownerList = baseOwnerIds.length > 0 ? baseOwnerIds : ownerIdsOf(qq.ownerIds !== undefined ? qq.ownerIds : qq.ownerId);
       const runtimeConfig = { ...baseCfg, qq, ownerId: ownerList[0] ?? null, ownerIds: ownerList };
-      const state = { client: null, accountId: qq.accountId ?? null, ownerId: runtimeConfig.ownerId ?? null };
+      const state = { client: null, accountId: qq.accountId ?? null, ownerId: runtimeConfig.ownerId ?? null, ownerTurnActive: (sid) => typeof sid === 'string' && sid !== '' && liveOwnerTurns.has(sid) };
       // QQ 入站唤醒 + 自动回发：入站落账后把消息作为不可信素材递给她当前会话；
       // 她这轮可见回复（session/event assistant 消息）由 waker 按 pending 对回同一 QQ 目标，经 hostSend（outgate + 出站链）发送。
       const qqCreateUserMessage = hostCreateUserMessageOf(runtimeConfig, ctx);
@@ -3020,6 +3043,7 @@ function mount(ctx, config = {}) {
             lateBridge?.observe(sid, sessionEvent);
             // 一轮结束：先清复核静默标记（即使这一轮期间绑定变了也不留残留）；再把她的可见回复合并发回 QQ（没有 QQ 或没有 pending 时 no-op）。
             if (sid !== '' && sessionEvent && sessionEvent.type === 'turn/end') {
+              liveOwnerTurns.delete(sid);
               const wasQuiet = reviewQuiet.turns.has(sid);
               reviewQuiet.turns.delete(sid);
               if (isHerId(sid, config) && qqState && qqState.waker && typeof qqState.waker.onTurnEnd === 'function') {
@@ -3042,6 +3066,11 @@ function mount(ctx, config = {}) {
               qqState?.waker?.onTurnStart({ sessionId: sid, event: sessionEvent });
             }
             if (sid !== '' && sessionEvent?.type === 'user/message' && isHerId(sid, config)) {
+              try {
+                const ud = sessionEvent.data && typeof sessionEvent.data === 'object' ? sessionEvent.data : {};
+                const srcKind = ud.source && typeof ud.source === 'object' && typeof ud.source.kind === 'string' ? ud.source.kind : '';
+                if (ud.role === 'user' && srcKind === 'user') liveOwnerTurns.add(sid); else liveOwnerTurns.delete(sid);
+              } catch { liveOwnerTurns.delete(sid); }
               qqState?.waker?.onUserMessage({ sessionId: sid, event: sessionEvent });
             }
             const m = dshMessageOf(session, sessionEvent);

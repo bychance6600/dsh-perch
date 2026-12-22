@@ -31,8 +31,6 @@ const DSML_FENCE = /<[｜|]DSML[｜|][\s\S]*?<\/[｜|]DSML[｜|][^>]*>/g;
 const DSML_PIPE = /<\|[^>\n]+\|>[\s\S]*?<\|[^>\n]+\|>/g;
 const TOOL_LINE = /^\s*(?:工具|调用|调用工具|已调用|工具返回|结果|tool\s*result|tool\s*call)\s*[：:]\s*/i;
 const TOOL_PARA = /^\s*我调用了\s*\S+?\s*工具[，,]\s*返回/gm;
-const BRACKET_ONLY = /^\s*(?:[（(][^（）()]*[）)]\s*)+$/;
-const BRACKET_MIXED = /[（(][^（）()]*[）)]/g;
 const PROTECTED = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|「[^」]*」/g;
 const MAX_ROUNDS = 10;
 /** 先切出保护段（围栏/行内代码、引用）换成 PUA 占位符；无可用占位符则原样处理。 */
@@ -76,7 +74,7 @@ function stripToolParas(s) {
   out += s.slice(last);
   return { text: hit ? out : s, hit };
 }
-/** 精确剥除脚手架：循环剥到稳定（DSML 块、工具汇报口吻、括号旁白）；保护段不动；永不抛。 */
+/** 精确剥除脚手架：循环剥到稳定（DSML 块、工具汇报口吻）；括号里的动作/旁白是正常表达，保留不动；保护段不动；永不抛。 */
 export function scrubScaffold(text) {
   try {
     if (typeof text !== 'string') return { action: 'block', text: '', removed: [] };
@@ -95,11 +93,6 @@ export function scrubScaffold(text) {
       const paras = stripToolParas(s);
       if (paras.hit) add('tool-report');
       s = paras.text.trim();
-      if (BRACKET_ONLY.test(s)) { add('bracket-only'); return { action: 'block', text: '', removed }; }
-      if (s === '') return { action: 'block', text: '', removed };
-      next = s.replace(BRACKET_MIXED, '').trim();
-      if (next !== s) add('bracket');
-      s = next;
       if (s === '') return { action: 'block', text: '', removed };
       if (s === before) break;
     }

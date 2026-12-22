@@ -293,3 +293,25 @@ test('sticker 库模式：降级发图、pickSticker 无 name、no-sticker、uns
   const ht = mk(t, { ...base, channelCaps: { sticker: true }, onStickerUsed: () => { throw new Error('x'); } });
   assert.deepEqual(await M.perchSticker({ name: '猫' }, ht.deps), { ok: true });
 });
+
+test('主人 QQ 可用且无活跃会话：perch_say 直接发主人 QQ 不落留话；主人互动回合不受冷却；通道不可用才留话', async (t) => {
+  const h = mk(t, { ownerQqReady: true, speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 10 } });
+  assert.deepEqual(await say(h.deps, '直接发'), { ok: true, outcome: 'delivered' });
+  assert.equal(h.calls.length, 1); assert.deepEqual(h.calls[0].audience, { kind: 'owner', id: null });
+  const evs = h.events();
+  assert.deepEqual(evs.map((e) => e.type), ['speech-intent', 'delivery-attempt', 'delivery-result']);
+  assert.equal(evs.some((e) => Array.isArray(e.tags) && (e.tags.includes('leave') || e.tags.includes('no-active-conversation'))), false);
+  // 主人正在本会话直接说话（互动回合）：发到主人 QQ 是应答，不被冷却挡住
+  const h2 = mk(t, { ownerQqReady: true, ownerInteractive: true, speech: { sentThisRound: 0, sinceLastContactMin: 1, hour: 10 } });
+  assert.deepEqual(await say(h2.deps, '（叹气）给你看'), { ok: true, outcome: 'delivered' });
+  assert.equal(h2.calls.length, 1); assert.equal(h2.calls[0].text, '（叹气）给你看');
+  // 非互动回合：仍走主动说话策略（冷却时 deferred，不发也不留话）
+  const h3 = mk(t, { ownerQqReady: true, speech: { sentThisRound: 0, sinceLastContactMin: 1, hour: 10 } });
+  assert.deepEqual(await say(h3.deps, '冷启动'), { ok: true, outcome: 'deferred_by_policy' });
+  assert.equal(h3.calls.length, 0);
+  // QQ 通道不可用：保持留话
+  const h4 = mk(t);
+  assert.deepEqual(await say(h4.deps, '留话'), { ok: true, queued: true, intentId: 'tu1:intent' });
+  assert.equal(h4.calls.length, 0);
+  assert.deepEqual(h4.events()[0].tags, ['leave', 'to:owner', 'no-active-conversation']);
+});

@@ -1,12 +1,13 @@
 // QQ 入站唤醒与自动回发：纯函数/适配器 + 真实插件挂载接线（假 WebSocket/假 agent/临时账本）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, createQqInboundHandler } from '../../plugin/index.js';
 import { inbound } from '../../src/qqadapter.js';
 import { readEvents } from '../../src/snapshot.js';
+import { openLedger } from '../../src/ledger.js';
 import { createRoomStore } from '../../src/roomtx.js';
 import { qqReplyTargetOf, buildQqWakeContent, createQqWaker } from '../../src/qqwake.js';
 import { WAKE_SOURCE_KIND } from '../../src/wakeruntime.js';
@@ -588,4 +589,73 @@ test('真实挂载接线：当前模型看不了图片时不硬塞 ImageBlock，
   assert.ok(followups[0].content[0].text.includes('看这张'));
   assert.equal(saved.length, 0, '模型看不了图就不白下载/存附件');
   for (const d of disposers.splice(0)) { try { d(); } catch { /* 清理 */ } }
+});
+
+test('真实挂载接线：DSH 里主人直接说话时 perch_say 直发主人 QQ（不落留话），括号动作与图片标记都发出', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-owner-say-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  openLedger({ file: ledgerFile }).append({
+    id: 'ev-owner-seed', turn_id: 't0', type: 'utterance', action: 'say', ts: '2026-12-22T10:00:00.000Z',
+    body: '主人之前说的话', refs: [], tags: [], fidelity: 'original',
+    source: { kind: 'owner', person_id: OWNER }, audience: { kind: 'owner', id: null },
+  });
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-1', 1);
+  mkdirSync(join(dir, 'media', 'qq', 'comfy'), { recursive: true });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 8, 7, 6]);
+  writeFileSync(join(dir, 'media', 'qq', 'comfy', 'comfy_draw_test.png'), png);
+  const listeners = { 'session/event': [] };
+  const tools = [], disposers = [];
+  const off = () => {};
+  const agent = { id: 'her-session-1', status: 'idle', followup() {} };
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register(tool) { tools.push(tool); return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on(name, fn) { if (name in listeners) listeners[name].push(fn); return off; },
+    get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-1' ? agent : null) } : null; },
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-owner-say', ownerId: OWNER,
+    speech: { sentThisRound: 0, sinceLastContactMin: 1, hour: 10 },
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  try {
+    apply(ctx, cfg);
+    const ws = FakeWS.inst[0];
+    ws.emit('open');
+    ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
+    // 主人在 DSH 里直接发来一条用户消息 → 当前回合是主人互动回合
+    for (const fn of listeners['session/event']) {
+      fn({ id: 'her-session-1' }, { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 1 } });
+      fn({ id: 'her-session-1' }, { type: 'user/message', seq: 1, time: Date.now(), data: { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '把这个发我 QQ' }] } });
+    }
+    const say = tools.find((x) => x.name === 'perch_say');
+    assert.ok(say);
+    const p = say.execute({ to: 'owner', text: '（叹气）给你看，别笑\n[图片]media/qq/comfy/comfy_draw_test.png', refs: ['ev-owner-seed'] }, { callId: 'say-q-1', agent: { id: 'her-session-1' } });
+    await until(() => ws.sent.length >= 1);
+    const frame = ws.frames()[0];
+    assert.equal(frame.action, 'send_private_msg');
+    assert.equal(String(frame.params.user_id), OWNER);
+    assert.equal(frame.params.message.length, 2);
+    assert.deepEqual(frame.params.message[0], { type: 'text', data: { text: '（叹气）给你看，别笑' } }, '括号动作和全角标点原样发出');
+    assert.equal(frame.params.message[1].type, 'image');
+    assert.ok(frame.params.message[1].data.file.startsWith('base64://'));
+    assert.equal(Buffer.from(frame.params.message[1].data.file.slice(9), 'base64').equals(png), true);
+    ws.reply(0, { status: 'ok', retcode: 0, data: { message_id: 901 } });
+    assert.deepEqual(await p, { ok: true, outcome: 'delivered' });
+    const evs = readEvents(ledgerFile);
+    const intent = evs.find((e) => e.id === 'say-q-1:intent');
+    assert.ok(intent && intent.body.includes('（叹气）给你看，别笑'), '账本保留原文');
+    assert.equal(intent.tags.includes('leave') || intent.tags.includes('no-active-conversation'), false, '不再写成留话');
+    assert.ok(evs.some((e) => e.id === 'say-q-1:result' && e.body === 'outcome:delivered'));
+    // 主人互动回合结束后，主动发送回到策略冷却：deferred 不发（也不再落留话）
+    for (const fn of listeners['session/event']) fn({ id: 'her-session-1' }, { type: 'turn/end', seq: 2, time: Date.now(), data: { turn: 1 } });
+    const r2 = await say.execute({ to: 'owner', text: '（小声）晚点再说', refs: ['ev-owner-seed'] }, { callId: 'say-q-2', agent: { id: 'her-session-1' } });
+    assert.deepEqual(r2, { ok: true, outcome: 'deferred_by_policy' });
+    assert.equal(ws.sent.length, 1);
+  } finally {
+    for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
+  }
 });
