@@ -68,18 +68,3 @@ jobs:
             echo "::error title=CI 测试失败::$line"
           done
           exit 1
-
-  # main 分支保护仍要求 forget-cache 检查；保留旧版路由缓存测试的独立 job 让必需检查可满足。
-  forget-cache:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-
-      - name: 路由 60 秒缓存（deriveSelf 只调一次）
-        env:
-          DSH_ACCEPTANCE_MODULE_MOCKS: '1'
-        run: node --experimental-test-module-mocks --test test/router-forget-cache.test.mjs
