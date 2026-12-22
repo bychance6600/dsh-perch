@@ -78,6 +78,46 @@ function cellFilter(cell, fontFile, placeholder = false) {
   return parts.join(',');
 }
 
+
+/** 探测视频时长（秒）：跑 ffmpeg -i 读 stderr 的 Duration 行（不加输出文件，非 0 退出正常）。永不抛。 */
+export async function probeVideoDuration(input, opts = {}) {
+  try {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const ffmpegPath = typeof o.ffmpegPath === 'string' ? o.ffmpegPath : '';
+    if (ffmpegPath === '') return fail('no-ffmpeg', '缺 ffmpeg，看不了视频');
+    if (typeof input !== 'string' || input.trim() === '') return fail('bad-args', '缺视频输入');
+    const headers = typeof o.inputHeaders === 'string' && o.inputHeaders !== '' ? o.inputHeaders : '';
+    const args = ['-hide_banner', '-nostdin'];
+    if (headers !== '') args.push('-headers', headers);
+    args.push('-i', input);
+    const timeoutMs = typeof o.timeoutMs === 'number' && Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : 15000;
+    let stderr = '';
+    try {
+      if (typeof o.runImpl === 'function') {
+        const r = await o.runImpl(ffmpegPath, args, timeoutMs);
+        stderr = typeof r === 'string' ? r : (typeof r?.stderr === 'string' ? r.stderr : '');
+      } else {
+        stderr = await new Promise((resolve) => {
+          let out = ''; let done = false; let timer = null; let child = null;
+          const finish = (v) => { if (done) return; done = true; if (timer !== null) clearTimeout(timer); resolve(v); };
+          try { child = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] }); }
+          catch { finish(''); return; }
+          timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* 已退出 */ } finish(out); }, timeoutMs);
+          timer?.unref?.();
+          child.stderr?.on('data', (chunk) => { if (out.length < 12000) out += String(chunk); });
+          child.on('error', () => finish(out));
+          child.on('close', () => finish(out));
+        });
+      }
+    } catch { return fail('probe-failed', '读不到视频信息'); }
+    const m = /Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(String(stderr || ''));
+    if (!m) return fail('no-duration', '读不到视频时长');
+    const sec = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+    if (!Number.isFinite(sec) || sec <= 0) return fail('no-duration', '读不到视频时长');
+    return { ok: true, durationSec: sec };
+  } catch { return fail('probe-failed', '读不到视频信息'); }
+}
+
 function spawnRun(bin, args, timeoutMs) {
   return new Promise((resolve, reject) => {
     let stderr = ''; let settled = false; let timer = null; let child = null;
@@ -117,9 +157,14 @@ export async function buildStoryboard(opts = {}) {
     const durationSec = typeof o.durationSec === 'number' && Number.isFinite(o.durationSec) && o.durationSec > 0 ? o.durationSec : 0;
     if (!(durationSec > 0)) return fail('no-frames', '不知道视频时长，抽不了画面');
     const rawFrames = Number.isInteger(o.frames) && o.frames >= 1 ? Math.min(o.frames, STORYBOARD_MAX_CELLS) : STORYBOARD_MAX_CELLS;
-    const gap = typeof o.minGapSec === 'number' && Number.isFinite(o.minGapSec) && o.minGapSec >= 0 ? o.minGapSec : STORYBOARD_MIN_GAP_SEC;
-    const times = framesFor({ durationSec, maxFrames: rawFrames, minGapSec: gap });
-    if (!times.length) return fail('no-frames', '时长太短，抽不了画面');
+    const gap = typeof o.minGapSec === 'number' && Number.isFinite(o.minGapSec) && o.minGapSec >= 0
+      ? o.minGapSec
+      : Math.min(STORYBOARD_MIN_GAP_SEC, Math.max(1, durationSec / rawFrames));
+    const slots = framesFor({ durationSec, maxFrames: rawFrames, minGapSec: gap });
+    if (!slots.length) return fail('no-frames', '时长太短，抽不了画面');
+    // 每段取中点：短片也不会正好落在 0 秒黑场或片尾；时间码按实际采样秒向下取整。
+    const n = slots.length;
+    const times = Array.from({ length: n }, (_, i) => Math.round(Math.min(durationSec - 0.01, ((i + 0.5) * durationSec) / n) * 1000) / 1000);
     const sb = storyboardPlan(times.map((t, i) => ({ frameNo: i + 1, t })), { cellsMax: rawFrames });
     if (!sb || sb.ok !== true || !Array.isArray(sb.cells) || sb.cells.length === 0) return fail('no-frames', '抽帧计划是空的');
     const planned = sb.cells;

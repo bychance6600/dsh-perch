@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gridForCells, findStoryboardFont, buildStoryboard, STORYBOARD_CELL_WIDTH, STORYBOARD_CELL_HEIGHT } from '../../src/storyboard.js';
+import { gridForCells, findStoryboardFont, buildStoryboard, probeVideoDuration, STORYBOARD_CELL_WIDTH, STORYBOARD_CELL_HEIGHT } from '../../src/storyboard.js';
 
 const TMP = (t) => { const d = mkdtempSync(join(tmpdir(), 'perch-storyboard-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
@@ -40,22 +40,22 @@ test('buildStoryboard：均布 4 格、每格烧格号+时间码、头信息传�
   assert.equal(r.image.height, 2 * STORYBOARD_CELL_HEIGHT + 6 + 12);
   assert.deepEqual(r.grid, { cols: 2, rows: 2 });
   assert.deepEqual(r.cells, [
-    { cell: 1, frameNo: 1, t: 0, timecode: '00:00' },
-    { cell: 2, frameNo: 2, t: 15, timecode: '00:15' },
-    { cell: 3, frameNo: 3, t: 30, timecode: '00:30' },
-    { cell: 4, frameNo: 4, t: 45, timecode: '00:45' },
+    { cell: 1, frameNo: 1, t: 7.5, timecode: '00:07' },
+    { cell: 2, frameNo: 2, t: 22.5, timecode: '00:22' },
+    { cell: 3, frameNo: 3, t: 37.5, timecode: '00:37' },
+    { cell: 4, frameNo: 4, t: 52.5, timecode: '00:52' },
   ]);
   assert.deepEqual(r.missingCells, []);
   assert.equal(calls.length, 5, '4 次抽帧 + 1 次拼图');
   for (let i = 0; i < 4; i += 1) {
     const args = calls[i].args;
     assert.equal(calls[i].bin, 'ffmpeg-x');
-    assert.deepEqual(args.slice(args.indexOf('-ss'), args.indexOf('-ss') + 2), ['-ss', String([0, 15, 30, 45][i])]);
+    assert.deepEqual(args.slice(args.indexOf('-ss'), args.indexOf('-ss') + 2), ['-ss', String([7.5, 22.5, 37.5, 52.5][i])]);
     assert.deepEqual(args.slice(args.indexOf('-headers'), args.indexOf('-headers') + 2), ['-headers', 'Referer: https://www.bilibili.com/\r\nUser-Agent: test\r\n']);
     const vf = args[args.indexOf('-vf') + 1];
     assert.ok(vf.includes('scale=320:240:force_original_aspect_ratio=decrease'));
     assert.ok(vf.includes(`drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf'`));
-    assert.ok(vf.includes(`text='${i + 1} ${['00\\:00', '00\\:15', '00\\:30', '00\\:45'][i]}'`), '格号与时间码烧进图内');
+    assert.ok(vf.includes(`text='${i + 1} ${['00\\:07', '00\\:22', '00\\:37', '00\\:52'][i]}'`), '格号与时间码烧进图内');
   }
   const tile = calls[4].args;
   assert.ok(tile.includes('tile=2x2:padding=6:margin=6:color=black'));
@@ -120,9 +120,36 @@ test('buildStoryboard 真 ffmpeg：本地小视频 → 真 JPEG 故事板（缺�
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.cells.length, 4);
   assert.equal(r.cells[0].timecode, '00:00');
-  assert.equal(r.cells[3].timecode, '00:04');
+  assert.equal(r.cells[3].timecode, '00:05');
   assert.deepEqual(r.grid, { cols: 2, rows: 2 });
   assert.equal(r.image.bytes.subarray(0, 2).toString('hex'), 'ffd8');
   assert.ok(r.image.bytes.length > 1000);
   assert.deepEqual(readdirSync(d).filter((x) => x.startsWith('dsh-perch-sb-')), []);
+});
+
+test('probeVideoDuration：解析 ffmpeg stderr 的 Duration；缺参数/坏输出/异常 → 明确失败', async () => {
+  const argsSeen = [];
+  const runImpl = async (bin, args) => { argsSeen.push({ bin, args }); return { code: 1, stderr: '  Duration: 00:02:47.25, start: 0.000000, bitrate: 1000 kb/s\n' }; };
+  let r = await probeVideoDuration('https://cdn.example/v.mp4', { ffmpegPath: 'ffmpeg-x', inputHeaders: 'User-Agent: t\r\n', runImpl });
+  assert.equal(r.ok, true); assert.equal(r.durationSec, 167.25);
+  assert.equal(argsSeen[0].bin, 'ffmpeg-x');
+  assert.deepEqual(argsSeen[0].args.slice(argsSeen[0].args.indexOf('-headers'), argsSeen[0].args.indexOf('-headers') + 2), ['-headers', 'User-Agent: t\r\n']);
+  assert.deepEqual(argsSeen[0].args.slice(-2), ['-i', 'https://cdn.example/v.mp4']);
+  assert.deepEqual([(await probeVideoDuration('x', { runImpl })).why], ['no-ffmpeg']);
+  assert.deepEqual([(await probeVideoDuration('', { ffmpegPath: 'f', runImpl })).why], ['bad-args']);
+  r = await probeVideoDuration('x', { ffmpegPath: 'f', runImpl: async () => ({ code: 1, stderr: 'no duration here' }) });
+  assert.deepEqual([r.ok, r.why], [false, 'no-duration']);
+  r = await probeVideoDuration('x', { ffmpegPath: 'f', runImpl: async () => ({ code: 1, stderr: 'Duration: 00:00:00.00,' }) });
+  assert.deepEqual([r.ok, r.why], [false, 'no-duration']);
+  r = await probeVideoDuration('x', { ffmpegPath: 'f', runImpl: async () => { throw new Error('boom'); } });
+  assert.deepEqual([r.ok, r.why], [false, 'probe-failed']);
+});
+test('buildStoryboard：短频自适应格数（默认间隔不会把 6 秒视频压成 1 格）', async (t) => {
+  const d = TMP(t);
+  const calls = [];
+  const runImpl = async (_bin, args) => { calls.push(args); fs.writeFileSync(args.at(-1), JPEG); };
+  const r = await buildStoryboard({ input: 'in.mp4', durationSec: 6, frames: 4, ffmpegPath: 'f', tmpDir: d, fontFile: 'f', runImpl });
+  assert.equal(r.ok, true);
+  assert.equal(r.cells.length, 4);
+  assert.ok(r.cells.every((c) => c.t > 0 && c.t < 6));
 });

@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { mixinKey, signQuery, BILI_API, BILI_UA } from './worldlook.js';
-import { buildStoryboard } from './storyboard.js';
+import { buildStoryboard, probeVideoDuration } from './storyboard.js';
 
 export const HEAR_MAX_BYTES = 25 * 1024 * 1024;
 export const HEAR_DOWNLOAD_TIMEOUT_MS = 20000;
@@ -277,10 +277,11 @@ function bvOfUrl(raw) {
 }
 const stripSubText = (s) => String(s ?? '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
 
-/** 造 perch_watch 的 deps.pull(url, {operation:'video', frames, maxMinutes, transcriptOnly}) 的真运行时（B 站视频）。
- * 画面：通用 storyboard.buildStoryboard（均布抽帧/烧格号时间码/拼图）→ saveImage 落成宿主附件引用；
- * 声音：公开字幕轨优先；没有字幕且有宿主 ASR + ffmpeg 时取公开 playurl 低清流音轨转写（长音频分块）。
- * opts {fetchImpl, getFfmpegPath(), speech, saveImage?(image), extractStoryboardImpl?, runFfmpegImpl?, fontFile?, decodeImpl?, transcribeImpl?, timeoutMs?, wbiCache?}。
+/** 造 perch_watch 的 deps.pull(url, {operation:'video', frames, maxMinutes, transcriptOnly}) 的真运行时。
+ * 平台翻译器只把链接换成「视频流 + 时长 + 请求头」：认 B 站视频链（公开字幕/公开低清流）和公网视频直链；
+ * 画面走平台无关的 storyboard.buildStoryboard（均布抽帧/烧格号时间码/拼图）→ saveImage 落成宿主附件引用；
+ * 声音：B 站公开字幕轨优先，没有字幕才取音轨做 ASR；直链直接解码音轨做 ASR（长音频自动分块）。
+ * opts {fetchImpl, getFfmpegPath(), speech, saveImage?(image), imageChannel?(exec), extractStoryboardImpl?, probeImpl?, runFfmpegImpl?, probeRunImpl?, fontFile?, decodeImpl?, transcribeImpl?, timeoutMs?, wbiCache?}。
  * 返回 {ok:true, text, partial, transcriptSource, hasVisual, images, storyboard?, durationSec} 或 {ok:false, why, message}；永不抛，不写账本。 */
 export function createWorldPull(opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {};
@@ -291,6 +292,7 @@ export function createWorldPull(opts = {}) {
   const transcribe = typeof o.transcribeImpl === 'function' ? o.transcribeImpl : createSpeechTranscriber(o.speech, { language: 'zh' });
   const saveImage = typeof o.saveImage === 'function' ? o.saveImage : null;
   const extractStoryboard = typeof o.extractStoryboardImpl === 'function' ? o.extractStoryboardImpl : buildStoryboard;
+  const probeDuration = typeof o.probeImpl === 'function' ? o.probeImpl : probeVideoDuration;
   const headers = { 'user-agent': BILI_UA, referer: 'https://www.bilibili.com/', accept: 'application/json, text/plain, */*', 'accept-language': 'zh-CN,zh;q=0.9' };
   const getJson = (url) => fetchJson(url, { fetchImpl, headers, timeoutMs });
   async function api(pathName, params, signed = false) {
@@ -319,120 +321,206 @@ export function createWorldPull(opts = {}) {
   const failMessage = (why) => (why === 'no-transcript' ? '这条没拿到字幕或音轨'
     : why === 'no-ffmpeg' ? '这条没有字幕，也没法解码音轨'
       : why === 'no-asr' ? '这条没有字幕，也听不了音轨'
-        : why === 'transcribe-failed' ? '没拉到音轨转写' : '没拉到');
+        : why === 'no-image-model' ? '当前模型看不了图片'
+          : why === 'no-image-channel' ? '现在没有图片通道'
+            : why === 'transcribe-failed' ? '没拉到音轨转写' : '没拉到');
+  const visualFailText = (why) => (why === 'no-image-model' ? '当前模型看不了图片'
+    : why === 'no-image-channel' ? '现在没有图片通道'
+      : why === 'no-ffmpeg' ? '缺 ffmpeg'
+        : why === 'no-stream' ? '没拿到视频流'
+          : why === 'save-failed' ? '图片存不进来'
+            : why === 'no-duration' || why === 'no-frames' ? '读不到视频时长'
+              : '抽帧失败');
+  const getFfmpegPath = () => { try { return typeof o.getFfmpegPath === 'function' ? o.getFfmpegPath() : o.ffmpegPath; } catch { return null; } };
+  const hasAsr = () => !!(o.speech && typeof o.speech === 'object') || typeof o.transcribeImpl === 'function';
+  const buildVisionLine = (visual) => {
+    const gridTxt = visual.grid ? `${visual.grid.cols}x${visual.grid.rows}，` : '';
+    const cellTxt = visual.cells.map((c) => `${c.cell} ${c.timecode}${c.missing ? '(缺帧)' : ''}`).join(' · ');
+    return `【画面故事板】${visual.cells.length} 格（${gridTxt}每格左上角有格号和时间码）：${cellTxt}`;
+  };
+  async function imageChannelStatus(exec) {
+    if (saveImage === null) return { ok: false, why: 'no-image-channel' };
+    if (typeof o.imageChannel !== 'function') return { ok: true };
+    try {
+      const r = await o.imageChannel(exec);
+      return r && r.ok === true ? { ok: true } : { ok: false, why: (r && r.why) || 'no-image-channel' };
+    } catch { return { ok: false, why: 'no-image-channel' }; }
+  }
+  async function runVision({ input, durationSec, inputHeaders, maxFrames, ffmpegPath }) {
+    try {
+      const sb = await extractStoryboard({
+        input, durationSec, frames: maxFrames, ffmpegPath: typeof ffmpegPath === 'string' ? ffmpegPath : '',
+        inputHeaders, fontFile: o.fontFile, runImpl: typeof o.runFfmpegImpl === 'function' ? o.runFfmpegImpl : undefined,
+      });
+      if (!(sb && sb.ok === true && sb.image && Buffer.isBuffer(sb.image.bytes))) return { ok: false, why: (sb && sb.why) || 'extract-failed' };
+      let saved = null;
+      try { saved = await saveImage({ bytes: sb.image.bytes, mediaType: sb.image.mediaType, name: sb.image.name }); } catch { saved = null; }
+      const ref = saved && saved.ok === true && saved.attachment && typeof saved.attachment === 'object' ? saved.attachment : saved;
+      if (!(ref && typeof ref === 'object' && ref.ok !== false && typeof ref.attachmentId === 'string' && ref.attachmentId !== '')) return { ok: false, why: 'save-failed' };
+      return {
+        ok: true, ref,
+        cells: Array.isArray(sb.cells) ? sb.cells : [],
+        grid: sb.grid && typeof sb.grid === 'object' ? sb.grid : null,
+        width: typeof sb.image.width === 'number' ? sb.image.width : null,
+        height: typeof sb.image.height === 'number' ? sb.image.height : null,
+        missingCells: Array.isArray(sb.missingCells) ? sb.missingCells : [],
+      };
+    } catch { return { ok: false, why: 'extract-failed' }; }
+  }
+  async function pullBilibili(url, pullOpts) {
+    const bvid = bvOfUrl(url);
+    const maxMinutes = Number.isInteger(pullOpts?.maxMinutes) && pullOpts.maxMinutes > 0 ? Math.min(pullOpts.maxMinutes, 10) : 10;
+    const transcriptOnly = pullOpts?.transcriptOnly === true;
+    const maxFrames = Number.isInteger(pullOpts?.frames) && pullOpts.frames >= 1 ? Math.min(pullOpts.frames, 12) : 12;
+    const view = await api('/x/web-interface/view', { bvid });
+    if (!view.ok) return { ok: false, why: view.why, message: '没拉到' };
+    const d = view.data && typeof view.data === 'object' ? view.data : null;
+    const cid = d?.pages?.[0]?.cid ?? d?.cid;
+    if (!d || typeof cid !== 'number' || !(cid > 0)) return { ok: false, why: 'bad-response', message: '没拉到' };
+    const durationSec = typeof d.duration === 'number' && Number.isFinite(d.duration) && d.duration > 0 ? d.duration : null;
+    const title = String(d.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const up = String(d.owner?.name ?? d.author ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const head = `【B站视频】${title}${up ? ` — ${up}` : ''}（${bvid}）`;
+    // 1) 公开字幕轨（多数情况需登录；拿不到不报错，继续试音轨转写/画面）
+    let subtitleText = '';
+    try {
+      const pl = await api('/x/player/wbi/v2', { bvid, cid }, true);
+      const subs = Array.isArray(pl?.data?.subtitle?.subtitles) ? pl.data.subtitle.subtitles : [];
+      const pick = subs.find((s) => s && typeof s.subtitle_url === 'string' && /zh|中文|AI/i.test(String(s.lan ?? '') + String(s.lan_doc ?? ''))) || subs.find((s) => s && typeof s.subtitle_url === 'string');
+      if (pick) {
+        const subUrl = pick.subtitle_url.startsWith('//') ? `https:${pick.subtitle_url}` : pick.subtitle_url;
+        if (/^https?:\/\//.test(subUrl)) {
+          const sr = await getJson(subUrl);
+          const body = sr.ok && Array.isArray(sr.json?.body) ? sr.json.body : [];
+          const lines = body.map((x) => String(x?.content ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+          if (lines.length > 0) subtitleText = stripSubText(lines.join('\n'));
+        }
+      }
+    } catch { subtitleText = ''; }
+    const ffmpegPath = getFfmpegPath();
+    const inputHeaders = `Referer: https://www.bilibili.com/\r\nUser-Agent: ${BILI_UA}\r\n`;
+    const imageCheck = transcriptOnly ? { ok: false, why: 'transcript-only' } : await imageChannelStatus(pullOpts?.exec);
+    // 有字幕且不需要/没法抽画面：不拉 playurl（省一次请求）
+    if (subtitleText !== '' && (transcriptOnly || imageCheck.ok !== true)) {
+      const imgNote = !transcriptOnly && imageCheck.ok !== true ? `（画面没抽到：${visualFailText(imageCheck.why)}）` : '';
+      const text = `${head}\n（视频字幕轨，不是画面）\n${subtitleText}${imgNote ? `\n${imgNote}` : ''}`;
+      return { ok: true, text, partial: transcriptOnly ? false : true, transcriptSource: 'subtitle', hasVisual: false, images: [], durationSec, coverage: { minutes: maxMinutes, cells: 0 } };
+    }
+    // 2) 公开 playurl：抽画面和转写音轨共用同一条低清流
+    const play = await api('/x/player/playurl', { bvid, cid, qn: 16, fnval: 1, fourk: 0 });
+    const streamUrl = play.ok && typeof play.data?.durl?.[0]?.url === 'string' ? play.data.durl[0].url : '';
+    // 2a) 画面故事板
+    let visual = null;
+    let visualError = null;
+    const canVisual = !transcriptOnly && imageCheck.ok === true && saveImage !== null && (typeof o.extractStoryboardImpl === 'function' || (typeof ffmpegPath === 'string' && ffmpegPath !== ''));
+    if (canVisual) {
+      if (streamUrl === '') visualError = 'no-stream';
+      else if (!(durationSec > 0)) visualError = 'no-frames';
+      else {
+        const vr = await runVision({ input: streamUrl, durationSec, inputHeaders, maxFrames, ffmpegPath });
+        if (vr.ok) visual = vr; else visualError = vr.why;
+      }
+    }
+    // 2b) 字幕优先；没有字幕才走 ASR
+    let transcriptText = subtitleText;
+    let transcriptSource = subtitleText !== '' ? 'subtitle' : null;
+    let transcriptFailure = null;
+    if (transcriptText === '') {
+      if (streamUrl === '') transcriptFailure = 'no-transcript';
+      else if (typeof ffmpegPath !== 'string' || ffmpegPath === '') transcriptFailure = 'no-ffmpeg';
+      else if (!hasAsr()) transcriptFailure = 'no-asr';
+      else {
+        const dec = await decode(streamUrl, { ffmpegPath, inputHeaders, maxSeconds: maxMinutes * 60, timeoutMs: DECODE_TIMEOUT_MS });
+        if (!dec || dec.ok !== true || !dec.wav) transcriptFailure = (dec && dec.why) || 'decode-failed';
+        else {
+          const tr = await transcribe(dec.wav, { language: 'zh', timeoutMs: TRANSCRIBE_TIMEOUT_MS });
+          if (!tr || tr.ok !== true || typeof tr.text !== 'string' || tr.text.trim() === '') transcriptFailure = (tr && tr.why) || 'transcribe-failed';
+          else { transcriptText = tr.text.trim(); transcriptSource = 'asr'; }
+        }
+      }
+    }
+    const hasVisual = visual !== null;
+    const hasTranscript = transcriptText !== '';
+    if (!hasTranscript && !hasVisual) {
+      const why = transcriptFailure || visualError || (imageCheck.ok !== true ? imageCheck.why : null) || 'no-transcript';
+      return { ok: false, why, message: failMessage(why) };
+    }
+    const parts = [head];
+    if (hasVisual) parts.push(buildVisionLine(visual));
+    else if (!transcriptOnly && (visualError || imageCheck.ok !== true)) parts.push(`（画面没抽到：${visualFailText(visualError || imageCheck.why)}）`);
+    if (hasTranscript) {
+      const note = transcriptSource === 'subtitle' ? `（视频字幕轨${hasVisual ? '' : '，不是画面'}）` : `（只转写了音轨里的语音${hasVisual ? '' : '，不是画面'}）`;
+      parts.push(note, transcriptText);
+    } else parts.push('（音轨这次没转写出来，只看画面）');
+    const partial = transcriptOnly ? false : !(hasTranscript && hasVisual);
+    const out = {
+      ok: true, text: parts.join('\n'), partial, transcriptSource, hasVisual,
+      images: hasVisual ? [visual.ref] : [], durationSec,
+      coverage: { minutes: maxMinutes, cells: hasVisual ? visual.cells.length : 0 },
+    };
+    if (hasVisual) out.storyboard = { cells: visual.cells, grid: visual.grid, width: visual.width, height: visual.height, missingCells: visual.missingCells };
+    return out;
+  }
+  async function pullDirect(url, pullOpts) {
+    let u;
+    try { u = new URL(String(url)); } catch { return { ok: false, why: 'unsupported', message: '这个地址还看不了' }; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, why: 'unsupported', message: '这个地址还看不了' };
+    const maxMinutes = Number.isInteger(pullOpts?.maxMinutes) && pullOpts.maxMinutes > 0 ? Math.min(pullOpts.maxMinutes, 10) : 10;
+    const transcriptOnly = pullOpts?.transcriptOnly === true;
+    const maxFrames = Number.isInteger(pullOpts?.frames) && pullOpts.frames >= 1 ? Math.min(pullOpts.frames, 12) : 12;
+    const ffmpegPath = getFfmpegPath();
+    if (typeof ffmpegPath !== 'string' || ffmpegPath === '') return { ok: false, why: 'no-ffmpeg', message: '看视频用不了（缺 ffmpeg）' };
+    const asrReady = hasAsr();
+    if (transcriptOnly && !asrReady) return { ok: false, why: 'no-asr', message: '这条听不了音轨' };
+    if (!transcriptOnly && !asrReady) {
+      const ch0 = await imageChannelStatus(pullOpts?.exec);
+      if (ch0.ok !== true) return { ok: false, why: ch0.why || 'no-image-channel', message: failMessage(ch0.why) };
+    }
+    const inputHeaders = `User-Agent: ${BILI_UA}\r\n`;
+    const head = `【视频】${u.hostname}${u.pathname}`.slice(0, 180);
+    const imageCheck = transcriptOnly ? { ok: false, why: 'transcript-only' } : await imageChannelStatus(pullOpts?.exec);
+    const visionP = (async () => {
+      if (transcriptOnly || imageCheck.ok !== true) return { ok: false, why: transcriptOnly ? 'transcript-only' : imageCheck.why };
+      const pr = await probeDuration(url, { ffmpegPath, inputHeaders });
+      if (!pr || pr.ok !== true) return { ok: false, why: (pr && pr.why) || 'no-duration' };
+      const vr = await runVision({ input: url, durationSec: pr.durationSec, inputHeaders, maxFrames, ffmpegPath });
+      if (vr.ok) vr.durationSec = pr.durationSec;
+      return vr;
+    })();
+    const audioP = (async () => {
+      if (!asrReady) return { ok: false, why: 'no-asr' };
+      const dec = await decode(url, { ffmpegPath, inputHeaders, maxSeconds: maxMinutes * 60, timeoutMs: DECODE_TIMEOUT_MS });
+      if (!dec || dec.ok !== true || !dec.wav) return { ok: false, why: (dec && dec.why) || 'decode-failed' };
+      const tr = await transcribe(dec.wav, { language: 'zh', timeoutMs: TRANSCRIBE_TIMEOUT_MS });
+      if (!tr || tr.ok !== true || typeof tr.text !== 'string' || tr.text.trim() === '') return { ok: false, why: (tr && tr.why) || 'transcribe-failed' };
+      return { ok: true, text: tr.text.trim() };
+    })();
+    const [vr, ar] = await Promise.all([visionP, audioP]);
+    const hasVisual = !!(vr && vr.ok === true);
+    const hasTranscript = !!(ar && ar.ok === true);
+    if (!hasVisual && !hasTranscript) {
+      const why = transcriptOnly ? ((ar && ar.why) || 'no-transcript')
+        : ((imageCheck.ok !== true && imageCheck.why) || (vr && vr.why) || (ar && ar.why) || 'no-transcript');
+      return { ok: false, why, message: failMessage(why) };
+    }
+    const parts = [head];
+    if (hasVisual) parts.push(buildVisionLine(vr));
+    else if (!transcriptOnly) parts.push(`（画面没抽到：${visualFailText((imageCheck.ok !== true && imageCheck.why) || (vr && vr.why) || 'extract-failed')}）`);
+    if (hasTranscript) parts.push(`（只转写了音轨里的语音${hasVisual ? '' : '，不是画面'}）`, ar.text);
+    else if (hasVisual) parts.push('（音轨这次没转写出来，只看画面）');
+    const partial = transcriptOnly ? false : !(hasVisual && hasTranscript);
+    const out = {
+      ok: true, text: parts.join('\n'), partial, transcriptSource: hasTranscript ? 'asr' : null, hasVisual,
+      images: hasVisual ? [vr.ref] : [], durationSec: hasVisual ? vr.durationSec : null,
+      coverage: { minutes: maxMinutes, cells: hasVisual ? vr.cells.length : 0 },
+    };
+    if (hasVisual) out.storyboard = { cells: vr.cells, grid: vr.grid, width: vr.width, height: vr.height, missingCells: vr.missingCells };
+    return out;
+  }
   return async function pull(url, pullOpts = {}) {
     try {
-      const bvid = bvOfUrl(url);
-      if (bvid === null) return { ok: false, why: 'unsupported', message: '这个地址还看不了（只支持 B 站视频）' };
-      const maxMinutes = Number.isInteger(pullOpts?.maxMinutes) && pullOpts.maxMinutes > 0 ? Math.min(pullOpts.maxMinutes, 10) : 10;
-      const transcriptOnly = pullOpts?.transcriptOnly === true;
-      const maxFrames = Number.isInteger(pullOpts?.frames) && pullOpts.frames >= 1 ? Math.min(pullOpts.frames, 12) : 12;
-      const view = await api('/x/web-interface/view', { bvid });
-      if (!view.ok) return { ok: false, why: view.why, message: '没拉到' };
-      const d = view.data && typeof view.data === 'object' ? view.data : null;
-      const cid = d?.pages?.[0]?.cid ?? d?.cid;
-      if (!d || typeof cid !== 'number' || !(cid > 0)) return { ok: false, why: 'bad-response', message: '没拉到' };
-      const durationSec = typeof d.duration === 'number' && Number.isFinite(d.duration) && d.duration > 0 ? d.duration : null;
-      const title = String(d.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
-      const up = String(d.owner?.name ?? d.author ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
-      const head = `【B站视频】${title}${up ? ` — ${up}` : ''}（${bvid}）`;
-      // 1) 公开字幕轨（多数情况需登录；拿不到不报错，继续试音轨转写/画面）
-      let subtitleText = '';
-      try {
-        const pl = await api('/x/player/wbi/v2', { bvid, cid }, true);
-        const subs = Array.isArray(pl?.data?.subtitle?.subtitles) ? pl.data.subtitle.subtitles : [];
-        const pick = subs.find((s) => s && typeof s.subtitle_url === 'string' && /zh|中文|AI/i.test(String(s.lan ?? '') + String(s.lan_doc ?? ''))) || subs.find((s) => s && typeof s.subtitle_url === 'string');
-        if (pick) {
-          const subUrl = pick.subtitle_url.startsWith('//') ? `https:${pick.subtitle_url}` : pick.subtitle_url;
-          if (/^https?:\/\//.test(subUrl)) {
-            const sr = await getJson(subUrl);
-            const body = sr.ok && Array.isArray(sr.json?.body) ? sr.json.body : [];
-            const lines = body.map((x) => String(x?.content ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean);
-            if (lines.length > 0) subtitleText = stripSubText(lines.join('\n'));
-          }
-        }
-      } catch { subtitleText = ''; }
-      // 只听（transcript_only）不碰画面、不拉 playurl
-      if (subtitleText !== '' && transcriptOnly) {
-        return { ok: true, text: `${head}\n（视频字幕轨，不是画面）\n${subtitleText}`, partial: false, transcriptSource: 'subtitle', hasVisual: false, images: [], durationSec };
-      }
-      // 2) 公开 playurl：抽画面和转写音轨共用同一条低清流
-      const play = await api('/x/player/playurl', { bvid, cid, qn: 16, fnval: 1, fourk: 0 });
-      const streamUrl = play.ok && typeof play.data?.durl?.[0]?.url === 'string' ? play.data.durl[0].url : '';
-      const ffmpegPath = (() => { try { return typeof o.getFfmpegPath === 'function' ? o.getFfmpegPath() : o.ffmpegPath; } catch { return null; } })();
-      const inputHeaders = `Referer: https://www.bilibili.com/\r\nUser-Agent: ${BILI_UA}\r\n`;
-      // 2a) 画面故事板（通用内核；只有宿主能收图片附件时才值得抽）
-      const wantVisual = !transcriptOnly && saveImage !== null;
-      const canVisual = wantVisual && (typeof o.extractStoryboardImpl === 'function' || (typeof ffmpegPath === 'string' && ffmpegPath !== ''));
-      let visual = null;
-      let images = [];
-      let visualError = null;
-      if (canVisual) {
-        if (streamUrl === '') visualError = 'no-stream';
-        else {
-          try {
-            const sb = await extractStoryboard({
-              input: streamUrl, durationSec, frames: maxFrames, ffmpegPath: typeof ffmpegPath === 'string' ? ffmpegPath : '',
-              inputHeaders, fontFile: o.fontFile, runImpl: typeof o.runFfmpegImpl === 'function' ? o.runFfmpegImpl : undefined,
-            });
-            if (sb && sb.ok === true && sb.image && Buffer.isBuffer(sb.image.bytes)) {
-              let saved = null;
-              try { saved = await saveImage({ bytes: sb.image.bytes, mediaType: sb.image.mediaType, name: sb.image.name }); } catch { saved = null; }
-              const ref = saved && saved.ok === true && saved.attachment && typeof saved.attachment === 'object' ? saved.attachment : saved;
-              if (ref && typeof ref === 'object' && ref.ok !== false) {
-                images = [ref];
-                visual = {
-                  cells: Array.isArray(sb.cells) ? sb.cells : [],
-                  grid: sb.grid && typeof sb.grid === 'object' ? sb.grid : null,
-                  width: typeof sb.image.width === 'number' ? sb.image.width : null,
-                  height: typeof sb.image.height === 'number' ? sb.image.height : null,
-                  missingCells: Array.isArray(sb.missingCells) ? sb.missingCells : [],
-                };
-              } else visualError = 'save-failed';
-            } else visualError = (sb && sb.why) || 'extract-failed';
-          } catch { visualError = 'extract-failed'; }
-        }
-      }
-      const hasVisual = visual !== null;
-      // 2b) 字幕优先；没有字幕才走 ASR（只听也可以只听）
-      let transcriptText = subtitleText;
-      let transcriptSource = subtitleText !== '' ? 'subtitle' : null;
-      let transcriptFailure = null;
-      if (transcriptText === '') {
-        if (streamUrl === '') transcriptFailure = 'no-transcript';
-        else if (typeof ffmpegPath !== 'string' || ffmpegPath === '') transcriptFailure = 'no-ffmpeg';
-        else if (!o.speech && typeof o.transcribeImpl !== 'function') transcriptFailure = 'no-asr';
-        else {
-          const dec = await decode(streamUrl, { ffmpegPath, inputHeaders, maxSeconds: maxMinutes * 60, timeoutMs: DECODE_TIMEOUT_MS });
-          if (!dec || dec.ok !== true || !dec.wav) transcriptFailure = (dec && dec.why) || 'decode-failed';
-          else {
-            const tr = await transcribe(dec.wav, { language: 'zh', timeoutMs: TRANSCRIBE_TIMEOUT_MS });
-            if (!tr || tr.ok !== true || typeof tr.text !== 'string' || tr.text.trim() === '') transcriptFailure = (tr && tr.why) || 'transcribe-failed';
-            else { transcriptText = tr.text.trim(); transcriptSource = 'asr'; }
-          }
-        }
-      }
-      const hasTranscript = transcriptText !== '';
-      if (!hasTranscript && !hasVisual) {
-        const why = transcriptFailure || visualError || 'no-transcript';
-        return { ok: false, why, message: failMessage(why) };
-      }
-      const parts = [head];
-      if (hasVisual) {
-        const gridTxt = visual.grid ? `${visual.grid.cols}x${visual.grid.rows}，` : '';
-        const cellTxt = visual.cells.map((c) => `${c.cell} ${c.timecode}${c.missing ? '(缺帧)' : ''}`).join(' · ');
-        parts.push(`【画面故事板】${visual.cells.length} 格（${gridTxt}每格左上角有格号和时间码）：${cellTxt}`);
-      }
-      if (hasTranscript) {
-        const note = transcriptSource === 'subtitle' ? `（视频字幕轨${hasVisual ? '' : '，不是画面'}）` : `（只转写了音轨里的语音${hasVisual ? '' : '，不是画面'}）`;
-        parts.push(note, transcriptText);
-      } else {
-        parts.push('（音轨这次没转写出来，只看画面）');
-      }
-      const partial = transcriptOnly ? false : !(hasTranscript && hasVisual);
-      const out = { ok: true, text: parts.join('\n'), partial, transcriptSource, hasVisual, images, durationSec };
-      if (hasVisual) out.storyboard = { cells: visual.cells, grid: visual.grid, width: visual.width, height: visual.height, missingCells: visual.missingCells };
-      return out;
+      if (bvOfUrl(url) !== null) return await pullBilibili(url, pullOpts);
+      return await pullDirect(url, pullOpts);
     } catch { return { ok: false, why: 'bad-response', message: '没拉到' }; }
   };
 }

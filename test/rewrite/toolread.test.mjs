@@ -204,3 +204,12 @@ test('perchWatch：透传图片附件引用（过滤坏项）；没有图片时�
   r = await W({ url: URLV }, { ...h.deps, pull: async () => ({ text: '只有字', partial: true, images: [] }) });
   assert.equal(r.ok, true); assert.equal('images' in r, false);
 });
+
+test('perchWatch：画面元信息（storyboard/coverage/transcriptSource/hasVisual）一并透传', async (t) => {
+  const h = mk(t);
+  const ref = { attachmentId: 'att-9', mediaType: 'image/jpeg', bytes: 12 };
+  const storyboard = { cells: [{ cell: 1, frameNo: 1, t: 5, timecode: '00:05' }], grid: { cols: 1, rows: 1 }, width: 332, height: 252, missingCells: [] };
+  const r = await W({ url: URLV, frames: 1 }, { ...h.deps, pull: async () => ({ text: '画面与字幕', partial: false, images: [ref], hasVisual: true, transcriptSource: 'subtitle', storyboard, coverage: { minutes: 10, cells: 1 } }) });
+  assert.equal(r.ok, true); assert.deepEqual(r.images, [ref]); assert.equal(r.hasVisual, true);
+  assert.equal(r.transcriptSource, 'subtitle'); assert.deepEqual(r.storyboard, storyboard); assert.deepEqual(r.coverage, { minutes: 10, cells: 1 });
+});

@@ -1065,7 +1065,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
       const op = opts && typeof opts.operation === 'string' ? opts.operation : 'text';
       if (op === 'video') {
         // world-runtime D：视频默认运行时只认真实 B 站视频（公开字幕轨 / 公开音轨转写）；其它来源明确失败，不拿 HTML 冒充看过。
-        if (hostMedia && typeof hostMedia.pullVideo === 'function') return await hostMedia.pullVideo(url, opts);
+        if (hostMedia && typeof hostMedia.pullVideo === 'function') return await hostMedia.pullVideo(url, { ...(opts && typeof opts === 'object' ? opts : {}), exec });
         return { ok: false, why: 'not-configured', message: '视频拉取还没有接入' };
       }
       if (op !== 'text') return { ok: false, why: 'not-configured', message: '视频和音频拉取还没有接入' };
@@ -2051,15 +2051,19 @@ function issueUrlHandler(x) {
   if (r && r.ok === true) return reply(200, { ok: true, url: r.url });
   return reply(400, { ok: false, reason: 'bad-args' });
 }
-/** 宿主附件服务（图片输出用）：ctx.get('attachments').saveImage({data,mediaType,name}) → attachment ref；缺失则 null。 */
-function imageSaverOf(ctx, config) {
+/** 宿主附件服务（图片输出用）：每次现取 ctx.get('attachments')（apply 瞬间服务可能还没就绪）。 */
+function attachmentStoreOf(ctx, config) {
   let att = null;
   try { if (ctx && typeof ctx.get === 'function') att = ctx.get('attachments'); } catch { att = null; }
   try { if (!att && plainObj(config) && plainObj(config.attachments)) att = config.attachments; } catch { att = null; }
-  if (!att || typeof att.saveImage !== 'function') return null;
+  return att && typeof att.saveImage === 'function' ? att : null;
+}
+function imageSaverOf(ctx, config) {
   return async (image) => {
     try {
-      const data = image && Buffer.isBuffer(image.bytes) ? image.bytes : null;
+      const att = attachmentStoreOf(ctx, config);
+      if (!att) return null;
+      const data = image && Buffer.isBuffer(image.bytes) ? image.bytes : (image && Buffer.isBuffer(image.data) ? image.data : null);
       if (!data) return null;
       const mediaType = typeof image.mediaType === 'string' && image.mediaType !== '' ? image.mediaType : 'image/jpeg';
       const name = typeof image.name === 'string' && image.name !== '' ? image.name : 'storyboard.jpg';
@@ -2067,6 +2071,23 @@ function imageSaverOf(ctx, config) {
       return ref && typeof ref === 'object' ? ref : null;
     } catch { return null; }
   };
+}
+/** 当前会话模型能不能看图片（看不了就不白抽帧；判断不了时按可用继续，由宿主兜底）。 */
+async function imageChannelOf(ctx, config, exec) {
+  try {
+    if (!attachmentStoreOf(ctx, config)) return { ok: false, why: 'no-image-channel' };
+    let llm = null;
+    try { if (ctx && typeof ctx.get === 'function') llm = ctx.get('llm'); } catch { llm = null; }
+    if (!llm || typeof llm.resolveModelInfo !== 'function') return { ok: true };
+    const routed = exec?.agent?.session && typeof exec.agent.session.requestHeader === 'function' ? exec.agent.session.requestHeader()?.config : undefined;
+    const provider = routed?.provider ?? exec?.agent?.options?.provider;
+    const model = routed?.model ?? exec?.agent?.options?.model;
+    if (typeof provider !== 'string' || typeof model !== 'string') return { ok: true };
+    const info = await llm.resolveModelInfo(provider, model, exec?.signal);
+    const mods = Array.isArray(info?.inputModalities) ? info.inputModalities : null;
+    if (!mods || !mods.includes('image')) return { ok: false, why: 'no-image-model' };
+    return { ok: true };
+  } catch { return { ok: true }; }
 }
 function speechServiceOf(ctx, config) {
   try { if (typeof ctx?.get === 'function') { const s = ctx.get('speechToText'); if (s) return s; } } catch { /* 缺失服务 */ }
@@ -2454,7 +2475,7 @@ function mount(ctx, config = {}) {
     const getFfmpegPath = () => { try { const r = resolveFfmpeg({ env: envObj, platform: process.platform, arch: process.arch, appDir, fsImpl: hc.fsImpl }); return r && r.ok === true ? r.path : null; } catch { return null; } };
     const fetchImpl = typeof hc.fetchImpl === 'function' ? hc.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
     const saveImage = imageSaverOf(ctx, config);
-    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage: saveImage ?? undefined, extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
+    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage, imageChannel: (exec) => imageChannelOf(ctx, config, exec), extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
     hostMedia = { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
   } catch { hostMedia = null; }
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
@@ -2919,7 +2940,9 @@ function mount(ctx, config = {}) {
             render: (args, value) => {
               const blocks = [{ type: 'text', text: JSON.stringify(value) }];
               if (name === 'perch_watch' && value && value.ok === true && Array.isArray(value.images)) {
-                for (const img of value.images) if (img && typeof img === 'object') blocks.push({ type: 'image', attachment: img });
+                for (const img of value.images) {
+                  if (img && typeof img === 'object' && typeof img.attachmentId === 'string' && img.attachmentId !== '') blocks.push({ type: 'image', attachment: img });
+                }
               }
               if (name === 'perch_recall' && value && value.ok === true) {
                 try {

@@ -1,6 +1,6 @@
 ## 未发布
 
-- **看世界·看视频补上画面故事板（2026-12-22）**：新增平台无关的抽帧拼图内核 `src/storyboard.js`（复用既有 `framesFor` / `extractFrameArgs` / `storyboardPlan`）：视频流按均布时间点抽帧（≤12 格），每格缩放并烧入格号与时间码，个别帧失败标「缺帧」，最后拼成一张 JPG；B 站 `perch_watch` 经宿主 `attachments.saveImage` 落成附件引用，`output.render` 在文本后追加 `{type:'image', attachment}` 图片块，账本正文记录故事板格号与时间码；字幕/ASR 与画面可各自成功（`partial` 如实），`transcript_only=true` 时仍只听不抽帧。`perch_watch` 工具描述同步为「抽画面故事板 + 字幕/转写」；新增 `storyboard.test.mjs`、看画面运行时与插件图片接线测试。
+- **看世界·看视频补上画面故事板（2026-12-22）**：新增平台无关的抽帧拼图内核 `src/storyboard.js`（复用既有 `framesFor` / `extractFrameArgs` / `storyboardPlan`）：视频流按自适应均布取每段中点（≤12 格，短频不会被压成 1 格、避开 0 秒黑场）抽帧，每格缩放并烧入格号与时间码，个别帧失败标「缺帧」，最后拼成一张 JPG；B 站视频和公网视频直链都只做「链接→流+时长+请求头」翻译（直链用 ffmpeg 探测时长），画面与字幕/ASR 可各自成功（`partial` 如实），`transcript_only=true` 时只听不抽帧。`perch_watch` 经宿主 `attachments.saveImage` 落成附件引用（懒取服务），`output.render` 在文本后追加 `{type:'image', attachment}` 图片块，账本正文记录故事板格号与时间码；模型 route 不支持图片输入或没有图片通道时不白抽帧、不拉 playurl，文字如实注明「画面没抽到」。`perch_watch` 工具描述同步为「抽画面故事板 + 字幕/转写」；新增 `storyboard.test.mjs`、直链/模型能力/懒取附件与图片接线测试。
 - **QQ 回复**：按宿主本轮实际接收的 QQ 输入绑定目标；沉默轮结束释放目标，尚未递出的排队消息跟随新会话。重启前未结束的回复不自动重发，避免把新输出发给旧收件人。
 - **换房与叫醒**：携带、常驻、派生笔记和叫醒候选遵守当前重置周期与删除标记；携带包写好后发生重置或删除则停止注入；兑现的承诺不再当作待携带项。
 - **迁移**：参考件、设置、媒体或报告落盘失败不报迁移成功；新迁移记录覆盖前的文件和允许回退的日程字段。回滚失败不报完成，发生中断时保守阻止写账。没有回退记录的历史迁移不自动退回。

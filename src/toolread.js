@@ -157,6 +157,10 @@ export async function perchWatch(args, deps) {
     const images = Array.isArray(res.images) ? res.images.filter((x) => x && typeof x === 'object') : [];
     const out = { ok: true, seenId: w.id, text: c.text, truncated: c.truncated, partial: res.partial === true };
     if (images.length > 0) out.images = images;
+    if (res.hasVisual === true) out.hasVisual = true;
+    if (typeof res.transcriptSource === 'string' && res.transcriptSource !== '') out.transcriptSource = res.transcriptSource;
+    if (res.storyboard && typeof res.storyboard === 'object') out.storyboard = res.storyboard;
+    if (res.coverage && typeof res.coverage === 'object') out.coverage = res.coverage;
     return out;
   } catch (e) { return errOf(e); }
 }
