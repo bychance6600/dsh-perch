@@ -249,6 +249,15 @@ test('旧判断复核自动续批：只送绑定会话（她本人）、开始/�
   assert.ok(btn(section(el, 'data'), '开始自动续批'), '停止后可再次开始');
 });
 
+test('旧判断复核完成后仍显示自动续批按钮并说明已完成', async () => {
+  const doneRv = { available: true, total: 2929, processed: 2929, remaining: 0, offset: 2929, done: true, status: 'done', stopping: false, sessionId: 'her-1', batch: 0, startedAt: null, updatedAt: null, message: '旧判断已经全部复核完。', sessions: [{ id: 'her-1', title: '跟她说话', updatedAt: 9, running: false }] };
+  const mf = mkFetch({ '/perch/api/migrate': () => J({ ok: true, ready: false, migrated: true, targetExists: true, badLines: [], unavailableTypes: [], counts: {}, legacyReview: doneRv }) });
+  const B = boot(mf.fetchImpl); const el = await B.enterSettings();
+  const d = section(el, 'data');
+  assert.ok(text(d).includes('旧判断复核：共 2929 条，已全部处理完。'));
+  assert.ok(btn(d, '开始自动续批'), '完成后仍保留自动续批按钮');
+});
+
 test('数据页不提供别名确认 / 记录更正等直接改写入口', async () => {
   const mf = mkFetch();
   const B = boot(mf.fetchImpl);

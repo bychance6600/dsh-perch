@@ -2132,7 +2132,7 @@ window.__ModuleLoader__.load({
               : h('span', { className: 'perch-set-ro' }, '还没有绑定「跟她说话」的会话')),
           h('p', { className: 'perch-note' }, '只把标准提示词送进「跟她说话」的会话，由她本人一条条读、一条条写（每轮最多 3 页）；只有她本人写的判断才计入复核进度，插件不替她写、不会自动认领。'),
           h('div', { className: 'perch-actions' },
-            !busy && rv.done !== true ? h('button', { type: 'button', className: 'perch-btn perch-set-review-start', disabled: reviewBusy || opts.length === 0, onClick: reviewStart }, reviewBusy ? '正在发出…' : '开始自动续批') : null,
+            !busy ? h('button', { type: 'button', className: 'perch-btn perch-set-review-start', disabled: reviewBusy || opts.length === 0, onClick: reviewStart }, reviewBusy ? '正在发出…' : '开始自动续批') : null,
             busy ? h('button', { type: 'button', className: 'perch-btn perch-set-review-stop', disabled: rv.stopping === true || reviewBusy, onClick: reviewStop }, rv.stopping === true ? '正在停止…' : '停止自动续批') : null),
           rv.message ? h('p', { className: 'perch-note perch-review-status', role: 'status' }, rv.message) : null,
           sec.review && typeof sec.review.msg === 'string' && sec.review.msg !== '' ? h('p', { className: 'perch-note perch-error', role: 'alert' }, sec.review.msg) : null);
