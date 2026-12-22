@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { apply } from '../../plugin/index.js';
+import { createRoomStore } from '../../src/roomtx.js';
+import { createLateRoomBridge } from '../../src/roomlate.js';
+import { dshMessageOf } from '../../src/dshcapture.js';
+import { readEvents } from '../../src/snapshot.js';
+
+const wait = async (check) => {
+  for (let i = 0; i < 50 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(check());
+};
+test('挂载：旧房的迟到消息只在新房主人回合交接；未完成不确认，成功后不重复入账', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-room-late-'));
+  const clean = [];
+  t.after(() => { clean.forEach((d) => d()); fs.rmSync(root, { recursive: true, force: true }); });
+  const file = path.join(root, 'ledger', 'events.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const store = createRoomStore({ root });
+  assert.equal((await store.bind('perch-main', 'first', 1)).ok, true);
+  const handlers = {}, noop = () => {};
+  apply({ webServer: { register: () => noop }, tools: { register: () => noop, guard: () => noop }, effect(fn) { const d = fn(); if (typeof d === 'function') clean.push(d); }, on(name, fn) { handlers[name] = fn; return noop; } }, { settingsRoot: root, ledgerFile: file });
+  const emit = (sid, type, data, seq = 1) => handlers['session/event']({ id: sid }, { type, data, seq, time: Date.now() });
+  emit('first', 'turn/start', { turn: 1 });
+  emit('first', 'user/message', { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '换房前主人的输入' }] }, 0);
+  assert.equal((await store.swap('perch-main', 'first', 'second', 2)).ok, true);
+  const late = { turn: 1, message: { content: [{ type: 'text', text: '旧房晚到的合成正文' }] } };
+  emit('first', 'assistant/message', late);
+  emit('first', 'assistant/message', late);
+  const peek = () => store.peekInbox('perch-main', 'second');
+  await wait(() => peek().length === 1 && readEvents(file).some((e) => e.tags.includes('late')));
+  assert.deepEqual(Object.keys(peek()[0].message), ['id']);
+  async function pre(sid, turn, kind, principal) {
+    const msg = { id: 'source-input', role: 'user', source: { kind, principal }, content: [{ type: 'text', text: '当前合成输入' }] };
+    const out = await handlers['agent/pre-step']({ agent: { session: { id: sid } }, turn }, async () => ({ kind: 'enter', messages: [msg] }));
+    assert.equal(out.messages[0], msg);
+    return out.messages[1];
+  }
+  emit('second', 'turn/start', { turn: 0 });
+  assert.equal(await pre('second', 0, 'perch-wake'), undefined);
+  assert.equal(await pre('second', 0, 'user'), undefined);
+  emit('second', 'turn/start', { turn: 1 });
+  assert.equal(await pre('second', 1, 'user', { kind: 'guest' }), undefined);
+  assert.equal(await pre('first', 1, 'user'), undefined);
+  emit('second', 'turn/start', { turn: 1 });
+  const context = await pre('second', 1, 'user');
+  assert.equal(context.source.kind, 'perch-room-late');
+  assert.match(context.content[0].text, /旧房晚到的合成正文/);
+  assert.equal(dshMessageOf({ id: 'second' }, { type: 'user/message', data: context, seq: 3 }), null);
+  emit('second', 'turn/end', { turn: 1, reason: { kind: 'error' } });
+  assert.equal(peek().length, 1);
+  emit('second', 'turn/start', { turn: 2 });
+  assert.ok(await pre('second', 2, 'user'));
+  emit('first', 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: '上一轮组装后才到' }] } }, 2);
+  await wait(() => peek().length === 2);
+  emit('first', 'user/message', { role: 'user', source: { kind: 'user', principal: { kind: 'guest' } }, content: [{ type: 'text', text: '访客消息不进入主人交接' }] }, 3);
+  emit('first', 'assistant/message', late, 4);
+  emit('second', 'turn/end', { turn: 2, reason: { kind: 'completed' } });
+  await wait(() => peek().length === 1);
+  emit('second', 'turn/start', { turn: 3 });
+  const next = await pre('second', 3, 'user');
+  assert.doesNotMatch(next.content[0].text, /旧房晚到的合成正文/);
+  assert.match(next.content[0].text, /上一轮组装后才到/);
+  assert.equal(readEvents(file).filter((e) => e.tags.includes('late')).length, 2);
+
+  const bridge = createLateRoomBridge({ store, scope: 'perch-main', file, held: () => false, sharesSessionWithQq: () => true });
+  bridge.observe('second', { type: 'turn/start', data: { turn: 4 } });
+  const decision = { kind: 'enter', messages: [{ source: { kind: 'user' } }] };
+  assert.equal(bridge.prepare({ agent: { session: { id: 'second' } }, turn: 4 }, decision), decision);
+  bridge.observe('second', { type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } });
+  assert.equal(peek().length, 1);
+});

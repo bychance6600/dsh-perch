@@ -61,7 +61,7 @@ export function dshMessageOf(session, event) {
 }
 
 /** 把一条已映射的消息写进账本；seen 用于幂等（调用方可预装账本已有 id）。返回写入的事件或 null（跳过/重复）。 */
-export function recordDshMessage({ file, message, seen } = {}) {
+export function recordDshMessage({ file, message, seen, late = false } = {}) {
   try {
     if (typeof file !== 'string' || file === '' || !isObj(message)) return null;
     if (!['owner', 'her'].includes(message.role)) return null;
@@ -70,12 +70,12 @@ export function recordDshMessage({ file, message, seen } = {}) {
     if (seen && typeof seen.has === 'function' && seen.has(message.id)) return null;
     let written;
     if (message.role === 'her') {
-      written = herSpeak({ file, id: message.id, body: message.body, audience: { kind: 'owner', id: null }, tags: [], fidelity: 'original', now: () => new Date(message.ts) });
+      written = herSpeak({ file, id: message.id, body: message.body, audience: { kind: 'owner', id: null }, tags: late === true ? ['late'] : [], fidelity: 'original', now: () => new Date(message.ts) });
     } else {
       const ts = message.ts;
       written = openLedger({ file }).append({
         id: message.id, turn_id: 'capture', type: 'see', action: 'see', ts, recorded_at: ts,
-        body: message.body, refs: [], tags: [], fidelity: 'original',
+        body: message.body, refs: [], tags: late === true ? ['late'] : [], fidelity: 'original',
         source: { kind: 'owner', person_id: null }, audience: { kind: 'owner', id: null },
         taint: null, taint_refs: [],
       });

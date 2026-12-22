@@ -63,7 +63,8 @@ test('装配：假 ctx 上 34 条路由 + 工具/监听器，空账本 entry fir
   assert.equal(typeof seen.listeners['session/event'], 'function', 'DSH 绑定会话消息自动入账监听器');
   assert.equal(seen.disposers.length, 46);
   for (const d of seen.disposers) if (typeof d === 'function') d();
-  assert.equal(seen.disposed, 59, '44 路由（含 wire/7a owner-alias + R1 diaries + lifecycle + migrate + lifecycle 5 条）+ guard + 11 工具 + tools/result + session/event + agent/created 监听器（ctx.on 的 off 不挂 disposers 数组，但清理计数含它们；core-229 bootstrap 重试 effect 的清理不计入这些 off）');
+  assert.equal(typeof seen.listeners['agent/pre-step'], 'function', '新房的主人回合取用旧房迟到消息');
+  assert.equal(seen.disposed, 60, '44 路由 + guard + 11 工具 + tools/result、session/event、agent/created、agent/pre-step 四个监听器');
   assert.equal(existsSync(file), false, '只读路由不写账本');
 });
 

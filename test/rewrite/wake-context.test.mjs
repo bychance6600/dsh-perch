@@ -47,5 +47,5 @@ test('buildSituationText：只念选中条目原文与编号，空/坏项跳过�
   assert.equal(buildSituationText(null), undefined);
   const plugin = readFileSync(new URL('../../plugin/index.js', import.meta.url), 'utf8');
   assert.ok(plugin.includes('buildWakeContextInput') && plugin.includes('buildSituationText'));
-  assert.ok(plugin.includes('context: async ({ events, nowMs })') && plugin.includes('situation: async ({ selected })'));
+  assert.ok(plugin.includes('context: async ({ events, nowMs })') && plugin.includes('situation: async ({ selected, world })'));
 });

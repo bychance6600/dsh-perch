@@ -31,7 +31,7 @@ import { correctEvent } from '../src/amend.js';
 import { validateEvent } from '../src/event.js';
 import { createToolRuntime } from '../src/toolruntime.js';
 import { interruptedClaims, schedulePolicyFromSettings } from '../src/schedulehost.js';
-import { buildWakeContextInput, buildSituationText } from '../src/wakecontext.js';
+import { buildWakeContextInput, buildSituationText, buildWorldSituation } from '../src/wakecontext.js';
 import { createWakeRuntime, createFallbackUserMessage, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
 import { ingestLookSeen } from '../src/lookintake.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
@@ -51,7 +51,9 @@ import { assetsStatus, speechAssetAction, listStickers, importSticker, deleteSti
 import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
 import { buildIdentityDoc } from '../src/capabilities.js';
 import { formatTimeLine } from '../src/timenow.js';
-import { herRootOf, herActiveBinding, ensureHerHome } from '../src/herhome.js';
+import { createRoomStore } from '../src/roomtx.js';
+import { createLateRoomBridge, isDirectRoomOwner } from '../src/roomlate.js';
+import { herRootOf, herActiveBinding, ensureHerHome, HER_SCOPE } from '../src/herhome.js';
 import { affectPresentation, presentLine } from '../src/affectpresent.js';
 import { replyFrame, HONEST_PREFIXES, LOW_CONFIDENCE_MAX, UNOPENED_HINT } from '../src/perceptionhonesty.js';
 // 运行治理接线（wire-gov）：只写自己的进程标记/日志/账本旁证锚点，只读报告自检与日志策略；不改路由/ACL/账本口径。
@@ -1904,8 +1906,11 @@ function mount(ctx, config = {}) {
         saveWorldState: (s) => { lookMemo.state = s; saveLookStateFile(lookStateFile, s); },
         // 叫醒上下文与处境：从账本现算未结束的意愿/兴趣/计划与还没合上的问题；处境只念选中条目的原文与编号，不造话题。
         context: async ({ events, nowMs }) => buildWakeContextInput({ events, nowMs }),
-        situation: async ({ selected }) => {
-          try { return buildSituationText({ selected, events: wakeFile === null ? [] : currentEpochEvents(readEvents(wakeFile)) }); } catch { return undefined; }
+        situation: async ({ selected, world }) => {
+          try {
+            const events = wakeFile === null ? [] : currentEpochEvents(readEvents(wakeFile));
+            return [buildSituationText({ selected, events }), buildWorldSituation(world, events)].filter(Boolean).join('\n\n') || undefined;
+          } catch { return undefined; }
         },
       });
       wakeTimer = setInterval(() => { void wake.tick(); }, TICK_INTERVAL_MS);
@@ -2242,9 +2247,17 @@ function mount(ctx, config = {}) {
       try {
         const dshSeen = new Set();
         try { const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : ''; if (lf !== '') for (const e of readEvents(lf)) { if (e && typeof e.id === 'string') dshSeen.add(e.id); } } catch { /* 旧账/坏账本不挡挂载 */ }
+        const lateRoot = herRootOf(config), lateFile = config?.ledgerFile;
+        const lateBridge = lateRoot && typeof lateFile === 'string' && lateFile !== '' ? createLateRoomBridge({ store: createRoomStore({ root: lateRoot }), scope: HER_SCOPE, file: lateFile,
+          held: () => runtimeHeldForLifecycle, sharesSessionWithQq: () => qqConfig(config) !== null }) : null;
+        if (lateBridge) add(ctx.on('agent/pre-step', async (input, next) => {
+          const decision = await next();
+          return lateBridge.prepare(input, decision);
+        }));
         add(ctx.on('session/event', (session, sessionEvent) => {
           try {
             const sid = session && typeof session.id === 'string' ? session.id : '';
+            lateBridge?.observe(sid, sessionEvent);
             // 一轮结束：把这一轮里她的可见回复合并发回 QQ（没有 QQ 或没有 pending 时 no-op）。
             if (sid !== '' && isHerId(sid, config) && sessionEvent && sessionEvent.type === 'turn/end') {
               if (qqState && qqState.waker && typeof qqState.waker.onTurnEnd === 'function') {
@@ -2257,7 +2270,14 @@ function mount(ctx, config = {}) {
             }
             const m = dshMessageOf(session, sessionEvent);
             if (!m) return;
-            if (!isHerId(m.sessionId, config)) return;
+            if (!isHerId(m.sessionId, config)) {
+              // 只承接能确认属于主人直聊的迟到消息，不把访客或 QQ 回合的回复混到新房。
+              const direct = m.role === 'owner' ? isDirectRoomOwner(sessionEvent.data?.source) : lateBridge?.isOwnerTurn(sid, sessionEvent);
+              if (lateBridge && !runtimeHeldForLifecycle && !dshSeen.has(m.id) && direct) {
+                void lateBridge.append(m, dshSeen).catch(() => {});
+              }
+              return;
+            }
             const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : '';
             if (lf === '') return;
             const written = recordDshMessage({ file: lf, message: m, seen: dshSeen });

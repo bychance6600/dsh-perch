@@ -168,7 +168,7 @@ export function createWakeRuntime(deps = {}) {
 
       // 5) 取世界 + 逛一屏结算（缺省无素材：不采、不扣、不阻断）。采集失败/抛错不扣次。
       let world = null;
-      if (isFn(d.collectWorld)) { try { world = await d.collectWorld({ claimId, date, minute, nowMs: now }); } catch { world = null; } }
+      if (isFn(d.collectWorld)) { try { world = await d.collectWorld({ claimId, date, minute, nowMs: now, slotIndex: decision.slotIndex }); } catch { world = null; } }
       let roam = null;
       if (isObj(world) && isFn(d.worldState) && isFn(d.saveWorldState)) {
         try {
