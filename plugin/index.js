@@ -22,6 +22,7 @@ import { dshMessageOf, recordDshMessage } from '../src/dshcapture.js';
 import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
 import { createQqWaker } from '../src/qqwake.js';
+import { qqImageUrlsOf, prepareQqImageBlocks } from '../src/qqimages.js';
 import { scanHotEntities } from '../src/hot.js';
 import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
 import { openLedger, setLifecycleWriteFence } from '../src/ledger.js';
@@ -2524,7 +2525,31 @@ function mount(ctx, config = {}) {
       });
       state.waker = qqWaker;
       state.wakePendingFile = qqWakePendingFile;
-      state.onWake = (info) => qqWaker.wakeFromInbound(info);
+      // 入站图片：先看当前模型能不能收图；能就下载并交宿主附件服务变成 ImageBlock，再接进她的 UserMessage。
+      // 不能/失败时仍叫她，但用文字如实说明图片没接进来；纯图片消息也能唤醒。
+      const wakeQqWithImages = async (info) => {
+        let urls = [];
+        try { urls = qqImageUrlsOf(info && info.event); } catch { urls = []; }
+        const base = info && typeof info === 'object' ? info : {};
+        if (urls.length === 0) return await qqWaker.wakeFromInbound(base);
+        try {
+          const sidNow = qqSessionId();
+          let agentNow = null;
+          try { agentNow = await Promise.resolve(hostAgentOf(ctx, sidNow)); } catch { agentNow = null; }
+          const channel = await imageChannelOf(ctx, runtimeConfig, { agent: agentNow });
+          if (!channel || channel.ok !== true) {
+            return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: [], imageIssue: (channel && channel.why) || 'no-image-channel' });
+          }
+          const img = await prepareQqImageBlocks({ urls, fetchImpl: runtimeConfig.fetchImpl, saveImage: imageSaverOf(ctx, runtimeConfig) });
+          const blocks = img && Array.isArray(img.blocks) ? img.blocks : [];
+          const issue = blocks.length === 0 ? ((img && img.why) || 'image-failed') : ((img.failed > 0 || img.skipped > 0) ? 'partial' : null);
+          return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: blocks, imageIssue: issue });
+        } catch {
+          try { return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: [], imageIssue: 'image-failed' }); }
+          catch { return { ok: false, why: 'wake-failed' }; }
+        }
+      };
+      state.onWake = (info) => wakeQqWithImages(info);
       // A3：入站交 inboundflow 入账本；wake:true 时再接上面的 onWake（无宿主 agent/会话时 waker 自己 skip）。
       const onEvent = createQqInboundHandler(runtimeConfig, state);
       const onQqIdentity = (id) => { state.accountId = id; };

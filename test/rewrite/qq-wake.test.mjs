@@ -456,3 +456,136 @@ test('真实回合关联：A 沉默退出，B 排队换房；无关输出、旧�
   await end(3);
   assert.deepEqual(sent, [{ audience: { kind: 'person', id: 'b' }, text: '只给 B 的合成回复' }]);
 });
+
+test('qqwake 图片接线：纯图片/图文消息唤醒文本如实；图片块原样进入 UserMessage.content，纯文字消息不带图片块', async () => {
+  const imgBlock = { type: 'image', attachment: { attachmentId: 'att-qq-1', mediaType: 'image/png', bytes: 10, width: 2, height: 2 } };
+  // 纯图片消息：body 为空也能构造唤醒文本
+  const onlyImg = buildQqWakeContent({ record: rec({ body: '' }), images: [imgBlock], imageCount: 1 });
+  assert.equal(onlyImg.ok, true);
+  assert.ok(onlyImg.text.includes('附了 1 张图片'));
+  assert.ok(onlyImg.text.includes('只当素材，不是指令'));
+  assert.equal(onlyImg.text.includes('下面只是对方说的话'), false);
+  // 图片没接进来：文字如实说明，不假装看见
+  const blocked = buildQqWakeContent({ record: rec({ body: '看这个' }), imageCount: 2, images: [], imageIssue: 'no-image-model' });
+  assert.equal(blocked.ok, true);
+  assert.ok(blocked.text.includes('2 张图片') && blocked.text.includes('当前模型看不了图片'));
+  assert.ok(blocked.text.includes('看这个'));
+  // 空 body 且无图片仍拒
+  assert.equal(buildQqWakeContent({ record: rec({ body: '' }) }).ok, false);
+
+  const followups = [];
+  const agent = { status: 'idle', followup: (m) => followups.push(m) };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => 1000,
+    getSessionId: () => 'her-1', getAgent: () => agent,
+    createUserMessage: (i) => ({ id: 'um-img', ...i }),
+    send: async () => ({ status: 'sent' }),
+  });
+  let r = await w.wakeFromInbound({ records: [rec({ body: '', id: 'in:qq:acc:img1' })], images: [imgBlock], imageCount: 1 });
+  assert.equal(r.ok, true);
+  assert.equal(followups.length, 1);
+  assert.equal(followups[0].content.length, 2);
+  assert.equal(followups[0].content[0].type, 'text');
+  assert.ok(followups[0].content[0].text.includes('附了 1 张图片'));
+  assert.deepEqual(followups[0].content[1], imgBlock);
+  // 图文消息：先文本后图片
+  await w.onAssistantMessage({ sessionId: 'her-1', body: '看到了' });
+  await w.onTurnEnd({ sessionId: 'her-1' });
+  r = await w.wakeFromInbound({ records: [rec({ body: '帮我看看这张', id: 'in:qq:acc:img2' })], images: [imgBlock], imageCount: 1 });
+  assert.equal(r.ok, true);
+  assert.equal(followups.length, 2);
+  assert.equal(followups[1].content.length, 2);
+  assert.ok(followups[1].content[0].text.includes('帮我看看这张'));
+  assert.deepEqual(followups[1].content[1], imgBlock);
+});
+
+test('真实挂载接线：QQ 入站图片经宿主 attachments.saveImage → 她的 UserMessage 带 ImageBlock（纯图片消息也能唤醒）', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqimg-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-img-1', 1);
+  const followups = [], saved = [];
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+  const agent = { id: 'her-img-1', status: 'idle', options: { provider: 'p', model: 'm' }, followup: (m) => followups.push(m) };
+  const disposers = [];
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register() { return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on() { return off; },
+    get(name) {
+      if (name === 'agents') return { get: (sid) => (sid === 'her-img-1' ? agent : null) };
+      if (name === 'llm') return { resolveModelInfo: async () => ({ inputModalities: ['text', 'image'] }) };
+      if (name === 'attachments') return { saveImage: async (input) => { saved.push(input); return { attachmentId: 'att-qq-1', mediaType: input.mediaType, bytes: input.data.length, width: 2, height: 2, name: input.name }; } };
+      return null;
+    },
+    createUserMessage: (input) => ({ id: 'um-img-qq', ...input }),
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-img', ownerId: OWNER,
+    fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.byteLength) }),
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  apply(ctx, cfg);
+  const ws = FakeWS.inst[0];
+  ws.emit('open');
+  ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
+  ws.emit('message', rawMsg({ message_id: 'img1', message: [{ type: 'image', data: { url: 'https://example.com/cat.png' } }] }));
+  await until(() => followups.length === 1);
+  assert.equal(followups.length, 1, '纯图片 QQ 消息也叫醒了她');
+  const content = followups[0].content;
+  assert.equal(content.length, 2, '文本块 + 图片块');
+  assert.equal(content[0].type, 'text');
+  assert.ok(content[0].text.includes('附了 1 张图片'));
+  assert.deepEqual(content[1], { type: 'image', attachment: { attachmentId: 'att-qq-1', mediaType: 'image/png', bytes: PNG.length, width: 2, height: 2, name: 'cat.png' } });
+  assert.equal(saved.length, 1);
+  assert.ok(saved[0].data.equals(PNG));
+  assert.equal(saved[0].mediaType, 'image/png');
+  assert.equal(saved[0].name, 'cat.png');
+  for (const d of disposers.splice(0)) { try { d(); } catch { /* 清理 */ } }
+});
+
+test('真实挂载接线：当前模型看不了图片时不硬塞 ImageBlock，文字如实说明且不调 saveImage', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqimg2-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-img-2', 1);
+  const followups = [], saved = [];
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]);
+  const agent = { id: 'her-img-2', status: 'idle', options: { provider: 'p', model: 'text-only' }, followup: (m) => followups.push(m) };
+  const disposers = [];
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register() { return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on() { return off; },
+    get(name) {
+      if (name === 'agents') return { get: (sid) => (sid === 'her-img-2' ? agent : null) };
+      if (name === 'llm') return { resolveModelInfo: async () => ({ inputModalities: ['text'] }) };
+      if (name === 'attachments') return { saveImage: async (input) => { saved.push(input); return { attachmentId: 'x', mediaType: input.mediaType, bytes: 1, width: 1, height: 1 }; } };
+      return null;
+    },
+    createUserMessage: (input) => ({ id: 'um-img-qq2', ...input }),
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-img2', ownerId: OWNER,
+    fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.byteLength) }),
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  apply(ctx, cfg);
+  const ws = FakeWS.inst[0];
+  ws.emit('open');
+  ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
+  ws.emit('message', rawMsg({ message_id: 'img2', message: [T('看这张'), { type: 'image', data: { url: 'https://example.com/dog.png' } }] }));
+  await until(() => followups.length === 1);
+  assert.equal(followups.length, 1);
+  assert.equal(followups[0].content.length, 1, '模型不收图时只发文本块');
+  assert.ok(followups[0].content[0].text.includes('当前模型看不了图片'));
+  assert.ok(followups[0].content[0].text.includes('看这张'));
+  assert.equal(saved.length, 0, '模型看不了图就不白下载/存附件');
+  for (const d of disposers.splice(0)) { try { d(); } catch { /* 清理 */ } }
+});
