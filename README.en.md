@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch share card: switch models, she is still herself" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.0-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.1-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>Append-only ledger</strong>　·　<strong>Switch models, keep her</strong>　·　<strong>Auditable permissions and sources</strong></p>
 
@@ -66,14 +66,14 @@ After migration, to have her re-judge the old judgments herself: follow the [Use
 
 You can also call the owner-only `/perch/api/migrate` endpoint directly (GET preview; POST `preview` / `migrate` / `rollback`). See [`docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md).
 
-## What 1.2.0 does not do yet
+## What 1.2.1 does not do yet
 
-- `1.2.0` is released. Added video storyboards (Bilibili / direct public links / Douyin), multimodal inbound QQ images, sending ComfyUI drawings back to the owner through QQ, fixed Douyin feed/search/detail collection, preserved bracketed actions in outbound text, and direct owner QQ messaging; the 1.1.0 legacy re-judgment entry, guide, and unified UI visuals remain.
+- `1.2.1` is a patch release: QQ wakes now include recent conversation context to reduce forgetting the previous line. `1.2.0` added video storyboards (Bilibili / direct public links / Douyin), multimodal inbound QQ images, sending ComfyUI drawings back to the owner through QQ, fixed Douyin feed/search/detail collection, preserved bracketed actions in outbound text, and direct owner QQ messaging; the 1.1.0 legacy re-judgment entry, guide, and unified UI visuals remain.
 - Settings → Data now opens “Reset her” and “Complete deletion”: review the scope preview first, enter a reason for reset, type “完全删除” for deletion, and confirm with a second click; execution is polled. After reset, old epochs are hidden by default (owner endpoints can request `includeHistory`); after complete deletion only the root-level `deletion-audit.json` remains, interrupted deletion keeps a recovery marker and resumes on restart while wake and QQ stay held.
 - ASR exposes prepare, cancel, and status only. The host has no uninstall interface and no voiceprint installation interface.
 - QQ channel: after an inbound message is recorded it wakes her, resuming her bound session through the host first if it is not live after a restart; while she is busy messages queue until idle, multiple visible messages in one turn are merged and sent back to the same QQ target through the outbound gate, and pending reply targets are persisted for 5 minutes. Without a bound session, host message factory, or after timeout, the message is recorded only. Group chats still follow group rules for whether to wake her (mention-only by default); real group-chat tests and the over-5-minute expiry path remain unit-tested only.
 - The About & Feedback page shows the project repository, GitHub issue, QQ group, and GitHub star entries by default; the plugin `links` config (repo / githubIssue / qqGroup) can override them. The repository contains no personal token.
-- Test baseline: last full `node --test` 2222 total (2221 pass / 0 fail / 1 skipped); current `node tools/test-rewrite.mjs` 2221 (2220 pass / 0 fail / 1 skipped).
+- Test baseline: last full `node --test` 2223 total (2222 pass / 0 fail / 1 skipped); current `node tools/test-rewrite.mjs` 2222 (2221 pass / 0 fail / 1 skipped).
 
 ## Promotion and sharing
 
