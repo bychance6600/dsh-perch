@@ -19,10 +19,18 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { detectFfmpeg, bundledFfmpegPath } from '../lib/media.js'
+import { resolveFfmpeg } from '../src/executor.js'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const BIN_DIR = dirname(bundledFfmpegPath())
+const BIN_DIR = join(ROOT, 'bin', `${process.platform}-${process.arch}`)
+function bundledFfmpegPath() { return join(BIN_DIR, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg') }
+function detectFfmpeg() {
+  const r = resolveFfmpeg({ appDir: ROOT })
+  if (!r.ok) return { ok: false, why: r.why, bin: '', version: '' }
+  let version = ''
+  try { version = String(spawnSync(r.path, ['-version'], { encoding: 'utf8' }).stdout || '').split(/\r?\n/)[0] || '' } catch { /* 版本读取失败不影响可用 */ }
+  return { ok: true, bin: r.path, version }
+}
 const EXE = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
 const PROBE = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'
 
