@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { apply, createQqInboundHandler } from '../../plugin/index.js';
 import { inbound } from '../../src/qqadapter.js';
 import { readEvents } from '../../src/snapshot.js';
@@ -594,7 +594,8 @@ test('真实挂载接线：当前模型看不了图片时不硬塞 ImageBlock，
 test('真实挂载接线：DSH 里主人直接说话时 perch_say 直发主人 QQ（不落留话），括号动作与图片标记都发出', async (t) => {
   FakeWS.inst = [];
   const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-owner-say-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const workDir = join(dirname(dir), `${basename(dir)}-workbench`);
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); rmSync(workDir, { recursive: true, force: true }); });
   const ledgerFile = join(dir, 'ledger.jsonl');
   openLedger({ file: ledgerFile }).append({
     id: 'ev-owner-seed', turn_id: 't0', type: 'utterance', action: 'say', ts: '2026-12-22T10:00:00.000Z',
@@ -602,9 +603,10 @@ test('真实挂载接线：DSH 里主人直接说话时 perch_say 直发主人 Q
     source: { kind: 'owner', person_id: OWNER }, audience: { kind: 'owner', id: null },
   });
   await createRoomStore({ root: dir }).bind('perch-main', 'her-session-1', 1);
-  mkdirSync(join(dir, 'media', 'qq', 'comfy'), { recursive: true });
+  // 图落在她的工作台目录（comfy 按会话 cwd 落盘），不在数据根；出站也要能找到。
+  mkdirSync(join(workDir, 'media', 'qq', 'comfy'), { recursive: true });
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 8, 7, 6]);
-  writeFileSync(join(dir, 'media', 'qq', 'comfy', 'comfy_draw_test.png'), png);
+  writeFileSync(join(workDir, 'media', 'qq', 'comfy', 'comfy_draw_test.png'), png);
   const listeners = { 'session/event': [] };
   const tools = [], disposers = [];
   const off = () => {};

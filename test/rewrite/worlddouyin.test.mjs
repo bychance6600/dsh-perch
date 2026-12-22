@@ -61,6 +61,7 @@ test('抖音采集纯函数：作品号识别、推荐流/搜索/热榜/详情/�
   assert.deepEqual(api.map((x) => [x.id, x.title, x.author, x.extra.kind]), [['7300000000000000009', '接口搜索', '搜作者', 'douyin-search']]);
   const stream = '1378b ' + JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: '7300000000000000010', desc: '流式一', author: { nickname: '流作者' } } }] }) + ' 0a {"ack":1} 20 ' + JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: '7300000000000000011', desc: '流式二', author: { nickname: '流作者二' } } }] });
   assert.deepEqual(normalizeDouyinSearchApi(stream).map((x) => [x.id, x.title]), [['7300000000000000010', '流式一'], ['7300000000000000011', '流式二']], 'stream 多块 JSON 也能取');
+  assert.deepEqual(normalizeDouyinSearchApi({ status_code: 0, aweme_list: [{ aweme_id: '7300000000000000013', desc: '顶层列表', author: { nickname: '列表作者' } }] }).map((x) => x.id), ['7300000000000000013'], '顶层 aweme_list 也能取');
   assert.equal(normalizeDouyinSearchApi('not json'), null);
   assert.equal(normalizeDouyinFeed('<html>验证码</html>'), null); assert.equal(normalizeDouyinFeed({ status_code: 0 }), null); assert.equal(normalizeDouyinFeed({ aweme_list: [] }).length, 0); assert.equal(normalizeDouyinFeed(null), null);
   const sr = normalizeDouyinSearch(JSON.stringify([{ href: '/video/7300000000000000003', txt: '合集 03:27 4.2万 一条搜索标题' }, { href: '/video/7300000000000000003', txt: '重复' }, { href: '/user/123', txt: '用户' }]));
@@ -115,19 +116,21 @@ test('抖音采集器：home/search/video/comments 走浏览器只读；hot 走�
   assert.equal(calls.length, 2, '第一个口失败 → 备用口'); assert.ok(calls.every((c) => c.headers['user-agent'] === DOUYIN_UA && c.headers.referer === 'https://www.douyin.com/' && !Object.keys(c.headers).some((k) => k.toLowerCase() === 'cookie')));
 });
 
-test('抖音采集器：界面搜索走首页输入并捕获 search 响应；推荐流跳过占位卡并多批补足', async () => {
-  const log = { nav: [], ins: [], closed: 0 };
-  const transport = {
+test('抖音采集器：搜索直开搜索页，抓新版 search/item 与旧版 general/search 响应；推荐流跳过占位卡并多批补足', async () => {
+  const log = { nav: [], closed: 0 };
+  const mk = (part, payload) => ({
     async start() { return { ok: true }; },
     async navigate(url) { log.nav.push(url); return { ok: true }; },
-    async evaluate(expr) { return String(expr).includes('searchbar-input') && String(expr).includes('focused') ? { ok: true, value: 'focused' } : { ok: false }; },
-    async insertText(text) { log.ins.push(text); return { ok: true }; },
-    async pressEnter() { return { ok: true }; },
-    async responseBodies(part) { return part === '/aweme/v1/web/general/search/' ? ['1378b ' + JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: '7300000000000000020', desc: '界面搜索', author: { nickname: '搜作者' } } }] })] : []; },
+    async evaluate() { return { ok: false }; },
+    async responseBodies(p) { return p === part ? [payload] : []; },
     async close() { log.closed += 1; },
-  };
-  let r = await createDouyinCollector({ transport, sleep: async () => {}, waitMs: 0, searchRetryMs: 0 })({ source: 'douyin', what: 'search', query: '猫', limit: 4 });
-  assert.deepEqual([r.ok, r.items.map((x) => [x.id, x.title, x.author]), log.nav, log.ins, log.closed], [true, [['7300000000000000020', '界面搜索', '搜作者']], [FEED_HOME], ['猫'], 1]);
+  });
+  const newBody = JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: '7300000000000000020', desc: '新版搜索', author: { nickname: '搜作者' } } }] });
+  let r = await createDouyinCollector({ transport: mk('/aweme/v1/web/search/item/', newBody), sleep: async () => {}, waitMs: 0, searchRetryMs: 0 })({ source: 'douyin', what: 'search', query: '猫', limit: 4 });
+  assert.deepEqual([r.ok, r.items.map((x) => [x.id, x.title, x.author]), log.nav, log.closed], [true, [['7300000000000000020', '新版搜索', '搜作者']], ['https://www.douyin.com/search/%E7%8C%AB?type=video'], 1]);
+  const oldBody = '1378b ' + JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: '7300000000000000021', desc: '旧版搜索', author: { nickname: '旧作者' } } }] });
+  r = await createDouyinCollector({ transport: mk('/aweme/v1/web/general/search/', oldBody), sleep: async () => {}, waitMs: 0, searchRetryMs: 0 })({ source: 'douyin', what: 'search', query: '猫', limit: 4 });
+  assert.deepEqual([r.ok, r.items.map((x) => [x.id, x.title])], [true, [['7300000000000000021', '旧版搜索']]]);
   let call = 0;
   const t2 = {
     async start() { return { ok: true }; }, async navigate() { return { ok: true }; }, async close() {},
@@ -231,6 +234,27 @@ test('plugin 默认 look 接抖音采集器：home 成功经 lookintake 入账 s
   mode = 'ok';
   r = await look.execute({ source: 'douyin', what: 'home', limit: 1 }, { callId: 'dy-3' });
   assert.equal(r.ok, true); assert.equal(r.state.used, 2);
+});
+
+test('plugin 默认 look 抖音搜索走新版 search/item 响应（不再 collect-failed）', async (t) => {
+  const d = TMP(t); const file = join(d, 'events.jsonl');
+  assert.equal(writeSettingsStore({ root: d, patch: { world: { worldEnabled: true, dailyQuota: 6, windowStart: '00:00', windowEnd: '00:00' } } }).ok, true);
+  const body = JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: VID, desc: '新版接口搜到', author: { nickname: '搜作者' }, video: { duration: 120000 } } }] });
+  const log = { nav: [], closed: 0 };
+  const factory = () => ({
+    async start() { return { ok: true }; },
+    async navigate(url) { log.nav.push(url); return { ok: true }; },
+    async evaluate() { return { ok: false }; },
+    async responseBodies(part) { return part === '/aweme/v1/web/search/item/' ? [body] : []; },
+    async close() { log.closed += 1; },
+  });
+  const reg = [];
+  apply(mkCtx(reg), { settingsRoot: d, ledgerFile: file, capabilities: {}, lookState: { day: new Date().toLocaleDateString('en-CA'), used: 0, riskUntil: 0, riskHalved: false }, fetchImpl: async () => ({ ok: false, status: 500 }), douyinTransportFactory: factory });
+  const look = reg.find((x) => x.name === 'perch_look');
+  const r = await look.execute({ source: 'douyin', what: 'search', query: '猫', limit: 4 }, { callId: 'dy-search-1' });
+  assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => [x.id, x.title, x.author]), [[VID, '新版接口搜到', '搜作者']]);
+  assert.ok(log.nav.at(-1).startsWith('https://www.douyin.com/search/') && log.nav.at(-1).includes('type=video'));
+  assert.equal(log.closed, 1);
 });
 
 

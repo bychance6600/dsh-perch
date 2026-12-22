@@ -58,3 +58,16 @@ test('prepareOutboundImages：多图按序；缺一张只记 issue，其余图�
   const r2 = prepareOutboundImages('[图片]media/qq/a.png\n[图片]media/qq/b.png', { root });
   assert.equal(r2.text, ''); assert.deepEqual(r2.images.map((x) => x.name), ['a.png', 'b.png']); assert.equal(r2.issues.length, 0);
 });
+
+test('prepareOutboundImages：图片在工作台根也能找到；越界仍拒绝', (t) => {
+  const base = TMP(t);
+  const root = join(base, '.dsh-perch'), work = join(base, '.dsh-perch-workbench');
+  mkdirSync(join(work, 'media', 'qq', 'comfy'), { recursive: true });
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 5, 6, 7]);
+  writeFileSync(join(work, 'media', 'qq', 'comfy', 'w.png'), png);
+  const r = prepareOutboundImages('给你看\n[图片]media/qq/comfy/w.png', { roots: [root, work] });
+  assert.equal(r.text, '给你看'); assert.equal(r.images.length, 1); assert.equal(r.images[0].name, 'w.png');
+  assert.equal(Buffer.from(r.images[0].file.slice(9), 'base64').equals(png), true);
+  const bad = prepareOutboundImages('[图片]media/../outside.png', { roots: [root, work] });
+  assert.equal(bad.images.length, 0); assert.deepEqual(bad.issues.map((x) => x.why), ['image-block']);
+});

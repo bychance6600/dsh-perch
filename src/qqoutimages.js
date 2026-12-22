@@ -63,16 +63,29 @@ export function readOutboundImage(root, rawPath, opts = {}) {
   } catch { return { ok: false, why: 'image-unreadable' }; }
 }
 
-/** 从出站正文拆标记并读图：返回 {text(剩余正文), images:[{file,...}], issues:[{why}]}；无标记时 text 原样。 */
+/** 从出站正文拆标记并读图：返回 {text(剩余正文), images:[{file,...}], issues:[{why}]}；无标记时 text 原样。
+ * 可传 opts.roots（如数据根 + 她的工作台）按顺序找同一张图；单个 root 仍兼容。 */
 export function prepareOutboundImages(text, opts = {}) {
   try {
     const parsed = extractImageMarkerLines(text);
     if (parsed.markers.length === 0) return { text: parsed.text, images: [], issues: [] };
+    const rawRoots = Array.isArray(opts.roots) ? opts.roots : [opts.root];
+    const roots = [];
+    for (const r of rawRoots) {
+      if (typeof r !== 'string' || r.trim() === '') continue;
+      const abs = path.resolve(r);
+      if (!roots.includes(abs)) roots.push(abs);
+    }
     const images = []; const issues = [];
     for (const p of parsed.markers) {
-      const r = readOutboundImage(opts.root, p, { maxBytes: opts.maxBytes });
-      if (r.ok === true) images.push({ relPath: r.relPath, name: r.name, bytes: r.bytes, file: r.file });
-      else issues.push({ why: r.why });
+      let r = null;
+      for (const root of roots) {
+        const cand = readOutboundImage(root, p, { maxBytes: opts.maxBytes });
+        if (cand.ok === true) { r = cand; break; }
+        if (r === null || cand.why === 'image-block') r = cand;
+      }
+      if (r && r.ok === true) images.push({ relPath: r.relPath, name: r.name, bytes: r.bytes, file: r.file });
+      else issues.push({ why: r && r.why ? r.why : 'image-missing' });
     }
     return { text: parsed.text, images, issues };
   } catch { return { text: typeof text === 'string' ? text : '', images: [], issues: [] }; }

@@ -111,7 +111,9 @@ export function normalizeDouyinSearchApi(raw) {
     } else if (raw && typeof raw === 'object') docs = [raw];
     const awemes = [];
     for (const data of docs) {
-      if (!data || typeof data !== 'object' || !Array.isArray(data.data)) continue;
+      if (!data || typeof data !== 'object') continue;
+      if (Array.isArray(data.aweme_list)) for (const a of data.aweme_list) if (a && typeof a === 'object') awemes.push(a);
+      if (!Array.isArray(data.data)) continue;
       for (const it of data.data) {
         if (!it || typeof it !== 'object') continue;
         if (it.aweme_info && typeof it.aweme_info === 'object') awemes.push(it.aweme_info);
@@ -493,49 +495,46 @@ export function createDouyinCollector(opts = {}) {
         return merged.length > 0 ? { ok: true, items: merged.slice(0, want) } : { ok: false, why: 'empty' };
       }
       if (what === 'search') {
-        const uiSearch = typeof transport.insertText === 'function' && typeof transport.pressEnter === 'function' && typeof transport.responseBodies === 'function' && typeof transport.navigate === 'function';
-        if (uiSearch) {
-          if (!(await navSafe(FEED_HOME))) return { ok: false, why: 'navigate-failed' };
-          if (waitMs > 0) await nap(waitMs);
-          const focused = await evalSafe(searchFocusScript());
-          if (focused && focused.ok === true) {
-            const ins = await transport.insertText(kw);
-            if (ins && ins.ok === true) {
-              if (waitMs > 0) await nap(Math.min(300, waitMs));
-              const ent = await transport.pressEnter();
-              if (ent && ent.ok === true) {
-                const readUi = async () => {
-                  let bodies = [];
-                  try { bodies = await transport.responseBodies('/aweme/v1/web/general/search/'); } catch { bodies = []; }
-                  const seen = new Set(); const out = [];
-                  for (const b of bodies) {
-                    const parsed = normalizeDouyinSearchApi(b);
-                    if (!Array.isArray(parsed)) continue;
-                    for (const it of parsed) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); }
-                  }
-                  return out;
-                };
-                if (waitMs > 0) await nap(waitMs);
-                let items = await readUi();
-                if (items.length === 0 && searchRetryMs > 0) { await nap(searchRetryMs); items = await readUi(); }
-                if (items.length > 0) return { ok: true, items: items.slice(0, want) };
-                return { ok: false, why: 'empty' };
+        // 直开搜索页，同时抓新版 /aweme/v1/web/search/item/ 与旧版 general/search 响应；接口没给再用页面链接兜底。
+        // 首页输入框 + 回车在 headless 里并不总会真正提交，旧路线容易一直等到空结果。
+        const readSearchApi = async () => {
+          const seen = new Set(); const out = []; let sawBody = false;
+          if (typeof transport.responseBodies === 'function') {
+            for (const part of ['/aweme/v1/web/search/item/', '/aweme/v1/web/general/search/']) {
+              let bodies = [];
+              try { bodies = await transport.responseBodies(part); } catch { bodies = []; }
+              for (const b of bodies) {
+                const parsed = normalizeDouyinSearchApi(b);
+                if (!Array.isArray(parsed)) continue;
+                sawBody = true;
+                for (const it of parsed) { if (seen.has(it.id)) continue; seen.add(it.id); out.push(it); }
               }
             }
           }
-        }
+          return { items: out, sawBody };
+        };
+        const readSearchDom = async () => {
+          const got = await evalSafe(searchScript(want * 2));
+          return got ? { ok: true, items: normalizeDouyinSearch(got.value) } : { ok: false, items: null };
+        };
+        const collectSearch = async () => {
+          const api = await readSearchApi();
+          if (api.items.length > 0) return { items: api.items, apiSawBody: api.sawBody, domOk: true, domItems: null };
+          const dom = await readSearchDom();
+          if (dom.ok && Array.isArray(dom.items) && dom.items.length > 0) return { items: dom.items, apiSawBody: api.sawBody, domOk: true, domItems: dom.items };
+          return { items: [], apiSawBody: api.sawBody, domOk: dom.ok, domItems: dom.items };
+        };
         if (!(await navSafe(searchUrl(kw)))) return { ok: false, why: 'navigate-failed' };
         if (waitMs > 0) await nap(waitMs);
-        let got = await evalSafe(searchScript(want * 2));
-        let items = got ? normalizeDouyinSearch(got.value) : null;
-        if ((!items || items.length === 0) && searchRetryMs > 0) {
+        let res = await collectSearch();
+        if (res.items.length === 0 && searchRetryMs > 0) {
           await nap(searchRetryMs);
-          got = await evalSafe(searchScript(want * 2));
-          items = got ? normalizeDouyinSearch(got.value) : items;
+          res = await collectSearch();
         }
-        if (!got) return { ok: false, why: 'page-failed' };
-        if (items === null) return { ok: false, why: 'bad-response' };
-        return items.length > 0 ? { ok: true, items } : { ok: false, why: 'empty' };
+        if (res.items.length > 0) return { ok: true, items: res.items.slice(0, want) };
+        if (!res.domOk && !res.apiSawBody) return { ok: false, why: 'page-failed' };
+        if (res.domItems === null && !res.apiSawBody) return { ok: false, why: 'bad-response' };
+        return { ok: false, why: 'empty' };
       }
       if (what === 'video') {
         if (!(await navSafe(`https://www.douyin.com/video/${id}`))) return { ok: false, why: 'navigate-failed' };

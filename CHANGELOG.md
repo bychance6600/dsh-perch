@@ -1,5 +1,7 @@
 ## 未发布
 
+- **抖音搜索采集修复（2026-12-22）**：搜索改为直接打开搜索页，同时捕获新版 `/aweme/v1/web/search/item/` 与旧版 `/aweme/v1/web/general/search/` 响应，并兼容顶层 `aweme_list` 与 `data[].aweme_info`；接口没返回时用页面视频链接兜底并重试一次。修复首页搜索框回车在 headless 里不一定提交、且只等旧接口路径导致搜索报 `collect-failed`。
+- **QQ 出站图片补认工作台目录（2026-12-22）**：ComfyUI 按会话 cwd 把图落在 `<root>-workbench/media/qq/comfy/`，而 QQ 出站之前只在数据根 `<root>/media/` 里找，找不到图片行就只发了正文。现在 `hostSend` 会按同一套 `media/` 边界依次查数据根和工作台根，路径越界/软链接逃逸校验不变。
 - **perch_say 主人 QQ 直发（2026-12-22）**：主人 QQ 桥已连接且 `canSend`、配置了主人号时，`perch_say(to=owner)` 在 `activeConversation` 为空时不再只写成「留话」排队，而是经宿主 QQ 客户端真正发出；主人正在 DSH 会话里直接跟她说话的互动回合（`source.kind==='user'`）不受主动说话冷却限制；QQ 通道不可用或未连接时仍按原口径留话。
 - **出站括号动作不再被过滤（2026-12-22）**：`scrubScaffold` 只剥 DSML 与工具汇报口吻，保留括号里的动作/旁白和原全角标点，QQ 发出的内容与 DSH 一致；纯工具汇报仍整条不发。`hostSend` 同时补上独占一行的 `[图片]media/...` 出站图片标记：校验路径在 `<root>/media` 内后读成 `base64://` OneBot image 段，缺失/越界只丢该行、正文照发；修复她画完图发到主人 QQ 时只到文字不到图。
 - **看视频接上抖音渠道 translator（2026-12-22）**：`src/worlddouyin.js` 新增 `douyinMediaOf` / `douyinInputHeaders` / `createDouyinMediaResolver`：复用本机 headless Edge/Chromium 与 `<root>/douyin-profile`，只读打开作品页并轮询 `/aweme/v1/web/aweme/detail/` 响应，从 `aweme_detail` 取视频直链（优先 `play_addr` 直链）、时长、标题和作者，连同 Referer/UA/profile 抖音域 Cookie 请求头交给通用 `perch_watch`；`createWorldPull` 增加平台无关的 `resolveVideo` translator 钩子，画面仍走通用 `storyboard.js`、声音仍走通用 `decodeToWav` + 宿主 ASR，流地址与 Cookie 只在内存传给 ffmpeg，不进工具输出、账本或日志。抖音详情响应缓存上限从 120 提到 600，避免被页面静态资源挤掉；`plugin/index.js` 默认注入抖音 translator（构造时不启动浏览器），`perch_watch` 描述补上抖音视频。新增抖音解析/翻译器/plugin 接线测试与通用 translator 钩子测试。

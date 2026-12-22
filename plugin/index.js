@@ -65,7 +65,7 @@ import { pairDeliveries } from '../src/deliverysemantics.js';
 import { registerContinuityPrompt, markContinuityConsumed } from '../src/rotationprompt.js';
 import { ownerIdsOf, primaryOwnerIdOf } from '../src/ownerids.js';
 import { createLateRoomBridge, isDirectRoomOwner } from '../src/roomlate.js';
-import { herRootOf, herActiveBinding, ensureHerHome, HER_SCOPE } from '../src/herhome.js';
+import { herRootOf, herWorkspaceDir, herActiveBinding, ensureHerHome, HER_SCOPE } from '../src/herhome.js';
 import { affectPresentation, presentLine } from '../src/affectpresent.js';
 import { replyFrame, HONEST_PREFIXES, LOW_CONFIDENCE_MAX, UNOPENED_HINT } from '../src/perceptionhonesty.js';
 // 运行治理接线（wire-gov）：只写自己的进程标记/日志/账本旁证锚点，只读报告自检与日志策略；不改路由/ACL/账本口径。
@@ -892,7 +892,10 @@ export async function hostSend(qqState, config, payload) {
     const rawText = payload && typeof payload === 'object' ? payload.text : undefined;
     if (typeof rawText !== 'string') return { ok: false, why: 'empty' };
     // 出站图片标记（独占一行的 `[图片]media/...`）先拆出来读成 OneBot image 段；剩余文字再过隐私闸/出站链。
-    const media = prepareOutboundImages(rawText, { root: herRootOf(c) });
+    // 图可能在数据根 media/（旧位置），也可能在她的工作台 media/（comfy 按会话 cwd 落盘）；两处都按同一套 media 边界校验。
+    const outRoot = herRootOf(c);
+    const outRoots = [outRoot, outRoot ? herWorkspaceDir(outRoot) : null].filter((x) => typeof x === 'string' && x !== '');
+    const media = prepareOutboundImages(rawText, { roots: outRoots });
     const text = media.text;
     const hasCaption = text.trim() !== '';
     if (!hasCaption && media.images.length === 0) return { ok: false, why: media.issues.length > 0 ? (media.issues[0].why || 'image-missing') : 'empty' };
