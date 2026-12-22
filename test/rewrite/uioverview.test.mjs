@@ -37,7 +37,7 @@ test('host: overview exact route registered, default auth, ok counts and range',
   try {
     const before = readFileSync(f.file, 'utf8');
     const { seen, routes } = host({ ledgerFile: f.file, instanceId: 'inst-1' });
-    assert.equal(seen.routes.length, 43);
+    assert.equal(seen.routes.length, 44);
     const r = routes[O];
     assert.equal(r.kind, 'exact'); assert.notEqual(r.auth, 'anonymous'); assert.equal(typeof r.handler, 'function');
     const res = ask(r);
@@ -52,7 +52,7 @@ test('host: overview exact route registered, default auth, ok counts and range',
     assert.equal(o.firstTs, iso(0)); assert.equal(o.lastTs, iso(3));
     assert.equal(readFileSync(f.file, 'utf8'), before);
     for (const x of seen.disposers) x.d();
-    assert.equal(seen.disposed, 43);
+    assert.equal(seen.disposed, 44);
   } finally { rmSync(f.dir, { recursive: true, force: true }); }
 });
 

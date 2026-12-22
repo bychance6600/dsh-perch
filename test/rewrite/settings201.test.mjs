@@ -121,7 +121,7 @@ test('store：config 0600 原子写无明文、QQ 令牌加密落 secrets、旧 
 });
 test('route：/perch/api/settings exact 第 25 条；GET/POST 身份、校验、限长、错误映射、no-store、QQ 令牌加密保存', async (t) => {
   const dir = tmp(t);
-  const routes = routesOf({ settingsRoot: dir }); assert.equal(routes.length, 43);
+  const routes = routesOf({ settingsRoot: dir }); assert.equal(routes.length, 44);
   const rt = routes.find((r) => r.path === ROUTE); assert.equal(rt.kind, 'exact'); assert.equal(typeof rt.handler, 'function');
   const get = async (r, peer) => { const res = resOf(); await r.handler({ method: 'GET', url: ROUTE }, res, peer); return res; };
   const post = async (r, body, peer) => { const req = Readable.from([Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]); req.method = 'POST'; req.url = ROUTE; const res = resOf(); await r.handler(req, res, peer); return res; };

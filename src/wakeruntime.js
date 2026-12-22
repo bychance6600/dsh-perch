@@ -55,6 +55,27 @@ export function createFallbackUserMessage(input) {
   } catch { return null; }
 }
 
+/** 手动推流也走这里交宿主：构造 her 自己的回合消息并 followup（插件不直接调宿主 followup）。永不抛。 */
+export function deliverOwnTurnMessage(input) {
+  try {
+    const o = input && typeof input === 'object' ? input : {};
+    const agent = o.agent;
+    if (!agent || typeof agent !== 'object' || typeof agent.followup !== 'function' || typeof agent.whenIdle !== 'function') return { ok: false, why: 'no-agent' };
+    if (agent.status !== 'idle') return { ok: false, why: 'busy' };
+    const text = typeof o.text === 'string' ? o.text : '';
+    if (text === '') return { ok: false, why: 'bad-content' };
+    const factory = typeof o.createUserMessage === 'function' ? o.createUserMessage : createFallbackUserMessage;
+    let message = null;
+    try { message = factory({ content: [{ type: 'text', text }], source: { kind: WAKE_SOURCE_KIND } }); } catch { message = null; }
+    if (!message) return { ok: false, why: 'create-message' };
+    try { agent.followup(message); } catch { return { ok: false, why: 'followup' }; }
+    let settled = null;
+    try { settled = agent.whenIdle(); } catch { settled = null; }
+    if (settled && typeof settled.then === 'function') { try { settled.then(() => undefined, () => undefined); } catch { /* ignore */ } }
+    return { ok: true, message };
+  } catch { return { ok: false, why: 'internal' }; }
+}
+
 /** 本地日期与分钟：nowMs（UTC 毫秒）+ tzOffsetMin（相对 UTC 的分钟，东八区 480）→ { date:'YYYY-MM-DD', minute:0..1439 }；坏入参 → null。永不抛。 */
 export function localDayMinute(nowMs, tzOffsetMin) {
   try {

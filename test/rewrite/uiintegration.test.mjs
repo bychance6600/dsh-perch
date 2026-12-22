@@ -12,7 +12,7 @@ import { createRoomStore } from '../../src/roomtx.js';
 // 第 7 层端到端联调：真实 plugin/index.js + 假 ctx + 真实临时账本（只走真实路由 handler / 工具 execute）。
 const PATHS = ['/perch/api/entry', '/perch/api/host-compat', '/perch/api/today', '/perch/api/bodies', '/perch/api/overview', '/perch/api/revisions',
   '/perch/api/sources', '/perch/api/memory-status', '/perch/api/catalog', '/perch/api/catalog-ref', '/perch/api/graph', '/perch/api/qq-status', '/perch/assets', '/perch/api/settings',
-  '/perch/api/owner-notes', '/perch/api/owner-notes/read', '/perch/api/owner-dm', '/perch/api/owner-dm/audit', '/perch/api/diaries', '/perch/api/lifecycle', '/perch/api/migrate', '/perch/api/rotate', '/perch/api/lifecycle/reset/prepare', '/perch/api/lifecycle/reset', '/perch/api/lifecycle/delete/prepare', '/perch/api/lifecycle/delete', '/perch/api/lifecycle/status', '/perch/api/health', '/perch/api/restart', '/perch/api/restart-status',
+  '/perch/api/owner-notes', '/perch/api/owner-notes/read', '/perch/api/owner-dm', '/perch/api/owner-dm/audit', '/perch/api/diaries', '/perch/api/lifecycle', '/perch/api/migrate', '/perch/api/world/push', '/perch/api/rotate', '/perch/api/lifecycle/reset/prepare', '/perch/api/lifecycle/reset', '/perch/api/lifecycle/delete/prepare', '/perch/api/lifecycle/delete', '/perch/api/lifecycle/status', '/perch/api/health', '/perch/api/restart', '/perch/api/restart-status',
   '/perch/api/help', '/perch/api/about', '/perch/api/diagnostic-preview', '/perch/api/diagnostic-export', '/perch/api/issue-url',
   '/perch/api/login/status', '/perch/api/login/bilibili/begin', '/perch/api/login/bilibili/cancel', '/perch/api/login/douyin/open',
   '/perch/api/stickers', '/perch/api/stickers/import', '/perch/api/stickers/delete', '/perch/api/assets-status'];
@@ -50,7 +50,7 @@ test('装配：假 ctx 上 34 条路由 + 工具/监听器，空账本 entry fir
   const { seen, routes, get } = host(file, dir);
   assert.equal(existsSync(file), false, '路由注册阶段不建账本');
   assert.deepEqual(seen.routes.map((r) => r.path), PATHS);
-  assert.equal(seen.routes.length, 43);
+  assert.equal(seen.routes.length, 44);
   for (const r of seen.routes) { assert.equal(r.kind, 'exact'); assert.notEqual(r.auth, 'anonymous'); assert.equal(typeof r.handler, 'function'); }
   const entry = get('/perch/api/entry');
   assert.deepEqual(entry, { ok: true, mode: 'first', show: true, reason: 'no-binding', target: null, openSession: null, stop: null });
@@ -61,10 +61,10 @@ test('装配：假 ctx 上 34 条路由 + 工具/监听器，空账本 entry fir
   assert.equal(typeof seen.listeners['tools/result'], 'function');
   assert.equal(typeof seen.listeners['agent/created'], 'function');
   assert.equal(typeof seen.listeners['session/event'], 'function', 'DSH 绑定会话消息自动入账监听器');
-  assert.equal(seen.disposers.length, 45);
+  assert.equal(seen.disposers.length, 46);
   for (const d of seen.disposers) if (typeof d === 'function') d();
   assert.equal(typeof seen.listeners['agent/pre-step'], 'function', '新房的主人回合取用旧房迟到消息');
-  assert.equal(seen.disposed, 59, '43 路由 + guard + 11 工具 + tools/result、session/event、agent/created、agent/pre-step 四个监听器');
+  assert.equal(seen.disposed, 60, '43 路由 + guard + 11 工具 + tools/result、session/event、agent/created、agent/pre-step 四个监听器');
   assert.equal(existsSync(file), false, '只读路由不写账本');
 });
 

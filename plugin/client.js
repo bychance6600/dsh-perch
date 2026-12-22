@@ -1932,6 +1932,23 @@ window.__ModuleLoader__.load({
       function biliBegin() { loginClearTimer(); loginPolls.current = 0; postJson('/perch/api/login/bilibili/begin', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) { patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'pending', loggedIn: false }, url: typeof r.url === 'string' ? r.url : '', key: typeof r.key === 'string' ? r.key : '', svg: typeof r.svg === 'string' ? r.svg : '', msg: '' }); if (alive.current) loginTimer.current = setTimeout(() => { loginTimer.current = null; pollLogin(); }, 1500); } else patch('login', { msg: '扫码没开始，稍后再试' }); }); }
       function biliCancel() { loginClearTimer(); postJson('/perch/api/login/bilibili/cancel', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) patch('login', { bili: { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: false }, url: '', key: '', svg: '', msg: '' }); else patch('login', { msg: '没取消成，稍后再试' }); }); }
       function douyinOpen() { postJson('/perch/api/login/douyin/open', {}).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) { patch('login', { msg: '已在默认浏览器打开，完成后刷新' }); loadLogin(); } else patch('login', { msg: '没打开浏览器，稍后再试' }); }); }
+      function worldPush(source) {
+        const cur = sec.worldPush && typeof sec.worldPush === 'object' ? sec.worldPush : {};
+        if (typeof cur.busy === 'string' && cur.busy !== '') return;
+        patch('worldPush', { busy: source, msg: '' });
+        postJson('/perch/api/world/push', { source }).then((r) => {
+          if (!alive.current) return;
+          if (deniedOf(r)) { denySt(); return; }
+          if (r && r.ok === true) {
+            const name = source === 'bilibili' ? 'B 站' : '抖音';
+            patch('worldPush', { busy: '', msg: '已把 ' + String(Number(r.items) || 0) + ' 条' + name + '内容推给她看（不占今天次数）。' });
+            return;
+          }
+          const reason = r && typeof r.reason === 'string' ? r.reason : '';
+          const msgs = { busy: '她正在忙，等这一轮结束再推。', 'no-agent': '她现在不在线，先打开「跟她说话」再推。', 'no-binding': '还没有绑定「跟她说话」的会话。', 'world-off': '上网总闸关着，先打开总闸。', 'capability-off': '当前环境不能上网。', 'collect-failed': '这次没取到内容，稍后再试。', 'no-safe-titles': '取到的内容都被过滤了，没推。', io: '写账本失败，稍后再试。' };
+          patch('worldPush', { busy: '', msg: msgs[reason] || '这次没推成，稍后再试。' });
+        });
+      }
       function stickerDel(id) { postJson('/perch/api/stickers/delete', { id }).then((r) => { if (!alive.current) return; if (deniedOf(r)) { denySt(); return; } if (r && r.ok === true) loadStickers(); else put('stkErr', '没删成，稍后再试'); }); }
       function stickerFile(e) {
         const file = e && e.target && e.target.files && e.target.files[0]; if (!file) return;
@@ -2000,7 +2017,13 @@ window.__ModuleLoader__.load({
           h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn', onClick: biliBegin }, '扫码登录'), scanning ? h('button', { type: 'button', className: 'perch-btn', onClick: biliCancel }, '取消') : null, h('button', { type: 'button', className: 'perch-btn', onClick: loadLogin }, '刷新登录状态')),
           h('p', null, '抖音：' + (dy.loggedIn === true ? '已登录' : '未登录')),
           h('div', { className: 'perch-actions' }, h('button', { type: 'button', className: 'perch-btn', onClick: douyinOpen }, '抖音用默认浏览器登录')),
-          lg.msg ? h('p', { className: 'perch-note' }, lg.msg) : null);
+          lg.msg ? h('p', { className: 'perch-note' }, lg.msg) : null,
+          h('div', { className: 'perch-set-world-push' },
+            h('p', { className: 'perch-note' }, '手动推流：立刻让她看一屏（不占今天看世界次数和叫醒次数）。'),
+            h('div', { className: 'perch-actions' },
+              h('button', { type: 'button', className: 'perch-btn perch-world-push-bilibili', disabled: typeof (sec.worldPush && sec.worldPush.busy) === 'string' && sec.worldPush.busy !== '', onClick: () => worldPush('bilibili') }, sec.worldPush && sec.worldPush.busy === 'bilibili' ? 'B 站推流中…' : 'B 站推流'),
+              h('button', { type: 'button', className: 'perch-btn perch-world-push-douyin', disabled: typeof (sec.worldPush && sec.worldPush.busy) === 'string' && sec.worldPush.busy !== '', onClick: () => worldPush('douyin') }, sec.worldPush && sec.worldPush.busy === 'douyin' ? '抖音推流中…' : '抖音推流')),
+            sec.worldPush && typeof sec.worldPush.msg === 'string' && sec.worldPush.msg !== '' ? h('p', { className: 'perch-note perch-set-world-push-msg', role: 'status' }, sec.worldPush.msg) : null));
       }
       function qqBlock() { const q = sec.qq; if (!q) return note('正在读 QQ 状态…'); if (q.fail) return fail(); const s = q.status || {}; return h('div', { className: 'perch-set-qq' }, note('QQ 桥连接状态（修改上面的配置并保存后会自动重连）'), SET_QQ.map(([k, l]) => h('p', { key: k, className: 'perch-note' }, l + '：' + (s[k] === true ? '是' : '否')))); }
       function stickersBlock() {

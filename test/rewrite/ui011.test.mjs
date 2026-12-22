@@ -336,3 +336,21 @@ test('重置她与完全删除：范围预览、必填原因/输入确认、二�
   btn(ds(), '查看状态').props.onClick(); await B.settle(); el = B.render();
   assert.match(status(), /已完成.*已完全删除/);
 });
+
+test('设置页世界区：手动 B 站/抖音推流按钮立刻发 POST，不占次数文案与失败提示', async () => {
+  let reply = { ok: true, items: 4, pushed: true };
+  const mf = mkFetch({ '/perch/api/world/push': (c) => J(reply, reply.ok === true) });
+  const B = boot(mf.fetchImpl); let el = await B.enterSettings();
+  const w = () => section(el, 'world');
+  assert.ok(text(w()).includes('手动推流') && text(w()).includes('不占今天看世界次数'));
+  btn(w(), 'B 站推流').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  let call = mf.calls.filter((c) => c.url === '/perch/api/world/push').pop();
+  assert.deepEqual(call.body, { source: 'bilibili' }); assert.ok(text(w()).includes('已把 4 条B 站内容推给她看'));
+  reply = { ok: false, reason: 'busy' };
+  btn(w(), '抖音推流').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  call = mf.calls.filter((c) => c.url === '/perch/api/world/push').pop();
+  assert.deepEqual(call.body, { source: 'douyin' }); assert.ok(text(w()).includes('她正在忙'));
+  reply = { ok: false, reason: 'collect-failed' };
+  btn(w(), 'B 站推流').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  assert.ok(text(w()).includes('这次没取到内容'));
+});

@@ -29,8 +29,10 @@ import { validateEvent } from '../src/event.js';
 import { createToolRuntime } from '../src/toolruntime.js';
 import { interruptedClaims, schedulePolicyFromSettings } from '../src/schedulehost.js';
 import { buildWakeContextInput, buildSituationText, buildWorldSituation } from '../src/wakecontext.js';
-import { createWakeRuntime, createFallbackUserMessage, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
-import { ingestLookSeen } from '../src/lookintake.js';
+import { createWakeRuntime, createFallbackUserMessage, deliverOwnTurnMessage, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
+import { buildOwnTurnContent } from '../src/ownturn.js';
+import { buildLookEvents, ingestLookSeen } from '../src/lookintake.js';
+import { filterRoamItems, normalizeItem, dedupeSeen } from '../src/sourcepolicy.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
 import { readSettingsStore, writeSettingsStore, settingsFile } from '../src/settingsstore.js';
@@ -1335,6 +1337,7 @@ const STICKERS_PATH = '/perch/api/stickers', STICKER_IMPORT_PATH = '/perch/api/s
 const LIFECYCLE_PATH = '/perch/api/lifecycle';
 const MIGRATE_PATH = '/perch/api/migrate';
 const ROTATE_PATH = '/perch/api/rotate';
+const WORLD_PUSH_PATH = '/perch/api/world/push';
 const MAX_BODY = 64 * 1024;
 // 表情导入是 base64 字节 JSON（原图上限 5MB → base64 约 6.67MB + JSON 头）；单独放宽，其余路由仍 64KB。
 const STICKER_IMPORT_BODY_MAX = Math.ceil(STICKER_BYTES_MAX / 3) * 4 + 128 * 1024;
@@ -2297,6 +2300,7 @@ function mount(ctx, config = {}) {
   const lookStateFile = lookStateFileOf(config);
   const initialLookState = config?.lookState !== undefined ? config.lookState : readLookStateFile(lookStateFile);
   const lookMemo = { state: initialLookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [], stateFile: lookStateFile };
+  let worldPushInFlight = false;
   let wake = null, wakeTimer = null;
   let legacyReviewRunner = null;
   // 自动续批在绑定会话里跑，但它的标准提示词和她的汇报不是聊天：这一轮不自动入账（只留她用 perch_remember 写的 judgment）。
@@ -2639,6 +2643,69 @@ function mount(ctx, config = {}) {
     add(DIARIES_PATH, 'GET', diariesHandler); // R1：owner-only 只读日记清单（路由 36→37，disposer 38→39）
     add(LIFECYCLE_PATH, 'GET, POST', lifecycleHandler); // 生命周期备份入口（重置/删除走下面 5 条 prepare/execute/status 路由）
     add(MIGRATE_PATH, 'GET, POST', (x) => migrateHandler({ ...x, ctx, reviewRunner: legacyReviewRunner })); // 旧账迁移 + 旧判断复核自动续批（owner-only）
+    add(WORLD_PUSH_PATH, 'POST', async (x) => { // 主人手动推流：立刻推一屏给她看，不占每日看世界次数与叫醒槽位（owner-only）
+      const b = plainObj(x && x.body) ? x.body : {};
+      const source = b.source === 'bilibili' || b.source === 'douyin' ? b.source : '';
+      if (source === '') return reply(400, { ok: false, reason: 'bad-args' });
+      const c = plainObj(config) ? config : {};
+      if (capabilitiesOf(c).web !== true) return reply(409, { ok: false, reason: 'capability-off' });
+      let w = null;
+      try { w = worldSettingsOf(c); } catch { w = null; }
+      if (!w || w.worldEnabled !== true) return reply(409, { ok: false, reason: 'world-off' });
+      const file = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : '';
+      if (file === '') return reply(409, { ok: false, reason: 'no-ledger' });
+      const binding = herActiveBinding(herRootOf(c));
+      const sid = binding && typeof binding.sessionId === 'string' ? binding.sessionId : '';
+      if (sid === '') return reply(409, { ok: false, reason: 'no-binding' });
+      const getAgent = async () => {
+        try {
+          const a = await hostAgentOf(ctx, sid);
+          return a && typeof a === 'object' && typeof a.followup === 'function' && typeof a.whenIdle === 'function' ? a : null;
+        } catch { return null; }
+      };
+      let agent = await getAgent();
+      if (!agent) return reply(409, { ok: false, reason: 'no-agent' });
+      if (worldPushInFlight) return reply(409, { ok: false, reason: 'busy' });
+      if (agent.status !== 'idle') return reply(409, { ok: false, reason: 'busy' });
+      worldPushInFlight = true;
+      try {
+        let look;
+        try { look = typeof c.look === 'function' ? c.look : defaultWorldLookOf(c); } catch { look = null; }
+        if (typeof look !== 'function') return reply(409, { ok: false, reason: 'capability-off' });
+        let res = null;
+        try { res = await look({ source, what: 'home', limit: 6 }); } catch { res = null; }
+        if (!res || res.ok !== true) {
+          const why = res && typeof res.why === 'string' && /^[a-z0-9-]{1,40}$/.test(res.why) ? res.why : '';
+          return reply(502, Object.assign({ ok: false, reason: 'collect-failed' }, why !== '' ? { why } : {}));
+        }
+        const raw = Array.isArray(res.items) ? res.items : [];
+        const blacklist = w.lookBlacklist && typeof w.lookBlacklist === 'object' ? w.lookBlacklist : { keywords: [], uploaders: [] };
+        const filt = filterRoamItems(raw, { blacklist, source, what: 'home', max: 10 });
+        const kept = filt && filt.ok === true && Array.isArray(filt.items) ? filt.items : raw;
+        const normalized = [];
+        for (const it of kept) { const n = normalizeItem(it, source); if (n !== null) normalized.push(n); }
+        const items = dedupeSeen(normalized, []).items.slice(0, 6);
+        if (items.length === 0) return reply(422, { ok: false, reason: 'no-safe-titles' });
+        const pushId = `world-push:${randomUUID()}`;
+        const pushNow = new Date();
+        const built = buildLookEvents({ items, source, what: 'home', now: pushNow, audience: { kind: 'owner', id: null }, taintRefs: [pushId], toolUseId: pushId });
+        const situation = built.length === 1 ? buildWorldSituation({ allOk: true, source, eventId: built[0].id }, built) : undefined;
+        if (typeof situation !== 'string' || situation === '') return reply(422, { ok: false, reason: 'no-safe-titles' });
+        const contentRes = buildOwnTurnContent({ context: situation });
+        if (!contentRes || contentRes.ok !== true || typeof contentRes.content !== 'string') return reply(500, { ok: false, reason: 'bad-content' });
+        const agentNow = await getAgent();
+        if (!agentNow) return reply(409, { ok: false, reason: 'no-agent' });
+        if (agentNow.status !== 'idle') return reply(409, { ok: false, reason: 'busy' });
+        const ing = ingestLookSeen({ items, source, what: 'home', deps: { file, now: () => pushNow, audience: { kind: 'owner', id: null }, taintRefs: [pushId], toolUseId: pushId } });
+        if (!ing || ing.ok !== true || !ing.event) return reply(500, { ok: false, reason: 'io' });
+        const sent = deliverOwnTurnMessage({ agent: agentNow, createUserMessage: hostCreateUserMessageOf(c, ctx), text: contentRes.content });
+        if (!sent || sent.ok !== true) {
+          const why = sent && typeof sent.why === 'string' ? sent.why : 'followup';
+          return reply(why === 'busy' || why === 'no-agent' ? 409 : 500, { ok: false, reason: why === 'no-agent' ? 'no-agent' : (why === 'busy' ? 'busy' : why) });
+        }
+        return reply(200, { ok: true, source, items: items.length, pushed: true, eventId: ing.event.id });
+      } finally { worldPushInFlight = false; }
+    });
     add(ROTATE_PATH, 'POST', async () => { // 主人手动换房：等 drain 后新建会话并归档旧会话（owner-only）
       let out = null;
       try { out = await rotationRuntime.rotateNow(); } catch { out = { ok: false, rotated: false, why: 'rotation-failed' }; }

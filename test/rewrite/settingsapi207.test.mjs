@@ -179,11 +179,11 @@ const NEW_ROUTES = [
   ['/perch/api/login/status', 'GET', 'GET', 'POST'], ['/perch/api/login/bilibili/begin', 'POST', 'POST', 'GET'],
   ['/perch/api/login/bilibili/cancel', 'POST', 'POST', 'GET'], ['/perch/api/login/douyin/open', 'POST', 'POST', 'GET'],
   ['/perch/api/stickers', 'GET', 'GET', 'POST'], ['/perch/api/stickers/import', 'POST', 'POST', 'GET'],
-  ['/perch/api/stickers/delete', 'POST', 'POST', 'GET'],
+  ['/perch/api/stickers/delete', 'POST', 'POST', 'GET'], ['/perch/api/world/push', 'POST', 'POST', 'GET'],
 ];
 test('路由：34 条；8 条 owner only 401/403、405+Allow、no-store；登录/表情/资产全链路无凭据无路径', async (t) => {
   const dir = tmp(t), { routes, m } = host({ settingsRoot: dir });
-  assert.equal(routes.length, 43);
+  assert.equal(routes.length, 44);
   for (const [p, allow, good, bad] of NEW_ROUTES) {
     const rt = m[p]; assert.ok(rt && rt.kind === 'exact' && rt.path === p, p);
     const g = await call(rt, good, undefined, GUEST);
