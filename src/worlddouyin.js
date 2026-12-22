@@ -217,6 +217,66 @@ export function searchScript(limit = 8) {
 export function itemScript() {
   return `JSON.stringify((function(){var q=function(s){var e=document.querySelector(s);return e?(e.innerText||'').trim():''};var v=document.querySelector('video');var m=document.querySelector('meta[property="og:description"]');return {desc:(q('[data-e2e="video-desc"]')||q('h1')||(m&&m.content)||'').replace(/\\s+/g,' ').slice(0,200),author:q('[data-e2e="video-author-name"]')||q('[data-e2e="user-info"]'),src:(v&&v.currentSrc)||'',dur:(v&&Math.round(v.duration||0))||0}})())`;
 }
+/** 详情接口 JSON（aweme_detail）→ 视频播放信息：直链、时长、标题、作者；认不出/无可用直链 → null。不暴露给日志。 */
+export function douyinMediaOf(raw, id) {
+  try {
+    let data = raw;
+    if (typeof data === 'string') { try { data = JSON.parse(data); } catch { return null; } }
+    if (!data || typeof data !== 'object') return null;
+    const d = data.aweme_detail && typeof data.aweme_detail === 'object'
+      ? data.aweme_detail
+      : (data.data && typeof data.data === 'object' && data.data.aweme_detail && typeof data.data.aweme_detail === 'object'
+        ? data.data.aweme_detail
+        : (data.video && typeof data.video === 'object' ? data : null));
+    if (!d) return null;
+    const aid = String(d.aweme_id ?? '').trim();
+    if (id !== undefined && id !== null && String(id) !== '' && aid !== '' && aid !== String(id)) return null;
+    const video = d.video && typeof d.video === 'object' ? d.video : null;
+    if (!video) return null;
+    const norm = (u) => {
+      const s = String(u ?? '').trim();
+      if (s === '') return '';
+      if (s.startsWith('//')) return `https:${s}`;
+      return /^https?:\/\//i.test(s) ? s : '';
+    };
+    const direct = []; const generic = [];
+    const addAddr = (addr) => {
+      if (!addr || typeof addr !== 'object' || !Array.isArray(addr.url_list)) return;
+      for (const rawU of addr.url_list) {
+        const u = norm(rawU);
+        if (u === '') continue;
+        if (/\/aweme\/v1\/play\//i.test(u)) generic.push(u); else direct.push(u);
+      }
+    };
+    addAddr(video.play_addr); addAddr(video.play_addr_h264); addAddr(video.play_addr_265);
+    if (Array.isArray(video.bit_rate)) for (const b of video.bit_rate) addAddr(b && b.play_addr);
+    addAddr(video.download_addr);
+    const streamUrl = direct[0] || generic[0] || '';
+    if (streamUrl === '') return null;
+    const ms = Number(d.duration) > 0 ? Number(d.duration) : Number(video.duration);
+    const title = String(d.desc ?? d.caption ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const author = String(d.author?.nickname ?? d.author?.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    return { id: aid || String(id ?? ''), streamUrl, durationSec: Number.isFinite(ms) && ms > 0 ? ms / 1000 : null, title, author };
+  } catch { return null; }
+}
+/** 抖音 profile cookie → ffmpeg Cookie 头值（只留抖音/字节域；绝不写日志/返回给模型）。 */
+function douyinCookieHeader(cookies) {
+  try {
+    if (!Array.isArray(cookies)) return '';
+    const map = new Map();
+    for (const c of cookies) {
+      if (!c || typeof c.name !== 'string' || c.name === '' || typeof c.value !== 'string') continue;
+      if (!/douyin|iesdouyin|toutiao|bytedance/i.test(String(c.domain ?? ''))) continue;
+      map.set(c.name, c.value.replace(/[\r\n]/g, ''));
+    }
+    return [...map].map(([k, v]) => `${k}=${v}`).join('; ');
+  } catch { return ''; }
+}
+/** ffmpeg -headers 用的请求头：带页面 Referer、普通浏览器 UA 和 profile 登录态 cookie。 */
+export function douyinInputHeaders(cookies) {
+  const ck = douyinCookieHeader(cookies);
+  return `Referer: https://www.douyin.com/\r\nUser-Agent: ${DOUYIN_UA}\r\n${ck ? `Cookie: ${ck}\r\n` : ''}`;
+}
 export function commentScript(count = 10) {
   const n = Math.max(1, Math.min(20, Number(count) || 10));
   return `JSON.stringify([...document.querySelectorAll('[data-e2e="comment-item"]')].slice(0,${n}).map(function(e){var c=e.querySelector('[data-e2e="comment-content"]');var u=e.querySelector('a[href*="/user/"]');return {txt:((c&&c.innerText)||e.innerText||'').replace(/\\s+/g,' ').trim().slice(0,200),user:u?(u.innerText||'').replace(/\\s+/g,' ').trim().slice(0,20):''}}))`;
@@ -261,7 +321,7 @@ export function createDouyinTransport(opts = {}) {
           const r = msg.params?.response; const rid = msg.params?.requestId;
           if (typeof rid === 'string' && r && typeof r.url === 'string') {
             netResponses.push({ requestId: rid, url: r.url, mime: String(r.mimeType || ''), status: r.status });
-            if (netResponses.length > 120) netResponses.shift();
+            if (netResponses.length > 600) netResponses.shift();
           }
         }
         const p = pending.get(msg.id); if (!p) return; pending.delete(msg.id); if (msg.error) p.reject(new Error('cdp-error')); else p.resolve(msg.result);
@@ -494,6 +554,66 @@ export function createDouyinCollector(opts = {}) {
       if (items === null) return { ok: false, why: 'bad-response' };
       return items.length > 0 ? { ok: true, items } : { ok: false, why: 'empty' };
     } catch { return { ok: false, why: 'collector-error' }; }
+    finally { if (transport && typeof transport.close === 'function') { try { await transport.close(); } catch { /* ignore */ } transport = null; } }
+  };
+}
+
+/** 抖音媒体翻译器（只给 perch_watch 用）：作品链接 → 详情接口响应里的视频直链 + 时长 + 标题/作者 + 请求头。
+ * 复用本机 headless Edge/Chromium + <root>/douyin-profile 登录态，只读导航并读 /aweme/v1/web/aweme/detail/ 响应；
+ * 不下载、不点赞、不评论；流地址/cookie 只在内存里交给 ffmpeg，不进文本/日志。
+ * opts {transport?, transportFactory?, profileDir, browserPath, platform, startTimeoutMs, waitMs=8000, pollMs=250, sleep?}。
+ * 返回 async resolve(url) → {ok:true, label, id, streamUrl, durationSec, title, author, inputHeaders} 或 {ok:false, why, message?}；永不抛。 */
+export function createDouyinMediaResolver(opts = {}) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const nap = typeof o.sleep === 'function' ? o.sleep : sleepMs;
+  const waitMs = Number.isFinite(o.waitMs) && o.waitMs >= 0 ? o.waitMs : 8000;
+  const pollMs = Number.isFinite(o.pollMs) && o.pollMs > 0 ? o.pollMs : 250;
+  const unreachable = (why) => ({ ok: false, why, message: '抖音这条没打开（没拿到视频流）' });
+  return async function resolveDouyinMedia(rawUrl) {
+    let transport = null;
+    try {
+      const id = awemeIdOf(rawUrl);
+      if (id === null) return { ok: false, why: 'unsupported' };
+      if (typeof o.transport === 'object' && o.transport !== null) transport = o.transport;
+      else {
+        if (typeof o.profileDir !== 'string' || o.profileDir === '') return unreachable('no-profile-dir');
+        const factory = typeof o.transportFactory === 'function' ? o.transportFactory : createDouyinTransport;
+        transport = factory({ browserPath: o.browserPath ?? '', profileDir: o.profileDir, platform: o.platform, startTimeoutMs: o.startTimeoutMs });
+      }
+      if (!transport || typeof transport.navigate !== 'function' || typeof transport.responseBodies !== 'function') return unreachable('no-transport');
+      if (typeof transport.start === 'function') {
+        let st; try { st = await transport.start(); } catch { st = null; }
+        if (!st || st.ok !== true) return unreachable(typeof st?.why === 'string' && st.why !== '' ? st.why : 'browser-failed');
+      }
+      let nv; try { nv = await transport.navigate(`https://www.douyin.com/video/${id}`); } catch { nv = null; }
+      if (!nv || nv.ok === false) return unreachable('navigate-failed');
+      let media = null; let sawBody = false;
+      const read = async () => {
+        let bodies = [];
+        try { bodies = await transport.responseBodies('/aweme/v1/web/aweme/detail/'); } catch { bodies = []; }
+        if (Array.isArray(bodies) && bodies.length > 0) sawBody = true;
+        for (const b of bodies) { const m = douyinMediaOf(b, id); if (m) return m; }
+        return null;
+      };
+      media = await read();
+      if (!media && waitMs > 0) {
+        const deadline = Date.now() + waitMs;
+        while (!media && Date.now() < deadline) {
+          await nap(Math.min(pollMs, Math.max(0, deadline - Date.now())));
+          media = await read();
+        }
+      }
+      if (!media) return unreachable(sawBody ? 'no-stream' : 'empty');
+      let cookies = [];
+      if (typeof transport.cookies === 'function') {
+        try { const ck = await transport.cookies(); if (ck && ck.ok === true && Array.isArray(ck.cookies)) cookies = ck.cookies; } catch { cookies = []; }
+      }
+      return {
+        ok: true, label: '抖音视频', id: media.id,
+        streamUrl: media.streamUrl, durationSec: media.durationSec, title: media.title, author: media.author,
+        inputHeaders: douyinInputHeaders(cookies),
+      };
+    } catch { return unreachable('resolver-error'); }
     finally { if (transport && typeof transport.close === 'function') { try { await transport.close(); } catch { /* ignore */ } transport = null; } }
   };
 }

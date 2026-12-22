@@ -210,6 +210,7 @@ test('perch_watch 描述如实：抽画面故事板 + 字幕/转写，frames 控
   assert.ok(d.description.includes('格号') && d.description.includes('时间码'));
   assert.ok(d.description.includes('frames'));
   assert.ok(d.description.includes('transcript_only'));
+  assert.ok(d.description.includes('抖音'));
   assert.equal(/关键格/.test(d.description), false, '还没做关键格单图放大，描述不冒充');
 });
 

@@ -278,10 +278,10 @@ function bvOfUrl(raw) {
 const stripSubText = (s) => String(s ?? '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
 
 /** 造 perch_watch 的 deps.pull(url, {operation:'video', frames, maxMinutes, transcriptOnly}) 的真运行时。
- * 平台翻译器只把链接换成「视频流 + 时长 + 请求头」：认 B 站视频链（公开字幕/公开低清流）和公网视频直链；
+ * 平台翻译器只把链接换成「视频流 + 时长 + 请求头」：B 站视频链（公开字幕/公开低清流）、可注入的渠道 translator（如抖音详情页接口）、公网视频直链；
  * 画面走平台无关的 storyboard.buildStoryboard（均布抽帧/烧格号时间码/拼图）→ saveImage 落成宿主附件引用；
  * 声音：B 站公开字幕轨优先，没有字幕才取音轨做 ASR；直链直接解码音轨做 ASR（长音频自动分块）。
- * opts {fetchImpl, getFfmpegPath(), speech, saveImage?(image), imageChannel?(exec), extractStoryboardImpl?, probeImpl?, runFfmpegImpl?, probeRunImpl?, fontFile?, decodeImpl?, transcribeImpl?, timeoutMs?, wbiCache?}。
+ * opts {fetchImpl, getFfmpegPath(), speech, saveImage?(image), imageChannel?(exec), resolveVideo?(url), extractStoryboardImpl?, probeImpl?, runFfmpegImpl?, probeRunImpl?, fontFile?, decodeImpl?, transcribeImpl?, timeoutMs?, wbiCache?}。
  * 返回 {ok:true, text, partial, transcriptSource, hasVisual, images, storyboard?, durationSec} 或 {ok:false, why, message}；永不抛，不写账本。 */
 export function createWorldPull(opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {};
@@ -293,6 +293,8 @@ export function createWorldPull(opts = {}) {
   const saveImage = typeof o.saveImage === 'function' ? o.saveImage : null;
   const extractStoryboard = typeof o.extractStoryboardImpl === 'function' ? o.extractStoryboardImpl : buildStoryboard;
   const probeDuration = typeof o.probeImpl === 'function' ? o.probeImpl : probeVideoDuration;
+  /** 平台视频翻译器（如抖音）：链接 → {ok:true, streamUrl, durationSec, inputHeaders, label, title, author, id}；非本平台 → {ok:false,why:'unsupported'}。 */
+  const resolveVideo = typeof o.resolveVideo === 'function' ? o.resolveVideo : null;
   const headers = { 'user-agent': BILI_UA, referer: 'https://www.bilibili.com/', accept: 'application/json, text/plain, */*', 'accept-language': 'zh-CN,zh;q=0.9' };
   const getJson = (url) => fetchJson(url, { fetchImpl, headers, timeoutMs });
   async function api(pathName, params, signed = false) {
@@ -461,10 +463,7 @@ export function createWorldPull(opts = {}) {
     if (hasVisual) out.storyboard = { cells: visual.cells, grid: visual.grid, width: visual.width, height: visual.height, missingCells: visual.missingCells };
     return out;
   }
-  async function pullDirect(url, pullOpts) {
-    let u;
-    try { u = new URL(String(url)); } catch { return { ok: false, why: 'unsupported', message: '这个地址还看不了' }; }
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, why: 'unsupported', message: '这个地址还看不了' };
+  async function pullStream({ streamUrl, inputHeaders, durationSec, head, pullOpts }) {
     const maxMinutes = Number.isInteger(pullOpts?.maxMinutes) && pullOpts.maxMinutes > 0 ? Math.min(pullOpts.maxMinutes, 10) : 10;
     const transcriptOnly = pullOpts?.transcriptOnly === true;
     const maxFrames = Number.isInteger(pullOpts?.frames) && pullOpts.frames >= 1 ? Math.min(pullOpts.frames, 12) : 12;
@@ -472,24 +471,23 @@ export function createWorldPull(opts = {}) {
     if (typeof ffmpegPath !== 'string' || ffmpegPath === '') return { ok: false, why: 'no-ffmpeg', message: '看视频用不了（缺 ffmpeg）' };
     const asrReady = hasAsr();
     if (transcriptOnly && !asrReady) return { ok: false, why: 'no-asr', message: '这条听不了音轨' };
-    if (!transcriptOnly && !asrReady) {
-      const ch0 = await imageChannelStatus(pullOpts?.exec);
-      if (ch0.ok !== true) return { ok: false, why: ch0.why || 'no-image-channel', message: failMessage(ch0.why) };
-    }
-    const inputHeaders = `User-Agent: ${BILI_UA}\r\n`;
-    const head = `【视频】${u.hostname}${u.pathname}`.slice(0, 180);
     const imageCheck = transcriptOnly ? { ok: false, why: 'transcript-only' } : await imageChannelStatus(pullOpts?.exec);
+    if (!transcriptOnly && !asrReady && imageCheck.ok !== true) return { ok: false, why: imageCheck.why || 'no-image-channel', message: failMessage(imageCheck.why) };
+    let durSec = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : null;
     const visionP = (async () => {
       if (transcriptOnly || imageCheck.ok !== true) return { ok: false, why: transcriptOnly ? 'transcript-only' : imageCheck.why };
-      const pr = await probeDuration(url, { ffmpegPath, inputHeaders });
-      if (!pr || pr.ok !== true) return { ok: false, why: (pr && pr.why) || 'no-duration' };
-      const vr = await runVision({ input: url, durationSec: pr.durationSec, inputHeaders, maxFrames, ffmpegPath });
-      if (vr.ok) vr.durationSec = pr.durationSec;
+      if (durSec === null) {
+        const pr = await probeDuration(streamUrl, { ffmpegPath, inputHeaders });
+        if (!pr || pr.ok !== true) return { ok: false, why: (pr && pr.why) || 'no-duration' };
+        durSec = pr.durationSec;
+      }
+      const vr = await runVision({ input: streamUrl, durationSec: durSec, inputHeaders, maxFrames, ffmpegPath });
+      if (vr.ok) vr.durationSec = durSec;
       return vr;
     })();
     const audioP = (async () => {
       if (!asrReady) return { ok: false, why: 'no-asr' };
-      const dec = await decode(url, { ffmpegPath, inputHeaders, maxSeconds: maxMinutes * 60, timeoutMs: DECODE_TIMEOUT_MS });
+      const dec = await decode(streamUrl, { ffmpegPath, inputHeaders, maxSeconds: maxMinutes * 60, timeoutMs: DECODE_TIMEOUT_MS });
       if (!dec || dec.ok !== true || !dec.wav) return { ok: false, why: (dec && dec.why) || 'decode-failed' };
       const tr = await transcribe(dec.wav, { language: 'zh', timeoutMs: TRANSCRIBE_TIMEOUT_MS });
       if (!tr || tr.ok !== true || typeof tr.text !== 'string' || tr.text.trim() === '') return { ok: false, why: (tr && tr.why) || 'transcribe-failed' };
@@ -511,15 +509,47 @@ export function createWorldPull(opts = {}) {
     const partial = transcriptOnly ? false : !(hasVisual && hasTranscript);
     const out = {
       ok: true, text: parts.join('\n'), partial, transcriptSource: hasTranscript ? 'asr' : null, hasVisual,
-      images: hasVisual ? [vr.ref] : [], durationSec: hasVisual ? vr.durationSec : null,
+      images: hasVisual ? [vr.ref] : [], durationSec: durSec,
       coverage: { minutes: maxMinutes, cells: hasVisual ? vr.cells.length : 0 },
     };
     if (hasVisual) out.storyboard = { cells: vr.cells, grid: vr.grid, width: vr.width, height: vr.height, missingCells: vr.missingCells };
     return out;
   }
+  async function pullDirect(url, pullOpts) {
+    let u;
+    try { u = new URL(String(url)); } catch { return { ok: false, why: 'unsupported', message: '这个地址还看不了' }; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, why: 'unsupported', message: '这个地址还看不了' };
+    const head = `【视频】${u.hostname}${u.pathname}`.slice(0, 180);
+    return await pullStream({ streamUrl: String(url), inputHeaders: `User-Agent: ${BILI_UA}\r\n`, durationSec: null, head, pullOpts });
+  }
+  async function pullTranslated(url, pullOpts, tr) {
+    const streamUrl = typeof tr.streamUrl === 'string' ? tr.streamUrl.trim() : '';
+    if (!/^https?:\/\//i.test(streamUrl)) return { ok: false, why: 'no-stream', message: '没拿到视频流' };
+    const label = typeof tr.label === 'string' && tr.label.trim() !== '' ? tr.label.trim().slice(0, 20) : '视频';
+    const title = String(tr.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const author = String(tr.author ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const id = String(tr.id ?? '').replace(/\s+/g, '').slice(0, 40);
+    let head = `【${label}】${title || author || '（没有标题）'}`;
+    if (title !== '' && author !== '') head += ` — ${author}`;
+    if (id !== '') head += `（${id}）`;
+    head = head.slice(0, 180);
+    const inputHeaders = typeof tr.inputHeaders === 'string' && tr.inputHeaders !== '' ? tr.inputHeaders : `User-Agent: ${BILI_UA}\r\n`;
+    return await pullStream({ streamUrl, inputHeaders, durationSec: tr.durationSec, head, pullOpts });
+  }
   return async function pull(url, pullOpts = {}) {
     try {
       if (bvOfUrl(url) !== null) return await pullBilibili(url, pullOpts);
+      let u = null; try { u = new URL(String(url)); } catch { u = null; }
+      if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return { ok: false, why: 'unsupported', message: '这个地址还看不了' };
+      const ff = getFfmpegPath();
+      if (typeof ff !== 'string' || ff === '') return { ok: false, why: 'no-ffmpeg', message: '看视频用不了（缺 ffmpeg）' };
+      if (resolveVideo !== null) {
+        let tr = null; try { tr = await resolveVideo(url); } catch { tr = null; }
+        if (tr && tr.ok === true) return await pullTranslated(url, pullOpts, tr);
+        if (tr && tr.ok !== true && typeof tr.why === 'string' && tr.why !== '' && tr.why !== 'unsupported') {
+          return { ok: false, why: tr.why, message: typeof tr.message === 'string' && tr.message !== '' ? tr.message : '没拉到' };
+        }
+      }
       return await pullDirect(url, pullOpts);
     } catch { return { ok: false, why: 'bad-response', message: '没拉到' }; }
   };

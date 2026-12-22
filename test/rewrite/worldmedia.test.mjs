@@ -478,3 +478,61 @@ test('plugin 接线：附件服务 apply 后才就绪也能懒取；模型不支
   assert.equal(savedImgs.length, 0); assert.equal(extractCalls.length, 0);
   assert.ok(r.text.includes('第一句字幕') && r.text.includes('画面没抽到：当前模型看不了图片'));
 });
+
+
+test('createWorldPull：平台 translator 钩子（抖音）→ 通用故事板/ASR；流地址/Cookie 不对外；失败与直链回落明确', async () => {
+  const DY = 'https://www.douyin.com/video/7300000000000000001';
+  const STREAM = 'https://v11-weba.douyinvod.com/secret/clip?k=1';
+  const ref = { attachmentId: 'att-dy2', mediaType: 'image/jpeg', bytes: 4, width: 658, height: 498 };
+  const extractCalls = []; const decCalls = []; const probeCalls = [];
+  let trMode = 'ok';
+  const resolveVideo = async (url) => {
+    if (!String(url).includes('douyin.com')) return { ok: false, why: 'unsupported' };
+    if (trMode === 'fail') return { ok: false, why: 'empty', message: '抖音这条没打开（没拿到视频流）' };
+    return {
+      ok: true, label: '抖音视频', id: '7300000000000000001', streamUrl: STREAM,
+      durationSec: trMode === 'nodur' ? null : 40, title: '解读标题', author: '解读作者',
+      inputHeaders: 'Referer: https://www.douyin.com/\r\nCookie: sessionid=fake-dy-secret\r\n',
+    };
+  };
+  const saveImage = async () => ref;
+  const extractStoryboardImpl = async (o) => {
+    extractCalls.push(o);
+    return { ok: true, image: { bytes: Buffer.from([1, 2, 3, 4]), mediaType: 'image/jpeg', width: 658, height: 498, name: 'sb.jpg' },
+      cells: [{ cell: 1, frameNo: 1, t: 10, timecode: '00:10' }], grid: { cols: 1, rows: 1 }, missingCells: [] };
+  };
+  const probeImpl = async (url, o) => { probeCalls.push({ url, ...o }); return { ok: true, durationSec: 40 }; };
+  let pull = createWorldPull({
+    resolveVideo, getFfmpegPath: () => 'ffmpeg-fake', saveImage, extractStoryboardImpl, probeImpl,
+    decodeImpl: async (input, o) => { decCalls.push({ input, ...o }); return { ok: true, wav: WAV1 }; },
+    transcribeImpl: async () => ({ ok: true, text: '抖音音轨字' }),
+  });
+  // 画面 + ASR 同一条翻译后的流；时长来自翻译器，不再探；请求头带到抽帧和解码
+  let r = await pull(DY, { operation: 'video', frames: 2 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true); assert.equal(r.partial, false); assert.equal(r.transcriptSource, 'asr');
+  assert.deepEqual(r.images, [ref]);
+  assert.ok(r.text.includes('【抖音视频】解读标题 — 解读作者（7300000000000000001）') && r.text.includes('【画面故事板】1 格') && r.text.includes('抖音音轨字'));
+  assert.ok(!JSON.stringify(r).includes(STREAM) && !JSON.stringify(r).includes('fake-dy-secret'), '输出不含流地址和 cookie');
+  assert.equal(extractCalls[0].input, STREAM); assert.equal(extractCalls[0].durationSec, 40); assert.equal(probeCalls.length, 0);
+  assert.equal(decCalls[0].input, STREAM); assert.ok(extractCalls[0].inputHeaders.includes('Cookie: sessionid=fake-dy-secret'));
+  assert.ok(decCalls[0].inputHeaders.includes('Referer: https://www.douyin.com/'));
+  // transcript_only：只解翻译后的流，不抽帧不探测
+  const extractBefore = extractCalls.length;
+  r = await pull(DY, { operation: 'video', transcriptOnly: true, maxMinutes: 1 });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, false); assert.equal(r.transcriptSource, 'asr'); assert.equal(extractCalls.length, extractBefore);
+  assert.equal(decCalls.at(-1).input, STREAM); assert.equal(decCalls.at(-1).maxSeconds, 60);
+  // 翻译器没给时长 → 对翻译后的流探测时长再抽帧
+  trMode = 'nodur';
+  r = await pull(DY, { operation: 'video', frames: 1 });
+  assert.equal(r.ok, true); assert.equal(probeCalls.length, 1); assert.equal(probeCalls[0].url, STREAM); assert.equal(probeCalls[0].inputHeaders, extractCalls.at(-1).inputHeaders);
+  // 翻译器失败 → 原样失败、不回落直链（不拿网页地址喂 ffmpeg）
+  trMode = 'fail';
+  const extractN = extractCalls.length;
+  r = await pull(DY, { operation: 'video', frames: 1 });
+  assert.deepEqual([r.ok, r.why, r.message], [false, 'empty', '抖音这条没打开（没拿到视频流）']);
+  assert.equal(extractCalls.length, extractN);
+  // 翻译器不认（unsupported）→ 回落公网直链
+  r = await pull('https://cdn.example/clip.mp4', { operation: 'video', frames: 1 });
+  assert.equal(r.ok, true); assert.equal(probeCalls.at(-1).url, 'https://cdn.example/clip.mp4');
+  assert.equal(extractCalls.at(-1).input, 'https://cdn.example/clip.mp4');
+});

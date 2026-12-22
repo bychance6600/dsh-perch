@@ -2,11 +2,11 @@
 // 注入 fake transport/fetch 覆盖 home/search/video/comments/hot；验证/未登录/坏响应/浏览器起不来 → ok:false 不冒充；只读（无点赞评论，不带 cookie 的公开 fetch 仅热榜）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
-import { createDouyinCollector, createDouyinTransport, findDouyinBrowser, awemeIdOf, normalizeDouyinFeed, normalizeDouyinSearch, normalizeDouyinSearchApi, normalizeDouyinHot, mapDouyinDetail, normalizeDouyinComments, feedScript, searchScript, searchFocusScript, itemScript, commentScript, transportUserAgent, FEED_HOME, HOT_URL, DOUYIN_UA } from '../../src/worlddouyin.js';
+import { createDouyinCollector, createDouyinTransport, createDouyinMediaResolver, findDouyinBrowser, awemeIdOf, normalizeDouyinFeed, normalizeDouyinSearch, normalizeDouyinSearchApi, normalizeDouyinHot, mapDouyinDetail, douyinMediaOf, douyinInputHeaders, normalizeDouyinComments, feedScript, searchScript, searchFocusScript, itemScript, commentScript, transportUserAgent, FEED_HOME, HOT_URL, DOUYIN_UA } from '../../src/worlddouyin.js';
 import { writeSettingsStore } from '../../src/settingsstore.js';
 import { readEvents } from '../../src/snapshot.js';
 
@@ -231,4 +231,114 @@ test('plugin 默认 look 接抖音采集器：home 成功经 lookintake 入账 s
   mode = 'ok';
   r = await look.execute({ source: 'douyin', what: 'home', limit: 1 }, { callId: 'dy-3' });
   assert.equal(r.ok, true); assert.equal(r.state.used, 2);
+});
+
+
+test('抖音媒体翻译纯函数：详情 JSON 取直链/时长/标题作者；直链优先、协议相对补齐、id 不符/无流不冒充', () => {
+  const detail = { aweme_detail: {
+    aweme_id: VID, desc: ' 电影 解读 ', author: { nickname: ' 作者 ' }, duration: 652040,
+    video: {
+      play_addr: { url_list: ['https://www.douyin.com/aweme/v1/play/?video_id=1', '//v11-weba.douyinvod.com/a/b?k=1'] },
+      download_addr: { url_list: ['https://v26-web.douyinvod.com/watermark'] },
+      bit_rate: [{ play_addr: { url_list: ['https://v26-web.douyinvod.com/low'] } }],
+    },
+  } };
+  const m = douyinMediaOf(JSON.stringify(detail), VID);
+  assert.deepEqual([m.id, m.streamUrl, m.durationSec, m.title, m.author], [VID, 'https://v11-weba.douyinvod.com/a/b?k=1', 652.04, '电影 解读', '作者']);
+  assert.equal(douyinMediaOf(JSON.stringify(detail), '7300000000000000999'), null, '作品号对不上不认');
+  assert.equal(douyinMediaOf({ aweme_detail: { aweme_id: VID, video: { play_addr: { url_list: ['blob:https://www.douyin.com/x'] } } } }, VID), null, 'blob 不算流');
+  const onlyGeneric = douyinMediaOf({ aweme_detail: { aweme_id: VID, video: { play_addr: { url_list: ['https://www.douyin.com/aweme/v1/play/?video_id=9'] } } } }, VID);
+  assert.equal(onlyGeneric.streamUrl, 'https://www.douyin.com/aweme/v1/play/?video_id=9', '只有通用口时也保留');
+  assert.equal(douyinMediaOf('not json', VID), null); assert.equal(douyinMediaOf({}, VID), null);
+  const h = douyinInputHeaders([{ name: 'sessionid', value: 'fake-dy-cookie', domain: '.douyin.com' }, { name: 'other', value: 'no', domain: '.example.com' }, { name: 'bad', value: 'a\r\nX: y', domain: '.bytedance.com' }]);
+  assert.ok(h.includes('Referer: https://www.douyin.com/') && h.includes(`User-Agent: ${DOUYIN_UA}`));
+  assert.ok(h.includes('Cookie: sessionid=fake-dy-cookie') && !h.includes('other=no'));
+  assert.ok(!h.includes('\r\nX: y'), 'cookie 值里的换行被清掉');
+});
+
+test('抖音媒体翻译器：导航详情 → 轮询 detail 响应 → 返回流/请求头 → 每次关浏览器；失败明确不冒充', async () => {
+  const detail = JSON.stringify({ aweme_detail: {
+    aweme_id: VID, desc: '详情标题', author: { nickname: '详情作者' }, duration: 37000,
+    video: { play_addr: { url_list: ['https://v11-weba.douyinvod.com/x/y?k=1'] } },
+  } });
+  const log = { started: 0, closed: 0, nav: [], reads: 0 };
+  let calls = 0;
+  const transport = {
+    async start() { log.started += 1; return { ok: true }; },
+    async navigate(u) { log.nav.push(u); return { ok: true }; },
+    async responseBodies(part) { log.reads += 1; return part === '/aweme/v1/web/aweme/detail/' && calls++ >= 1 ? [detail] : []; },
+    async cookies() { return { ok: true, cookies: [{ name: 'sessionid', value: 'fake-cookie', domain: '.douyin.com' }] }; },
+    async close() { log.closed += 1; },
+  };
+  const resolve = createDouyinMediaResolver({ transport, waitMs: 50, pollMs: 1, sleep: () => new Promise((r) => setTimeout(r, 1)) });
+  let r = await resolve(`https://www.douyin.com/video/${VID}?from=1`);
+  assert.deepEqual([r.ok, r.label, r.id, r.streamUrl, r.durationSec, r.title, r.author], [true, '抖音视频', VID, 'https://v11-weba.douyinvod.com/x/y?k=1', 37, '详情标题', '详情作者']);
+  assert.ok(r.inputHeaders.includes('Referer: https://www.douyin.com/') && r.inputHeaders.includes('Cookie: sessionid=fake-cookie'));
+  assert.deepEqual([log.nav.at(-1), log.closed, log.reads >= 2], [`https://www.douyin.com/video/${VID}`, 1, true], '导航后轮询到响应再关浏览器');
+  // 非抖音链接不启动 transport
+  r = await resolve('https://example.com/video/123');
+  assert.deepEqual([r.ok, r.why], [false, 'unsupported']); assert.equal(log.started, 1);
+  // 无 detail / 有 detail 但无流 / 启动失败 / 导航失败 → 明确失败且关闭
+  const mk = (over) => { const l = { closed: 0 }; return { l, t: { async start() { return over.start ?? { ok: true }; }, async navigate() { return over.nav ?? { ok: true }; }, async responseBodies() { return over.bodies ?? []; }, async close() { l.closed += 1; } } }; };
+  const e1 = mk({ bodies: [] }); r = await createDouyinMediaResolver({ transport: e1.t, waitMs: 0 })(`https://www.douyin.com/video/${VID}`);
+  assert.deepEqual([r.ok, r.why], [false, 'empty']); assert.equal(e1.l.closed, 1);
+  const e2 = mk({ bodies: [JSON.stringify({ aweme_detail: { aweme_id: VID, video: {} } })] }); r = await createDouyinMediaResolver({ transport: e2.t, waitMs: 0 })(`https://www.douyin.com/video/${VID}`);
+  assert.deepEqual([r.ok, r.why], [false, 'no-stream']); assert.equal(e2.l.closed, 1);
+  const e3 = mk({ start: { ok: false, why: 'no-browser' } }); r = await createDouyinMediaResolver({ transport: e3.t, waitMs: 0 })(`https://www.douyin.com/video/${VID}`);
+  assert.deepEqual([r.ok, r.why], [false, 'no-browser']); assert.equal(e3.l.closed, 1);
+  const e4 = mk({ nav: { ok: false } }); r = await createDouyinMediaResolver({ transport: e4.t, waitMs: 0 })(`https://www.douyin.com/video/${VID}`);
+  assert.deepEqual([r.ok, r.why], [false, 'navigate-failed']); assert.equal(e4.l.closed, 1);
+});
+
+test('plugin 接线：perch_watch 遇到抖音链接走翻译器→通用故事板；流地址/cookie 不进文本和账本', async (t) => {
+  const d = TMP(t); const file = join(d, 'events.jsonl');
+  const dummyFfmpeg = join(d, 'ffmpeg.exe'); writeFileSync(dummyFfmpeg, '');
+  const STREAM = 'https://v11-weba.douyinvod.com/secret-stream?k=1';
+  const detail = JSON.stringify({ aweme_detail: {
+    aweme_id: VID, desc: '电影英雄详细解读', author: { nickname: '李牧' }, duration: 652040,
+    video: { play_addr: { url_list: [STREAM] } },
+  } });
+  const log = { started: 0, closed: 0 };
+  const factory = () => ({
+    async start() { log.started += 1; return { ok: true }; },
+    async navigate() { return { ok: true }; },
+    async responseBodies() { return [detail]; },
+    async cookies() { return { ok: true, cookies: [{ name: 'sessionid', value: 'fake-dy-cookie', domain: '.douyin.com' }] }; },
+    async close() { log.closed += 1; },
+  });
+  const ref = { attachmentId: 'att-dy', mediaType: 'image/jpeg', bytes: 4, width: 658, height: 498 };
+  const extractCalls = [];
+  const reg = [];
+  const ctx = {
+    webServer: { register: () => () => {} }, effect(fn) { return fn(); },
+    get(name) {
+      if (name === 'attachments') return { saveImage: async () => ref };
+      if (name === 'llm') return { resolveModelInfo: async () => ({ inputModalities: ['image', 'text'] }) };
+      return undefined;
+    },
+    tools: { register(tool) { reg.push(tool); return () => {}; }, guard: () => () => {}, restrict: () => () => {} },
+  };
+  apply(ctx, {
+    settingsRoot: d, ledgerFile: file, capabilities: { web: true }, budgetOk: true, authorized: true, workspaceRoot: d,
+    env: { DSH_ROOST_FFMPEG: dummyFfmpeg }, douyinTransportFactory: factory,
+    extractStoryboardImpl: async (o) => {
+      extractCalls.push(o);
+      return { ok: true, image: { bytes: Buffer.from([7, 7, 7, 7]), mediaType: 'image/jpeg', width: 658, height: 498, name: 'sb.jpg' },
+        cells: [{ cell: 1, frameNo: 1, t: 30, timecode: '00:30' }], grid: { cols: 1, rows: 1 }, missingCells: [] };
+    },
+  });
+  const watch = reg.find((x) => x.name === 'perch_watch');
+  const r = await watch.execute({ url: `https://www.douyin.com/video/${VID}`, frames: 1 }, { callId: 'dy-watch-1', agent: { options: { provider: 'p', model: 'm' } } });
+  assert.equal(r.ok, true); assert.equal(r.hasVisual, true);
+  assert.deepEqual(r.images, [ref]);
+  assert.equal(extractCalls.length, 1);
+  assert.equal(extractCalls[0].input, STREAM);
+  assert.equal(extractCalls[0].durationSec, 652.04);
+  assert.ok(extractCalls[0].inputHeaders.includes('Referer: https://www.douyin.com/') && extractCalls[0].inputHeaders.includes('Cookie: sessionid=fake-dy-cookie'));
+  assert.ok(r.text.includes('【抖音视频】电影英雄详细解读 — 李牧（' + VID + '）') && r.text.includes('【画面故事板】1 格') && r.text.includes('只看画面'));
+  assert.ok(!JSON.stringify(r).includes(STREAM) && !JSON.stringify(r).includes('fake-dy-cookie'), '流地址和 cookie 不对外暴露');
+  assert.deepEqual([log.started, log.closed], [1, 1]);
+  const evs = readEvents(file);
+  assert.equal(evs.length, 1);
+  assert.ok(evs[0].body.includes('【抖音视频】') && !evs[0].body.includes(STREAM) && !evs[0].body.includes('fake-dy-cookie'));
 });

@@ -85,7 +85,7 @@ import { worldSettingsOf, dayAtOffset } from '../src/worldsettings.js';
 import { createWorldAutoCollector } from '../src/worldauto.js';
 import { createWorldLook } from '../src/worldlook.js';
 import { createWorldHear, createWorldPull } from '../src/worldmedia.js';
-import { createDouyinCollector } from '../src/worlddouyin.js';
+import { createDouyinCollector, createDouyinMediaResolver } from '../src/worlddouyin.js';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { pathsFor, provisionHome } from '../src/home.js';
@@ -2476,7 +2476,14 @@ function mount(ctx, config = {}) {
     const getFfmpegPath = () => { try { const r = resolveFfmpeg({ env: envObj, platform: process.platform, arch: process.arch, appDir, fsImpl: hc.fsImpl }); return r && r.ok === true ? r.path : null; } catch { return null; } };
     const fetchImpl = typeof hc.fetchImpl === 'function' ? hc.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
     const saveImage = imageSaverOf(ctx, config);
-    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage, imageChannel: (exec) => imageChannelOf(ctx, config, exec), extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
+    // 抖音渠道 translator：只把作品链接翻成「视频流 + 时长 + 请求头」；抽帧/转写仍走通用的 storyboard / decodeToWav；构造时不启动浏览器。
+    const douyinMediaRoot = herRootOf(hc);
+    const resolveVideo = createDouyinMediaResolver({
+      profileDir: douyinMediaRoot ? path.join(douyinMediaRoot, 'douyin-profile') : null,
+      browserPath: typeof hc.douyinBrowserPath === 'string' ? hc.douyinBrowserPath : '',
+      transportFactory: typeof hc.douyinTransportFactory === 'function' ? hc.douyinTransportFactory : undefined,
+    });
+    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage, imageChannel: (exec) => imageChannelOf(ctx, config, exec), resolveVideo, extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
     hostMedia = { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
   } catch { hostMedia = null; }
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。

@@ -40,7 +40,7 @@ const SPEC = {
   perch_read: ['读一段文字：网页、文件或原文（source_type/url/path/text/limit）。', {
     source_type: ENUM('url', 'path', 'text'), url: STR, path: STR, text: STR, limit: INT,
   }],
-  perch_watch: ['看一段视频：抽画面拼成带格号/时间码的故事板，同时读公开字幕或语音转写（url/frames/max_minutes/transcript_only）。支持 B 站视频和公网视频直链；frames 控制故事板最多格数（1–12）；transcript_only=true 时只听不看画面。', {
+  perch_watch: ['看一段视频：抽画面拼成带格号/时间码的故事板，同时读公开字幕或语音转写（url/frames/max_minutes/transcript_only）。支持 B 站视频、抖音视频和公网视频直链；frames 控制故事板最多格数（1–12）；transcript_only=true 时只听不看画面。', {
     url: STR, frames: INT, max_minutes: INT, transcript_only: BOOL,
   }],
   perch_sticker: ['在聊天回复里发一个表情（name）。', { name: STR }],
