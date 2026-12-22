@@ -8,6 +8,9 @@ export function createLoginManager(opts = {}) {
   const biliRequest = o.biliRequest, douyinRequest = o.douyinRequest, now = typeof o.now === 'function' ? o.now : undefined;
   const onCookie = typeof o.onCookie === 'function' ? o.onCookie : null;
   let bili = null, biliKey = null, biliTold = false, douyin = null, douyinTold = false;
+  const saved0 = o.saved && typeof o.saved === 'object' ? o.saved : {};
+  let savedBili = typeof saved0.bilibili === 'string' && saved0.bilibili !== '' ? saved0.bilibili : null;
+  let savedDouyin = typeof saved0.douyin === 'string' && saved0.douyin !== '' ? saved0.douyin : null;
   const tell = (channel, login, told) => {
     if (told) return true;
     try {
@@ -30,18 +33,18 @@ export function createLoginManager(opts = {}) {
   }
   async function biliStatus() {
     try {
-      if (!bili) return { ok: true, state: 'idle', loggedIn: false };
+      if (!bili) return { ok: true, state: 'idle', loggedIn: savedBili !== null };
       const s0 = bili.status();
       if (!(s0 && s0.loggedIn === true) && biliKey !== null) { try { await bili.poll(biliKey); } catch { /* source 已兜底 */ } }
       const s = bili.status() || {};
       if (s.state !== 'pending' && s.state !== 'scanned') biliKey = null;
-      if (s.loggedIn === true) biliTold = tell('bilibili', bili, biliTold); else if (s.state !== 'success') biliTold = false;
-      return { ok: true, state: typeof s.state === 'string' ? s.state : 'idle', loggedIn: s.loggedIn === true };
+      if (s.loggedIn === true) { const ck = cookieOf(bili); if (typeof ck === 'string' && ck !== '') savedBili = ck; biliTold = tell('bilibili', bili, biliTold); } else if (s.state !== 'success') biliTold = false;
+      return { ok: true, state: typeof s.state === 'string' ? s.state : 'idle', loggedIn: s.loggedIn === true || savedBili !== null };
     } catch { return { ...FAILED('failed'), loggedIn: false }; }
   }
   function biliCancel() {
     try { if (bili && typeof bili.reset === 'function') bili.reset(); } catch { /* ignore */ }
-    biliKey = null; biliTold = false;
+    biliKey = null; biliTold = false; savedBili = null;
     return { ok: true, state: 'idle' };
   }
   async function douyinOpen() {
@@ -57,9 +60,10 @@ export function createLoginManager(opts = {}) {
   }
   async function douyinStatus() {
     try {
-      if (!douyin) return { ok: true, loggedIn: false };
+      if (!douyin) return { ok: true, loggedIn: savedDouyin !== null };
       let r = null; try { r = await douyin.check(); } catch { /* source 已兜底 */ }
       const s = douyin.status() || {}, loggedIn = !!(r && r.ok === true && s.loggedIn === true);
+      if (loggedIn) { const ck = cookieOf(douyin); if (typeof ck === 'string' && ck !== '') savedDouyin = ck; }
       douyinTold = loggedIn ? tell('douyin', douyin, douyinTold) : false;
       return { ok: true, loggedIn };
     } catch { return { ...FAILED('failed'), loggedIn: false }; }
@@ -67,9 +71,11 @@ export function createLoginManager(opts = {}) {
   function status() {
     try {
       const bs = bili ? bili.status() || {} : {}, ds = douyin ? douyin.status() || {} : {};
-      return { ok: true, bilibili: { state: typeof bs.state === 'string' ? bs.state : 'idle', loggedIn: bs.loggedIn === true }, douyin: { loggedIn: ds.loggedIn === true } };
+      const bLogged = bili ? bs.loggedIn === true : savedBili !== null;
+      const dLogged = douyin ? ds.loggedIn === true : savedDouyin !== null;
+      return { ok: true, bilibili: { state: typeof bs.state === 'string' ? bs.state : 'idle', loggedIn: bLogged }, douyin: { loggedIn: dLogged } };
     } catch { return { ok: true, bilibili: { state: 'failed', loggedIn: false }, douyin: { loggedIn: false } }; }
   }
   const cookieOf = (login) => { try { return login && typeof login.cookie === 'function' ? (login.cookie() || null) : null; } catch { return null; } };
-  return { biliBegin, biliCancel, biliStatus, douyinOpen, douyinStatus, status, biliCookie: () => cookieOf(bili), douyinCookie: () => cookieOf(douyin) };
+  return { biliBegin, biliCancel, biliStatus, douyinOpen, douyinStatus, status, biliCookie: () => cookieOf(bili) || savedBili, douyinCookie: () => (douyin ? cookieOf(douyin) : savedDouyin) };
 }

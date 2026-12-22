@@ -19,7 +19,9 @@
     "README.en.md",
     "CHANGELOG.md",
     "NOTICE.md",
-    "LICENSE"
+    "LICENSE",
+    "install.ps1",
+    "tools/setup-ffmpeg.mjs"
   ],
   "scripts": {
     "test": "node tools/test-rewrite.mjs"
@@ -31,10 +33,17 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-workspace"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
     },
     "marketplace": {
-      "profiles": ["desktop", "web"],
+      "profiles": [
+        "desktop",
+        "web"
+      ],
       "requiresBuildApproval": false,
       "requiresRestart": true,
       "manualSteps": false

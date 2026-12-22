@@ -49,3 +49,15 @@ test('buildSituationText：只念选中条目原文与编号，空/坏项跳过�
   assert.ok(plugin.includes('buildWakeContextInput') && plugin.includes('buildSituationText'));
   assert.ok(plugin.includes('context: async ({ events, nowMs })') && plugin.includes('situation: async ({ selected, world })'));
 });
+
+
+test('重置前的问题、当前已删除的问题以及选完之后被删除的正文都不进叫醒提示', () => {
+  const events = [ev('old', 1, 'utterance', '重置前的合成问题', { tags: ['question'] }),
+    ev('reset', 2, 'reset-completed', ''), ev('gone', 3, 'utterance', '删除的合成问题', { tags: ['question'] }),
+    ev('keep', 4, 'utterance', '当前合成问题', { tags: ['question'] }), ev('del', 5, 'deleted', '', { refs: ['gone'] })];
+  assert.deepEqual(buildWakeContextInput({ events }).candidates.map((x) => x.ref), ['keep']);
+  const selected = ['old', 'gone', 'keep'].map((ref) => ({ kind: 'open-question', ref }));
+  const text = buildSituationText({ events, selected });
+  assert.match(text, /当前合成问题/);
+  assert.doesNotMatch(text, /重置前的合成问题|删除的合成问题/);
+});

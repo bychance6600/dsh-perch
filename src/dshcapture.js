@@ -60,8 +60,20 @@ export function dshMessageOf(session, event) {
   } catch { return null; }
 }
 
-/** 把一条已映射的消息写进账本；seen 用于幂等（调用方可预装账本已有 id）。返回写入的事件或 null（跳过/重复）。 */
-export function recordDshMessage({ file, message, seen, late = false } = {}) {
+/** 浏览器/QQ 渠道受众规整：owner | person | group | public；坏值 → null。 */
+function cleanAudience(a) {
+  if (!isObj(a)) return null;
+  if (!['owner', 'person', 'group', 'public'].includes(a.kind)) return null;
+  const id = a.id === undefined ? null : a.id;
+  if (!(typeof id === 'string' || id === null)) return null;
+  return { kind: a.kind, id };
+}
+
+/** 把一条已映射的消息写进账本；seen 用于幂等（调用方可预装账本已有 id）。
+ *  audience 可选：她经 QQ 群/陌生人回复时传实际受众；缺省或坏值走 owner（原口径）。
+ *  late 为旧房迟到消息标记。
+ *  返回写入的事件或 null（跳过/重复）。 */
+export function recordDshMessage({ file, message, seen, audience, tags, late = false } = {}) {
   try {
     if (typeof file !== 'string' || file === '' || !isObj(message)) return null;
     if (!['owner', 'her'].includes(message.role)) return null;
@@ -69,13 +81,16 @@ export function recordDshMessage({ file, message, seen, late = false } = {}) {
     if (typeof message.id !== 'string' || message.id === '') return null;
     if (seen && typeof seen.has === 'function' && seen.has(message.id)) return null;
     let written;
+    const extraTags = Array.isArray(tags) ? tags.filter((t) => typeof t === 'string' && t !== '') : [];
+    if (late === true && !extraTags.includes('late')) extraTags.push('late');
     if (message.role === 'her') {
-      written = herSpeak({ file, id: message.id, body: message.body, audience: { kind: 'owner', id: null }, tags: late === true ? ['late'] : [], fidelity: 'original', now: () => new Date(message.ts) });
+      const aud = cleanAudience(audience) || { kind: 'owner', id: null };
+      written = herSpeak({ file, id: message.id, body: message.body, audience: aud, tags: extraTags, fidelity: 'original', now: () => new Date(message.ts) });
     } else {
       const ts = message.ts;
       written = openLedger({ file }).append({
         id: message.id, turn_id: 'capture', type: 'see', action: 'see', ts, recorded_at: ts,
-        body: message.body, refs: [], tags: late === true ? ['late'] : [], fidelity: 'original',
+        body: message.body, refs: [], tags: extraTags, fidelity: 'original',
         source: { kind: 'owner', person_id: null }, audience: { kind: 'owner', id: null },
         taint: null, taint_refs: [],
       });

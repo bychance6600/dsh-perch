@@ -106,7 +106,7 @@ test('真实挂载换房（apply → ensureHerHome → CAS swap）：rotation �
   assert.equal(r1.content_hash, events[0].body_hash); assert.equal(r1.scope_id, 'owner'); assert.equal(r1.speaker, 'her');
   assert.equal(r3.scope_id, 'group:g1'); assert.equal(r3.speaker, 'other:p9'); assert.equal(r3.content, '嗯'); assert.equal(r3.tombstone, false);
   const notes = readLines(join(root, 'derived', 'room-split', 'derived-notes.jsonl'));
-  assert.deepEqual(notes, [{ derived_from: 'e1', extractor_version: 'v1', confidence: 0.7, kind: 'note', text: '合成的派生笔记', store: 'outside-ledger', tombstone: false }]);
+  assert.deepEqual(notes, [], '被删除事件的派生笔记不能重新写回');
   const costs = readLines(join(root, 'derived', 'room-split', 'costs.jsonl'));
   assert.deepEqual(costs, [{ kind: 'cost', model: 'fixture-model', inputTokens: 10, outputTokens: 5, cacheHitTokens: 2, cost: 0.01, purpose: 'chat' }]);
   assert.deepEqual(readJson(join(root, 'derived', 'room-split', 'cost-order.json')), { order: ['cache', 'fanout-converge', 'output-limit', 'rotation'] });
@@ -135,15 +135,15 @@ test('rotation 策略/体温层/预算：实测 ratio 接 rotationAction+hystere
   const log = readLines(rotationEventsFile(root));
   const started = log.find((x) => x.kind === 'rotation-started');
   assert.equal(started.boundaryBasis, 'natural');
-  assert.equal(started.trigger, 'session-lost', '0.90–0.95 且滞回 unarmed → rotationAction hold，不是 proactive');
+  assert.equal(started.trigger, 'proactive', '0.90–0.95 且自然边界 + 上次 armed=true → rotationAction proactive');
   assert.deepEqual(log.find((x) => x.kind === 'rotation-completed').evaluation, {
-    action: { action: 'hold', reason: 'hysteresis-hold', drain: false }, boundary: { boundary: 'natural', missing: [] },
+    action: { action: 'rotate', reason: 'proactive', drain: true }, boundary: { boundary: 'natural', missing: [] },
     suggestion: null, failClosed: { action: 'proceed', canProvision: true },
   });
   const rec = log.find((x) => x.kind === 'rotation');
   // 体温层：最后 4 条里 seq2(tainted,3 token)+seq5(3 token) 入选；seq3 是 summary → 1 hole；seq4 late → 1 skippedLate；seq6 非 her utterance 不入
   assert.equal(rec.bodyTurns, 2); assert.equal(rec.holes, 1); assert.equal(rec.l0Tokens, 8); assert.equal(rec.l1Tokens, 6);
-  assert.equal(rec.assembledTokens, 14); assert.equal(rec.overLimit, false); assert.equal(rec.reason, 'session-lost');
+  assert.equal(rec.assembledTokens, 14); assert.equal(rec.overLimit, false); assert.equal(rec.reason, 'proactive');
   assert.equal(rec.assembledTokens <= BUDGET.rebuildMax, true);
   assert.equal(HEAT_TAINT_NOTE.length > 0, true);
 

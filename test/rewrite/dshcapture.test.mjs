@@ -52,3 +52,21 @@ test('recordDshMessage：主人→see/see source owner；她→utterance/say sou
     assert.equal(readEvents(file).length, 2);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('recordDshMessage：她的 QQ 回复可指定实际受众（群/陌生人），坏受众回落 owner', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'perch-dshcap-aud-'));
+  try {
+    const file = path.join(dir, 'events.jsonl'); openLedger({ file });
+    const seen = new Set();
+    const a1 = dshMessageOf(session, assistantEv([{ type: 'text', text: '群里好，我是雀雀。' }], 18));
+    const a2 = dshMessageOf(session, assistantEv([{ type: 'text', text: '私聊你好。' }], 20));
+    const a3 = dshMessageOf(session, assistantEv([{ type: 'text', text: '坏受众回落。' }], 22));
+    assert.ok(recordDshMessage({ file, message: a1, seen, audience: { kind: 'group', id: '800001' } }));
+    assert.ok(recordDshMessage({ file, message: a2, seen, audience: { kind: 'person', id: '900002' } }));
+    assert.ok(recordDshMessage({ file, message: a3, seen, audience: { kind: 'bad', id: 'x' } }));
+    const evs = readEvents(file);
+    assert.deepEqual(evs[0].audience, { kind: 'group', id: '800001' });
+    assert.deepEqual(evs[1].audience, { kind: 'person', id: '900002' });
+    assert.deepEqual(evs[2].audience, { kind: 'owner', id: null });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

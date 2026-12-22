@@ -225,7 +225,7 @@ export function createDouyinTransport(opts = {}) {
         let page = null;
         try { const r = await fetch(`http://127.0.0.1:${port}/json/list`); const list = await r.json(); page = Array.isArray(list) ? list.find((t) => t && t.type === 'page' && typeof t.webSocketDebuggerUrl === 'string') ?? null : null; } catch { page = null; }
         if (!page) { await transport.close(); return { ok: false, why: 'no-page-target' }; }
-        try { await connect(page.webSocketDebuggerUrl); await send('Page.enable'); await send('Runtime.enable'); } catch { await transport.close(); return { ok: false, why: 'cdp-connect-failed' }; }
+        try { await connect(page.webSocketDebuggerUrl); await send('Page.enable'); await send('Runtime.enable'); try { await send('Network.enable'); } catch { /* 旧内核可能不支持，cookies() 会再试 */ } } catch { await transport.close(); return { ok: false, why: 'cdp-connect-failed' }; }
         return { ok: true };
       } catch { await transport.close(); return { ok: false, why: 'browser-failed' }; }
     },
@@ -238,6 +238,13 @@ export function createDouyinTransport(opts = {}) {
         if (r?.exceptionDetails) return { ok: false, why: 'page-script-error' };
         return { ok: true, value: r?.result?.value };
       } catch { return { ok: false, why: 'evaluate-failed' }; }
+    },
+    async cookies() {
+      try {
+        const r = await send('Network.getAllCookies');
+        const list = Array.isArray(r?.cookies) ? r.cookies : [];
+        return { ok: true, cookies: list.map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path, expires: c.expires, httpOnly: c.httpOnly, secure: c.secure })) };
+      } catch { return { ok: false, why: 'cookies-failed' }; }
     },
     async close() {
       try { ws?.close?.(); } catch { /* ignore */ }

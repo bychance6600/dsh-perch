@@ -151,3 +151,59 @@ export function createLogger(options) {
     child: (next) => createLogger({ root, component: next, now, maxBytes, keep }),
   });
 }
+
+// 诊断包不是原始日志的副本。只输出已知的技术事件，永不带 msg/ctx 或未识别的事件名。
+const DIAGNOSTIC_EVENTS = new Map([
+  ['governance', new Set(['start.unclean', 'start.selfcheck', 'start.log-policy', 'start.ledger-anchor', 'start.assets', 'start.ready'])],
+  ['selfcheck', new Set(['logs.probe'])],
+]);
+const DIAGNOSTIC_LEVELS = new Set(['debug', 'info', 'warn', 'error']);
+const DIAGNOSTIC_TAIL_BYTES = 32 * 1024;
+const DIAGNOSTIC_MAX_ROWS = 40;
+
+function diagnosticTail(file, fsImpl) {
+  let fd;
+  try {
+    const before = fsImpl.lstatSync(file);
+    if (!before.isFile()) return [];
+    fd = fsImpl.openSync(file, fsImpl.constants.O_RDONLY | (fsImpl.constants.O_NOFOLLOW ?? 0) | (fsImpl.constants.O_NONBLOCK ?? 0));
+    const opened = fsImpl.fstatSync(fd);
+    if (!opened.isFile() || opened.ino !== before.ino || opened.dev !== before.dev) return [];
+    const start = Math.max(0, opened.size - DIAGNOSTIC_TAIL_BYTES);
+    const buf = Buffer.alloc(opened.size - start);
+    let used = 0;
+    while (used < buf.length) {
+      const n = fsImpl.readSync(fd, buf, used, buf.length - used, start + used);
+      if (n === 0) break;
+      used += n;
+    }
+    const lines = buf.toString('utf8', 0, used).split('\n');
+    if (start > 0) lines.shift(); // 从文件中间开始时丢掉第一条可能截断的记录
+    lines.pop(); // 只认写完换行的记录
+    const out = [];
+    for (const line of lines) {
+      let row;
+      try { row = JSON.parse(line); } catch { continue; }
+      if (!isPlainObject(row) || !DIAGNOSTIC_LEVELS.has(row.level) || !DIAGNOSTIC_EVENTS.get(row.component)?.has(row.event)) continue;
+      const ts = typeof row.ts === 'string' ? Date.parse(row.ts) : NaN;
+      if (!Number.isFinite(ts) || new Date(ts).toISOString() !== row.ts) continue;
+      const code = typeof row.code === 'string' && Object.hasOwn(ERROR_CODES, row.code) ? row.code : null;
+      out.push({ line: `${row.ts} ${row.level} ${row.component} ${row.event}${code ? ' ' + code : ''}`, code });
+    }
+    return out;
+  } catch { return []; }
+  finally { if (fd !== undefined) { try { fsImpl.closeSync(fd); } catch { /* 诊断不影响正常运行 */ } } }
+}
+
+/** 仅读当前日志和最近一份轮转日志的尾部；缺失、异常或非普通文件一律忽略。 */
+export function readDiagnosticLogTail(root, fsImpl = fs) {
+  const empty = { logLines: [], errorCodes: [] };
+  try {
+    if (typeof root !== 'string' || root.trim() === '') return empty;
+    const dir = path.join(root, 'logs');
+    if (!fsImpl.lstatSync(dir).isDirectory()) return empty; // 不跟随日志目录符号链接
+    const file = path.join(dir, 'perch.log');
+    const rows = [...diagnosticTail(`${file}.1`, fsImpl), ...diagnosticTail(file, fsImpl)].slice(-DIAGNOSTIC_MAX_ROWS);
+    return { logLines: rows.map((r) => r.line), errorCodes: [...new Set(rows.map((r) => r.code).filter(Boolean))].slice(-20) };
+  } catch { return empty; }
+}

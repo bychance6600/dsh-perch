@@ -111,7 +111,23 @@ test('createQqWaker：唤醒只递不可信素材；她的回复按 pending 对�
   const s2 = await badSend.onAssistantMessage({ sessionId: 'her-1', body: '回复' });
   assert.equal(s2.ok, true); assert.equal(s2.queued, true);
   const e2 = await badSend.onTurnEnd({ sessionId: 'her-1' });
-  assert.equal(e2.ok, true); assert.equal(e2.sent, null);
+  assert.equal(e2.ok, false); assert.equal(e2.why, 'send-failed'); assert.equal(e2.sent, null);
+});
+
+test('createQqWaker：会话不在线时异步 getAgent 恢复后照常唤醒', async () => {
+  const followups = [];
+  const agent = { status: 'idle', followup: (m) => followups.push(m) };
+  let resolved = 0;
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => 1000,
+    getSessionId: () => 'her-restored',
+    getAgent: async () => { resolved += 1; await new Promise((r) => setImmediate(r)); return agent; },
+    createUserMessage: (i) => ({ ...i }), send: async () => ({}),
+  });
+  const r = await w.wakeFromInbound({ records: [rec()], result: { wake: true } });
+  assert.equal(r.ok, true);
+  assert.equal(resolved, 1);
+  assert.equal(followups.length, 1);
 });
 
 test('createQqWaker：一轮多条可见回复合并成一条；pending 可落盘跨重启对回，超时的读回即丢弃', async () => {
@@ -242,10 +258,14 @@ test('真实挂载接线：QQ 入站落账 → 唤醒绑定会话 agent → 她�
 
   // 2) 她的可见回复经 session/event 进来 → 入账并自动发回 QQ 主人私聊
   for (const fn of listeners['session/event']) {
-    fn({ id: 'her-session-1' }, { type: 'assistant/message', seq: 1, time: Date.now(), data: { message: { content: [{ type: 'text', text: '我在呢' }] } } });
+    fn({ id: 'her-session-1' }, { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 1 } });
+    fn({ id: 'her-session-1' }, { type: 'user/message', seq: 1, time: Date.now(), data: { role: 'user', ...followups[0] } });
   }
   for (const fn of listeners['session/event']) {
-    fn({ id: 'her-session-1' }, { type: 'turn/end', seq: 2, time: Date.now() });
+    fn({ id: 'her-session-1' }, { type: 'assistant/message', seq: 2, time: Date.now(), data: { turn: 1, message: { content: [{ type: 'text', text: '我在呢' }] } } });
+  }
+  for (const fn of listeners['session/event']) {
+    fn({ id: 'her-session-1' }, { type: 'turn/end', seq: 3, time: Date.now(), data: { turn: 1 } });
   }
   await until(() => ws.sent.length >= 1);
   assert.equal(ws.sent.length, 1, '自动回发经 qqclient 发出');
@@ -259,10 +279,10 @@ test('真实挂载接线：QQ 入站落账 → 唤醒绑定会话 agent → 她�
 
   // 3) 同一事件重放不重复入账、不重复发
   for (const fn of listeners['session/event']) {
-    fn({ id: 'her-session-1' }, { type: 'assistant/message', seq: 1, time: Date.now(), data: { message: { content: [{ type: 'text', text: '我在呢' }] } } });
+    fn({ id: 'her-session-1' }, { type: 'assistant/message', seq: 2, time: Date.now(), data: { turn: 1, message: { content: [{ type: 'text', text: '我在呢' }] } } });
   }
   for (const fn of listeners['session/event']) {
-    fn({ id: 'her-session-1' }, { type: 'turn/end', seq: 2, time: Date.now() });
+    fn({ id: 'her-session-1' }, { type: 'turn/end', seq: 3, time: Date.now(), data: { turn: 1 } });
   }
   await new Promise((r) => setImmediate(r));
   assert.equal(ws.sent.length, 1, '重放不重复发');
@@ -306,4 +326,133 @@ test('真实挂载接线：宿主 ctx 无 createUserMessage（rc.4 真机）→ 
   assert.ok(msg.content[0].text.includes('兜底测试'));
   assert.equal(Object.isFrozen(msg) && Object.isFrozen(msg.content) && Object.isFrozen(msg.source), true);
   for (const d of disposers.splice(0)) { try { d(); } catch { /* 清理 */ } }
+});
+
+test('真实挂载接线：DSH 重启后绑定会话不在线 → 经 sessionController 恢复会话并唤醒', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-resume-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-resume', 1);
+  const followups = [];
+  const agent = { id: 'her-session-resume', status: 'idle', followup: (m) => followups.push(m) };
+  const resumed = [];
+  const disposers = [];
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register() { return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on() { return off; },
+    get(name) {
+      if (name === 'agents') return { get: () => null };
+      if (name === 'sessionController') return { commands: { resolveAgent: async (sid) => { resumed.push(sid); return agent; } } };
+      return null;
+    },
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-resume', ownerId: OWNER,
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  apply(ctx, cfg);
+  const ws = FakeWS.inst[0];
+  ws.emit('open');
+  ws.emit('message', rawMsg({ message_id: 'resume1', message: [T('重启后还能听见吗')] }));
+  await until(() => followups.length === 1);
+  assert.deepEqual(resumed, ['her-session-resume'], '在线的 agents 里没有时通过 sessionController 恢复绑定会话');
+  assert.equal(followups.length, 1, '恢复后照常 followup 叫醒');
+  assert.ok(followups[0].content[0].text.includes('重启后还能听见吗'));
+  assert.ok(readEvents(ledgerFile).some((e) => e.type === 'utterance' && e.body === '重启后还能听见吗'));
+  for (const d of disposers.splice(0)) { try { d(); } catch { /* 清理 */ } }
+});
+
+test('真实挂载接线：QQ 群回复按 group 受众入账，出站跨人检测不会自己命中自己', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-group-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-group', 1);
+  const followups = [], listeners = { 'session/event': [] };
+  const agent = { id: 'her-session-group', status: 'idle', followup: (m) => followups.push(m) };
+  const disposers = [];
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register() { return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on(name, fn) { if (name in listeners) listeners[name].push(fn); return off; },
+    get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-group' ? agent : null) } : null; },
+    createUserMessage: (input) => ({ id: 'um-g', ...input }),
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-group', ownerId: OWNER,
+    groupAccess: { [GROUP]: { access: 'mention-only', level: 'balanced' } },
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  apply(ctx, cfg);
+  const ws = FakeWS.inst[0];
+  ws.emit('open');
+  ws.emit('message', rawMsg({
+    message_type: 'group', group_id: GROUP, user_id: OTHER, message_id: 'g-1', self_id: '999',
+    message: [{ type: 'at', data: { qq: '999' } }, T(' 雀雀~')],
+  }));
+  await until(() => followups.length === 1);
+  assert.equal(followups.length, 1, '群里点名后叫醒');
+  const reply = '大家好呀，我是雀雀，群里的消息我都看见了。';
+  for (const fn of listeners['session/event']) {
+    fn({ id: 'her-session-group' }, { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 1 } });
+    fn({ id: 'her-session-group' }, { type: 'user/message', seq: 1, time: Date.now(), data: { role: 'user', ...followups[0] } });
+  }
+  for (const fn of listeners['session/event']) {
+    fn({ id: 'her-session-group' }, { type: 'assistant/message', seq: 2, time: Date.now(), data: { turn: 1, message: { content: [{ type: 'text', text: reply }] } } });
+  }
+  for (const fn of listeners['session/event']) {
+    fn({ id: 'her-session-group' }, { type: 'turn/end', seq: 3, time: Date.now(), data: { turn: 1 } });
+  }
+  await until(() => ws.sent.length >= 1);
+  assert.equal(ws.sent.length, 1, '群回复已发出');
+  const frame = ws.frames()[0];
+  assert.equal(frame.action, 'send_group_msg');
+  assert.equal(String(frame.params.group_id), GROUP);
+  assert.equal(frame.params.message[0].data.text, reply, '同一段群回复不得被跨人检测换成拒绝文案');
+  const herEv = readEvents(ledgerFile).find((e) => e.type === 'utterance' && e.source?.kind === 'her');
+  assert.ok(herEv);
+  assert.deepEqual(herEv.audience, { kind: 'group', id: GROUP }, '她的群回复按 group 受众入账，不混进主人私聊池');
+  ws.reply(0, { status: 'ok', retcode: 0, data: { message_id: 789 } });
+  await until(() => true);
+  for (const d of disposers.splice(0)) { try { d(); } catch { /* 清理 */ } }
+});
+
+
+test('真实回合关联：A 沉默退出，B 排队换房；无关输出、旧轮和重放都不拿走 B 的回复', async () => {
+  let sid = 'old';
+  const followups = [], sent = [];
+  const agent = { status: 'idle', followup: (message) => followups.push({ sid, message }) };
+  const w = createQqWaker({ requireInput: true, getSessionId: () => sid, getAgent: () => agent,
+    createUserMessage: (i) => i, send: (payload) => { sent.push(payload); return { status: 'sent' }; } });
+  const inbound = (id) => w.wakeFromInbound({ records: [rec({ id, audience: { kind: 'person', id }, source: { kind: 'other', person_id: id } })] });
+  const input = (seq, item) => {
+    w.onTurnStart({ sessionId: item.sid, event: { seq: seq - 1, data: { turn: 1 } } });
+    w.onUserMessage({ sessionId: item.sid, event: { seq, data: item.message } });
+  };
+  const assistant = (seq, body, sessionId = sid, turn = 1) => w.onAssistantMessage({ sessionId, body, event: { seq, data: { turn } } });
+  const end = (seq) => w.onTurnEnd({ sessionId: sid, event: { seq, data: { turn: 1 } } });
+  assert.equal((await inbound('a')).ok, true);
+  assert.equal((await assistant(1, '本地无关输出')).ok, false);
+  input(2, followups[0]);
+  assert.equal((await inbound('b')).queued, true);
+  await end(3);
+  assert.equal(w.pendingCount('old'), 0);
+  sid = 'new';
+  assert.equal((await w.flush('old')).sessionId, 'new');
+  assert.equal(w.pendingCount('old'), 0);
+  assert.equal(w.currentTarget('new'), null);
+  input(1, followups[1]);
+  assert.equal((await assistant(4, '退休房间的晚到输出', 'old')).ok, false);
+  assert.equal((await end(0)).ok, false);
+  assert.equal((await assistant(2, '错轮输出', 'new', 2)).ok, false);
+  assert.equal((await assistant(2, '只给 B 的合成回复')).ok, true);
+  assert.equal((await end(3)).ok, true);
+  await end(3);
+  assert.deepEqual(sent, [{ audience: { kind: 'person', id: 'b' }, text: '只给 B 的合成回复' }]);
 });

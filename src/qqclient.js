@@ -15,7 +15,7 @@ export function createOneBotClient(options) {
   const connUrl = (() => { let u = wsUrl; if (accessToken !== '') { let t = ''; try { t = encodeURIComponent(accessToken); } catch { t = ''; } if (t !== '') u += (u.includes('?') ? '&' : '?') + 'access_token=' + t; } return u; })();
   const secrets = [connUrl, accessToken, wsUrl].filter((x) => x !== '');
   const redact = (v) => { if (typeof v !== 'string' || v === '') return null; let s = v; for (const x of secrets) s = s.split(x).join('***'); return s.length > 500 ? s.slice(0, 500) : s; };
-  const rawWS = rd(opt, 'WebSocket'), backoffOpt = rd(opt, 'backoff'), onEvent = rd(opt, 'onEvent'), onStatus = rd(opt, 'onStatus');
+  const rawWS = rd(opt, 'WebSocket'), backoffOpt = rd(opt, 'backoff'), onEvent = rd(opt, 'onEvent'), onStatus = rd(opt, 'onStatus'), onIdentity = rd(opt, 'onIdentity');
   const WS = typeof rawWS === 'function' ? rawWS : rawWS === undefined && typeof globalThis !== 'undefined' && typeof globalThis.WebSocket === 'function' ? globalThis.WebSocket : null;
   const expected = isStr(rawExpected) ? rawExpected : idStr(rawExpected);
   const nowRaw = rd(opt, 'now'), nowFn = typeof nowRaw === 'function' ? nowRaw : Date.now;
@@ -31,7 +31,12 @@ export function createOneBotClient(options) {
   const now = () => { try { const t = nowFn(); return typeof t === 'number' && Number.isFinite(t) ? t : Date.now(); } catch { return Date.now(); } };
   const status = () => { try { const bridge = connected && sock !== null, online = connected && metaSeen, match = connected && identityOk; return Object.freeze({ connected, bridge, accountOnline: online, identityMatch: match, canSend: connected && bridge && online && match }); } catch { return ZERO; } };
   const notify = () => { try { if (typeof onStatus === 'function') onStatus(status()); } catch {} };
-  const checkId = (v) => { if (expected === null) { identityOk = false; return; } const s = idStr(v); if (s !== null) identityOk = s === expected; };
+  // 身份：配了 expectedAccountId 必须严格相等；没配时接受桥在 meta/get_login_info 上报的 self_id 并回传（fail-closed 在未见到 id 前保持 false）。
+  const checkId = (v) => {
+    const s = idStr(v); if (s === null) return;
+    identityOk = expected === null || s === expected;
+    if (identityOk) { try { if (typeof onIdentity === 'function') onIdentity(s); } catch { /* ignore */ } }
+  };
   const scheduleReconnect = () => {
     if (!running || reTimer !== null || sock !== null) return;
     let delay = 1000, t = null;

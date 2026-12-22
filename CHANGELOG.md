@@ -1,3 +1,34 @@
+## 未发布
+
+- **QQ 回复**：按宿主本轮实际接收的 QQ 输入绑定目标；沉默轮结束释放目标，尚未递出的排队消息跟随新会话。重启前未结束的回复不自动重发，避免把新输出发给旧收件人。
+- **换房与叫醒**：携带、常驻、派生笔记和叫醒候选遵守当前重置周期与删除标记；携带包写好后发生重置或删除则停止注入；兑现的承诺不再当作待携带项。
+- **迁移**：参考件、设置、媒体或报告落盘失败不报迁移成功；新迁移记录覆盖前的文件和允许回退的日程字段。回滚失败不报完成，发生中断时保守阻止写账。没有回退记录的历史迁移不自动退回。
+
+- **1.1.0 回归修复（设置 / QQ 桥 / B 站与抖音登录 / ffmpeg / 运行自检 / 反馈通道）**：
+  - **QQ 渠道**：设置页恢复启用、桥 WS 地址、访问令牌、主人 QQ 号、机器人 QQ 号（可选）编辑；令牌用 `<root>/keys/secret.key` 加密写入 `secrets.json`（AES-256-GCM），响应与页面只回「令牌已配置」，不回显明文；旧 `channels.qq` 的非秘密字段作为设置页初值（旧明文令牌不读，保存 QQ 组后才写入 `config.qq` 设置组）。保存后运行时按新配置停旧连接并重连；未填机器人 QQ 号时从桥上报的 `self_id` 自动认领身份并回填 `accountId`（显式填写则严格核对），`ownerId` 多值取第一个。
+  - **QQ 入站唤醒补修（2026-12-22）**：DSH 重启后绑定会话不在线（`ctx.get('agents').get(sid)` 为空）时，入站消息虽已落账但叫醒会被当作 `no-agent` 跳过；现经宿主 `sessionController.commands.resolveAgent` 恢复绑定会话后照常 `followup`，`createQqWaker` 与定时叫醒 `createWakeRuntime` 都支持异步 `getAgent`/`d.agent`（定时叫醒同样经 `hostAgentOf` 恢复不在线的绑定会话）。
+  - **QQ 群回复出站补修（2026-12-22）**：她的 QQ 回复在发送前会被自动入账；之前一律记成主人私聊受众，群回复进入出站跨人检测时账本里已有同一段文本，自己命中自己，导致每条群回复都被换成「这件事我不方便说」。现在按 QQ 回发目标记实际受众（群→`group`、陌生人私聊→`person`、主人→`owner`），群回复不再进入主人私聊对照池；跨人泄露检测的误伤另见下条。
+  - **QQ 群回复跨人误拦补修（2026-12-22）**：跨人对照池改为只收别人私聊递来的内容（`source.kind !== 'her'`），不再把她自己在私聊里说过的话（如重复的自我介绍、常用话）当成私聊秘密；此前私聊里的「来了。大家好，我是云雀，叫我雀雀就行。」与群里的自我介绍共享 6 字窗口，群回复仍会被换成「这件事我不方便说」。别人私聊原文跨人仍拦截。
+  - **第 8 层换房接入运行时（2026-12-22）**：新增 `src/rotationruntime.js`，每轮结束（drain 后）从宿主 `sessionController.projections` 读水位/轮数/自然边界（`contextPressure`、`sessionStats`、`turnBoundary`、`inbox`、`approvalState`），按 `rotationAction` 触发 90% 自然边界、95% 强制、100 轮、轮末 error 与手动换房；经 `ensureTalkSession(forceRotate)` 新建会话、CAS 换绑、归档旧会话（不删除）、写 rotation 事件与携带包/体温层；投影读取带 `AbortSignal`（宿主 `projections(request, signal)` 需要）。修正 `roomwire` 滞回判定改用上次落盘的 armed（使 90% 自然边界可达；回落 ≤40% 由运行时重新武装）。新增 owner-only `POST /perch/api/rotate` 与设置 → 数据「现在换房」按钮（轮中请求等本轮结束再换，轮末事件/手动请求共用同一流程）；路由 42→43、disposer 44→45；新增 `test/rewrite/rotationruntime.test.mjs` 7 条与跨人误拦回归。
+  - **B 站与抖音登录**：接入默认 B 站扫码 HTTP transport（生成二维码、轮询状态与 cookie）与抖音默认可见浏览器登录（CDP 读登录 cookie）；B 站扫码接口返回二维码 SVG 并在设置页显示图片；登录 cookie 加密写入 `secrets.json`，旧 `owner.json` 的 B 站 cookie 作为初始已登录态（只读、不改写、不回显）。
+  - **抖音登录窗口补修（2026-12-22）**：状态检查 `browser.check` 发现已登录 cookie 时不再立即关闭浏览器（设置页打开后自动刷新状态会把刚弹出的浏览器立刻关掉，导致窗口一闪就没了）；旧窗口改为下次点登录时统一关闭。
+  - **ffmpeg 与安装口子**：运行治理自检、`/perch/api/assets-status`、世界媒体统一按插件包根目录 `PLUGIN_ROOT` 查找随包 `bin/<平台>-<架构>/ffmpeg`（修复 `appDir='.'` 找不到的问题）；`package.json.files` 恢复 `install.ps1` 与 `tools/setup-ffmpeg.mjs`，`tools/setup-ffmpeg.mjs` 改用 `src/executor.js` 的 `resolveFfmpeg` 并保持零依赖。
+  - **运行自检与安装入口**：`/perch/api/health` 接真实检查（面板 / QQ 桥 / B 站与抖音登录 / ffmpeg / ASR / 声纹），`/perch/api/restart` 与 `restart-status` 接真实渠道重启和任务状态（显式注入的 healthChecks/restartFn 仍可覆盖）；ASR 准备/取消按钮从宿主 `ctx.get('speechToText')` 取服务，`assets-status` 的 GET/POST 使用同一服务来源。
+  - **反馈通道**：关于与反馈页默认带项目仓库、GitHub issue、QQ 群与 GitHub Star 入口（可用 `config.links` 覆盖），不再因未配置而全部隐藏。
+  - **测试/文档**：新增 `logintransport.test.mjs`（B 站/抖音 transport、secretstore）与 `settingsqq.test.mjs`（设置→QQ 运行时重连、登录 cookie 加密落盘），更新 settings201/settingsapi207/ui011/ui020/wiring206/qqclient；README、README.en、使用指南、常见误读、迁移指南、渠道-换桥同步。
+- **许可清理**：`LICENSE` 只保留本项目（bychance6600）的 MIT 版权行；`NOTICE.md` 保留旧线 `lib/` 留档、`lib/vendor/uqr.mjs` 与 `src/vendor/uqr.mjs`（uqr@0.1.2，Anthony Fu，MIT）声明；`docs/从哪来.md`、`docs/常见误读.md` 同步。
+- **数据页去掉直接改写口子**：移除「别名确认」「记录更正」UI 与 `/perch/api/owner-alias`、`/perch/api/owner-amend` 两个写入路由（路由 44→42、disposer 46→44）；她的记录只能由她自己落账。
+- **旧判断复核只认她本人**：只列、只送「跟她说话」的绑定会话；她本人在绑定会话里用 `perch_remember` 写引用旧判断出处的 `judgment` 时工具自动带 `legacy-review:self` 标记，别的会话代写会被拒绝；复核进度只统计带该标记的本人 `judgment` 的 `refs`。设置 → 数据新增「旧判断复核」自动续批（每轮最多 3 页，无进展/失败/停止即停，不重复发同一 `offset`）。自动续批这一轮的提示词、她的汇报和宿主工具读取不自动入账，只留她自己的 `judgment`；平时普通聊天照常入账。README、使用指南、迁移指南、常见误读同步为绑定会话口径。
+  - **换房记忆接续与体检接线补修（2026-12-22）**：换房成功后写携带包/体温层/L0/居民快照到 `rooms/continuity/`，新会话首轮经 dynamic context `perch:continuity` 注入「换房带来的记忆」，轮末消费清空（失败不写、不重复注入）；QQ `主人 QQ 号` 支持多个号（逗号/空白/分号/数组），入站准入、唤醒、回发与 `qqConfig` 全链路按主人名单处理，第二主人号私聊按 owner 准入并回到实际来信号。表情库工具改读真实 `media/stickers/index.json`，接受 canonical `capabilities.stickers`（兼容旧 `sticker`），使用后更新 `lastUsedAt/usedCount`；表情导入路由单独放宽到约 7MB 请求体（5MB 原图 base64），其余 owner 路由保持 64KB。诊断导出未注入 writer 时默认写 `<root>/diagnostics/perch-diagnostic-*.json`（脱敏、0600 原子写），无 root 才报 io。lifecycle 的 ownerId 改为每次操作动态解析并默认回退 `owner`。`schedule_*` 工具守卫纳入 `SCHEDULE_TOOLS` 与 `capabilities.schedule` 一致；自有工具执行前走 `ownToolVerdict`（`perch_look` 在 `web=false` 时拒）；真实 QQ 回复轮从 waker 推 `activeConversation`，群白名单/参与度生效，主动回合按账本计算冷却/静默时段/群日配额（正常回复轮不因冷却被卡）。
+  - **测试/文档（本轮）**：新增 `rotationcontinuity.test.mjs`（换房记忆包与首轮注入/轮末消费）、`multiowner.test.mjs`（多主人号准入与回发）、`feedbackwiring.test.mjs`（表情库/导入上限/诊断默认写盘/工具守卫与 ownToolVerdict）；更新 settingsapi207 的表情导入超限断言到新 7MB 上限。
+- **体检剩余项补修（2026-12-22）**：
+  - **contactgate 接线**：QQ notice 的被禁言/解禁/被踢在入站时写成 `contact-stop-requested` / `contact-resumed` 账本事件（muted / kicked 原因），`contactRecordsOf` 再从账本派生 `contact` 记录交给 `perch_say` 的 `canContact` 主动联系闸；硬停不被后续 resume 解开，被动回应仍允许。
+  - **晚间总结**：`schedulehost.tickWake` 读取 `day.eveningSummary`——开启时在窗口最后一分钟给一次晚间总结领取（占当天额度，同受 already-claimed / daily-limit / min-gap / busy / owner-active 约束）；关闭时不触发。`waitHostReviewIdle` 改为经 `hostAgentOf`（含 `resolveAgent`）离线恢复会话后再等空闲。
+  - **换房输入与账本**：`rotationInputsFromRoot` 从上次 `rooms/residents.json`、`derived/room-split` 笔记/成本与账本里的承诺/风格样本组装 `l0Items/residentPool/derivedNotes/costs`，`rotationRuntime.rotationExtra` 合并显式 `config.rotation`（显式优先）并传给 `ensure`；换房 `rotation-started/completed/failed` 在提供 `ledgerFile` 时同时追加进账本；`ensureTalkSession` 恢复过期 provisioning/retiring；旧会话晚到消息走 `lateAppend` 镜像进 scope 收件箱并带 `late` 标记补账；`buildRoomDebug` 摘要落 `rooms/debug/<sid>.json`；换房后对新/复用 agent 重新 `restrict`。
+  - **表情库与低危项**：已有表情目录挂载时先 `rebuildStickerLibrary`（缺索引）再 `pruneStickerLibrary`（30 天/300 上限）；QQ 入站 `image` 段异步按来源 scope 收进表情库（≤5MB，失败不影响入站）。`perch_hear` 的 `worldEnabled=false` 只拦 url 不拦本地 workspace 文件；`ownerDmHandler` 的 `now` 改传 `opts`；主动看世界 `collectWorld` 在 `web=false` 时不采集；`schedule_*` 守卫与 `ownToolVerdict` 运行时生效（`perch_look` web 关闭时拒）。匿名只读路由（entry/host-compat/qq-status）与缺设置时陌生人私聊 fail-closed 保持既有契约。
+  - **测试**：新增 `remainder-wiring.test.mjs`（notice→contactgate、晚间总结、换房输入与账本事件/调试快照、入站表情收库与启动 prune、离线等空闲）；更新 worldsettings 本地音频用例。
+- **验证**：`node tools/test-rewrite.mjs` 2185 条（2184 过 / 0 红 / 1 skip，2026-12-22 补修后实测）；全量 `node --test` 4012 条（4009 过 / 1 红为既有 Windows 符号链接权限环境项 / 2 skip）；`release-check --strict` 15 PASS / 0 FAIL。真实 `~/.dsh-perch` 只读核对：旧判断 2929 条，带本人标记的复核进度为 0（旧 179 条无标记不计），未写真实账本。
+
 ## 1.1.0（2026-12-22）
 
 - **旧判断重新判断入口**：`perch_recall(kind=legacy)` 新增 `category` / `offset` 只读分页并返回 `total` / `nextOffset`；旧判断按原始 `since` 从早到晚排序，条目显示旧版判断时间和「旧版曾取代的原话」。只读迁移时的静态 `memory/legacy-view.json`，翻页不写账，也不会把新判断再次纳入；认不认、怎么改写由她自己用 `perch_remember(kind=judgment, ...)` 落账，系统不自动认领。

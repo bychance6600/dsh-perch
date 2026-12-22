@@ -92,11 +92,15 @@ test('入站：message/notice→统一事件；isSelf；meta 内部消费 accoun
   assert.deepEqual([t.events.length, t.client.status().accountOnline, t.client.status().identityMatch, t.client.status().canSend], [n, true, true, true]);
   t.client.stop();
 });
-test('身份：expectedAccountId 缺省 fail-closed；meta self_id 与 get_login_info 校验；不符 false', async () => {
+test('身份：expectedAccountId 缺省时从桥上报自动认领（未上报前 false）；显式 expected 严格校验；不符 false', async () => {
   const a = started();
+  assert.deepEqual([a.client.status().accountOnline, a.client.status().identityMatch], [false, false]);
   a.ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
-  assert.deepEqual([a.client.status().accountOnline, a.client.status().identityMatch, a.client.status().canSend], [true, false, false]);
+  assert.deepEqual([a.client.status().accountOnline, a.client.status().identityMatch, a.client.status().canSend], [true, true, true]);
   a.client.stop();
+  let learned = []; const auto = started({ onIdentity: (id) => learned.push(id) });
+  auto.ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
+  assert.deepEqual(learned, ['999']); auto.client.stop();
   const t = started({ expectedAccountId: '999' }); const ws = t.ws;
   assert.deepEqual([t.client.status().accountOnline, t.client.status().identityMatch], [false, false]);
   ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 1000 });

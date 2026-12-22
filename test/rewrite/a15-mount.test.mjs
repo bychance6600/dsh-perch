@@ -46,18 +46,22 @@ function fakeIntervals(t) {
 }
 
 /** 真实 apply 挂载。时钟钉在默认策略当天第 0 槽（config.timeZone=Asia/Shanghai → 偏移 480），rooms 绑定她的会话，ctx.get('agents') 给假 agent。 */
-async function mount(t, { withFactory = true, factoryOnCtx = false } = {}) {
+async function mount(t, { withFactory = true, factoryOnCtx = false, offline = false } = {}) {
   const clock = fakeIntervals(t);
   const dir = tmpDir(t), file = join(dir, 'events.jsonl');
   const bound = await createRoomStore({ root: dir }).bind('perch-main', SID, 1);
   assert.equal(bound.ok, true, '合成 rooms 绑定成功');
   const agent = fakeAgent();
-  const registered = [], disposers = [], agentQueries = [];
+  const registered = [], disposers = [], agentQueries = [], resolved = [];
   const ctx = {
     webServer: { register() { return off; } },
     tools: { register(tool) { registered.push(tool); return off; }, guard() { return off; }, restrict() { return off; } },
     effect(fn, name) { const d = fn(); if (typeof d === 'function') disposers.push({ d, name }); return d; },
-    get(name) { if (name === 'agents') return { get(id) { agentQueries.push(id); return id === SID ? agent : null; } }; return undefined; },
+    get(name) {
+      if (name === 'agents') return { get(id) { agentQueries.push(id); return !offline && id === SID ? agent : null; } };
+      if (offline && name === 'sessionController') return { commands: { async resolveAgent(sid) { resolved.push(sid); return agent; } } };
+      return undefined;
+    },
   };
   const cfg = { ledgerFile: file, instanceId: INST, timeZone: 'Asia/Shanghai' };
   const factory = (input) => ({ id: 'msg-1', role: 'user', ...input });
@@ -69,7 +73,7 @@ async function mount(t, { withFactory = true, factoryOnCtx = false } = {}) {
   t.after(() => { Date.now = realNow; });
   apply(ctx, cfg);
   return {
-    dir, file, agent, ctx, cfg, clock, registered, disposers, agentQueries,
+    dir, file, agent, ctx, cfg, clock, registered, disposers, agentQueries, resolved,
     dispose() { for (const { d } of disposers.splice(0)) { try { d(); } catch { /* 清理不抛 */ } } },
   };
 }
@@ -131,6 +135,17 @@ test('A15 挂载行为：宿主没暴露 createUserMessage（rc.4 真机）→ �
   assert.equal(createFallbackUserMessage(null), null);
   h.dispose();
   assert.deepEqual(h.clock.cleared, [timer.id]);
+});
+
+test('A15 挂载行为：绑定会话不在线 → 定时叫醒经 sessionController.commands.resolveAgent 恢复后再 followup', async (t) => {
+  const h = await mount(t, { offline: true });
+  const [timer] = [...h.clock.byId.values()];
+  timer.fn();
+  await flush();
+  assert.ok(h.resolved.length >= 1 && h.resolved.every((id) => id === SID), '在线表查不到时调用宿主 resolveAgent 恢复绑定会话');
+  assert.equal(h.agent.calls.length, 1, '恢复后的 agent 照常 followup');
+  assert.equal(h.agent.calls[0].source.kind, 'perch-wake');
+  h.dispose();
 });
 
 test('A15 挂载行为：宿主把 createUserMessage 放在 ctx 上也能拿到（显式注入，不是硬造）', async (t) => {

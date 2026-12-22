@@ -140,7 +140,7 @@ export function createWakeRuntime(deps = {}) {
       // 2) 宿主接口与她的 agent 就绪性（缺消息工厂 / agent 不在线 → 不领取，不浪费今天的次数）。
       if (!isFn(d.agent) || !isFn(d.createUserMessage)) return done({ ok: true, action: 'skip', why: 'host-unavailable' });
       let agent;
-      try { agent = d.agent(); } catch { agent = null; }
+      try { agent = d.agent(); if (agent && typeof agent.then === 'function') agent = await agent; } catch { agent = null; }
       if (!agent || typeof agent !== 'object' || !isFn(agent.followup) || !isFn(agent.whenIdle)) return done({ ok: true, action: 'skip', why: 'no-agent' });
 
       const dm = localDayMinute(now, tz);
@@ -195,7 +195,7 @@ export function createWakeRuntime(deps = {}) {
       }
       // S4 BLOCK 修复：取世界后重新取 agent（可能已掉线/切换）；取不到或接口不全按 busy 处理 → 走 abandoned，不向过期 agent 发 followup。
       let agentNow = null;
-      try { agentNow = d.agent(); } catch { agentNow = null; }
+      try { agentNow = d.agent(); if (agentNow && typeof agentNow.then === 'function') agentNow = await agentNow; } catch { agentNow = null; }
       const agentReady = !!agentNow && typeof agentNow === 'object' && isFn(agentNow.followup) && isFn(agentNow.whenIdle);
       let busyNow = true;
       if (agentReady) { try { busyNow = agentNow.status !== 'idle'; } catch { busyNow = true; } }

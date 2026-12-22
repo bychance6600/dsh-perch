@@ -19,7 +19,10 @@ const GUEST = { authenticated: true, viewer: 'guest', instanceId: 'g1' }, UNAUTH
 const OWNER = { authenticated: true, viewer: 'owner', instanceId: 'o1' };
 function host(config = {}, speechService = null) {
   const routes = [], ctx = { webServer: { register(r) { routes.push(r); return () => {}; } }, effect(fn) { fn(); }, get: (name) => name === 'speechToText' ? speechService : null };
-  apply(ctx, config);
+  // 未给根时用临时隔离根，避免 mount 的 clean-install provision 落到真实 ~/.dsh-perch。
+  const hasRoot = config && typeof config === 'object' && (config.settingsRoot || config.root || config.ledgerFile || config.workspaceRoot);
+  const cfg = hasRoot ? config : { ...config, settingsRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'set207-host-')) };
+  apply(ctx, cfg);
   return { routes, m: Object.fromEntries(routes.map((r) => [r.path, r])) };
 }
 test('loginmanager：缺 transport not-configured；B站脱敏+status poll+cookie 仅闭包/onCookie；抖音；transport 抛', async () => {
@@ -57,6 +60,11 @@ test('loginmanager：缺 transport not-configured；B站脱敏+status poll+cooki
   await badPoll.biliBegin(); const ps = await badPoll.biliStatus(); assert.deepEqual(ps, { ok: true, state: 'failed', loggedIn: false }); noLeak(ps, 'POLL_RAW');
   const thr = createLoginManager({ biliRequest: async (r) => (r.op === 'qr.start' ? { ok: true, key: 'k', url: 'https://qr.example/a' } : { ok: true, state: 'success', cookie: 'C' }), onCookie: () => { throw new Error('cb'); } });
   await thr.biliBegin(); assert.deepEqual(await thr.biliStatus(), { ok: true, state: 'success', loggedIn: true });
+  const saved = createLoginManager({ saved: { bilibili: 'SESSDATA=SAVED', douyin: 'sessionid=SAVED' } });
+  assert.deepEqual(saved.status(), { ok: true, bilibili: { state: 'idle', loggedIn: true }, douyin: { loggedIn: true } });
+  assert.deepEqual(await saved.biliStatus(), { ok: true, state: 'idle', loggedIn: true });
+  assert.deepEqual(await saved.douyinStatus(), { ok: true, loggedIn: true });
+  assert.equal(saved.biliCookie(), 'SESSDATA=SAVED'); assert.equal(saved.douyinCookie(), 'sessionid=SAVED');
 });
 test('stickers：import 严校验/scope、list 无路径、delete 删文件+索引、越界不删、io', (t) => {
   const root = tmp(t), conf = { settingsRoot: root }, base = { mime: 'image/png', label: '猫', caption: '一张', scope: 'owner' };
@@ -175,7 +183,7 @@ const NEW_ROUTES = [
 ];
 test('路由：34 条；8 条 owner only 401/403、405+Allow、no-store；登录/表情/资产全链路无凭据无路径', async (t) => {
   const dir = tmp(t), { routes, m } = host({ settingsRoot: dir });
-  assert.equal(routes.length, 44);
+  assert.equal(routes.length, 43);
   for (const [p, allow, good, bad] of NEW_ROUTES) {
     const rt = m[p]; assert.ok(rt && rt.kind === 'exact' && rt.path === p, p);
     const g = await call(rt, good, undefined, GUEST);
@@ -185,13 +193,14 @@ test('路由：34 条；8 条 owner only 401/403、405+Allow、no-store；登录
     const w = await call(rt, bad, bad === 'POST' ? {} : undefined);
     assert.deepEqual([w.s, w.h.allow, w.h['cache-control']], [405, allow, 'no-store'], p);
   }
-  const nc = await call(m['/perch/api/login/bilibili/begin'], 'POST'); assert.deepEqual([nc.s, nc.j.why, (await call(m['/perch/api/login/douyin/open'], 'POST')).s], [400, 'not-configured', 400]);
+  const hm = host({ settingsRoot: dir, fetchImpl: async () => { throw new Error('offline'); }, douyinBrowserPath: path.join(dir, 'no-such-browser.exe') });
+  assert.deepEqual([(await call(hm.m['/perch/api/login/bilibili/begin'], 'POST')).s, (await call(hm.m['/perch/api/login/douyin/open'], 'POST')).s], [500, 500]);
   const calls = [];
   const biliRequest = async (r) => { calls.push(r.op); return r.op === 'qr.start' ? { ok: true, key: 'KEY1', url: 'https://qr.example/login?token=SECRET_TOKEN&x=1' } : { ok: true, state: 'pending' }; };
   const douyinRequest = async (r) => { calls.push(r.op); return { ok: true }; };
   const h = host({ settingsRoot: dir, biliRequest, douyinRequest });
   const begin = await call(h.m['/perch/api/login/bilibili/begin'], 'POST');
-  assert.equal(begin.s, 200); assert.deepEqual(begin.j, { ok: true, state: 'pending', url: 'https://qr.example/login?token=***&x=1', key: 'KEY1' });
+  assert.equal(begin.s, 200); assert.deepEqual({ ...begin.j, svg: undefined }, { ok: true, state: 'pending', url: 'https://qr.example/login?token=***&x=1', key: 'KEY1', svg: undefined }); assert.ok(typeof begin.j.svg === 'string' && begin.j.svg.startsWith('<svg'));
   noLeak(begin, 'SECRET_TOKEN', 'cookie');
   const st = await call(h.m['/perch/api/login/status'], 'GET');
   assert.equal(st.s, 200); assert.deepEqual(st.j, { ok: true, bilibili: { state: 'pending', loggedIn: false }, douyin: { loggedIn: false } });
@@ -223,7 +232,7 @@ test('路由：34 条；8 条 owner only 401/403、405+Allow、no-store；登录
   noLeak(ls, dir, 'relPath', 'media', 'path');
   assert.equal((await call(h.m[I], 'POST', { ...good, scope: 'bogus' })).s, 400);
   assert.equal((await call(h.m[I], 'POST', { ...good, bytesBase64: 'not base64!!' })).s, 400);
-  assert.equal((await call(h.m[I], 'POST', { ...good, bytesBase64: 'x'.repeat(70000) })).s, 413);
+  assert.equal((await call(h.m[I], 'POST', { ...good, bytesBase64: 'A'.repeat(8 * 1024 * 1024) })).s, 413);
   assert.equal((await call(h.m[D], 'POST', {})).s, 400);
   assert.equal((await call(h.m[D], 'POST', { id: 'nope' })).s, 404);
   assert.deepEqual((await call(h.m[D], 'POST', { id: imp.j.sticker.id })).j, { ok: true, removed: true });

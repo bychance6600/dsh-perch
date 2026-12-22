@@ -148,8 +148,13 @@ export function tickWake(input) {
     try { restDay = signals.isRestDay === true; } catch { restDay = false; }
     if (restDay) return skip('rest-day');
     if (p.wakesPerDay === 0) return skip('daily-limit');
-    const index = plan.slots.indexOf(minute);
-    if (index < 0) return skip('not-scheduled');
+    let index = plan.slots.indexOf(minute);
+    let evening = false;
+    if (index < 0) {
+      // 晚间总结：开启时在窗口最后一分钟（end-1）给一次机会，占当天额度、同受 already-claimed/daily-limit/min-gap/busy/owner-active 闸门。
+      if (p.eveningSummary === true && minute === p.window.end - 1 && p.wakesPerDay > 0) { index = plan.slots.length; evening = true; }
+      else return skip('not-scheduled');
+    }
     const claimId = claimIdOf(date, index, instanceId);
     for (const e of events) { try { if (isObj(e) && e.id === claimId) return skip('already-claimed'); } catch { /* 跳过坏项 */ } }
     if (countWakesToday(events, { date, instanceId }) >= p.wakesPerDay) return skip('daily-limit');
@@ -162,7 +167,7 @@ export function tickWake(input) {
     if (typeof active === 'number' && Number.isFinite(active) && active >= 0 && active < p.ownerActiveWindowMin) return skip('owner-active');
     const event = wakeOpportunityEvent({ date, index, instanceId, slotMinute: minute, ts: nowMs });
     if (!event) return badTick();
-    return { ok: true, action: 'claim', why: 'due', slotIndex: index, claim: { id: claimId, event } };
+    return { ok: true, action: 'claim', why: evening ? 'evening-summary' : 'due', slotIndex: index, claim: { id: claimId, event } };
   } catch { return badTick(); }
 }
 /** 取世界后、followup 前复查：忙 / 主人在活动 → proceed:false（已领取算一次）。 */

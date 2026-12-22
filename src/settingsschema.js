@@ -1,6 +1,6 @@
 /** 集成层 · 设置 schema（core-201）：八组冻结定义、读取归一、全量校验更新；纯函数、永不抛、不吐 secret 明文。 */
 const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
-const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/; const LEVELS = Object.freeze(['quiet', 'balanced', 'lively']);
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/; const WS_URL = /^wss?:\/\/\S+$/; const LEVELS = Object.freeze(['quiet', 'balanced', 'lively']);
 const clone = (v) => (Array.isArray(v) ? v.map(clone) : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)])) : v);
 const freezeDeep = (v) => (Array.isArray(v) ? Object.freeze(v.map(freezeDeep)) : isObj(v) ? Object.freeze(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, freezeDeep(x)]))) : v);
 const F = (key, label, type, def, opt = {}) => Object.freeze({ key, label, type, default: freezeDeep(def), ...opt });
@@ -20,8 +20,7 @@ export const SETTINGS_GROUPS = Object.freeze([
     F('worldEnabled', '上网总闸', 'bool', true), F('windowStart', '上网时段开始', 'hhmm', '08:00'), F('windowEnd', '上网时段结束', 'hhmm', '23:00'), F('dailyQuota', '每天刷几次（合并）', 'int', 6, { min: 0, max: 6 }),
     F('blacklistKeywords', '黑名单关键词', 'stringList', []), F('blacklistUploaders', '黑名单 UP 主', 'stringList', []), F('shortVideoSeconds', '太短筛选（秒）', 'int', 60, { min: 60, max: 60, fixed: true }),
   ]),
-  // QQ 桥地址/令牌/开关只由宿主插件 config.qq 管理；设置里不再保留第二套死字段（QQ 组仅显示连接状态）。
-  G('qq', 'QQ 渠道', []),
+  G('qq', 'QQ 渠道', [F('enabled', '启用 QQ 桥', 'bool', false), F('bridgeUrl', '桥 WS 地址', 'string', ''), F('accessToken', '令牌', 'string', '', { secret: true }), F('ownerId', '主人 QQ 号', 'string', ''), F('accountId', '机器人 QQ 号（可选，留空按桥上报）', 'string', ''), F('tokenConfigured', '令牌已配置', 'bool', false, { readOnly: true })]),
   G('stickers', '表情库', [F('libraryLimit', '库上限', 'int', 300, { min: 300, max: 300, fixed: true }), F('idleDays', '闲置淘汰天数', 'int', 30, { min: 30, max: 30, fixed: true })]),
   G('data', '数据', []),
   G('assets', '运行资产', []),
@@ -33,7 +32,7 @@ function validate(f, v) {
   if (f.type === 'int') return Number.isInteger(v) && v >= f.min && v <= f.max ? { ok: true, value: v } : { ok: false };
   if (f.type === 'bool') return typeof v === 'boolean' ? { ok: true, value: v } : { ok: false };
   if (f.type === 'hhmm') return typeof v === 'string' && HHMM.test(v) ? { ok: true, value: v } : { ok: false };
-  if (f.type === 'string') return typeof v === 'string' && v.length <= 256 ? { ok: true, value: v } : { ok: false };
+  if (f.type === 'string') return typeof v === 'string' && v.length <= 256 && !(f.key === 'bridgeUrl' && v !== '' && !WS_URL.test(v)) ? { ok: true, value: v } : { ok: false };
   if (f.type === 'stringList') {
     if (!Array.isArray(v) || v.length > 100) return { ok: false };
     const out = [];
@@ -66,6 +65,7 @@ export function readSettings(values) {
     for (const g of SETTINGS_GROUPS) {
       const gs = isObj(src[g.id]) ? src[g.id] : {}; const go = {};
       for (const f of g.fields) {
+        if (f.secret) { if (g.id === 'qq' && typeof gs[f.key] === 'string' && gs[f.key].trim() !== '') hasToken = true; continue; }
         const r = validate(f, gs[f.key]); go[f.key] = r.ok ? r.value : clone(f.default);
       }
       out[g.id] = go;

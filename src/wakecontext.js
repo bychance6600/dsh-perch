@@ -4,6 +4,7 @@
  */
 import { willState, openWills } from './will.js';
 import { openItems } from './relation.js';
+import { memoryView } from './epochview.js';
 import { classifyIntake } from './intake.js';
 import { classifyOutput } from './outgate.js';
 import { NUDGE_PATTERNS } from './ownturn.js';
@@ -45,7 +46,7 @@ export function buildWakeContextInput(input = {}) {
   try {
     const o = isObj(input) ? input : {};
     const events = o.events, nowMs = o.nowMs;
-    const list = Array.isArray(events) ? events.filter(isObj) : [];
+    const list = memoryView(events).visible.filter(isObj);
     const now = Number.isFinite(nowMs) ? new Date(nowMs) : undefined;
     const st = willState(list, now ? { now } : {});
     const seen = new Set();
@@ -87,7 +88,7 @@ export function buildSituationText(input = {}) {
     const selected = o.selected, events = o.events;
     if (!Array.isArray(selected) || selected.length === 0) return undefined;
     const byId = new Map();
-    for (const e of Array.isArray(events) ? events : []) if (isObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);
+    for (const e of memoryView(events).visible) if (isObj(e) && typeof e.id === 'string' && !byId.has(e.id)) byId.set(e.id, e);
     const lines = [];
     for (const s of selected) {
       if (!isObj(s) || typeof s.ref !== 'string') continue;

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import { join, resolve, dirname, relative, sep, isAbsolute, basename } from 'node:path';
 import { createHash } from 'node:crypto';
-import { collectSticker, evictStickers, visibilityForScope } from './stickers.js';
+import { collectSticker, evictStickers, visibilityForScope, useSticker } from './stickers.js';
 export const STICKER_BYTES_MAX = 5 * 1024 * 1024;
 export const STICKER_INDEX_VERSION = 1;
 const pickFs = (v) => (v && typeof v === 'object' ? v : fs);
@@ -193,5 +193,21 @@ export function pruneStickerLibrary(opts = {}) {
     dropEvicted(f, root, ev.evicted);
     writeIndex(f, root, ev.library);
     return { ok: true, library: ev.library, evicted: ev.evicted };
+  } catch (e) { return BAD(isOutside(e) ? 'outside-media' : 'io'); }
+}
+
+/** 记录一次使用：lastUsedAt=now、usedCount+1 并原子写回索引（越界/坏参/io 不抛）。 */
+export function markStickerUsed(opts = {}) {
+  try {
+    const o = opts && typeof opts === 'object' ? opts : {}, f = pickFs(o.fsImpl), root = o.root, id = o.id;
+    if (typeof root !== 'string' || root.trim() === '' || typeof id !== 'string' || id.trim() === '') return BAD('bad-args');
+    if (!guardPath(f, root, stickerLibPath(root))) return BAD('outside-media');
+    const rawNow = o.now !== undefined ? o.now : Date.now();
+    const nowMs = rawNow instanceof Date ? rawNow.getTime() : typeof rawNow === 'number' ? rawNow : NaN;
+    if (!Number.isFinite(nowMs)) return BAD('bad-args');
+    const r = useSticker(loadStickerLibrary({ root, fsImpl: f }), id, nowMs);
+    if (!r || r.ok !== true) return BAD(r && typeof r.why === 'string' ? r.why : 'bad-input');
+    writeIndex(f, root, r.library);
+    return { ok: true, sticker: r.sticker };
   } catch (e) { return BAD(isOutside(e) ? 'outside-media' : 'io'); }
 }

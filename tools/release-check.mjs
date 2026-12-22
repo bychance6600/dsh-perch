@@ -72,10 +72,11 @@ if (Array.isArray(bundled) ? bundled.length : bundled) fail('deps.bundled', 'bun
 // ───────────────────────── 2. 发布面（files / 入口） ─────────────────────────
 const files = Array.isArray(pkg.files) ? pkg.files.map(normEntry) : [];
 if (!files.length) fail('files.list', 'package.json.files 缺失或为空');
+const ALLOWED_INSTALL = new Set(['install.ps1', 'tools/setup-ffmpeg.mjs']);
 const LEGACY_RE = /^(lib|tools|packages|test|docs|samples|\.github|node_modules)(\/|$)/;
-const legacy = files.filter((f) => LEGACY_RE.test(f));
+const legacy = files.filter((f) => !ALLOWED_INSTALL.has(f) && LEGACY_RE.test(f));
 if (legacy.length) fail('files.legacy', 'files 仍带旧目录/内部目录：' + legacy.join('、'));
-else pass('files.legacy', 'files 不含旧 lib / tools / packages / test / docs / samples 等目录');
+else pass('files.legacy', 'files 不含旧 lib / tools / packages / test / docs / samples 等目录（安装入口 install.ps1 / tools/setup-ffmpeg.mjs 除外）');
 const REQUIRED_ENTRIES = ['plugin', 'src', 'media', 'cordis.patch.yml', 'README.md', 'README.en.md', 'CHANGELOG.md', 'NOTICE.md', 'LICENSE'];
 const missingEntries = REQUIRED_ENTRIES.filter((e) => !files.includes(e));
 if (missingEntries.length) fail('files.required', 'files 缺少：' + missingEntries.join('、'));
@@ -212,13 +213,13 @@ if (!packData) {
   if (dups.length) fail('pack.dups', '清单里有重复路径：' + [...new Set(dups)].join('、')); else pass('pack.dups', '清单无重复路径');
   const FORBIDDEN = [
     [/^(lib|tools|packages|test|docs|samples|\.github|node_modules)(\/|$)/, '旧实现/工具链/测试/内部目录'],
-    [/^(AGENTS\.md|install\.ps1|CLA\.md|CONTRIBUTING\.md|index\.html|screenshots\.json|\.npmignore|\.gitignore|\.gitattributes)$/, '内部/仓库级文件'],
+    [/^(AGENTS\.md|CLA\.md|CONTRIBUTING\.md|index\.html|screenshots\.json|\.npmignore|\.gitignore|\.gitattributes)$/, '内部/仓库级文件'],
     [/(^|\/)(owner\.json|config\.json|\.dev|\.tmp-plugins\.json|HANDOFF\.md|Thumbs\.db|desktop\.ini)$/, '本机状态/系统文件'],
     [/\.(log|out|err|tgz|tar\.gz|tmp)$/, '日志/打包残留'],
     [/(^|\/)(probe-.*\.mjs|peek-sessions\.mjs|probe-.*\.out\.txt)$/, '本机调试脚本'],
     [/(^|\/)\.DS_Store$/, '系统垃圾文件'],
   ];
-  const forbidden = paths.filter((p) => FORBIDDEN.some(([re]) => re.test(p)));
+  const forbidden = paths.filter((p) => !ALLOWED_INSTALL.has(p) && FORBIDDEN.some(([re]) => re.test(p)));
   if (forbidden.length) fail('pack.forbidden', `包里混入不该发的文件 ${forbidden.length} 个：` + forbidden.slice(0, 20).join('、') + (forbidden.length > 20 ? ' …' : ''));
   else pass('pack.forbidden', '包内无旧 lib/tools/packages/test/docs/内部文档/本地脚本/残留文件');
   const REQUIRED_PACK = ['package.json', 'plugin/index.js', 'plugin/client.js', 'cordis.patch.yml', 'README.md', 'README.en.md', 'CHANGELOG.md', 'LICENSE', 'NOTICE.md'];

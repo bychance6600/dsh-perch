@@ -165,11 +165,11 @@ export async function perchHear(args, deps) {
     if (!a) return bad();
     const d = readDeps(deps);
     if (!d) return internal();
-    // 世界总闸关闭（world settings）：听声音一律拒绝，不下音频、不解码、不转写、不写 see。
-    if (d.worldEnabled === false) return denied('现在不上网');
     const hasUrl = a.url !== undefined && a.url !== null;
     const hasPath = a.path !== undefined && a.path !== null;
     if (hasUrl === hasPath) return bad('path 和 url 必须恰好给一个');
+    // 世界总闸关闭（world settings）：只拦联网拉取（url）；本地 workspace 文件不受「上网」总闸影响。
+    if (hasUrl && d.worldEnabled === false) return denied('现在不上网');
     const minutes = a.max_minutes === undefined ? HEAR_MINUTES_MAX : a.max_minutes;
     if (!intIn(minutes, 1, HEAR_MINUTES_MAX)) return bad('max_minutes 必须是 1–10 的整数');
     const capMinutes = Math.min(minutes, HEAR_MINUTES_MAX);
