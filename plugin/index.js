@@ -35,7 +35,8 @@ import { buildWakeContextInput, buildSituationText, buildWorldSituation } from '
 import { createWakeRuntime, createFallbackUserMessage, deliverOwnTurnMessage, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
 import { buildOwnTurnContent } from '../src/ownturn.js';
 import { buildLookEvents, ingestLookSeen } from '../src/lookintake.js';
-import { filterRoamItems, normalizeItem, dedupeSeen } from '../src/sourcepolicy.js';
+import { filterRoamItems, normalizeItem, dedupeSeen, windowAllowsAt } from '../src/sourcepolicy.js';
+import { speechOutcomeOfDelivery } from '../src/adaptercontract.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
 import { readSettingsStore, writeSettingsStore, settingsFile } from '../src/settingsstore.js';
@@ -670,7 +671,7 @@ function qqConfig(config, opts = {}) {
 
 /** core-235 G0（A10，2026-12-20 裁决）：QQ 入站策略由哪来。真实真机 config 带 settingsRoot → 读 <root>/config.json 的 speech；
  * 无 settingsRoot 才看内存 config.settings.speech。读不到/文件缺失/坏 JSON/读异常/settings 或 speech 结构坏 → null（安全默认 drop）。
- * settings 有效时 strangerPrivate 按 settingsschema 归一化（复用 readSettings）：缺省/undefined/坏值 → 默认 true，显式 false 才 drop
+ * settings 有效时 strangerPrivate 按 settingsschema 归一化（复用 readSettings）：缺省/undefined/坏值 → 默认 false（完全不认识的陌生私聊不理），显式 true 才放行
  * ——与设置页显示一致。其它字段（groupWhitelist/groupLevels/sisterIds）原样返回，映射不变。不回传 secret；不放宽 qqConfig。 */
 function settingsSpeechOf(c) {
   try {
@@ -715,7 +716,7 @@ export function speechPolicyFromSettings(settings) {
 /** core-235 G0（A10）：settings.speech → createQqInboundHandler 的 deps 字段（纯读取、每次入站现算，保存设置后即生效）。
  * groupWhitelist 是唯一群准入名单：每个白名单群 → groupAccess[gid]={access,level}（quiet=只应 @ → mention-only；
  * balanced/lively → active；level 缺省/非法回落 balanced）；非白名单群即使 groupLevels 有值也不放行。
- * sisterIds → sisterIds；strangerPrivate 经 settingsSpeechOf 按 schema 归一（缺省 true、显式 false 才 drop）。
+ * sisterIds → sisterIds；strangerPrivate 经 settingsSpeechOf 按 schema 归一（缺省 false、显式 true 才放行陌生私聊）。
  * config 顶层显式同名字段（allowStrangerPrivate/sisterIds/groupAccess）优先于设置映射；allowedPersons/ownAccountIds/groupPolicy/ownerId
  * 无设置对应项，仍原样取 config 顶层（qq.ownerId 兜底）；占位 ownerId 仍是 other/drop 口径，不做真假 QQ 号校验或改写。 */
 export function qqInboundPolicy(config) {
@@ -810,6 +811,85 @@ function appendHotRecords(ledger, view, writtenRecords) {
   return wrote;
 }
 
+/** G09：当前是否在她的醒着时段（day.windowStart/windowEnd，缺省/坏值回落默认 08:00–23:00）。 */
+function awakeNowOfSettings(config) {
+  try {
+    const cur = currentSettingsOf(config);
+    const settings = cur && cur.ok === true ? cur.settings : readSettings({}).settings;
+    const win = schedulePolicyFromSettings(settings).window;
+    if (!win || !Number.isInteger(win.start) || !Number.isInteger(win.end)) return true;
+    const nd = new Date();
+    return windowAllowsAt('home', nd.getHours() * 60 + nd.getMinutes(), { startMin: win.start, endMin: win.end });
+  } catch { return true; }
+}
+function autoReplyStatusOf(res) {
+  try {
+    if (!res || typeof res !== 'object') return 'unknown';
+    if (res.selfLoop === true) return 'unknown';
+    if (res.status === 'sent' || res.status === 'failed' || res.status === 'unknown') return res.status;
+    if (res.ok === false) return 'failed';
+    if (res.ok === true) return res.confirmed === true ? 'sent' : 'unknown';
+    return 'unknown';
+  } catch { return 'unknown'; }
+}
+/** G09：QQ 自动回复也写投递账（speech-intent / delivery-attempt / delivery-result，tag auto-reply），
+ *  记录对象优先认领原来的入站 recordId，每次实际发送生成一对唯一 toolUseId（重试各自结算）。永不抛。 */
+export function autoReplyDeliveryRecorder(file, now = () => new Date()) {
+  const latest = new Map();
+  const stamp = () => {
+    try {
+      const v = typeof now === 'function' ? now() : new Date();
+      const d = v instanceof Date ? v : new Date(v);
+      return Number.isFinite(d.getTime()) ? d.toISOString() : new Date().toISOString();
+    } catch { return new Date().toISOString(); }
+  };
+  const append = (id, type, body, tags, audience, ts) => {
+    try {
+      if (typeof file !== 'string' || file === '') return;
+      openLedger({ file }).append({
+        id, turn_id: 'auto-reply', type, action: 'say', ts, recorded_at: ts, body, refs: [],
+        tags, fidelity: 'original', source: { kind: 'her', person_id: null }, audience,
+        taint: null, taint_refs: [],
+      });
+    } catch { /* 单条投递账写失败不影响发送 */ }
+  };
+  return function onAutoReplyDelivery(evt) {
+    try {
+      if (evt === null || typeof evt !== 'object' || Array.isArray(evt)) return;
+      const recordId = typeof evt.recordId === 'string' && evt.recordId !== '' ? evt.recordId : null;
+      const target = evt.target;
+      if (recordId === null || target === null || typeof target !== 'object' || Array.isArray(target)) return;
+      let audience = null;
+      if (target.kind === 'owner' && target.id === null) audience = { kind: 'owner', id: null };
+      else if ((target.kind === 'person' || target.kind === 'group') && typeof target.id === 'string' && target.id.trim() !== '') audience = { kind: target.kind, id: target.id.trim() };
+      if (audience === null) return;
+      const text = typeof evt.text === 'string' ? evt.text : '';
+      if (evt.phase === 'attempt') {
+        // 投递账同样不落未过出站闸的原始文本（秘密硬禁会 block，软规则降级/打码）。
+        let safeText = '';
+        try {
+          const guarded = guardOutgoingText(text);
+          safeText = guarded && guarded.blocked !== true && typeof guarded.text === 'string' ? guarded.text : '[blocked]';
+        } catch { safeText = '[blocked]'; }
+        const base = `auto-reply:${recordId}:${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+        latest.set(recordId, { base, audience });
+        if (latest.size > 500) { const k = latest.keys().next().value; if (k !== undefined) latest.delete(k); }
+        const ts = stamp();
+        append(`${base}:intent`, 'speech-intent', safeText, ['auto-reply'], audience, ts);
+        append(`${base}:attempt`, 'delivery-attempt', safeText, ['auto-reply'], audience, ts);
+      } else if (evt.phase === 'result') {
+        const cur = latest.get(recordId);
+        if (!cur) return;
+        const status = autoReplyStatusOf(evt.result);
+        const outcome = speechOutcomeOfDelivery(status) ?? 'delivery_unknown';
+        const tags = ['auto-reply'];
+        try { if (status === 'failed' && evt.result && evt.result.retcode !== undefined && evt.result.retcode !== null) tags.push(`retcode:${evt.result.retcode}`); } catch { /* 忽略 */ }
+        append(`${cur.base}:result`, 'delivery-result', `outcome:${outcome}`, tags, cur.audience, stamp());
+        if (status === 'sent') latest.delete(recordId);
+      }
+    } catch { /* 自动回复投递账永不外抛 */ }
+  };
+}
 /** core-234（A3）：QQ 入站只落账的 onEvent。事件原样交 inboundflow.ingestInbound（准入/notice/自回流全按既有口径），
  * 只把返回的合法 events 经账本追加；落账前按事件 id（由 messageDedupeKey / noticeDedupeKey 派生）对照账本已有 id 保证幂等。
  * 账本只追加，缓存以 tail().bytes / self_hash 判鲜，重启或别的实例写入后自动重读账本。
@@ -847,6 +927,8 @@ export function createQqInboundHandler(config, qqState = null) {
         channel: 'qq', accountId,
         ...qqInboundPolicy(c), // A10：settings.speech → allowStrangerPrivate/sisterIds/groupAccess（顶层显式优先）
         events: before.events, now: () => new Date(), roll: rollNow,
+        // G09：半熟人/名单内非主人私聊按她的醒着时段判断；测试可注入 state.awakeNow。
+        awakeNow: typeof state.awakeNow === 'function' ? state.awakeNow : () => awakeNowOfSettings(c),
       };
       const r = ingestInbound({ msg: event, deps });
       const records = r && Array.isArray(r.events) ? r.events : [];
@@ -2646,6 +2728,7 @@ function mount(ctx, config = {}) {
         requireInput: true,
         createUserMessage: qqCreateUserMessage,
         send: async (payload) => hostSend(qqState, runtimeConfig, payload),
+        onDelivery: autoReplyDeliveryRecorder(runtimeConfig.ledgerFile, () => new Date()),
         savePending: saveWakePending,
         setTimer: (fn, ms) => setTimeout(fn, ms),
         clearTimer: (id) => clearTimeout(id),

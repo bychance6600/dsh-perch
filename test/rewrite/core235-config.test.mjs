@@ -51,7 +51,7 @@ test('② 设置→策略形状：白名单→groupAccess（quiet 只应 @=menti
   assert.equal(q.allowStrangerPrivate, false); assert.deepEqual(q.sisterIds, [OWNER]); assert.deepEqual(q.groupAccess, { [G2]: 'mention-only' });
   assert.deepEqual(q.allowedPersons, [SIS]); assert.deepEqual(q.ownAccountIds, [SELF2]); assert.deepEqual(q.groupPolicy, { access: 'ignore' });
   const r = qqInboundPolicy({ settings: { speech: { groupWhitelist: [G] } } });
-  assert.equal(r.allowStrangerPrivate, true, 'speech 缺 strangerPrivate 字段 → 按 settingsschema 默认 true（2026-12-20 裁决）');
+  assert.equal(r.allowStrangerPrivate, false, 'speech 缺 strangerPrivate 字段 → 按 settingsschema 默认 false（G09：完全不认识的陌生私聊不理）');
   assert.deepEqual(r.groupAccess, { [G]: { access: 'active', level: 'balanced' } });
 });
 

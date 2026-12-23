@@ -133,6 +133,7 @@ const cleanTarget = (t) => (validTarget(t) ? (t.kind === 'owner' ? { kind: 'owne
  *   getAgent(sid): AgentLike|null           她当前活着的 agent（需 followup 方法）
  *   createUserMessage(input): UserMessage|null 宿主消息工厂
  *   send({audience, text}): Promise<result>     经 hostSend 过闸后发送
+ *   onDelivery({phase, recordId, target, text, result?}): void  可选投递账回调（每次实际发送 attempt/result 各调一次）
  *   now(): number, timeoutMs?, batchMs?, fallbackMs?, retryMs?
  *   loadPending(): object|null, savePending(data): void  pending 落盘（可选）
  *   setTimer(fn, ms): id, clearTimer(id)  定时器（可选；不注入时不自动重试/合并）
@@ -265,12 +266,21 @@ export function createQqWaker(deps = {}) {
     q.shift();
     if (q.length === 0) pending.delete(sid); else pending.set(sid, q);
     persist();
+    const notifyDelivery = (phase, result) => {
+      if (!isFn(d.onDelivery)) return;
+      try {
+        const out = d.onDelivery({ phase, recordId: item.recordId, target: item.target, text, ...(phase === 'result' ? { result } : {}) });
+        if (out && typeof out.catch === 'function') out.catch(() => {});
+      } catch { /* 投递账失败不影响发送 */ }
+    };
+    notifyDelivery('attempt');
     let sent = null;
     try {
       let why = null;
-      if (!isFn(d.send)) why = 'no-transport';
+      if (!isFn(d.send)) { why = 'no-transport'; notifyDelivery('result', null); }
       else {
         try { sent = await d.send({ audience: item.target, text }); } catch { sent = null; }
+        notifyDelivery('result', sent);
         const ok = sent != null && (sent.status === 'sent' || (sent.ok === true && sent.status === undefined));
         if (!ok) why = sent?.why ?? sent?.status ?? 'send-failed';
       }
