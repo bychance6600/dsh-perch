@@ -6,7 +6,7 @@
 > - 当前实现是 `src/`（九层重写）+ `plugin/index.js` / `plugin/client.js`；旧 0.6.x 的 `lib/` 口径已作废，不要照旧文档或旧代码写。
 > - 渠道是 **QQ（OneBot 11）+ DSH 会话**；B 站/抖音是看世界与材料层，不是私信渠道。
 > - 数据目录默认 `~/.dsh-perch`；账本在 `<数据根>/ledger/events.jsonl`；包名 `dsh-perch`。
-> - 测试基线以实测为准（**2026-12-23 实测**）：全量 `node --test` **2296 条 / 2295 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2295 条 / 2294 过 / 0 红 / 1 skip**；`node tools/release-check.mjs --strict --run-tests` PASS 17 / FAIL 0 / INFO 2。
+> - 测试基线以实测为准（**2026-12-23 实测**）：全量 `node --test` **2297 条 / 2296 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2296 条 / 2295 过 / 0 红 / 1 skip**；`node tools/release-check.mjs --strict --run-tests` PASS 17 / FAIL 0 / INFO 2。
 > - 公开仓只留使用与改代码需要的文档；内部图纸、决定、交接与历史归档在私有库 `bychance6600/dsh-perch-plan`。
 
 违背下面任何一条，即使测试全绿也算改坏了：这几条守的不是代码正确性，是**这个插件还是不是它自己**。
@@ -111,7 +111,7 @@ node tools/test-rewrite.mjs
 node tools/release-check.mjs --strict --run-tests
 ```
 
-当前基线（**2026-12-23 实测**，Windows 11 / Node 24）：全量 `node --test` **2296 条 / 2295 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2295 条 / 2294 过 / 0 红 / 1 skip**；发布检查 `release-check --strict --run-tests` PASS 27 / FAIL 0 / INFO 1（带 pack dry-run）。
+当前基线（**2026-12-23 实测**，Windows 11 / Node 24）：全量 `node --test` **2297 条 / 2296 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2296 条 / 2295 过 / 0 红 / 1 skip**；发布检查 `release-check --strict --run-tests` PASS 27 / FAIL 0 / INFO 1（带 pack dry-run）。
 
 - 测试都在 `test/rewrite/`，新增回归测试尽量放进对应 `test/rewrite/*.test.mjs`；不要新增红，不要靠删断言变绿。
 - 跑完若总数变化，同步 `README.md` / `README.en.md` 的测试基线数字。

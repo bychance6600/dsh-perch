@@ -10,7 +10,7 @@ export const BUDGET = Object.freeze({
 });
 export const HEAT_TAINT_NOTE = '（受外部内容影响时说的话，未必是你的意思）';
 export const HEAT_PREFIX = '这是你刚才说的话';
-export const L0_PRIORITY = Object.freeze(['promise', 'relationship', 'time-anchor', 'style']);
+export const L0_PRIORITY = Object.freeze(['promise', 'relationship', 'time-anchor', 'dialogue', 'style']);
 
 const BAD_L0 = () => ({ ok: false, kept: null, dropped: null, tokens: null });
 const BAD_HEAT = () => ({ ok: false, lines: null, holes: null, skippedLate: null });
@@ -99,7 +99,14 @@ export function selectHeat(input) {
     const givenMax = input.maxTurns;
     const maxTurns = Number.isInteger(givenMax) && givenMax >= BUDGET.heatMinTurns && givenMax <= BUDGET.heatMaxTurns
       ? givenMax : BUDGET.heatMaxTurns;
-    const start = Math.max(0, turns.length - maxTurns);
+    let start = Math.max(0, turns.length - maxTurns);
+    // 成对带：窗口起点如果切在两人对话中间（前一条是另一方），把前一条一起带上，别只带其中一半。
+    try {
+      const first = start < turns.length ? turns[start] : null;
+      const prev = start > 0 ? turns[start - 1] : null;
+      const whoOk = (v) => isPlain(v) && (v.who === 'her' || v.who === 'owner');
+      if (whoOk(first) && whoOk(prev) && first.who !== prev.who) start -= 1;
+    } catch { /* 保持原窗口 */ }
     const lines = [];
     let holes = 0, skippedLate = 0;
     for (let i = start; i < turns.length; i++) {
@@ -110,8 +117,10 @@ export function selectHeat(input) {
         const text = t.text;
         if (t.fidelity === 'summary' || typeof text !== 'string' || text.length === 0) { holes++; continue; }
         const id = t.id, tainted = t.tainted === true;
+        const who = t.who === 'her' || t.who === 'owner' ? t.who : null;
         lines.push({
           id: typeof id === 'string' ? id : null,
+          who,
           text,
           tainted,
           taintNote: tainted ? HEAT_TAINT_NOTE : null,
