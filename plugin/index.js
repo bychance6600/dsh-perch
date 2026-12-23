@@ -14,7 +14,7 @@ import { ALLOWED_HOST_TOOLS, PERCH_TOOLS, DEFAULT_CAPABILITIES, visibleHostTools
 import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
 import { perchSay, perchSticker, guardOutgoingText, reportOutboundAudit } from '../src/toolsay.js';
-import { advanceOutgoing, audienceKeyOf, outboundPoolOf, targetOfAudience } from '../src/outboundwire.js';
+import { advanceOutgoing, audienceKeyOf, isCrossAudienceExempt, outboundPoolOf, targetOfAudience } from '../src/outboundwire.js';
 import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
@@ -1093,8 +1093,14 @@ export async function hostSend(qqState, config, payload) {
       try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = currentEpochEvents(readEvents(c.ledgerFile)); } catch { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'outbound-pool-unavailable' }; }
       let nowMs = NaN; try { nowMs = typeof c.now === 'function' ? c.now() : Date.now(); } catch { nowMs = NaN; }
       const ownerId = c.ownerId ?? (qqState && qqState.ownerId);
-      const pool = outboundPoolOf(ledgerEvents, { now: nowMs, ownerId });
-      const adv = advanceOutgoing({ text: guarded.text, audienceKey: audienceKeyOf(aud, ownerId), pool, events: ledgerEvents, refs: payload.refs, target: targetOfAudience(aud, ownerId) });
+      // 私聊（主人/姐妹/其他一对一）豁免跨人隐私检测；群聊仍检测（outgate 秘密硬禁/脱敏/回声打码对所有目标保留）。
+      const exempt = isCrossAudienceExempt(aud);
+      const pool = exempt ? [] : outboundPoolOf(ledgerEvents, { now: nowMs, ownerId });
+      const adv = advanceOutgoing({
+        text: guarded.text,
+        audienceKey: exempt ? null : audienceKeyOf(aud, ownerId),
+        pool, events: ledgerEvents, refs: payload.refs, target: targetOfAudience(aud, ownerId),
+      });
       if (adv.ok !== true) { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'send-failed' }; }
       reportOutboundAudit(c.onOutboundAudit, adv.text === guarded.text ? guarded.audit : { ...guarded.audit, sample: adv.text.slice(0, 40) });
       outgoingText = adv.text;

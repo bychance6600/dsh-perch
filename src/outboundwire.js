@@ -1,5 +1,5 @@
 /**
- * 出站接线适配（core-235 G1）：A1 outgate 已判过的文本 → crossAudience（默认常开）/ 完整 outboundflow（调用方给了 refs 时）。
+ * 出站接线适配（core-235 G1）：A1 outgate 已判过的文本 → crossAudience（群聊常开；一对一私聊豁免）/ 完整 outboundflow（调用方给了 refs 时）。
  * 只做「目标 key / 近期私聊对照池投影 / 按语义调既有纯函数」，不改 outgate、不发送、不写盘。
  * 纯函数：不改入参、永不抛；失败关闭（ok:false 时调用方不得发送）。
  */
@@ -35,6 +35,19 @@ export function targetOfAudience(aud, ownerId) {
     if (aud.kind === 'person' || aud.kind === 'private') return isStr(aud.id) || (typeof aud.id === 'number' && Number.isFinite(aud.id)) ? { scene: 'private', peerId: String(aud.id) } : null;
     return null;
   } catch { return null; }
+}
+
+/**
+ * 私聊受众豁免 crossAudience 跨人隐私检测：主人私聊、姐妹私聊及其他一对一的 person/private 私聊都不受跨人限制，
+ * 群聊（group）和无受众文本仍照常检测。outgate 秘密硬禁/脱敏/回声打码不随此豁免。
+ */
+export function isCrossAudienceExempt(aud) {
+  try {
+    if (!aud || typeof aud !== 'object') return false;
+    if (aud.kind === 'owner') return true;
+    if (aud.kind !== 'person' && aud.kind !== 'private') return false;
+    return (typeof aud.id === 'number' && Number.isFinite(aud.id)) || isStr(aud.id);
+  } catch { return false; }
 }
 
 /**
