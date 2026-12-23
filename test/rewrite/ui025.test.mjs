@@ -209,7 +209,7 @@ test('便利贴：页头自然语言、无技术字样；展开出处为可读�
   const calls = [], B = boot(makeServer({}, calls)); let el = await enter(B, ['便利贴']);
   let t = text(el);
   assert.equal(text(find(el, (e) => hasC(e, 'lt-head-mark'))), '没有正在进行的对话时，她留给你的话会出现在这里。');
-  for (const s of ['只读留言', '便利贴', '她留给你的话，内容直接来自账本，不在这里改写。', '没有正在进行的对话时，她留给你的话会出现在这里。', '这和投递到 QQ 的话不同', '来源：账本记录 · 留言', '状态：还没读', '仅显示部分原文', '显示与消失', '显示条件', '读过标记', '何时消失', '没有正在进行的对话时，她留给你的话会出现在这里；查询结果不再符合时消失。', '只在这次打开页面期间暂存']) assert.ok(t.includes(s), s);
+  for (const s of ['只读留言', '便利贴', '她留给你的话，内容直接来自账本，不在这里改写。', '没有正在进行的对话时，她留给你的话会出现在这里。', '这和投递到 QQ 的话不同', '来源：账本记录 · 留言', '状态：还没读', '仅显示部分原文', '显示与消失', '显示条件', '读过标记', '何时消失', '没有正在进行的对话时，她留给你的话会出现在这里；查询结果不再符合时消失。', '已读状态保存在本地 notes-read.json，关闭页面或重启后仍然保留', '已读状态记在本地 notes-read.json，重启后保留']) assert.ok(t.includes(s), s);
   for (const bad of ['perch_say', 'owner', '留话 /', 'kind=', 'ts=', 'type=', 'action=', 'personRef']) assert.ok(!t.includes(bad), bad);
   btn(el, '查看出处').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   const srcLines = byC(el, 'lt-src').map((e) => text(e));
