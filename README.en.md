@@ -73,7 +73,7 @@ You can also call the owner-only `/perch/api/migrate` endpoint directly (GET pre
 - ASR exposes prepare, cancel, and status only. The host has no uninstall interface and no voiceprint installation interface.
 - QQ channel: after an inbound message is recorded it wakes her, resuming her bound session through the host first if it is not live after a restart; while she is busy messages queue until idle, multiple visible messages in one turn are merged and sent back to the same QQ target through the outbound gate, failed sends are requeued with retry, and a silent fallback sends if the turn end never arrives. Pending reply targets stay valid for 5 minutes within the current process; the on-disk file is only a diagnostic snapshot and unfinished replies are not auto-resent after a restart. Without a bound session, host message factory, or after timeout, the message is recorded only. Group chats still follow group rules for whether to wake her (mention-only by default); real group-chat tests and the over-5-minute expiry path remain unit-tested only.
 - The About & Feedback page shows the project repository, GitHub issue, QQ group, and GitHub star entries by default; the plugin `links` config (repo / githubIssue / qqGroup) can override them. The repository contains no personal token.
-- Test baseline: last full `node --test` 2240 total (2239 pass / 0 fail / 1 skipped); current `node tools/test-rewrite.mjs` 2239 (2238 pass / 0 fail / 1 skipped).
+- Test baseline: last full `node --test` 2244 total (2243 pass / 0 fail / 1 skipped); current `node tools/test-rewrite.mjs` 2243 (2242 pass / 0 fail / 1 skipped).
 
 ## Promotion and sharing
 

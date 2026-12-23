@@ -587,6 +587,31 @@ function settingsRootOf(config) {
   } catch { /* ignore */ }
   return '';
 }
+/** G08：读取已保存的 B 站登录 cookie（只给看世界/看视频请求用；绝不进日志、账本或响应）。动态现读，登录后立即生效。 */
+function savedBiliCookieOf(config) {
+  try {
+    const c = plainObj(config) ? config : {};
+    const root = settingsRootOf(c) || (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? path.dirname(c.ledgerFile) : '');
+    if (root !== '') {
+      const key = loadSecretKey({ root, explicitKey: c.secretKey, fsImpl: c.fsImpl });
+      if (key !== undefined) {
+        const v = readSecretField({ root, key, field: 'bilibiliCookie', fsImpl: c.fsImpl });
+        if (typeof v === 'string' && v.trim() !== '') return v;
+      }
+      try {
+        const oj = JSON.parse(readFileSync(path.join(root, 'owner.json'), 'utf8'));
+        if (oj && typeof oj.cookie === 'string' && oj.cookie.trim() !== '') return oj.cookie;
+      } catch { /* 无旧登录态 */ }
+    }
+    try {
+      if (c.loginManager && typeof c.loginManager.biliCookie === 'function') {
+        const v = c.loginManager.biliCookie();
+        if (typeof v === 'string' && v.trim() !== '') return v;
+      }
+    } catch { /* 登录管理器不可用 */ }
+  } catch { /* fail-closed：读不到 cookie 就按未登录采集 */ }
+  return '';
+}
 /** ownerId 口径：一个字段可写多个主人号（逗号/空白/分号分隔）；列表解析走 ownerids.ownerIdsOf，primary 取第一个。 */
 function primaryOwnerId(v) { return primaryOwnerIdOf(v); }
 /** 设置文件里 qq.ownerId（含旧 channels.qq.ownerId 初值）的兜底读取；返回主人号数组，坏文件/无文件 → []。 */
@@ -1007,6 +1032,7 @@ function defaultWorldLookOf(c) {
   try { const w = worldSettingsOf(cfg); realSettings = w.source === 'file' || w.source === 'memory'; } catch { realSettings = false; }
   return createWorldLook({
     fetchImpl,
+    getCookie: () => savedBiliCookieOf(cfg),
     douyin: realSettings ? createDouyinCollector({
       fetchImpl,
       profileDir: douyinRoot ? path.join(douyinRoot, 'douyin-profile') : null,
@@ -2577,7 +2603,7 @@ function mount(ctx, config = {}) {
       browserPath: typeof hc.douyinBrowserPath === 'string' ? hc.douyinBrowserPath : '',
       transportFactory: typeof hc.douyinTransportFactory === 'function' ? hc.douyinTransportFactory : undefined,
     });
-    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage, imageChannel: (exec) => imageChannelOf(ctx, config, exec), resolveVideo, extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
+    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage, imageChannel: (exec) => imageChannelOf(ctx, config, exec), resolveVideo, getCookie: () => savedBiliCookieOf(hc), extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
     hostMedia = { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
   } catch { hostMedia = null; }
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。

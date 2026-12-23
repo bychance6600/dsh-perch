@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
+import { ensureSecretKey, writeSecretField } from '../../src/secretstore.js';
 import { canonicalWav, wavDurationSec, decodeToWav, createWorldHear, createWorldPull, createSpeechTranscriber, ensureSpeechReady, splitWavChunks } from '../../src/worldmedia.js';
 import { writeSettingsStore } from '../../src/settingsstore.js';
 import { readEvents } from '../../src/snapshot.js';
@@ -535,4 +536,49 @@ test('createWorldPull：平台 translator 钩子（抖音）→ 通用故事板/
   r = await pull('https://cdn.example/clip.mp4', { operation: 'video', frames: 1 });
   assert.equal(r.ok, true); assert.equal(probeCalls.at(-1).url, 'https://cdn.example/clip.mp4');
   assert.equal(extractCalls.at(-1).input, 'https://cdn.example/clip.mp4');
+});
+
+
+test('G08：B 站视频 API 请求带登录 cookie，字幕 CDN 不透传；ffmpeg 参数与账本不含 cookie', async (t) => {
+  const cookie = 'SESSDATA=WATCH_SECRET; bili_jct=JCT';
+  const net = fakeWatchNet('subtitle');
+  let current = cookie;
+  const pull = createWorldPull({ fetchImpl: net.fetchImpl, getCookie: () => current, getFfmpegPath: () => null, decodeImpl: async () => ({ ok: true, wav: WAV1 }), transcribeImpl: async () => ({ ok: true, text: 'x' }) });
+  let r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 6, maxMinutes: 1 });
+  assert.equal(r.ok, true);
+  const apiCalls = net.calls.filter((c) => new URL(c.url).hostname === 'api.bilibili.com');
+  assert.ok(apiCalls.length >= 3);
+  assert.ok(apiCalls.every((c) => c.headers.cookie === cookie), 'api.bilibili.com 全部带 cookie');
+  const cdnCalls = net.calls.filter((c) => new URL(c.url).hostname === 'aisubtitle.hdslb.com');
+  assert.ok(cdnCalls.length >= 1);
+  assert.ok(cdnCalls.every((c) => !('cookie' in c.headers)), '字幕 CDN 不拿 cookie');
+  assert.ok(!JSON.stringify(r).includes('WATCH_SECRET'));
+  // 换 cookie 后 WBI 缓存刷新，新请求用新 cookie
+  current = 'SESSDATA=WATCH_NEW; bili_jct=JCT2';
+  const before = net.calls.length;
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', transcriptOnly: true });
+  assert.equal(r.ok, true);
+  assert.ok(net.calls.slice(before).some((c) => c.url.includes('/x/web-interface/nav') && c.headers.cookie === current));
+  // 缺/坏 cookie 按未登录请求
+  current = 'SESSDATA=x\r\nX-Evil: 1';
+  const before2 = net.calls.length;
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', transcriptOnly: true });
+  assert.equal(r.ok, true);
+  assert.ok(net.calls.slice(before2).every((c) => !('cookie' in c.headers)));
+});
+
+test('G08：plugin 默认 perch_watch 使用加密保存的 B 站 cookie，账本不含 cookie', async (t) => {
+  const d = TMP(t); const file = join(d, 'events.jsonl');
+  const key = ensureSecretKey({ root: d });
+  const cookie = 'SESSDATA=PLUGIN_WATCH_SECRET; bili_jct=JCT';
+  assert.equal(writeSecretField({ root: d, key, field: 'bilibiliCookie', value: cookie }).ok, true);
+  const net = fakeWatchNet('subtitle'); const reg = [];
+  apply(mkCtx(reg, null), { settingsRoot: d, ledgerFile: file, capabilities: { web: true, files: true }, budgetOk: true, authorized: true, workspaceRoot: d, fetchImpl: net.fetchImpl });
+  const r = await reg.find((x) => x.name === 'perch_watch').execute({ url: `https://www.bilibili.com/video/${BV}`, frames: 3, max_minutes: 1 }, { callId: 'g08-w1' });
+  assert.equal(r.ok, true);
+  const apiCalls = net.calls.filter((c) => new URL(c.url).hostname === 'api.bilibili.com');
+  assert.ok(apiCalls.length >= 2 && apiCalls.every((c) => c.headers.cookie === cookie));
+  const evs = readEvents(file);
+  assert.equal(evs.length, 1);
+  assert.ok(!JSON.stringify(evs).includes('PLUGIN_WATCH_SECRET'));
 });
