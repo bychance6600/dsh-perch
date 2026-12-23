@@ -37,6 +37,9 @@ const INT_KEYS = Object.freeze({
   groupDailyMax: [0, 100],
   quietStartHour: [0, 23],
   quietEndHour: [0, 23],
+  // G14：分钟精度可选覆盖（0..1439）；缺省回落 quietStartHour/quietEndHour。
+  quietStartMin: [0, 1439],
+  quietEndMin: [0, 1439],
 });
 const BOOL_KEYS = Object.freeze([
   'acquaintanceEnabled', 'strangerProactive', 'sisterEnabled', 'strangerDmEnabled', 'ownerExempt',
@@ -83,10 +86,15 @@ function policyForVerdict(policy) {
   } catch { return null; }
 }
 
-/** hour 是否落在 [start, end) 的跨夜区间；start===end 视为空区间。 */
+/** 当前分钟（或小时）是否落在 [start, end) 的跨夜区间；start===end 视为空区间。 */
 function inQuietHours(hour, start, end) {
   if (start === end) return false;
   return start < end ? hour >= start && hour < end : hour >= start || hour < end;
+}
+/** 静默边界取分钟字段（若合法）否则小时*60。 */
+function quietBoundary(p, keyMin, keyHour) {
+  const mm = p[keyMin];
+  return Number.isInteger(mm) && mm >= 0 && mm <= 1439 ? mm : p[keyHour] * 60;
 }
 
 /** 能不能主动开口 → { allowed, reason }。坏 input/policy → bad-input。永不抛。 */
@@ -102,11 +110,13 @@ export function proactiveVerdict(input, policy = DEFAULT_POLICY) {
     if (kind === 'sister' && p.sisterEnabled !== true) return { allowed: false, reason: 'switch-off' };
     const sent = input.sentThisRound;
     if (isFiniteNonNeg(sent) && sent >= p.perRoundMax) return { allowed: false, reason: 'per-round' };
-    const hour = input.hour;
-    if (hour !== undefined) {
-      if (!Number.isInteger(hour) || hour < 0 || hour > 23) return badInput();
+    const hour = input.hour, minute = input.minute;
+    if (hour !== undefined && (!Number.isInteger(hour) || hour < 0 || hour > 23)) return badInput();
+    if (minute !== undefined && (!Number.isInteger(minute) || minute < 0 || minute > 1439)) return badInput();
+    const curMin = minute !== undefined ? minute : (hour !== undefined ? hour * 60 : undefined);
+    if (curMin !== undefined) {
       const exempt = kind === 'owner' && p.ownerExempt === true;
-      if (!exempt && inQuietHours(hour, p.quietStartHour, p.quietEndHour)) return { allowed: false, reason: 'quiet-hours' };
+      if (!exempt && inQuietHours(curMin, quietBoundary(p, 'quietStartMin', 'quietStartHour'), quietBoundary(p, 'quietEndMin', 'quietEndHour'))) return { allowed: false, reason: 'quiet-hours' };
     }
     const since = input.sinceLastContactMin;
     if (isFiniteNonNeg(since)) {

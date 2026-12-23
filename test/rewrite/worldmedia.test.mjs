@@ -226,14 +226,14 @@ test('plugin 接线：perch_watch 默认 pull 走 B 站字幕真运行时并入�
   let evs = readEvents(file); assert.equal(evs.length, 1);
   assert.deepEqual([evs[0].type, evs[0].action, evs[0].source, evs[0].taint], ['see', 'see', { kind: 'world', person_id: null }, 'untrusted']);
   assert.ok(evs[0].body.includes('第一句字幕') && Array.isArray(evs[0].tags), '看视频只写 see 观察（tags 为空数组），正文是真实字幕文本');
-  // 失败（非 B 站 URL）：pull 返回 unsupported → pull-failed，不写 see；即便 URL 看起来像网页也不拿 HTML 冒充
+  // 失败（非 B 站 URL）：pull 返回真实原因 no-image-channel（G16 透传），不写 see；即便 URL 看起来像网页也不拿 HTML 冒充
   r = await watch.execute({ url: 'https://example.com/watch?v=1', frames: 3, max_minutes: 1 }, { callId: 'wm-w2' });
-  assert.deepEqual([r.ok, r.why, readEvents(file).length], [false, 'pull-failed', 1]);
-  // 无字幕 + 无 ASR（宿主没 speechToText，且没注入 transcribeImpl）：pull 返回 no-asr → 失败，不写 see
+  assert.deepEqual([r.ok, r.why, readEvents(file).length], [false, 'no-image-channel', 1]);
+  // 无字幕 + 无 ASR（宿主没 speechToText，且没注入 transcribeImpl）：pull 返回 no-asr → 透传失败原因，不写 see
   const net2 = fakeWatchNet('nosub'); const reg2 = [];
   apply(mkCtx(reg2, null), { settingsRoot: d, ledgerFile: join(d, 'e2.jsonl'), capabilities: { web: true }, budgetOk: true, authorized: true, workspaceRoot: d, fetchImpl: net2.fetchImpl });
   r = await reg2.find((x) => x.name === 'perch_watch').execute({ url: `https://www.bilibili.com/video/${BV}`, frames: 3 }, { callId: 'wm-w3' });
-  assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e2.jsonl'))], [false, 'pull-failed', false]);
+  assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e2.jsonl'))], [false, 'no-asr', false]);
 
   // perch_hear（本地 path 在 workspace 内）：解码+转写默认运行时经 config 注入的 decodeImpl/transcribeImpl 走真实 toolread → writeSee
   const fs = await import('node:fs'); fs.mkdirSync(join(d, 'workspace'), { recursive: true });
@@ -250,11 +250,11 @@ test('plugin 接线：perch_watch 默认 pull 走 B 站字幕真运行时并入�
   evs = readEvents(join(d, 'e3.jsonl')); assert.equal(evs.length, 1);
   assert.deepEqual([evs[0].type, evs[0].source, evs[0].taint], ['see', { kind: 'world', person_id: null }, null]);
   assert.ok(evs[0].body.includes('这是听到的一句话'));
-  // 解码失败 → pull-failed，不写 see
+  // 解码失败 → 透传 decode-failed，不写 see
   const reg4 = [];
   apply(mkCtx(reg4, null), { settingsRoot: d, ledgerFile: join(d, 'e4.jsonl'), capabilities: { files: true }, workspaceRoot: d, env: { DSH_ROOST_FFMPEG: process.execPath }, decodeImpl: async () => ({ ok: false, why: 'decode-failed' }), transcribeImpl: async () => ({ ok: true, text: '不该到这一步' }) });
   r = await reg4.find((x) => x.name === 'perch_hear').execute({ path: 'workspace/x.wav' }, { callId: 'wm-h2' });
-  assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e4.jsonl'))], [false, 'pull-failed', false]);
+  assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e4.jsonl'))], [false, 'decode-failed', false]);
 });
 
 test('createWorldPull：画面故事板经 saveImage 变成图片引用；字幕/ASR 与画面可组合、partial 如实；transcript_only 不抽帧；抽帧/保存失败不拖垮字幕', async () => {

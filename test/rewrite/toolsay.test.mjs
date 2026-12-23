@@ -323,3 +323,19 @@ test('主人 QQ 可用且无活跃会话：perch_say 直接发主人 QQ 不落�
   assert.equal(h4.calls.length, 0);
   assert.deepEqual(h4.events()[0].tags, ['leave', 'to:owner', 'no-active-conversation']);
 });
+
+
+test('G14：perchSay 群与主人主动都按 minute 判静默时段', async (t) => {
+  const policy = { quietStartMin: 22 * 60 + 30, quietEndMin: 7 * 60 + 30 };
+  const h1 = mk(t, { groupPolicy: policy, groupInput: { ...GIN, hour: 22, minute: 22 * 60 + 29 } });
+  assert.deepEqual(await groupSay(h1.deps, '群放行'), { ok: true, outcome: 'delivered' });
+  const h2 = mk(t, { groupPolicy: policy, groupInput: { ...GIN, hour: 22, minute: 22 * 60 + 30 } });
+  assert.deepEqual(await groupSay(h2.deps, '群静默'), { ok: true, outcome: 'deferred_by_policy' });
+  assert.deepEqual(tagsOf(h2.events()[0]), ['quiet-hours']);
+  const ownerPolicy = { ...DEFAULT_POLICY, ownerExempt: false, quietStartMin: 22 * 60 + 30, quietEndMin: 7 * 60 + 30 };
+  const h3 = mk(t, { activeConversation: GROUP, policy: ownerPolicy, speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 22, minute: 22 * 60 + 29 } });
+  assert.deepEqual(await say(h3.deps, '主人放行'), { ok: true, outcome: 'delivered' });
+  const h4 = mk(t, { activeConversation: GROUP, policy: ownerPolicy, speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 22, minute: 22 * 60 + 30 } });
+  assert.deepEqual(await say(h4.deps, '主人静默'), { ok: true, outcome: 'deferred_by_policy' });
+  assert.deepEqual(tagsOf(h4.events()[0]), ['quiet-hours']);
+});

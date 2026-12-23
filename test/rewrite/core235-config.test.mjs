@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createQqInboundHandler, qqInboundPolicy } from '../../plugin/index.js';
+import { createQqInboundHandler, qqInboundPolicy, speechPolicyFromSettings } from '../../plugin/index.js';
 import { inbound } from '../../src/qqadapter.js';
 import { ingestInbound } from '../../src/inboundflow.js';
 import { writeSettingsStore } from '../../src/settingsstore.js';
@@ -141,4 +141,20 @@ test('⑤ ownerId 只认真实合成 QQ 号（占位 → other/drop）；ownAcco
   on(m, raw({ user_id: SIS, message_id: 'allow' }));
   on(m, raw({ user_id: OTHER, message_id: 'other-drop' }));
   assert.deepEqual(all(m).map((e) => [e.id, e.source.kind]), [[`in:qq:${SELF}:own`, 'her'], [`in:qq:${SELF}:allow`, 'other']]);
+});
+
+
+test('G14：设置 hh:mm 转成分钟内静默边界，不再截断成整点', () => {
+  assert.deepEqual(speechPolicyFromSettings({ speech: { quietStart: '22:30', quietEnd: '07:15' } }), {
+    quietStartHour: 22, quietStartMin: 1350, quietEndHour: 7, quietEndMin: 435,
+  });
+  assert.deepEqual(speechPolicyFromSettings({ speech: { quietStart: '23:00', quietEnd: '08:00', ownerCooldownMin: 20, groupDailyLimit: 3, perRoundMax: 2 } }), {
+    ownerCooldownMin: 20, groupDailyMax: 3, perRoundMax: 2,
+    quietStartHour: 23, quietStartMin: 1380, quietEndHour: 8, quietEndMin: 480,
+  });
+  assert.deepEqual(speechPolicyFromSettings({ speech: { quietStart: '24:00', quietEnd: '8:5' } }), {});
+  assert.deepEqual(speechPolicyFromSettings({ speech: { quietStart: '08:00', quietEnd: '08:00' } }), {
+    quietStartHour: 8, quietStartMin: 480, quietEndHour: 8, quietEndMin: 480,
+  });
+  assert.deepEqual(speechPolicyFromSettings(null), {});
 });

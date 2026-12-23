@@ -11,7 +11,10 @@ import { observe } from './capture.js';
 import { VOICEPRINT_STATES } from './audioperceive.js';
 import { FRAME_BUDGET } from './videoperceive.js';
 const F = Object.freeze;
-export const READ_TOOL_WHY = F(['bad-args', 'denied', 'capability-off', 'bad-url', 'pull-failed', 'unreadable', 'too-large', 'internal']);
+export const READ_TOOL_WHY = F(['bad-args', 'denied', 'capability-off', 'bad-url', 'pull-failed', 'unreadable', 'too-large', 'internal',
+  'not-configured', 'no-ffmpeg', 'no-asr', 'no-image-channel', 'no-image-model', 'no-service', 'prepare-failed', 'empty-audio',
+  'transcribe-failed', 'download-failed', 'hear-failed', 'decode-failed', 'save-failed', 'extract-failed', 'network', 'timeout',
+  'http', 'bad-response', 'no-stream', 'unsupported', 'transcript-only', 'no-wbi', 'risk', 'api-error', 'no-duration', 'empty-text']);
 export const READ_LIMIT_DEFAULT = 500;
 export const READ_LIMIT_MAX = TEXT_LIMIT_CHARS;
 export const WATCH_FRAMES_MAX = FRAME_BUDGET.storyboardCells;
@@ -24,7 +27,8 @@ export const HEAR_VOICEPRINT_STATES = VOICEPRINT_STATES;
 const SOURCE_TYPES = ['url', 'path', 'text'];
 const WORLD = F({ kind: 'world', person_id: null });
 const OWNER = F({ kind: 'owner', person_id: null });
-const DEP_KEYS = ['file', 'toolUseId', 'capabilities', 'workspaceRoot', 'authorized', 'budgetOk', 'redirects', 'pull', 'readFile', 'readBytes', 'hear', 'resolvePath', 'now', 'recallTaintRefs', 'worldEnabled'];
+const OWNER_AUD = F({ kind: 'owner', id: null });
+const DEP_KEYS = ['file', 'toolUseId', 'capabilities', 'workspaceRoot', 'authorized', 'budgetOk', 'redirects', 'pull', 'readFile', 'readBytes', 'hear', 'resolvePath', 'now', 'recallTaintRefs', 'worldEnabled', 'audience'];
 
 const err = (why, message) => ({ ok: false, why, message });
 const bad = (message = '参数不对，改对了再试') => err('bad-args', message);
@@ -34,6 +38,23 @@ const capOff = () => err('capability-off', '这个能力现在关着');
 const isStr = (v) => typeof v === 'string' && v !== '';
 const intIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 const errOf = (e) => { try { return isPerchError(e) && e.code === 'E_BAD_ARGUMENT' ? bad(e.message) : internal(); } catch { return internal(); } };
+const cleanAudience = (a) => {
+  try {
+    if (!a || typeof a !== 'object') return null;
+    if (a.kind === 'owner') return { kind: 'owner', id: null };
+    if (a.kind === 'public') return { kind: 'public', id: null };
+    if ((a.kind === 'group' || a.kind === 'person') && typeof a.id === 'string' && a.id.trim() !== '') return { kind: a.kind, id: a.id.trim() };
+  } catch { /* 坏受众回落 owner */ }
+  return null;
+};
+/** G16：把 pull/hear 的真实失败原因与消息透传给工具层（白名单内）；无法识别时用调用方 fallback。 */
+function errFromResult(res, fallbackWhy, fallbackMessage) {
+  try {
+    const why = res && typeof res === 'object' && typeof res.why === 'string' && READ_TOOL_WHY.includes(res.why) ? res.why : fallbackWhy;
+    const message = res && typeof res === 'object' && typeof res.message === 'string' && res.message.trim() !== '' ? res.message : fallbackMessage;
+    return err(why, message);
+  } catch { return err(fallbackWhy, fallbackMessage); }
+}
 const capOn = (d, name) => d.capabilities !== null && typeof d.capabilities === 'object' && d.capabilities[name] === true;
 function readArgs(args, keys) {
   if (args === null || typeof args !== 'object') return null;
@@ -75,7 +96,7 @@ function plainText(res) {
 function writeSee(d, body, from, tainted) {
   try {
     const ev = observe({
-      file: d.file, from, body, refs: [], audience: { kind: 'owner', id: null },
+      file: d.file, from, body, refs: [], audience: cleanAudience(d.audience) || OWNER_AUD,
       taint: tainted ? 'untrusted' : null, taint_refs: tainted ? [`${d.toolUseId}:source`] : [],
       now: d.now === undefined ? () => new Date() : d.now, recallTaintRefs: d.recallTaintRefs ?? [],
     });
@@ -106,7 +127,8 @@ export async function perchRead(args, deps) {
       if (!v.ok) return err('bad-url', '这个地址读不了');
       let res;
       try { res = await d.pull(a.url, { operation: 'text' }); } catch { return err('pull-failed', '没拉下来'); }
-      if (!res || typeof res !== 'object' || res.ok === false) return err('pull-failed', '没拉下来');
+      if (!res || typeof res !== 'object') return err('pull-failed', '没拉下来');
+      if (res.ok === false) return errFromResult(res, 'pull-failed', '没拉下来');
       body = res.text ?? res.body;
     } else if (type === 'path') {
       if (!capOn(d, 'files')) return capOff();
@@ -114,6 +136,10 @@ export async function perchRead(args, deps) {
       const abs = absOf(d, a.path);
       if (typeof abs !== 'string' || !isInsideWorkspace(d.workspaceRoot, abs)) return denied('这个文件不在 workspace 里，读不了');
       try { body = await d.readFile(abs); } catch { return err('unreadable', '这个文件读不出来'); }
+      if (body && typeof body === 'object' && body.ok === false) {
+        const why = body.why === 'too-large' ? 'too-large' : (body.why === 'denied' || body.why === 'not-configured') ? body.why : 'unreadable';
+        return err(why, typeof body.message === 'string' && body.message !== '' ? body.message : (why === 'too-large' ? '文件太大了，读不了' : '这个文件读不出来'));
+      }
       if (typeof body !== 'string') return err('unreadable', '这个文件读不出来');
     } else {
       if (typeof a.text !== 'string' || a.text.trim() === '') return bad('text 必须是非空字符串');
@@ -149,7 +175,8 @@ export async function perchWatch(args, deps) {
     if (!v.ok) return v.reason === 'not-authorized' || v.reason === 'no-budget' ? denied('现在不能看这个视频') : err('bad-url', '这个地址看不了');
     let res;
     try { res = await d.pull(a.url, { operation: 'video', frames, maxMinutes: Math.min(minutes, WATCH_ASR_CUT_MIN), transcriptOnly }); } catch { return err('pull-failed', '没拉到'); }
-    if (!res || typeof res !== 'object' || res.ok === false) return err('pull-failed', '没拉到');
+    if (!res || typeof res !== 'object') return err('pull-failed', '没拉到');
+    if (res.ok === false) return errFromResult(res, 'pull-failed', '没拉到');
     const c = plainText(res);
     if (c.err) return c.err;
     const w = writeSee(d, c.text, WORLD, true);
@@ -195,6 +222,10 @@ export async function perchHear(args, deps) {
       if (typeof abs !== 'string' || !isInsideWorkspace(d.workspaceRoot, abs)) return denied('这个文件不在 workspace 里，听不了');
       let bytes;
       try { bytes = await d.readBytes(abs); } catch { return err('unreadable', '这个文件读不出来'); }
+      if (bytes && typeof bytes === 'object' && !(bytes instanceof Uint8Array) && bytes.ok === false) {
+        const why = bytes.why === 'too-large' ? 'too-large' : (bytes.why === 'denied' || bytes.why === 'not-configured') ? bytes.why : 'unreadable';
+        return err(why, typeof bytes.message === 'string' && bytes.message !== '' ? bytes.message : (why === 'too-large' ? '文件太大了，听不了' : '这个文件读不出来'));
+      }
       const n = bytes === null || bytes === undefined ? undefined : (typeof bytes.byteLength === 'number' ? bytes.byteLength : bytes.length);
       if (typeof n !== 'number' || !Number.isFinite(n)) return err('unreadable', '这个文件读不出来');
       if (n > HEAR_BYTES_MAX) return err('too-large', '文件太大了，听不了');
@@ -202,7 +233,8 @@ export async function perchHear(args, deps) {
     }
     let res;
     try { res = await d.hear(input); } catch { return err('pull-failed', '没听成'); }
-    if (!res || typeof res !== 'object' || res.ok === false) return err('pull-failed', '没听成');
+    if (!res || typeof res !== 'object') return err('pull-failed', '没听成');
+    if (res.ok === false) return errFromResult(res, 'pull-failed', '没听成');
     if (typeof res.sizeBytes === 'number' && res.sizeBytes > HEAR_BYTES_MAX) return err('too-large', '文件太大了，听不了');
     if (typeof res.durationSec === 'number' && res.durationSec > minutes * 60) return err('too-large', '太长了，听不了');
     const vp = res.voiceprint_state ?? null;

@@ -666,18 +666,24 @@ function settingsSpeechOf(c) {
   } catch { return null; }
 }
 /** settings.speech → speechpolicy/groupDeliveryVerdict 可用的 policy 覆盖（冷却/静默/群每日上限/熟人开关/每轮上限）。 */
-function speechPolicyFromSettings(settings) {
+export function speechPolicyFromSettings(settings) {
   const sp = plainObj(settings) && plainObj(settings.speech) ? settings.speech : null;
   if (sp === null) return {};
-  const hourOf = (hhmm) => { const m = /^(\d{2}):(\d{2})$/.exec(typeof hhmm === 'string' ? hhmm : ''); return m ? Number(m[1]) : undefined; };
+  // G14：HH:MM 换算成分钟并同时保留整点字段；静默判定优先用 quietStartMin/quietEndMin。
+  const minuteOf = (hhmm) => {
+    const m = /^(\d{2}):(\d{2})$/.exec(typeof hhmm === 'string' ? hhmm : '');
+    if (!m) return undefined;
+    const h = Number(m[1]), mi = Number(m[2]);
+    return h >= 0 && h <= 23 && mi >= 0 && mi <= 59 ? h * 60 + mi : undefined;
+  };
   const out = {};
   if (Number.isInteger(sp.ownerCooldownMin)) out.ownerCooldownMin = sp.ownerCooldownMin;
   if (Number.isInteger(sp.othersCooldownMin)) out.othersCooldownMin = sp.othersCooldownMin;
   if (Number.isInteger(sp.groupDailyLimit)) out.groupDailyMax = sp.groupDailyLimit;
   if (Number.isInteger(sp.perRoundMax)) out.perRoundMax = sp.perRoundMax;
-  const qs = hourOf(sp.quietStart), qe = hourOf(sp.quietEnd);
-  if (qs !== undefined) out.quietStartHour = qs;
-  if (qe !== undefined) out.quietEndHour = qe;
+  const qs = minuteOf(sp.quietStart), qe = minuteOf(sp.quietEnd);
+  if (qs !== undefined) { out.quietStartHour = Math.floor(qs / 60); out.quietStartMin = qs; }
+  if (qe !== undefined) { out.quietEndHour = Math.floor(qe / 60); out.quietEndMin = qe; }
   if (typeof sp.acquaintanceEnabled === 'boolean') out.acquaintanceEnabled = sp.acquaintanceEnabled;
   return out;
 }
@@ -1027,7 +1033,8 @@ function qqActiveAudienceOf(qqState, exec) {
 function speechInputOf(c, events, nowMs) {
   try {
     if (plainObj(c.speech) && Object.keys(c.speech).length > 0) return c.speech;
-    const out = { hour: new Date(nowMs).getHours() };
+    const nowD = new Date(nowMs);
+    const out = { hour: nowD.getHours(), minute: nowD.getHours() * 60 + nowD.getMinutes() };
     let lastMs = null;
     for (const e of Array.isArray(events) ? events : []) {
       try {
@@ -1043,7 +1050,7 @@ function speechInputOf(c, events, nowMs) {
     }
     if (lastMs !== null) out.sinceLastContactMin = Math.max(0, (nowMs - lastMs) / 60000);
     return out;
-  } catch { return { hour: new Date(nowMs).getHours() }; }
+  } catch { const d = new Date(nowMs); return { hour: d.getHours(), minute: d.getHours() * 60 + d.getMinutes() }; }
 }
 /** 群聊策略实时输入：白名单/参与度来自设置映射（groupAccess），冷却与今日已发从账本现读。 */
 function groupInputOf(c, audience, events, nowMs, light = false) {
@@ -1091,6 +1098,7 @@ function groupInputOf(c, audience, events, nowMs, light = false) {
       ...(lastMs !== null ? { sinceLastGroupMin: Math.max(0, (nowMs - lastMs) / 60000) } : {}),
       groupSentToday: sentToday,
       hour: new Date(nowMs).getHours(),
+      minute: new Date(nowMs).getHours() * 60 + new Date(nowMs).getMinutes(),
     };
   } catch { return undefined; }
 }
@@ -1179,6 +1187,13 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     const ac = plainObj(c.activeConversation) ? (plainObj(c.activeConversation.audience) ? c.activeConversation.audience : c.activeConversation) : null;
     return pick(ac) || c.conversation;
   })();
+  const audienceNow = (() => {
+    if (convNow && typeof convNow === 'object') {
+      if (convNow.kind === 'owner') return { kind: 'owner', id: null };
+      if ((convNow.kind === 'group' || convNow.kind === 'person') && typeof convNow.id === 'string' && convNow.id.trim() !== '') return { kind: convNow.kind, id: convNow.id.trim() };
+    }
+    return lookAudienceOf(c);
+  })();
   const execSid = execSessionKey(exec);
   const ownerInteractive = (() => { try { return execSid !== null && qqState && typeof qqState.ownerTurnActive === 'function' && qqState.ownerTurnActive(execSid) === true; } catch { return false; } })();
   const qqCanSend = (() => { try { if (!qqState || !qqState.client || typeof qqState.client.status !== 'function') return false; const st = qqState.client.status(); return !!(st && st.canSend === true); } catch { return false; } })();
@@ -1212,7 +1227,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     readFile: fn('readFile', rt.readFile),
     readBytes: fn('readBytes', rt.readBytes),
     turnId: typeof c.turnId === 'string' ? c.turnId : undefined,
-    audience: lookAudienceOf(c),
+    audience: audienceNow,
     resolvePath: fn('resolvePath', (p) => path.resolve(wsBase, p)),
     ownerId: c.ownerId ?? qqState?.ownerId ?? null,
     channel: c.channel ?? 'default',
@@ -2669,7 +2684,8 @@ function mount(ctx, config = {}) {
     } catch { /* 回退默认 */ }
     return 'owner';
   };
-  const lifecycleInstanceId = typeof lifecycleConfig.instanceId === 'string' ? lifecycleConfig.instanceId : '';
+  // G12：显式配置路径未填 instanceId 时沿用默认宿主身份号 'dsh-perch'（与 readerForRequest 缺省一致），否则生命周期五入口恒 403。
+  const lifecycleInstanceId = typeof lifecycleConfig.instanceId === 'string' && lifecycleConfig.instanceId.trim() !== '' ? lifecycleConfig.instanceId : 'dsh-perch';
   const lifecycleManager = createLifecycleManager({
     root: lifecycleRoot, ledgerFile: lifecycleConfig.ledgerFile, ownerId: currentLifecycleOwnerId, instanceId: lifecycleInstanceId, fsImpl: lifecycleConfig.fsImpl,
     stopForLifecycle() {
@@ -3077,7 +3093,16 @@ function mount(ctx, config = {}) {
             const toolSid = execSessionKey(exec);
             if (toolSid === null || !isHerId(toolSid, c)) return;
             if (reviewQuiet.turns.has(toolSid)) return; // 旧判断复核这一轮里的宿主工具读取也不入账
-            hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), now: () => new Date() });
+            const audNow = (() => {
+              try {
+                if (qqState && qqState.waker && typeof qqState.waker.currentTarget === 'function') {
+                  const t = qqState.waker.currentTarget(toolSid);
+                  if (t) return dshAudienceOfQqTarget(t);
+                }
+                return lookAudienceOf(c);
+              } catch { return { kind: 'owner', id: null }; }
+            })();
+            hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), audience: audNow, now: () => new Date() });
           } catch { /* 观察者失败不抛 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }

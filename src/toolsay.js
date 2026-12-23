@@ -298,7 +298,10 @@ export async function perchSay(args, deps) {
         };
         if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return await defer(['contact']);
         const sp = deps.speech ?? {};
-        const hour = sp.hour ?? new Date(timeMs(deps)).getHours();
+        const nowDate = new Date(timeMs(deps));
+        const hour = sp.hour ?? nowDate.getHours();
+        // G14：静默时段支持分钟；只覆盖 hour 的旧调用仍按整点算。
+        const minute = sp.minute ?? (sp.hour !== undefined ? hour * 60 : nowDate.getHours() * 60 + nowDate.getMinutes());
         let round = null; if (str(deps.turnId) && str(file)) { try { const rv = roundVerdict(evs, { turnId: deps.turnId }); if (rv && rv.ok === true) round = rv; } catch { /* 旧口径 */ } }
         if (round && round.allowed !== true) return await defer(['per-round']);
         const sentThisRound = round ? round.count : sp.sentThisRound;
@@ -308,7 +311,7 @@ export async function perchSay(args, deps) {
         if (aud.kind === 'group') {
           let gv;
           if (deps.groupInput !== null && typeof deps.groupInput === 'object' && !Array.isArray(deps.groupInput)) {
-            const plan = planDelivery({ channel: 'her-say-group', content: outgoing, target: wire.target, delivery: deps.groupInput, policy: deps.groupPolicy, events: evs, refs, audience: wire.key, pool: wire.pool, groupId: aud.id });
+            const plan = planDelivery({ channel: 'her-say-group', content: outgoing, target: wire.target, delivery: deps.groupInput, policy: deps.groupPolicy, events: evs, refs, audience: wire.key, pool: wire.pool, groupId: aud.id, hour, minute });
             gv = { allowed: plan.allowed === true, reason: plan.allowed === true ? null : plan.reason };
           } else gv = { allowed: false, reason: 'bad-input' };
           if (gv.allowed !== true) return await defer([String(gv.reason ?? 'deferred')]);
@@ -316,10 +319,10 @@ export async function perchSay(args, deps) {
           // 主人正在本会话里直接跟她说话时，发到主人 QQ 是应答不是冷启动，不受主动说话冷却限制；其余仍走策略。
           const plan = directOwnerQq && deps.ownerInteractive === true
             ? { allowed: true, reason: null }
-            : planDelivery({ channel: 'own-turn', content: outgoing, target: wire.target, sentThisRound, sinceLastOwnerMin: sp.sinceLastContactMin, hour, policy: deps.policy, events: evs, refs, audience: wire.key, pool: wire.pool });
+            : planDelivery({ channel: 'own-turn', content: outgoing, target: wire.target, sentThisRound, sinceLastOwnerMin: sp.sinceLastContactMin, hour, minute, policy: deps.policy, events: evs, refs, audience: wire.key, pool: wire.pool });
           if (plan.allowed !== true) return await defer([String(plan.reason ?? 'deferred')]);
         } else {
-          const verdict = proactiveVerdict({ targetKind: 'acquaintance', sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour }, deps.policy);
+          const verdict = proactiveVerdict({ targetKind: 'acquaintance', sentThisRound, sinceLastContactMin: sp.sinceLastContactMin, groupSentToday: sp.groupSentToday, hour, minute }, deps.policy);
           if (verdict.allowed !== true) return await defer([String(verdict.reason ?? 'deferred')]);
         }
         const nowMs = timeMs(deps);

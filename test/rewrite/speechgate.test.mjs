@@ -244,3 +244,18 @@ test('leaveVerdict：owner 同一套 proactive 规则', () => {
   assert.equal(JSON.stringify(input), snap);
   assert.deepEqual(Object.keys(r1).sort(), ['allowed', 'reason']);
 });
+
+
+test('G14：群投递静默时段支持分钟精度与 quietStartMin/quietEndMin', () => {
+  assert.deepEqual(gv({ minute: 22 * 60 + 59 }), GO);
+  assert.deepEqual(gv({ minute: 23 * 60 }), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(gv({ minute: 7 * 60 + 59 }), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(gv({ minute: 8 * 60 }), GO);
+  const custom = { quietStartMin: 22 * 60 + 30, quietEndMin: 7 * 60 + 30 };
+  assert.deepEqual(gv({ minute: 22 * 60 + 29 }, custom), GO);
+  assert.deepEqual(gv({ minute: 22 * 60 + 30 }, custom), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(gv({ minute: 7 * 60 + 29 }, custom), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(gv({ minute: 7 * 60 + 30 }, custom), GO);
+  for (const bad of [1440, -1, 1.5, '1380']) assert.deepEqual(gv({ minute: bad }), BAD);
+  assert.deepEqual(gv({ minute: 22 * 60 + 59 }, { quietStartHour: 22, quietEndHour: 6 }), { allowed: false, reason: 'quiet-hours' });
+});

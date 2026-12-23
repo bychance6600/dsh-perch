@@ -246,3 +246,13 @@ test('永不抛：坏输入/稀疏/getter 抛错/撤销 Proxy 扫一遍；不改
   assert.equal(hasScore(selectWakeContext({ candidates: [] })), false);
   assert.equal(hasScore(makeWakeEvent({ type: 'wake-outcome', triggerReason: 's' })), false);
 });
+
+
+test('G14：ownTurnDelivery 透传 minute 到静默判断', () => {
+  const base = { directText: '在吗', sentThisRound: 0, sinceLastOwnerMin: 16, hour: 22 };
+  const policy = { ownerExempt: false, quietStartMin: 22 * 60 + 30, quietEndMin: 7 * 60 + 30 };
+  assert.deepEqual(ownTurnDelivery({ ...base, minute: 22 * 60 + 29 }, policy), { ok: true, allowed: true, reason: null });
+  assert.deepEqual(ownTurnDelivery({ ...base, minute: 22 * 60 + 30 }, policy), { ok: true, allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(ownTurnDelivery({ ...base, hour: 23, minute: 7 * 60 + 29 }, policy), { ok: true, allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(ownTurnDelivery({ ...base, hour: 23, minute: 7 * 60 + 30 }, policy), { ok: true, allowed: true, reason: null });
+});

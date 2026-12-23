@@ -229,3 +229,25 @@ test('resolveSpeechOutcome：不改入参、两次一致、无 score、深冻结
   assert.equal(JSON.stringify(input).includes('score'), false);
   assert.equal(Object.keys(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0 })).includes('score'), false);
 });
+
+
+test('G14：分钟级静默边界与 quietStartMin/quietEndMin', () => {
+  const p = { targetKind: 'sister', sentThisRound: 0, sinceLastContactMin: 60 };
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 22 * 60 + 59 }), { allowed: true, reason: null });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 23 * 60 }), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 7 * 60 + 59 }), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 8 * 60 }), { allowed: true, reason: null });
+  const custom = resolvePolicy({ quietStartMin: 22 * 60 + 30, quietEndMin: 7 * 60 + 30 });
+  assert.equal(custom.quietStartMin, 1350); assert.equal(custom.quietEndMin, 450);
+  assert.equal(custom.quietStartHour, 23); assert.equal(custom.quietEndHour, 8);
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 22 * 60 + 29 }, custom), { allowed: true, reason: null });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 22 * 60 + 30 }, custom), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 7 * 60 + 29 }, custom), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 7 * 60 + 30 }, custom), { allowed: true, reason: null });
+  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, minute: 23 * 60 }), { allowed: true, reason: null });
+  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, minute: 23 * 60 }, resolvePolicy({ ownerExempt: false })), { allowed: false, reason: 'quiet-hours' });
+  for (const bad of [1440, -1, 1.5, '1380', NaN]) assert.deepEqual(proactiveVerdict({ ...p, minute: bad }), { allowed: false, reason: 'bad-input' });
+  assert.equal(resolvePolicy({ quietStartMin: 1440 }).quietStartMin, undefined);
+  assert.equal(resolvePolicy({ quietEndMin: 450 }).quietEndMin, 450);
+  assert.deepEqual(proactiveVerdict({ ...p, hour: 23 }), { allowed: false, reason: 'quiet-hours' });
+});
