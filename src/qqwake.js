@@ -290,6 +290,12 @@ export function createQqWaker(deps = {}) {
         clearTimer(`retry:${sid}`);
         return { ok: true, recordId: item.recordId, target: item.target, text, sent };
       }
+      // 气泡拆条后中途失败：前面的气泡已经发出去，不能退回队首整条重发，否则会重复刷屏。
+      if (sent && sent.partial === true) {
+        retryAttempts.delete(sid);
+        clearTimer(`retry:${sid}`);
+        return { ok: false, why, recordId: item.recordId, target: item.target, text, sent, partial: true, requeued: false };
+      }
       // G05：发送失败先把整条回复退回 pending 队首（保留原 at 受 TTL 约束）再安排退避重试；成功前不写前情。
       const cur = pending.get(sid) || [];
       if (!cur.includes(item)) { pending.set(sid, [item, ...cur]); persist(); }
