@@ -2283,9 +2283,22 @@ async function diagExportHandler(x) {
   const why = ex && typeof ex.why === 'string' ? ex.why : 'bad-args';
   return reply(why === 'io' ? 500 : 400, { ok: false, reason: why });
 }
+/** 生成 issue 的目标仓库：显式配置的 links.githubIssue 优先（从 GitHub 链接解析 owner/repo），否则用 links.repo（含默认值）。 */
+function issueRepoUrlOf(c) {
+  try {
+    const raw = plainObj(c) && plainObj(c.links) ? c.links : {};
+    const issue = typeof raw.githubIssue === 'string' ? raw.githubIssue.trim() : '';
+    if (issue !== '') {
+      const m = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]+)(?:[/?#].*)?$/i.exec(issue);
+      if (m && m[2] !== '.' && m[2] !== '..') return `https://github.com/${m[1]}/${m[2]}`;
+    }
+  } catch { /* 回退 links.repo */ }
+  const links = linksOf(c);
+  return links.repo ?? links.githubIssue;
+}
 function issueUrlHandler(x) {
-  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {}; const links = linksOf(c);
-  const r = issueNewUrl({ repoUrl: links.repo ?? links.githubIssue, title: b.title, body: b.body, labels: b.labels });
+  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {};
+  const r = issueNewUrl({ repoUrl: issueRepoUrlOf(c), title: b.title, body: b.body, labels: b.labels });
   if (r && r.ok === true) return reply(200, { ok: true, url: r.url });
   return reply(400, { ok: false, reason: 'bad-args' });
 }
