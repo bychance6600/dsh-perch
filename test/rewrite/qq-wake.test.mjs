@@ -478,6 +478,57 @@ test('真实挂载接线：QQ 群回复按 group 受众入账，出站跨人检�
 });
 
 
+test('真实挂载接线（G03）：QQ 群回合里 perch_recall 只看见当前群受众，不带出主人/陌生人/公开记忆', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-g03-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-g03', 1);
+  const seed = (id, body, audience, source = { kind: 'other', person_id: 'p-seed' }) => openLedger({ file: ledgerFile }).append({
+    id, turn_id: 't0', type: 'see', action: 'see', ts: new Date(Date.now() - 60000).toISOString(), body, refs: [], tags: [], fidelity: 'original', source, audience,
+  });
+  seed('ev-g03-public', '暗号口令：公开的', { kind: 'public', id: null });
+  seed('ev-g03-owner', '暗号口令：主人的', { kind: 'owner', id: null }, { kind: 'owner', person_id: null });
+  seed('ev-g03-group', '暗号口令：群里的', { kind: 'group', id: GROUP });
+  seed('ev-g03-person', '暗号口令：陌生人私聊的', { kind: 'person', id: 'p-private' });
+  const followups = [], listeners = { 'session/event': [] }, tools = [], disposers = [];
+  const agent = { id: 'her-session-g03', status: 'idle', followup: (m) => followups.push(m) };
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register(tool) { tools.push(tool); return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on(name, fn) { if (name in listeners) listeners[name].push(fn); return off; },
+    get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-g03' ? agent : null) } : null; },
+    createUserMessage: (input) => ({ id: 'um-g03', ...input }),
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-g03', ownerId: OWNER,
+    groupAccess: { [GROUP]: { access: 'mention-only', level: 'balanced' } },
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  try {
+    apply(ctx, cfg);
+    const ws = FakeWS.inst[0];
+    ws.emit('open');
+    ws.emit('message', rawMsg({
+      message_type: 'group', group_id: GROUP, user_id: OTHER, message_id: 'g03-1', self_id: '999',
+      message: [{ type: 'at', data: { qq: '999' } }, T(' 雀雀查一下')],
+    }));
+    await until(() => followups.length === 1);
+    for (const fn of listeners['session/event']) {
+      fn({ id: 'her-session-g03' }, { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 1 } });
+      fn({ id: 'her-session-g03' }, { type: 'user/message', seq: 1, time: Date.now(), data: { role: 'user', ...followups[0] } });
+    }
+    const recall = tools.find((x) => x.name === 'perch_recall');
+    assert.ok(recall);
+    const r = await recall.execute({ query: '暗号口令', limit: 20 }, { callId: 'g03-recall', agent: { id: 'her-session-g03' } });
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.items.map((x) => x.id), ['ev-g03-group'], '只看见当前 QQ 群受众的记忆');
+  } finally {
+    for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
+  }
+});
 test('真实回合关联：A 沉默退出，B 排队换房；无关输出、旧轮和重放都不拿走 B 的回复', async () => {
   let sid = 'old';
   const followups = [], sent = [];

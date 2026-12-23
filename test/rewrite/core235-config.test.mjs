@@ -78,6 +78,20 @@ test('③ settingsRoot 真落盘 → handler：白名单群 record/wake 都落�
   assert.deepEqual(evs[3].source, { kind: 'other', person_id: OTHER });
 });
 
+test('G02 真实入站 handler：每条群消息带 roll，lively 可按 0.8 参与度叫醒，roll 不中则只落账', (t) => {
+  const dir = tmp(t), ledgerFile = join(dir, 'ledger.jsonl');
+  const cfg = { ledgerFile, ownerId: OWNER, settings: { speech: { groupWhitelist: [G], groupLevels: { [G]: 'lively' } } } };
+  const wakes = []; let roll = 0.1;
+  const state = { accountId: SELF, client: null, random: () => roll, onWake: (info) => wakes.push(info.result && info.result.why) };
+  const onEvent = createQqInboundHandler(cfg, state);
+  onEvent(evOf(raw({ message_type: 'group', group_id: G, user_id: OTHER, message_id: 'gr-g02-hit', message: [T('普通群聊')] })));
+  assert.deepEqual(wakes, ['participation'], 'roll=0.1 < lively 0.8 → 主动参与叫醒');
+  roll = 0.9;
+  onEvent(evOf(raw({ message_type: 'group', group_id: G, user_id: OTHER, message_id: 'gr-g02-miss', message: [T('普通群聊二')] })));
+  assert.deepEqual(wakes, ['participation'], 'roll=0.9 不中 → 不叫醒');
+  const evs = readEvents(ledgerFile);
+  assert.equal(evs.length, 2, '两条普通群消息都落账');
+});
 test('④ 映射后的 deps 按 inboundflow 规则：群 record/wake、level 参与度、姐妹号 AI 链、陌生私聊仅 true 才 wake', () => {
   const p = qqInboundPolicy({ ownerId: OWNER, settings: { speech: { groupWhitelist: [G, G2], groupLevels: { [G]: 'lively', [G2]: 'quiet' }, sisterIds: [SIS], strangerPrivate: true } } });
   const deps = { ...p, channel: 'qq', accountId: SELF, events: [] };

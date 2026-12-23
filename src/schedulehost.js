@@ -100,14 +100,14 @@ export function countWakesToday(events, options) {
     return n;
   } catch { return 0; }
 }
-/** 账本里最近一次 owner 真人发言距今分钟数：只算 utterance 且 source.kind==='owner'；没有 → null。 */
+/** 账本里最近一次 owner 真人发言距今分钟数： utterance（QQ/主动说）或 see（DSH 主人消息，dshcapture 记 see+owner）且 source.kind==='owner'；没有 → null。 */
 export function ownerActiveMinAgoFromEvents(events, nowMs) {
   try {
     if (!Array.isArray(events) || typeof nowMs !== 'number' || !Number.isFinite(nowMs)) return null;
     let best = null;
     for (const e of events) {
       try {
-        if (!isObj(e) || e.type !== 'utterance') continue;
+        if (!isObj(e) || (e.type !== 'utterance' && e.type !== 'see')) continue;
         const src = e.source;
         if (!isObj(src) || src.kind !== 'owner' || typeof e.ts !== 'string') continue;
         const t = Date.parse(e.ts); if (!Number.isFinite(t)) continue;

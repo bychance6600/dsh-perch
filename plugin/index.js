@@ -806,10 +806,15 @@ export function createQqInboundHandler(config, qqState = null) {
       const rawAcc = event.accountId;
       const accountId = typeof rawAcc === 'string' && rawAcc !== '' ? rawAcc
         : (typeof rawAcc === 'number' && Number.isFinite(rawAcc) ? String(rawAcc) : (state.accountId ?? null));
+      // G02：每条入站消息生成一个 0≤roll<1 的随机数，供群参与度闸（balanced/lively）使用；state.random 仅测试可注入。
+      const rollNow = (() => {
+        try { if (typeof state.random === 'function') { const v = state.random(); if (typeof v === 'number' && Number.isFinite(v)) return v; } } catch { /* 回退真随机 */ }
+        return Math.random();
+      })();
       const deps = {
         channel: 'qq', accountId,
         ...qqInboundPolicy(c), // A10：settings.speech → allowStrangerPrivate/sisterIds/groupAccess（顶层显式优先）
-        events: before.events, now: () => new Date(),
+        events: before.events, now: () => new Date(), roll: rollNow,
       };
       const r = ingestInbound({ msg: event, deps });
       const records = r && Array.isArray(r.events) ? r.events : [];
@@ -1159,6 +1164,20 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   const pendingAud = liveQq ? qqActiveAudienceOf(qqState, exec) : null;
   const liveEventsOf = () => { try { return typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? cachedReadEvents(c.ledgerFile) : []; } catch { return []; } };
   const activeConversation = plainObj(c.activeConversation) ? c.activeConversation : (pendingAud ? { audience: pendingAud } : null);
+  // G03：真实 QQ 回合的 pending 受众优先；其次静态 config.conversation；最后 c.activeConversation.audience 兜底。
+  const convNow = (() => {
+    const pick = (aud) => {
+      if (!plainObj(aud)) return null;
+      if (aud.kind === 'owner') return { kind: 'owner', id: null };
+      if ((aud.kind === 'group' || aud.kind === 'person') && typeof aud.id === 'string' && aud.id.trim() !== '') return { kind: aud.kind, id: aud.id.trim() };
+      return null;
+    };
+    const fromPending = pick(pendingAud);
+    if (fromPending) return fromPending;
+    if (c.conversation !== undefined && c.conversation !== null) { const fromConv = pick(c.conversation); if (fromConv) return fromConv; }
+    const ac = plainObj(c.activeConversation) ? (plainObj(c.activeConversation.audience) ? c.activeConversation.audience : c.activeConversation) : null;
+    return pick(ac) || c.conversation;
+  })();
   const execSid = execSessionKey(exec);
   const ownerInteractive = (() => { try { return execSid !== null && qqState && typeof qqState.ownerTurnActive === 'function' && qqState.ownerTurnActive(execSid) === true; } catch { return false; } })();
   const qqCanSend = (() => { try { if (!qqState || !qqState.client || typeof qqState.client.status !== 'function') return false; const st = qqState.client.status(); return !!(st && st.canSend === true); } catch { return false; } })();
@@ -1179,7 +1198,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     herSelf: (() => { try { const sid = execSessionKey(exec); return sid !== null && isHerId(sid, c); } catch { return false; } })(),
     toolUseId: String(exec?.callId ?? ''),
     now: () => new Date(),
-    allowedScopes: toolScopesForConversation(c.conversation, reader.viewer),
+    allowedScopes: toolScopesForConversation(convNow, reader.viewer),
     reader,
     workspaceRoot: ws,
     capabilities: (() => { const caps = capabilitiesOf(c); return { web: caps.web === true, files: caps.files === true }; })(),

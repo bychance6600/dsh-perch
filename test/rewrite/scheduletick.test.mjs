@@ -63,9 +63,13 @@ test('planDay / id / 三事件：确定性、改配置次日生效、validateEve
   for (const bad of [null, undefined, 'x', 42, {}, { date: 'x' }, { date: DATE, index: -1, instanceId: INST, ts: T0 }, { date: DATE, index: 1, instanceId: INST, ts: 'bad' }]) assert.equal(H.wakeOpportunityEvent(bad), null);
   assert.equal(H.wakeOutcomeEvent(null), null); assert.equal(H.timeoutWake(null), null); assert.equal(H.wakeSlotId(undefined, undefined), 'wake:undefined:undefined');
 });
-test('ownerActiveMinAgoFromEvents / countWakesToday：只算 owner 真人 utterance', () => {
+test('ownerActiveMinAgoFromEvents / countWakesToday：认 owner 真人 utterance 与 DSH see', () => {
   const at = (min) => iso(T0 - min * 60000); const owner = ev({ ts: at(5) });
-  assert.equal(H.ownerActiveMinAgoFromEvents([owner], T0), 5); assert.equal(H.ownerActiveMinAgoFromEvents([ev({ type: 'see', ts: at(2) }), owner], T0), 5);
+  assert.equal(H.ownerActiveMinAgoFromEvents([owner], T0), 5);
+  // G07：DSH 绑定会话里的主人消息落账是 see + source.kind==='owner'，也必须算主人刚说过话。
+  assert.equal(H.ownerActiveMinAgoFromEvents([ev({ type: 'see', action: 'see', ts: at(2) }), owner], T0), 2);
+  assert.equal(H.ownerActiveMinAgoFromEvents([ev({ type: 'see', source: { kind: 'other', person_id: null }, ts: at(1) }), owner], T0), 5);
+  assert.equal(H.ownerActiveMinAgoFromEvents([ev({ type: 'see', source: { kind: 'her', person_id: null }, ts: at(1) }), owner], T0), 5);
   assert.equal(H.ownerActiveMinAgoFromEvents([ev({ source: { kind: 'other', person_id: null }, ts: at(2) }), ev({ source: { kind: 'system', person_id: null }, ts: at(2) }), ev({ source: { kind: 'her', person_id: null }, ts: at(2) })], T0), null);
   assert.equal(H.ownerActiveMinAgoFromEvents([], T0), null); assert.equal(H.ownerActiveMinAgoFromEvents([ev({ ts: iso(T0 + 60000) })], T0), null);
   assert.equal(H.ownerActiveMinAgoFromEvents([ev({ ts: at(10) }), ev({ id: 'ev-2', ts: at(3) })], T0), 3);
@@ -112,7 +116,8 @@ test('tickWake：busy / owner-active（signals 优先，缺则账本只算 owner
   assert.equal(H.tickWake(tick({ signals: { ownerActiveMinAgo: 0 } })).why, 'owner-active');
   const at = (min) => iso(T0 - min * 60000);
   assert.equal(H.tickWake(tick({ events: [ev({ ts: at(5) })] })).why, 'owner-active');
-  assert.equal(H.tickWake(tick({ events: [ev({ type: 'see', ts: at(5) })] })).action, 'claim');
+  assert.equal(H.tickWake(tick({ events: [ev({ type: 'see', ts: at(5) })] })).why, 'owner-active');
+  assert.equal(H.tickWake(tick({ events: [ev({ type: 'see', source: { kind: 'other', person_id: null }, ts: at(5) })] })).action, 'claim');
   assert.equal(H.tickWake(tick({ events: [ev({ source: { kind: 'system', person_id: null }, ts: at(5) })] })).action, 'claim');
   assert.equal(H.tickWake(tick({ events: [ev({ source: { kind: 'other', person_id: null }, ts: at(5) })] })).action, 'claim');
   assert.equal(H.tickWake(tick({ events: [ev({ ts: at(5) })], signals: { ownerActiveMinAgo: 90 } })).action, 'claim');
