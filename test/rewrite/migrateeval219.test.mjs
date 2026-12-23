@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { convertLegacyEvent, planLegacyImport } from '../../src/ledgerimport.js';
 import { search } from '../../src/search.js';
-import { buildRetrievalSet, evaluateAbstain, evaluateRetrieval, evaluateGeneration, buildEvaluations, absentQueriesFor, evaluateSelfRelation, DEFAULT_ABSTAIN_QUERIES } from '../../src/migrateeval.js';
+import { buildRetrievalSet, evaluateAbstain, evaluateRetrieval, evaluateGeneration, buildEvaluations, absentQueriesFor, evaluateSelfRelation, DEFAULT_ABSTAIN_QUERIES } from '../../tools/offline/migrateeval.js';
 const old = (over = {}) => ({ id: 'ev_1', v: 1, ts: '2026-12-17T00:00:00.000Z', type: 'utterance', source: 'system', text: '正文', refs: [], ...over });
 const conv = (over) => convertLegacyEvent(old(over)).event;
 test('audienceOf：visibility 优先 + heard 缺省规则 + acl + 公开 heard 在 owner 读域可搜', () => {

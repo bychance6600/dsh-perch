@@ -1,8 +1,8 @@
 // wire/cont-oracle · 连续性同题配对统计（src/pairedci.js）：合成数据，纯函数、确定性、门禁接线、无造假。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pairHits, pairedStats, pairedContinuity, PAIREDCI_Z_ONE_SIDED_95 } from '../../src/pairedci.js';
-import { mcnemarExact, pairedNonInferiority } from '../../src/blindstats.js';
+import { pairHits, pairedStats, pairedContinuity, PAIREDCI_Z_ONE_SIDED_95 } from '../../tools/offline/pairedci.js';
+import { mcnemarExact, pairedNonInferiority } from '../../tools/offline/blindstats.js';
 import { evaluateMigrationGate } from '../../src/migrationgate.js';
 
 const gateFor = (continuity) => evaluateMigrationGate({

@@ -36,12 +36,13 @@ test('scheduler 边界：wakesPerDay 0–4；0 → 空槽位 / daily-limit（含
   assert.deepEqual(shouldWake({ minute: 600, isRestDay: true, scheduled: true }, { wakesPerDay: 0 }), { ok: true, wake: false, why: 'daily-limit' });
   for (const n of [1, 2, 3, 4]) assert.equal(scheduleDay({ seed: 's', wakesPerDay: n }).slots.length, n);
 });
-test('planDay / id / 三事件：确定性、改配置次日生效、validateEvent 合法', () => {
+test('planDay / id / 三事件：确定性、改配置立即生效（忽略旧 changedOn/previousPolicy）、validateEvent 合法', () => {
   const a = H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 2 } });
   assert.equal(a.ok, true); assert.equal(a.slots.length, 2);
   assert.deepEqual(a, H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 2 } }));
   assert.deepEqual(H.planDay({ date: DATE, instanceId: INST }), scheduleDay({ seed: `${DATE}|${INST}` }));
-  assert.equal(H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 1 }, previousPolicy: { wakesPerDay: 3 }, changedOn: DATE }).slots.length, 3);
+  // G13：用户改完立即生效，不给 previousPolicy 延迟
+  assert.equal(H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 1 }, previousPolicy: { wakesPerDay: 3 }, changedOn: DATE }).slots.length, 1);
   assert.equal(H.planDay({ date: '2026-12-17', instanceId: INST, policy: { wakesPerDay: 1 }, previousPolicy: { wakesPerDay: 3 }, changedOn: DATE }).slots.length, 1);
   assert.equal(H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 1 }, previousPolicy: null, changedOn: DATE }).slots.length, 1);
   assert.equal(H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 1 }, changedOn: '2026-12-15' }).slots.length, 1);
@@ -63,9 +64,13 @@ test('planDay / id / 三事件：确定性、改配置次日生效、validateEve
   for (const bad of [null, undefined, 'x', 42, {}, { date: 'x' }, { date: DATE, index: -1, instanceId: INST, ts: T0 }, { date: DATE, index: 1, instanceId: INST, ts: 'bad' }]) assert.equal(H.wakeOpportunityEvent(bad), null);
   assert.equal(H.wakeOutcomeEvent(null), null); assert.equal(H.timeoutWake(null), null); assert.equal(H.wakeSlotId(undefined, undefined), 'wake:undefined:undefined');
 });
-test('ownerActiveMinAgoFromEvents / countWakesToday：只算 owner 真人 utterance', () => {
+test('ownerActiveMinAgoFromEvents / countWakesToday：认 owner 真人 utterance 与 DSH see', () => {
   const at = (min) => iso(T0 - min * 60000); const owner = ev({ ts: at(5) });
-  assert.equal(H.ownerActiveMinAgoFromEvents([owner], T0), 5); assert.equal(H.ownerActiveMinAgoFromEvents([ev({ type: 'see', ts: at(2) }), owner], T0), 5);
+  assert.equal(H.ownerActiveMinAgoFromEvents([owner], T0), 5);
+  // G07：DSH 绑定会话里的主人消息落账是 see + source.kind==='owner'，也必须算主人刚说过话。
+  assert.equal(H.ownerActiveMinAgoFromEvents([ev({ type: 'see', action: 'see', ts: at(2) }), owner], T0), 2);
+  assert.equal(H.ownerActiveMinAgoFromEvents([ev({ type: 'see', source: { kind: 'other', person_id: null }, ts: at(1) }), owner], T0), 5);
+  assert.equal(H.ownerActiveMinAgoFromEvents([ev({ type: 'see', source: { kind: 'her', person_id: null }, ts: at(1) }), owner], T0), 5);
   assert.equal(H.ownerActiveMinAgoFromEvents([ev({ source: { kind: 'other', person_id: null }, ts: at(2) }), ev({ source: { kind: 'system', person_id: null }, ts: at(2) }), ev({ source: { kind: 'her', person_id: null }, ts: at(2) })], T0), null);
   assert.equal(H.ownerActiveMinAgoFromEvents([], T0), null); assert.equal(H.ownerActiveMinAgoFromEvents([ev({ ts: iso(T0 + 60000) })], T0), null);
   assert.equal(H.ownerActiveMinAgoFromEvents([ev({ ts: at(10) }), ev({ id: 'ev-2', ts: at(3) })], T0), 3);
@@ -112,7 +117,8 @@ test('tickWake：busy / owner-active（signals 优先，缺则账本只算 owner
   assert.equal(H.tickWake(tick({ signals: { ownerActiveMinAgo: 0 } })).why, 'owner-active');
   const at = (min) => iso(T0 - min * 60000);
   assert.equal(H.tickWake(tick({ events: [ev({ ts: at(5) })] })).why, 'owner-active');
-  assert.equal(H.tickWake(tick({ events: [ev({ type: 'see', ts: at(5) })] })).action, 'claim');
+  assert.equal(H.tickWake(tick({ events: [ev({ type: 'see', ts: at(5) })] })).why, 'owner-active');
+  assert.equal(H.tickWake(tick({ events: [ev({ type: 'see', source: { kind: 'other', person_id: null }, ts: at(5) })] })).action, 'claim');
   assert.equal(H.tickWake(tick({ events: [ev({ source: { kind: 'system', person_id: null }, ts: at(5) })] })).action, 'claim');
   assert.equal(H.tickWake(tick({ events: [ev({ source: { kind: 'other', person_id: null }, ts: at(5) })] })).action, 'claim');
   assert.equal(H.tickWake(tick({ events: [ev({ ts: at(5) })], signals: { ownerActiveMinAgo: 90 } })).action, 'claim');

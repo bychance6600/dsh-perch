@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { convertLegacyEvent, planLegacyImport, applyLegacyImport } from '../../src/ledgerimport.js';
-import { reconcileSemantics, semanticEquivalence } from '../../src/normative.js';
+import { reconcileSemantics, semanticEquivalence } from '../../tools/offline/normative.js';
 
 const OLD_A = { id: 'ev_a', type: 'utterance', ts: '2026-11-02T13:54:13.115Z', source: 'system', origin: 'self', text: '在。', refs: [], person: 'u_1', visibility: 'private' };
 const OLD_B = { id: 'ev_b', type: 'heard', ts: '2026-11-02T13:54:14.115Z', origin: 'owner', text: '在吗', refs: [], visibility: 'private' };

@@ -1,9 +1,9 @@
 // M10 预检：云雀/云湄 完整评测 + gate 复测（含 inherited-6.2 继承包）。
 import { readFileSync } from 'node:fs';
 import { planLegacyImport } from '../src/ledgerimport.js';
-import { buildEvaluations } from '../src/migrateeval.js';
+import { buildEvaluations } from './offline/migrateeval.js';
 import { buildInheritedView } from '../src/inheritedview.js';
-import { buildMigrationProbes } from '../src/migprobes.js';
+import { buildMigrationProbes } from './offline/migprobes.js';
 
 const cases = [
   ['云雀', 'D:/perch/integration/2026-12-16/yunque-copy/events.jsonl', [763], 'D:/perch/integration/2026-12-16/yunque-copy/inherited-6.2'],

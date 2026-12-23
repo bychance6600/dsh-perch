@@ -323,6 +323,7 @@ test('apply→perch_say→hostSend→qqclient→FakeWS 全链：正常/block/去
   apply(ctx, cfg);
   assert.equal(FakeWS.inst.length, 1);
   const ws = FakeWS.inst[0]; ws.emit('open');
+  ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: SELF });
   const say = registered.find((x) => x.name === 'perch_say');
   // 正常：一帧，原文
   let p = say.execute({ to: 'owner', text: '今天天气不错' }, { callId: 'w1' });

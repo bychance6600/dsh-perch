@@ -280,9 +280,17 @@ test('sticker 库模式：降级发图、pickSticker 无 name、no-sticker、uns
   assert.deepEqual(await M.perchSticker({}, hx.deps), { ok: false, why: 'no-sticker', message: '现在没有能发的表情' }); assert.equal(hx.events().length, 0);
   const used = [];
   const hi = mk(t, { ...base, channelCaps: { send: ['image'] }, onStickerUsed: (id) => { used.push(id); } });
-  assert.deepEqual(await M.perchSticker({ name: '猫' }, hi.deps), { ok: true, degraded: 'image', stickerId: 'st_aaaaaaaaaaaaaaaa' });
-  const ie = hi.events(); assert.equal(ie.length, 1); assert.deepEqual(ie[0].tags, ['sticker', 'image-fallback']); assert.equal(ie[0].body, 'media/stickers/20261216/st_aaaaaaaaaaaaaaaa_qq.png'); assert.deepEqual(used, ['st_aaaaaaaaaaaaaaaa']);
-  assert.deepEqual(await M.perchSticker({ name: '猫' }, hi.deps), { ok: true, degraded: 'image', stickerId: 'st_aaaaaaaaaaaaaaaa' }); assert.equal(hi.events().length, 1); assert.equal(used.length, 1);
+  assert.deepEqual(await M.perchSticker({ name: '猫' }, hi.deps), { ok: true, degraded: 'image', stickerId: 'st_aaaaaaaaaaaaaaaa', outcome: 'delivered' });
+  assert.equal(hi.calls.length, 1, 'image 降级必须真正调用 send'); assert.equal(hi.calls[0].text, '[图片]media/stickers/20261216/st_aaaaaaaaaaaaaaaa_qq.png');
+  const ie = hi.events(); assert.deepEqual(ie.map((e) => e.type), ['speech-intent', 'delivery-attempt', 'delivery-result']);
+  assert.deepEqual(ie[0].tags, ['sticker', 'image-fallback']); assert.equal(ie[0].body, 'media/stickers/20261216/st_aaaaaaaaaaaaaaaa_qq.png'); assert.deepEqual(used, ['st_aaaaaaaaaaaaaaaa']);
+  assert.deepEqual(await M.perchSticker({ name: '猫' }, hi.deps), { ok: true, degraded: 'image', stickerId: 'st_aaaaaaaaaaaaaaaa', outcome: 'delivered' }); assert.equal(hi.events().length, 3); assert.equal(hi.calls.length, 1); assert.equal(used.length, 1);
+  const failCalls = [];
+  const hfail = mk(t, { ...base, channelCaps: { send: ['image'] }, send: async (p) => { failCalls.push(p); return { ok: false, error: 'x' }; } });
+  assert.deepEqual(await M.perchSticker({ name: '猫' }, hfail.deps), { ok: true, degraded: 'image', stickerId: 'st_aaaaaaaaaaaaaaaa', outcome: 'blocked_by_platform' });
+  assert.deepEqual(hfail.events().map((e) => e.type), ['speech-intent', 'delivery-attempt', 'delivery-result']);
+  assert.equal(hfail.events()[2].body, 'outcome:blocked_by_platform');
+  assert.equal(failCalls.length, 1); assert.deepEqual(await M.perchSticker({ name: '猫' }, hfail.deps), { ok: true, degraded: 'image', stickerId: 'st_aaaaaaaaaaaaaaaa', outcome: 'blocked_by_platform' }); assert.equal(failCalls.length, 1, '已发送失败的重放不重复发');
   const hu = mk(t, { ...base, channelCaps: { send: [] } });
   assert.deepEqual(await M.perchSticker({ name: '猫' }, hu.deps), { ok: false, why: 'sticker-unsupported', message: '这个渠道发不了表情' });
   const hlim = mk(t, { ...base, channelCaps: { send: ['image'] } });
@@ -314,4 +322,20 @@ test('主人 QQ 可用且无活跃会话：perch_say 直接发主人 QQ 不落�
   assert.deepEqual(await say(h4.deps, '留话'), { ok: true, queued: true, intentId: 'tu1:intent' });
   assert.equal(h4.calls.length, 0);
   assert.deepEqual(h4.events()[0].tags, ['leave', 'to:owner', 'no-active-conversation']);
+});
+
+
+test('G14：perchSay 群与主人主动都按 minute 判静默时段', async (t) => {
+  const policy = { quietStartMin: 22 * 60 + 30, quietEndMin: 7 * 60 + 30 };
+  const h1 = mk(t, { groupPolicy: policy, groupInput: { ...GIN, hour: 22, minute: 22 * 60 + 29 } });
+  assert.deepEqual(await groupSay(h1.deps, '群放行'), { ok: true, outcome: 'delivered' });
+  const h2 = mk(t, { groupPolicy: policy, groupInput: { ...GIN, hour: 22, minute: 22 * 60 + 30 } });
+  assert.deepEqual(await groupSay(h2.deps, '群静默'), { ok: true, outcome: 'deferred_by_policy' });
+  assert.deepEqual(tagsOf(h2.events()[0]), ['quiet-hours']);
+  const ownerPolicy = { ...DEFAULT_POLICY, ownerExempt: false, quietStartMin: 22 * 60 + 30, quietEndMin: 7 * 60 + 30 };
+  const h3 = mk(t, { activeConversation: GROUP, policy: ownerPolicy, speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 22, minute: 22 * 60 + 29 } });
+  assert.deepEqual(await say(h3.deps, '主人放行'), { ok: true, outcome: 'delivered' });
+  const h4 = mk(t, { activeConversation: GROUP, policy: ownerPolicy, speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 22, minute: 22 * 60 + 30 } });
+  assert.deepEqual(await say(h4.deps, '主人静默'), { ok: true, outcome: 'deferred_by_policy' });
+  assert.deepEqual(tagsOf(h4.events()[0]), ['quiet-hours']);
 });

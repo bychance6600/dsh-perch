@@ -192,6 +192,77 @@ function listOf(v) {
   return [];
 }
 function idsInclude(list, id) { const s = idText(id); return s !== null && list.some((x) => sameId(x, s)); }
+/** G09：私聊准入与自动回复刹车常量。姐妹私聊连续 10 条机器人消息（约 5 轮）刹车；静默 30 分钟后重置。 */
+export const PRIVATE_SISTER_BRAKE_LIMIT = 10;
+export const PRIVATE_SISTER_BRAKE_WINDOW_MS = 30 * 60 * 1000;
+/** G09：半熟人（账本有私聊历史但不在名单）醒着时段低频：同一人 10 分钟最多回一次、每天最多 20 条。 */
+export const PRIVATE_ACQUAINTANCE_COOLDOWN_MS = 10 * 60 * 1000;
+export const PRIVATE_ACQUAINTANCE_DAILY_MAX = 20;
+function nowMsOf(now) {
+  try {
+    if (typeof now === 'function') now = now();
+    if (now instanceof Date) return Number.isFinite(now.getTime()) ? now.getTime() : NaN;
+    if (typeof now === 'number' && Number.isFinite(now)) return now;
+    if (typeof now === 'string' && now.trim() !== '') return Date.parse(now);
+  } catch { /* bad now */ }
+  return NaN;
+}
+function privatePeerId(sc, senderId) { return idText(senderId) ?? idText(rd(sc, 'id')); }
+function isPrivateAudience(ev, peer) {
+  const aud = rd(ev, 'audience');
+  return isObj(aud) && rd(aud, 'kind') === 'person' && peer !== null && sameId(rd(aud, 'id'), peer);
+}
+function privateHistoryOf(events, peer) {
+  if (peer === null) return false;
+  for (const ev of events) {
+    try {
+      if (!isObj(ev) || rd(ev, 'type') !== 'utterance' || !isPrivateAudience(ev, peer)) continue;
+      const src = rd(ev, 'source');
+      if (isObj(src) && rd(src, 'kind') === 'her') continue;
+      return true;
+    } catch { /* 单条跳过 */ }
+  }
+  return false;
+}
+function privateHerRepliesOf(events, peer) {
+  const out = [];
+  if (peer === null) return out;
+  for (const ev of events) {
+    try {
+      if (!isObj(ev) || !isPrivateAudience(ev, peer)) continue;
+      const type = rd(ev, 'type'), src = rd(ev, 'source');
+      if (!isObj(src) || rd(src, 'kind') !== 'her') continue;
+      if (type !== 'utterance' && type !== 'speech-intent') continue;
+      const tags = Array.isArray(rd(ev, 'tags')) ? rd(ev, 'tags') : [];
+      if (type === 'speech-intent' && (tags.includes('suppressed') || tags.includes('deferred') || tags.includes('chosen_silence'))) continue;
+      const raw = rd(ev, 'ts'), t = typeof raw === 'string' ? Date.parse(raw) : NaN;
+      if (Number.isFinite(t)) out.push(t);
+    } catch { /* 单条跳过 */ }
+  }
+  return out;
+}
+function privateBotStreak(events, peer, botIds, { nowMs, windowMs, limit }) {
+  let streak = 0;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    try {
+      const ev = events[i];
+      if (!isObj(ev) || !isPrivateAudience(ev, peer)) continue;
+      const type = rd(ev, 'type');
+      if (type !== 'utterance' && type !== 'speech-intent') continue;
+      const tags = Array.isArray(rd(ev, 'tags')) ? rd(ev, 'tags') : [];
+      if (type === 'speech-intent' && (tags.includes('suppressed') || tags.includes('deferred') || tags.includes('chosen_silence'))) continue;
+      const src = rd(ev, 'source'), kind = isObj(src) ? rd(src, 'kind') : null, pid = idText(isObj(src) ? rd(src, 'person_id') : null);
+      const isHer = kind === 'her';
+      const isBot = isHer || (pid !== null && idsInclude(botIds, pid));
+      if (!isBot) break;
+      const raw = rd(ev, 'ts'), t = typeof raw === 'string' ? Date.parse(raw) : NaN;
+      if (Number.isFinite(t) && Number.isFinite(nowMs) && nowMs - t > windowMs) break;
+      streak += 1;
+      if (streak >= limit) break;
+    } catch { /* 单条跳过 */ }
+  }
+  return streak;
+}
 /**
  * 入站主流程（B03 四类）：不准接收 → 丢弃不记；可接收不叫醒 → 写 utterance；可接收叫醒 → 写账本+叫醒；
  * 仅维护状态（自己回流 / notice）→ 只记账不叫醒。群状态用本条之前 events 派生。纯函数、永不抛。
@@ -241,7 +312,43 @@ export function ingestInbound(input) {
     if (sc.type === 'private') {
       if (sourceKind === 'owner') return finish('wake', true, 'owner-private', mkRecord('owner'));
       const allowedPersons = listOf(rd(d, 'allowedPersons'));
-      if (idsInclude(allowedPersons, senderId) || idsInclude(allowedPersons, sc.id) || rd(d, 'allowStrangerPrivate') === true) return finish('wake', true, 'person-private', mkRecord('other'));
+      const listedSister = idsInclude(sisterIds, senderId) || idsInclude(sisterIds, sc.id);
+      const listedPerson = idsInclude(allowedPersons, senderId) || idsInclude(allowedPersons, sc.id);
+      const peer = privatePeerId(sc, senderId);
+      const nowMs = nowMsOf(now);
+      let awake = true;
+      try { const f = rd(d, 'awakeNow'); if (typeof f === 'function') awake = f() !== false; } catch { awake = true; }
+      if (listedSister || listedPerson) {
+        const rec = mkRecord('other');
+        if (listedSister) {
+          const rawLimit = rd(d, 'privateSisterBrakeLimit'), rawWin = rd(d, 'privateSisterBrakeWindowMs');
+          const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? rawLimit : PRIVATE_SISTER_BRAKE_LIMIT;
+          const windowMs = typeof rawWin === 'number' && Number.isFinite(rawWin) && rawWin > 0 ? rawWin : PRIVATE_SISTER_BRAKE_WINDOW_MS;
+          const bots = [...sisterIds, ...ownIds, ...(accountId === null ? [] : [accountId])];
+          if (privateBotStreak(events, peer, bots, { nowMs, windowMs, limit }) >= limit) return finish('record', false, 'ai-chain-limit', rec);
+        }
+        if (!awake) return finish('record', false, 'quiet-hours', rec);
+        return finish('wake', true, 'person-private', rec);
+      }
+      if (rd(d, 'allowStrangerPrivate') === true) return finish('wake', true, 'person-private', mkRecord('other'));
+      // 半熟人：账本里有这个人的私聊历史，但不在名单里。只在醒着时段低频自动回，不主动联系。
+      if (privateHistoryOf(events, peer)) {
+        const rec = mkRecord('other');
+        if (!awake) return finish('record', false, 'quiet-hours', rec);
+        const rawCd = rd(d, 'privateAcquaintanceCooldownMs'), rawMax = rd(d, 'privateAcquaintanceDailyMax');
+        const cooldownMs = typeof rawCd === 'number' && Number.isFinite(rawCd) && rawCd >= 0 ? rawCd : PRIVATE_ACQUAINTANCE_COOLDOWN_MS;
+        const dailyMax = Number.isInteger(rawMax) && rawMax >= 0 ? rawMax : PRIVATE_ACQUAINTANCE_DAILY_MAX;
+        const replies = privateHerRepliesOf(events, peer);
+        if (Number.isFinite(nowMs)) {
+          const latest = replies.reduce((m, t) => (t <= nowMs && t > m ? t : m), -Infinity);
+          if (latest !== -Infinity && nowMs - latest < cooldownMs) return finish('record', false, 'acquaintance-cooldown', rec);
+          const dayStart = new Date(nowMs); dayStart.setHours(0, 0, 0, 0);
+          const dayStartMs = dayStart.getTime();
+          const today = replies.filter((t) => t <= nowMs && t >= dayStartMs).length;
+          if (today >= dailyMax) return finish('record', false, 'acquaintance-daily-limit', rec);
+        }
+        return finish('wake', true, 'acquaintance-private', rec);
+      }
       return finish('drop', false, 'not-accepted', null);
     }
     // 群：access 由 groupAccess[gid]（串或 {access,level}）优先，其次 groupPolicy；缺省 access=ignore。

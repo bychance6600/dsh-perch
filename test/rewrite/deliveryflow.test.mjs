@@ -21,7 +21,7 @@ const groupIn = (over = {}) => ({ channel: 'group', content: '你好', target: G
 const herIn = (over = {}) => ({ channel: 'her-say-group', content: '你好', target: G_TARGET, delivery: HER_OK, ...over });
 const ownIn = (over = {}) => ({
   channel: 'own-turn', content: '在吗', target: P_TARGET,
-  sentThisRound: 0, sinceLastOwnerMin: 16, hour: 10, ...over,
+  sentThisRound: 0, sinceLastOwnerMin: 30, hour: 10, ...over,
 });
 const textMsg = (t) => [{ type: 'text', data: { text: t } }];
 const revoked = () => { const p = Proxy.revocable({}, {}); p.revoke(); return p.proxy; };
@@ -247,7 +247,7 @@ test('纯函数：getter 抛错/稀疏/撤销 Proxy 不抛；深冻结不改入�
   const inputs = [
     { channel: 'group', content: '你好', target: G_TARGET, group: G_OK, events: [{ id: 'e1' }], refs: ['e1'] },
     { channel: 'her-say-group', content: '你好', target: G_TARGET, delivery: HER_OK, groupId: 'g1' },
-    { channel: 'own-turn', content: '在吗', target: P_TARGET, sentThisRound: 0, sinceLastOwnerMin: 16, hour: 10 },
+    { channel: 'own-turn', content: '在吗', target: P_TARGET, sentThisRound: 0, sinceLastOwnerMin: 30, hour: 10 },
   ];
   for (const input of inputs) {
     const before = JSON.stringify(input);

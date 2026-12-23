@@ -9,10 +9,11 @@ import { inbound } from '../../src/qqadapter.js';
 import { readEvents } from '../../src/snapshot.js';
 import { openLedger } from '../../src/ledger.js';
 import { createRoomStore } from '../../src/roomtx.js';
+import { saveSticker } from '../../src/stickerstore.js';
 import { qqReplyTargetOf, buildQqWakeContent, createQqWaker } from '../../src/qqwake.js';
 import { WAKE_SOURCE_KIND } from '../../src/wakeruntime.js';
 
-const SELF = '100000001', OWNER = '900000001', OTHER = '900000002', GROUP = '800000001';
+const SELF = '999', OWNER = '900000001', OTHER = '900000002', GROUP = '800000001';
 const TIME = 1790000000;
 const T = (text) => ({ type: 'text', data: { text } });
 const rawMsg = (o = {}) => ({ post_type: 'message', message_type: 'private', self_id: SELF, user_id: OWNER, message_id: 'm1', time: TIME, message: [T('合成消息')], ...o });
@@ -446,6 +447,7 @@ test('真实挂载接线：QQ 群回复按 group 受众入账，出站跨人检�
   apply(ctx, cfg);
   const ws = FakeWS.inst[0];
   ws.emit('open');
+  ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
   ws.emit('message', rawMsg({
     message_type: 'group', group_id: GROUP, user_id: OTHER, message_id: 'g-1', self_id: '999',
     message: [{ type: 'at', data: { qq: '999' } }, T(' 雀雀~')],
@@ -477,6 +479,211 @@ test('真实挂载接线：QQ 群回复按 group 受众入账，出站跨人检�
   for (const d of disposers.splice(0)) { try { d(); } catch { /* 清理 */ } }
 });
 
+
+test('真实挂载接线（G03）：QQ 群回合里 perch_recall 只看见当前群受众，不带出主人/陌生人/公开记忆', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-g03-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-g03', 1);
+  const seed = (id, body, audience, source = { kind: 'other', person_id: 'p-seed' }) => openLedger({ file: ledgerFile }).append({
+    id, turn_id: 't0', type: 'see', action: 'see', ts: new Date(Date.now() - 60000).toISOString(), body, refs: [], tags: [], fidelity: 'original', source, audience,
+  });
+  seed('ev-g03-public', '暗号口令：公开的', { kind: 'public', id: null });
+  seed('ev-g03-owner', '暗号口令：主人的', { kind: 'owner', id: null }, { kind: 'owner', person_id: null });
+  seed('ev-g03-group', '暗号口令：群里的', { kind: 'group', id: GROUP });
+  seed('ev-g03-person', '暗号口令：陌生人私聊的', { kind: 'person', id: 'p-private' });
+  const followups = [], listeners = { 'session/event': [] }, tools = [], disposers = [];
+  const agent = { id: 'her-session-g03', status: 'idle', followup: (m) => followups.push(m) };
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register(tool) { tools.push(tool); return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on(name, fn) { if (name in listeners) listeners[name].push(fn); return off; },
+    get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-g03' ? agent : null) } : null; },
+    createUserMessage: (input) => ({ id: 'um-g03', ...input }),
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-g03', ownerId: OWNER,
+    groupAccess: { [GROUP]: { access: 'mention-only', level: 'balanced' } },
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  try {
+    apply(ctx, cfg);
+    const ws = FakeWS.inst[0];
+    ws.emit('open');
+    ws.emit('message', rawMsg({
+      message_type: 'group', group_id: GROUP, user_id: OTHER, message_id: 'g03-1', self_id: '999',
+      message: [{ type: 'at', data: { qq: '999' } }, T(' 雀雀查一下')],
+    }));
+    await until(() => followups.length === 1);
+    for (const fn of listeners['session/event']) {
+      fn({ id: 'her-session-g03' }, { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 1 } });
+      fn({ id: 'her-session-g03' }, { type: 'user/message', seq: 1, time: Date.now(), data: { role: 'user', ...followups[0] } });
+    }
+    const recall = tools.find((x) => x.name === 'perch_recall');
+    assert.ok(recall);
+    const r = await recall.execute({ query: '暗号口令', limit: 20 }, { callId: 'g03-recall', agent: { id: 'her-session-g03' } });
+    assert.equal(r.ok, true);
+    assert.deepEqual(r.items.map((x) => x.id), ['ev-g03-group'], '只看见当前 QQ 群受众的记忆');
+  } finally {
+    for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
+  }
+});
+test('真实挂载接线（G04）：QQ 群回合里 perch_sticker 经 hostSend 真正发出图片段', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-g04-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-g04', 1);
+  const saved = saveSticker({ root: dir, input: { scope: 'public', mime: 'image/png', label: 'wave' }, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]), now: Date.now() });
+  assert.equal(saved.ok, true);
+  const followups = [], listeners = { 'session/event': [] }, tools = [], disposers = [];
+  const agent = { id: 'her-session-g04', status: 'idle', followup: (m) => followups.push(m) };
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register(tool) { tools.push(tool); return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on(name, fn) { if (name in listeners) listeners[name].push(fn); return off; },
+    get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-g04' ? agent : null) } : null; },
+    createUserMessage: (input) => ({ id: 'um-g04', ...input }),
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-g04', ownerId: OWNER,
+    groupAccess: { [GROUP]: { access: 'mention-only', level: 'balanced' } },
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  try {
+    apply(ctx, cfg);
+    const ws = FakeWS.inst[0];
+    ws.emit('open');
+    ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
+    ws.emit('message', rawMsg({
+      message_type: 'group', group_id: GROUP, user_id: OTHER, message_id: 'g04-1', self_id: '999',
+      message: [{ type: 'at', data: { qq: '999' } }, T(' 发个表情')],
+    }));
+    await until(() => followups.length === 1);
+    for (const fn of listeners['session/event']) {
+      fn({ id: 'her-session-g04' }, { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 1 } });
+      fn({ id: 'her-session-g04' }, { type: 'user/message', seq: 1, time: Date.now(), data: { role: 'user', ...followups[0] } });
+    }
+    const sticker = tools.find((x) => x.name === 'perch_sticker');
+    assert.ok(sticker);
+    const p = sticker.execute({ name: 'wave' }, { callId: 'g04-sticker', agent: { id: 'her-session-g04' } });
+    await until(() => ws.sent.length >= 1);
+    const frame = ws.frames()[0];
+    assert.equal(frame.action, 'send_group_msg');
+    assert.equal(String(frame.params.group_id), GROUP);
+    assert.equal(frame.params.message.length, 1, '表情是纯图片段');
+    assert.equal(frame.params.message[0].type, 'image');
+    assert.ok(frame.params.message[0].data.file.startsWith('base64://'));
+    ws.reply(0, { status: 'ok', retcode: 0, data: { message_id: 904 } });
+    const r = await p;
+    assert.deepEqual(r, { ok: true, degraded: 'image', stickerId: saved.sticker.id, outcome: 'delivered' });
+    const evs = readEvents(ledgerFile);
+    for (const ty of ['speech-intent', 'delivery-attempt', 'delivery-result']) assert.ok(evs.some((e) => e.type === ty && e.id.startsWith('g04-sticker:')), ty);
+    const resEv = evs.find((e) => e.id === 'g04-sticker:result');
+    assert.equal(resEv.body, 'outcome:delivered'); assert.deepEqual(resEv.audience, { kind: 'group', id: GROUP });
+  } finally {
+    for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
+  }
+});
+test('createQqWaker（G05）：自动回发失败退回队列并退避重试，成功只发一次', async () => {
+  const now = 1000; let failing = true; const sent = [];
+  const timers = new Map(); let nextId = 1;
+  const setTimer = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+  const clearTimer = (id) => { timers.delete(id); };
+  const fire = (id) => { const rec = timers.get(id); timers.delete(id); rec.fn(); };
+  const agent = { status: 'idle', followup() {} };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => now, timeoutMs: 60000, retryMs: 100,
+    getSessionId: () => 'her-g05', getAgent: () => agent, createUserMessage: (i) => ({ ...i }),
+    send: async (p) => { sent.push(p); return failing ? { ok: false, why: 'bridge-down' } : { status: 'sent' }; },
+    setTimer, clearTimer,
+  });
+  await w.wakeFromInbound({ records: [rec()] });
+  await w.onAssistantMessage({ sessionId: 'her-g05', body: '失败要退回重试' });
+  const r1 = await w.onTurnEnd({ sessionId: 'her-g05' });
+  assert.equal(r1.ok, false); assert.equal(r1.why, 'bridge-down'); assert.equal(r1.requeued, true);
+  assert.equal(w.pendingCount('her-g05'), 1, '失败后回复仍在 pending，没丢');
+  assert.equal(sent.length, 1);
+  const first = [...timers.entries()].find(([, v]) => v.ms === 100);
+  assert.ok(first, '按 retryMs 安排重试');
+  fire(first[0]);
+  await until(() => sent.length === 2);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(w.pendingCount('her-g05'), 1, '第二次失败仍退回 pending');
+  const second = [...timers.entries()].find(([, v]) => v.ms === 200);
+  assert.ok(second, '连续失败按指数退避到 200ms');
+  failing = false;
+  fire(second[0]);
+  await until(() => sent.length === 3);
+  await until(() => w.pendingCount('her-g05') === 0);
+  assert.equal(sent[2].text, '失败要退回重试');
+  assert.equal(timers.size, 0, '成功后不再挂重试定时器');
+});
+
+test('createQqWaker（G05）：requireInput 下等不到 turn/end，静默超时兜底发回；正常 turn/end 取消兜底', async () => {
+  const now = 1000; const timers = new Map(); let nextId = 1;
+  const setTimer = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+  const clearTimer = (id) => { timers.delete(id); };
+  const fire = (id) => { const rec = timers.get(id); timers.delete(id); rec.fn(); };
+  const followups = [], sent = [];
+  const agent = { status: 'idle', followup: (m) => followups.push(m) };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => now, timeoutMs: 60000, fallbackMs: 100, retryMs: 50, requireInput: true,
+    getSessionId: () => 'her-g05f', getAgent: () => agent, createUserMessage: (i) => ({ ...i }),
+    send: async (p) => { sent.push(p); return { status: 'sent' }; }, setTimer, clearTimer,
+  });
+  await w.wakeFromInbound({ records: [rec()] });
+  const f = followups[0];
+  w.onTurnStart({ sessionId: 'her-g05f', event: { seq: 0, data: { turn: 1 } } });
+  w.onUserMessage({ sessionId: 'her-g05f', event: { seq: 1, data: { ...f } } });
+  await w.onAssistantMessage({ sessionId: 'her-g05f', body: '没有结束事件也要发回', event: { seq: 2, data: { turn: 1 } } });
+  assert.equal(sent.length, 0);
+  const fb = [...timers.entries()].find(([, v]) => v.ms === 100);
+  assert.ok(fb, '安排 fallbackMs 静默兜底定时器');
+  fire(fb[0]);
+  await until(() => sent.length === 1);
+  assert.equal(sent[0].text, '没有结束事件也要发回');
+  assert.deepEqual(sent[0].audience, { kind: 'owner', id: null });
+
+  await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:next2' })] });
+  const f2 = followups[1];
+  w.onTurnStart({ sessionId: 'her-g05f', event: { seq: 3, data: { turn: 2 } } });
+  w.onUserMessage({ sessionId: 'her-g05f', event: { seq: 4, data: { ...f2 } } });
+  await w.onAssistantMessage({ sessionId: 'her-g05f', body: '正常结束', event: { seq: 5, data: { turn: 2 } } });
+  assert.ok([...timers.values()].some((v) => v.ms === 100), '正常轮也会先挂兜底');
+  await w.onTurnEnd({ sessionId: 'her-g05f', event: { seq: 6, data: { turn: 2 } } });
+  assert.equal(sent.length, 2); assert.equal(sent[1].text, '正常结束');
+  assert.equal([...timers.values()].some((v) => v.ms === 100), false, 'turn/end 后兜底定时器已清');
+});
+
+test('createQqWaker（G05）：followup 被拒时这条输入退回 queued，稍后重递不丢', async () => {
+  const timers = new Map(); let nextId = 1;
+  const setTimer = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+  const clearTimer = (id) => { timers.delete(id); };
+  const fire = (id) => { const rec = timers.get(id); timers.delete(id); rec.fn(); };
+  const followups = []; let rejectNext = true;
+  const agent = { status: 'idle', followup: (m) => { if (rejectNext) { rejectNext = false; return Promise.reject(new Error('no')); } followups.push(m); } };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => 1000, timeoutMs: 60000, retryMs: 20,
+    getSessionId: () => 'her-g05r', getAgent: () => agent, createUserMessage: (i) => ({ ...i }),
+    send: async () => ({ status: 'sent' }), setTimer, clearTimer,
+  });
+  const r = await w.wakeFromInbound({ records: [rec()] });
+  assert.equal(r.ok, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(w.queueCount('her-g05r'), 1, '被拒后输入退回 queued');
+  const timer = [...timers.entries()].find(([, v]) => v.ms === 20);
+  assert.ok(timer, '安排稍后重递');
+  fire(timer[0]);
+  await until(() => followups.length === 1);
+  assert.equal(w.queueCount('her-g05r'), 0);
+  assert.ok(followups[0].content[0].text.includes('你好'));
+});
 
 test('真实回合关联：A 沉默退出，B 排队换房；无关输出、旧轮和重放都不拿走 B 的回复', async () => {
   let sid = 'old';

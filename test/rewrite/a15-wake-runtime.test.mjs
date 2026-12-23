@@ -68,7 +68,7 @@ function harness(t, extra = {}, agentArg) {
   };
 }
 
-test('A15 设置→调度 policy：只读 day 组；默认/自定义/坏值回落/窗口整体回落；不改入参', (t) => {
+test('A15 设置→调度 policy：只读 day 组；默认/自定义/坏值回落/跨夜与全天窗口保留；不改入参', (t) => {
   assert.deepEqual(schedulePolicyFromSettings({}), resolveSchedulePolicy());
   assert.deepEqual(schedulePolicyFromSettings({}), { window: { start: 480, end: 1380 }, wakesPerDay: 4, minGapMin: 45, ownerActiveWindowMin: 30, eveningSummary: true });
   assert.equal(DEFAULT_POLICY.window.start, 480);
@@ -93,10 +93,10 @@ test('A15 设置→调度 policy：只读 day 组；默认/自定义/坏值回�
   // 坏 windowStart → readSettings 归一为默认 08:00；windowEnd 22:00 仍合法 → {480,1320}；其余自定义生效
   assert.deepEqual(schedulePolicyFromSettings({ day: { windowStart: 'bad', windowEnd: '22:00', wakesPerDay: 2, minGapMin: 30 } }),
     { window: { start: 480, end: 1320 }, wakesPerDay: 2, minGapMin: 30, ownerActiveWindowMin: 30, eveningSummary: true });
-  // end <= start（00:00 / 跨夜）→ 整个 window 回落默认，其余字段仍生效
-  for (const [a, b] of [['22:00', '00:00'], ['22:00', '06:00'], ['12:00', '12:00']]) {
+  // G13：end <= start 不再回落默认：22:00–00:00 / 22:00–06:00 跨夜；12:00–12:00 全天
+  for (const [a, b, wantWin] of [['22:00', '00:00', { start: 1320, end: 0 }], ['22:00', '06:00', { start: 1320, end: 360 }], ['12:00', '12:00', { start: 720, end: 720 }]]) {
     const p = schedulePolicyFromSettings({ day: { windowStart: a, windowEnd: b, wakesPerDay: 1, minGapMin: 50 } });
-    assert.deepEqual(p.window, { start: 480, end: 1380 }, `${a}–${b}`);
+    assert.deepEqual(p.window, wantWin, `${a}–${b}`);
     assert.equal(p.wakesPerDay, 1); assert.equal(p.minGapMin, 50);
   }
   // 越界/坏类型整数与布尔 → 各自回落默认（readSettings 归一）

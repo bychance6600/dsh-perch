@@ -8,9 +8,9 @@
 //   out.ok 仍表示报告生成成功（true），是否允许本次迁移看 control.decision.ok / allowed；拒绝也退出 0。参数/策略 JSON 非法退出 2。无新旗标时输出与旧版一致。
 // batches.json 每项：{ ok:boolean（该次迁移结果）, report?:{pluginVersion,...,eventCount,durationMs,errorCode,checks...}, compat?:{legacyVersion,newVersion,osFamily,osMajor} }；report 字段可直接摊平在项上。
 import fs from 'node:fs';
-import { aggregateMigrationReports, sanitizeMigrationReport } from '../src/migreport.js';
-import { compatibilityCheck, makeRollout } from '../src/migcompat.js';
-import { createMigrationControl } from '../src/migcontrol.js';
+import { aggregateMigrationReports, sanitizeMigrationReport } from './offline/migreport.js';
+import { compatibilityCheck, makeRollout } from './offline/migcompat.js';
+import { createMigrationControl } from './offline/migcontrol.js';
 
 const FLAGS = { '--in': 'in', '--out': 'out', '--min-bucket': 'minBucket', '--min-code': 'minCode', '--window-size': 'windowSize', '--error-rate': 'errorRate', '--consecutive-fails': 'consecutiveFails', '--legacy-version': 'legacyVersion', '--new-version': 'newVersion', '--os-family': 'osFamily', '--os-major': 'osMajor', '--control': 'control', '--control-file': 'controlFile', '--instance-id': 'instanceId', '--channel': 'channel', '--converter-version': 'converterVersion' };
 const opts = {}; const argv = process.argv.slice(2);

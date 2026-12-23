@@ -38,11 +38,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planLegacyImport, parseLegacyLedger, LEDGER_CONVERTER_VERSION } from '../src/ledgerimport.js';
-import { reconcileSemantics } from '../src/normative.js';
-import { buildEvaluations, buildRetrievalSet } from '../src/migrateeval.js';
-import { pairedContinuity } from '../src/pairedci.js';
+import { reconcileSemantics } from './offline/normative.js';
+import { buildEvaluations, buildRetrievalSet } from './offline/migrateeval.js';
+import { pairedContinuity } from './offline/pairedci.js';
 import { buildInheritedView } from '../src/inheritedview.js';
-import { commonEvents, comparePrefixOutputs } from '../src/calibration.js';
+import { commonEvents, comparePrefixOutputs } from './offline/calibration.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 

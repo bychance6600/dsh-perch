@@ -8,7 +8,7 @@ import { isPerchError } from '../../src/errors.js';
 import { canonicalize } from '../../src/event.js';
 import { openLedger } from '../../src/ledger.js';
 import { checkAnchor, verifyLedger, writeAnchor } from '../../src/anchor.js';
-import { correctEvent, tombstoneEvent } from '../../src/amend.js';
+import { correctEvent, tombstoneEvent } from '../../tools/offline/amend.js';
 
 const linesOf = (file) => readFileSync(file, 'utf8').split('\n').filter((line) => line !== '');
 const parsed = (file) => linesOf(file).map((line) => JSON.parse(line));

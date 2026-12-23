@@ -17,6 +17,35 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
 const isIntIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 const isFiniteNum = (v) => typeof v === 'number' && Number.isFinite(v);
+/** G13：作息窗口是否包含该分钟。start<end 当日区间；start>end 跨夜（[start,24:00)∪[0,end)）；start===end 全天。 */
+export function scheduleWindowContains(window, minute) {
+  try {
+    if (!isObj(window) || !isIntIn(minute, 0, 1439)) return false;
+    const s = window.start, e = window.end;
+    if (!isIntIn(s, 0, 1439) || !isIntIn(e, 0, 1440)) return false;
+    if (s === e) return true;
+    if (s < e) return minute >= s && minute < e;
+    return minute >= s || minute < e;
+  } catch { return false; }
+}
+/** G13：作息窗口长度（分钟）。start===end 视为全天 1440。 */
+export function scheduleWindowMinutes(window) {
+  try {
+    if (!isObj(window)) return 0;
+    const s = window.start, e = window.end;
+    if (!isIntIn(s, 0, 1439) || !isIntIn(e, 0, 1440)) return 0;
+    if (s === e) return 1440;
+    return s < e ? e - s : 1440 - s + e;
+  } catch { return 0; }
+}
+/** G13：窗口最后一个分钟（晚间总结用；与 start<end 旧口径兼容）。 */
+export function scheduleWindowLastMinute(window) {
+  try {
+    if (!isObj(window) || !isIntIn(window.end, 0, 1440)) return 1439;
+    const e = window.end === 0 ? 1440 : window.end;
+    return (e - 1) % 1440;
+  } catch { return 1439; }
+}
 /** 从 DEFAULT 起逐键校验覆盖；坏值/缺/getter 抛 → 该键保持默认；新对象（window 也是新对象）。永不抛。 */
 export function resolveSchedulePolicy(overrides = {}) {
   const out = {
@@ -29,7 +58,8 @@ export function resolveSchedulePolicy(overrides = {}) {
     const w = overrides.window;
     if (isObj(w)) {
       const start = w.start; const end = w.end;
-      if (isIntIn(start, 0, 1439) && isIntIn(end, 1, 1440) && start < end) out.window = { start, end };
+      // G13：允许 start===end（全天）与 start>end（跨夜）。
+      if (isIntIn(start, 0, 1439) && isIntIn(end, 0, 1440)) out.window = { start, end };
     }
   } catch { /* 保持默认 */ }
   try { const v = overrides.wakesPerDay; if (isIntIn(v, 0, 4)) out.wakesPerDay = v; } catch { /* 默认 */ }
@@ -62,7 +92,11 @@ export function scheduleDay(input) {
     const seedOk = (typeof seed === 'string' && seed.length > 0) || isFiniteNum(seed);
     if (!seedOk) return { ok: false, slots: null, reason: 'bad-seed' };
     const p = resolveSchedulePolicy(input);
-    const { start, end } = p.window;
+    const { start } = p.window;
+    // G13：跨夜/全天窗口按从 start 起的连续分钟轴排期（可能超过 1440），最后折回当天 0–1439。
+    const len = scheduleWindowMinutes(p.window);
+    const end = start + len;
+    if (len <= 0) return { ok: true, slots: [], reason: null };
     // 半开区间 [start,end) 内最多能放的槽数；L 恰为 minGap 整数倍时比卡面公式少 1，否则与卡面公式一致
     const fit = Math.max(1, Math.floor((end - 1 - start) / p.minGapMin) + 1);
     const count = Math.min(p.wakesPerDay, fit);
@@ -75,7 +109,7 @@ export function scheduleDay(input) {
     cuts.sort((a, b) => a - b);
     const slots = [start + cuts[0]];
     for (let i = 1; i < count; i += 1) slots.push(slots[i - 1] + p.minGapMin + (cuts[i] - cuts[i - 1]));
-    return { ok: true, slots, reason: null };
+    return { ok: true, slots: slots.map((m) => m % 1440).sort((a, b) => a - b), reason: null };
   } catch {
     return { ok: false, slots: null, reason: 'bad-input' };
   }
@@ -148,7 +182,7 @@ export function shouldWake(input, policy) {
     if (input.isRestDay === true) return { ok: true, wake: false, why: 'rest-day' };
     const minute = input.minute;
     if (!isIntIn(minute, 0, 1439)) return { ok: false, wake: false, why: 'bad-input' };
-    if (minute < p.window.start || minute >= p.window.end) return { ok: true, wake: false, why: 'outside-window' };
+    if (!scheduleWindowContains(p.window, minute)) return { ok: true, wake: false, why: 'outside-window' };
     const wakesToday = input.wakesToday;
     if (isFiniteNum(wakesToday) && wakesToday >= 0 && wakesToday >= p.wakesPerDay) {
       return { ok: true, wake: false, why: 'daily-limit' };

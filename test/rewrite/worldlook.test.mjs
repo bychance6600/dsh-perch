@@ -2,14 +2,15 @@
 // 注入 fake fetch 覆盖 home/rank/search/video/comments；坏响应/HTTP 错/超时 → ok:false 不记账不扣配额；只读不带 cookie。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { apply } from '../../plugin/index.js';
-import { createBilibiliCollector, createWorldLook, mapBiliVideo, mapBiliComment, parseBiliDuration, stripHtml, biliVideoIdOf, mixinKey, signQuery, BILI_API, BILI_UA } from '../../src/worldlook.js';
+import { createBilibiliCollector, createWorldLook, mapBiliVideo, mapBiliComment, parseBiliDuration, stripHtml, biliVideoIdOf, mixinKey, signQuery, BILI_API, BILI_UA, cookieHeaderValue } from '../../src/worldlook.js';
 import { perchLook } from '../../src/toollook.js';
 import { writeSettingsStore } from '../../src/settingsstore.js';
+import { ensureSecretKey, writeSecretField } from '../../src/secretstore.js';
 import { readEvents } from '../../src/snapshot.js';
 
 const TMP = (t) => { const d = mkdtempSync(join(tmpdir(), 'perch-worldlook-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
@@ -75,7 +76,7 @@ test('B 站映射纯函数：标题去标签/实体、时长解析、BV/av 识�
   assert.equal(mapBiliComment({ rpid: 1, content: { message: '' } }, 1), null);
 });
 
-test('B 站采集器：home/rank/search/video/comments 五动作真解析；只读 GET、普通浏览器 UA、不带 cookie', async () => {
+test('B 站采集器：home/rank/search/video/comments 五动作真解析；只读 GET、普通浏览器 UA、未登录不带 cookie', async () => {
   const calls = []; const { fetchImpl } = fakeNet(calls);
   const look = createBilibiliCollector({ fetchImpl, wbiCache: WBI, now: () => 1700000000000 });
   // home → popular
@@ -238,4 +239,64 @@ test('plugin 默认 look（真实接线）：无注入 look 时走 B 站采集�
   r = await look.execute({ source: 'bilibili', what: 'home' }, { callId: 'wl-4' });
   assert.deepEqual([r.ok, r.why, readEvents(file).length], [false, 'risk-cooldown', 2]);
   assert.ok(r.state.riskUntil > Date.now() && r.state.used === 3);
+});
+
+
+test('G08：B 站采集请求携带已保存登录 cookie，动态生效且不透出；坏 cookie 不发', async () => {
+  assert.deepEqual(['  SESSDATA=x  ', 'a\r\nb', '', null, 7].map(cookieHeaderValue), ['SESSDATA=x', '', '', '', '']);
+  const calls = [];
+  const { fetchImpl } = fakeNet(calls);
+  let cookie = 'SESSDATA=SECRET_COOKIE; bili_jct=JCT';
+  const look = createBilibiliCollector({ fetchImpl, wbiCache: { mk: '', at: 0 }, now: () => 1700000000000, getCookie: () => cookie });
+  let r = await look({ source: 'bilibili', what: 'home', limit: 1 });
+  assert.equal(r.ok, true);
+  assert.ok(calls.every((c) => c.headers.cookie === 'SESSDATA=SECRET_COOKIE; bili_jct=JCT'));
+  assert.ok(!JSON.stringify(r).includes('SECRET_COOKIE'));
+  // 登录后 cookie 变化 → 下一次请求用新的值；WBI 缓存按 cookie 隔离
+  cookie = 'SESSDATA=NEW_COOKIE; bili_jct=JCT2';
+  r = await look({ source: 'bilibili', what: 'search', query: '猫', limit: 1 });
+  assert.equal(r.ok, true);
+  assert.ok(calls.some((c) => c.url.includes('/x/web-interface/nav') && c.headers.cookie === 'SESSDATA=NEW_COOKIE; bili_jct=JCT2'));
+  assert.ok(calls.slice(-2).every((c) => c.headers.cookie === 'SESSDATA=NEW_COOKIE; bili_jct=JCT2'));
+  // 坏 cookie（换行注入）不拼进请求头
+  const saved = calls.length; cookie = 'SESSDATA=x\r\nX-Evil: 1';
+  r = await look({ source: 'bilibili', what: 'home', limit: 1 });
+  assert.equal(r.ok, true);
+  assert.ok(calls.slice(saved).every((c) => !('cookie' in c.headers)));
+});
+
+test('G08：plugin 默认 look 使用加密保存的 B 站 cookie，新登录后现读生效，账本不含 cookie', async (t) => {
+  const d = TMP(t); const file = join(d, 'events.jsonl');
+  assert.equal(writeSettingsStore({ root: d, patch: { world: { worldEnabled: true, dailyQuota: 6, windowStart: '00:00', windowEnd: '00:00' } } }).ok, true);
+  const key = ensureSecretKey({ root: d });
+  const cookie = 'SESSDATA=PLUGIN_LOOK_SECRET; bili_jct=JCT';
+  assert.equal(writeSecretField({ root: d, key, field: 'bilibiliCookie', value: cookie }).ok, true);
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    calls.push({ url: String(url), headers: { ...(init.headers || {}) } });
+    return J({ code: 0, data: { list: [{ bvid: BV, aid: 1, title: '登录采集一条', duration: 180, owner: { name: '登录UP' }, stat: { view: 10, like: 2 }, desc: '登录采集简介' }] } });
+  };
+  const reg = [];
+  apply(mkCtx(reg), { settingsRoot: d, ledgerFile: file, capabilities: { web: true }, fetchImpl });
+  const look = reg.find((x) => x.name === 'perch_look');
+  let r = await look.execute({ source: 'bilibili', what: 'home' }, { callId: 'g08-1' });
+  assert.equal(r.ok, true);
+  assert.ok(calls.at(-1).headers.cookie === cookie, '默认 look 带 B 站登录 cookie');
+  const evs = readEvents(file);
+  assert.equal(evs.length, 1);
+  assert.ok(!JSON.stringify(evs).includes('PLUGIN_LOOK_SECRET'), '账本不泄 cookie');
+  // 旧 owner.json 登录态同样可用
+  const d2 = TMP(t); const file2 = join(d2, 'events.jsonl');
+  assert.equal(writeSettingsStore({ root: d2, patch: { world: { worldEnabled: true, dailyQuota: 6, windowStart: '00:00', windowEnd: '00:00' } } }).ok, true);
+  writeFileSync(join(d2, 'owner.json'), JSON.stringify({ cookie: 'SESSDATA=OLD_OWNER_SECRET' }));
+  const calls2 = [];
+  const fetchImpl2 = async (url, init = {}) => {
+    calls2.push({ url: String(url), headers: { ...(init.headers || {}) } });
+    return J({ code: 0, data: { list: [{ bvid: BV, aid: 1, title: '旧登录一条', duration: 180, owner: { name: '旧UP' }, stat: {}, desc: '' }] } });
+  };
+  const reg2 = [];
+  apply(mkCtx(reg2), { settingsRoot: d2, ledgerFile: file2, capabilities: { web: true }, fetchImpl: fetchImpl2 });
+  r = await reg2.find((x) => x.name === 'perch_look').execute({ source: 'bilibili', what: 'home' }, { callId: 'g08-2' });
+  assert.equal(r.ok, true);
+  assert.equal(calls2.at(-1).headers.cookie, 'SESSDATA=OLD_OWNER_SECRET');
 });

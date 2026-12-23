@@ -143,6 +143,7 @@ export function ownTurnDelivery(input, policy) {
       sentThisRound: input.sentThisRound,
       sinceLastContactMin: input.sinceLastOwnerMin,
       hour: input.hour,
+      minute: input.minute,
     }, policy);
     return { ok: true, allowed: v.allowed, reason: v.reason };
   } catch { return { ok: false, allowed: false, reason: 'bad-input' }; }

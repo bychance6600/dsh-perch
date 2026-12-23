@@ -2585,10 +2585,10 @@ window.__ModuleLoader__.load({
         h('div', { className: 'lt-notes-grid' },
           h('section', { className: 'perch-notes-sec perch-notes-new' }, h('h2', { className: 'perch-notes-h lt-sr' }, '还没读的'), content),
           h('aside', { className: 'perch-notes-sec perch-notes-read' }, h('h3', { className: 'perch-notes-h' }, '读过的留言'),
-            h('p', { className: 'lt-read-quiet' }, '只在这次打开页面期间暂存。关闭页面或重新进入后，按账本重新读取。'), readCol)),
+            h('p', { className: 'lt-read-quiet' }, '已读状态保存在本地 notes-read.json，关闭页面或重启后仍然保留；按账本重新读取留言。'), readCol)),
         h('section', { className: 'lt-card lt-note-why' }, h('h2', { className: 'lt-card-h' }, '显示与消失'),
           h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '显示条件'), h('p', null, '没有正在进行的对话时，她留给你的话会出现在这里；查询结果不再符合时消失。')),
-          h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '读过标记'), h('p', null, '只在当前页面临时移入“读过的留言”，不写账本、不写硬盘。')),
+          h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '读过标记'), h('p', null, '点“读过了”后移入“读过的留言”，已读状态记在本地 notes-read.json，重启后保留；不写账本、不写硬盘，也不删除留言。')),
           h('div', { className: 'lt-why-row' }, h('div', { className: 'lt-row-title' }, '何时消失'), h('p', null, '源记录被删除、撤权，或派生查询确认不再符合留话条件时消失。点“读过了”不删除留言。'))));
     }
 

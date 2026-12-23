@@ -127,7 +127,7 @@ export function saveSticker(opts = {}) {
       if (!same) return BAD('io');
       existed = true;
     }
-    const col = collectSticker(library, { fingerprint: hex, channel, scope, mime, label, caption, relPath }, nowMs);
+    const col = collectSticker(library, { fingerprint: hex, channel, scope, mime, label, caption, relPath }, nowMs, { limit: o.limit, idleDays: o.idleDays });
     if (!col.ok) { if (!existed) { try { f.unlinkSync(abs); } catch { /* 回滚失败忽略 */ } } return BAD(); }
     const enriched = col.library.map((s) => (s && s.fingerprint === hex ? { ...s, caption, relPath } : s));
     dropEvicted(f, root, col.evicted);
@@ -189,7 +189,7 @@ export function pruneStickerLibrary(opts = {}) {
     if (typeof root !== 'string' || root.trim() === '') return BAD();
     if (safeMedia(f, root) === null) return BAD('outside-media');
     const now = o.now !== undefined ? o.now : Date.now();
-    const ev = evictStickers(loadStickerLibrary({ root, fsImpl: f }), now);
+    const ev = evictStickers(loadStickerLibrary({ root, fsImpl: f }), now, { limit: o.limit, idleDays: o.idleDays });
     dropEvicted(f, root, ev.evicted);
     writeIndex(f, root, ev.library);
     return { ok: true, library: ev.library, evicted: ev.evicted };

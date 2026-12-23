@@ -2,12 +2,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { convertLegacyEvent, isHerJudgment } from './ledgerimport.js';
-import { asInheritedView } from './inheritedview.js';
-import { search } from './search.js';
-import { filterReadable } from './acl.js';
-import { openLedger } from './ledger.js';
-import { readEvents } from './snapshot.js';
+import { convertLegacyEvent, isHerJudgment } from '../../src/ledgerimport.js';
+import { asInheritedView } from '../../src/inheritedview.js';
+import { search } from '../../src/search.js';
+import { filterReadable } from '../../src/acl.js';
+import { openLedger } from '../../src/ledger.js';
+import { readEvents } from '../../src/snapshot.js';
 export const EVAL_VERSION = 'migration-eval:v1';
 export const SAMPLE_NOTE = '自建非盲样本集（从迁移账抽句），非补丁6盲测';
 /** core-219：旧默认负查询（zz-0..19）只作字符收集失败/不足时的回退；正常默认由 absentQueriesFor 按语料生成。 */

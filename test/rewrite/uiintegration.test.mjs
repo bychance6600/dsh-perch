@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os'; import path from 'node:path';
 import { apply } from '../../plugin/index.js';
 import { herSpeak, observe, writeDiary, writeNote } from '../../src/capture.js';
-import { tombstoneEvent } from '../../src/amend.js';
+import { tombstoneEvent } from '../../tools/offline/amend.js';
 import { readEvents } from '../../src/snapshot.js';
 import { PERCH_TOOLS } from '../../src/toolsurface.js';
 import { createRoomStore } from '../../src/roomtx.js';

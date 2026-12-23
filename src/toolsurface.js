@@ -1,6 +1,6 @@
 /**
  * 第 3 层 · 工具面（能力开关 + 收窄机制），纯函数。
- * 按能力类开关（web/files/draw/meme/present/stickers/schedule）算可见宿主工具，只减不加；
+ * 按能力类开关（web/files/draw/meme/present/stickers）算可见宿主工具，只减不加；
  * 自有工具（PERCH_TOOLS）恒可见，能力关在运行时由 ownToolVerdict 拒（capability-off）；
  * 收窄：unknown-name / denied / capability-off 报错不静默，registry 没登记齐就整批延后；
  * 上网总闸：web 不为 true → web_search/web_fetch 不可见；永不抛、不改入参、不算分、不碰 fs。
@@ -9,22 +9,20 @@ export const ALLOWED_HOST_TOOLS = Object.freeze([
   'read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch',
   'comfy_draw', 'comfy_edit', 'comfy_refs', 'comfy_status', 'search_meme_wiki', 'present', 'read_image',
 ]);
-export const SCHEDULE_TOOLS = Object.freeze(['schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view']);
 export const DENIED_HOST_TOOLS = Object.freeze([
   'pwsh', 'subagent', 'subagent_fork', 'workflow', 'send_message', 'list_agents', 'skill', 'skill_search',
   'plugin_manager', 'create_goal', 'enter_worktree', 'ask_user_question', 'load_workspace_dependencies',
 ]);
 export const DEFAULT_CAPABILITIES = Object.freeze({
-  web: true, files: true, draw: true, meme: true, present: true, stickers: true, schedule: false,
+  web: true, files: true, draw: true, meme: true, present: true, stickers: true,
 });
 export const TOOL_CAPABILITY = Object.freeze({
   read: 'files', write: 'files', edit: 'files', glob: 'files', grep: 'files', read_image: 'files',
   web_search: 'web', web_fetch: 'web',
   comfy_draw: 'draw', comfy_edit: 'draw', comfy_refs: 'draw', comfy_status: 'draw', search_meme_wiki: 'meme',
   present: 'present',
-  schedule_create: 'schedule', schedule_edit: 'schedule', schedule_list: 'schedule', schedule_view: 'schedule',
 });
-export const KNOWN_TOOL_NAMES = Object.freeze([...ALLOWED_HOST_TOOLS, ...SCHEDULE_TOOLS]);
+export const KNOWN_TOOL_NAMES = Object.freeze([...ALLOWED_HOST_TOOLS]);
 export const PERCH_TOOLS = Object.freeze([
   'perch_remember', 'perch_reflect', 'perch_replay', 'perch_recall', 'perch_diary',
   'perch_say', 'perch_read', 'perch_watch', 'perch_sticker', 'perch_hear', 'perch_look',

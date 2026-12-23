@@ -1,7 +1,7 @@
 // M4 · 新旧差分比较器测试（下限锚判据）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { judgeQuery, diffQueries } from '../../src/migratediff.js';
+import { judgeQuery, diffQueries } from '../../tools/offline/migratediff.js';
 
 test('judgeQuery：lost / 关键 lost / leak / drift / ok-empty / ok-order / new-gain', () => {
   const q = { qid: 'q1', critical: true };

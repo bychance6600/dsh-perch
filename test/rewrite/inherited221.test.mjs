@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LEGACY_TYPE_MAP, convertLegacyEvent, isHerJudgment, assertCopyDir, assertCopySource } from '../../src/ledgerimport.js';
 import { INHERITED_VERSION, isDirtyInheritedText, inheritedDirtyReason, buildInheritedView, selfPageWithInherited } from '../../src/inheritedview.js';
-import { buildEvaluations, evaluateSelfRelation, buildMigratedEvents, materializeLedger } from '../../src/migrateeval.js';
+import { buildEvaluations, evaluateSelfRelation, buildMigratedEvents, materializeLedger } from '../../tools/offline/migrateeval.js';
 const oldEv = (over = {}) => ({ id: 'ev_1', v: 1, ts: '2026-12-17T00:00:00.000Z', type: 'utterance', source: 'system', text: '这是她说过的一句话。', refs: [], ...over });
 const WB = { entries: Array.from({ length: 6 }, (_, i) => ({ id: 'w' + i, keys: ['云雀'], text: '云雀就是云湄，同一个人', enabled: true })) };
 const SNAP = {
