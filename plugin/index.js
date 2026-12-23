@@ -1963,12 +1963,12 @@ function ownerDmAuditDeleteHandler(x) {
   if (r && r.ok === true) return reply(200, { ok: true, removed: r.removed, kept: r.kept });
   return reply(r && r.why === 'bad-args' ? 400 : 500, { ok: false, reason: r && r.why === 'bad-args' ? 'bad-args' : 'io' });
 }
-/** 数据生命周期备份入口（owner-only）：备份现在真接 ledgerstore.backupRoll（滚动保留最近 3 份，不复制 secrets）。
- *  重置/完全删除改走 /perch/api/lifecycle/{reset,delete}/prepare 与 execute（需要 confirmToken）；此旧入口对 reset/delete 返回 400 bad-args，不假装成功。响应不回绝对路径。 */
+/** 数据生命周期备份入口（owner-only）：只负责备份 ledgerstore.backupRoll（滚动保留最近 3 份，不复制 secrets）。
+ *  重置/完全删除改走 /perch/api/lifecycle/{reset,delete}/prepare 与 execute（需要 confirmToken）；此旧入口 GET 如实只报 backup 可用，reset/delete 均 false，POST reset/delete 返回 400 bad-args，不假装成功。响应不回绝对路径。 */
 function lifecycleHandler(x) {
   try {
     const c = cfgOf(x.config);
-    if (x.req && x.req.method === 'GET') return reply(200, { ok: true, actions: { backup: true, reset: true, delete: true } });
+    if (x.req && x.req.method === 'GET') return reply(200, { ok: true, actions: { backup: true, reset: false, delete: false } });
     const b = plainObj(x.body) ? x.body : {};
     if (b.action === 'backup') {
       const root = rootOf(c);
@@ -2185,7 +2185,7 @@ async function migrateHandler(x) {
       if (!p || p.ok !== true) return reply(400, { ok: false, reason: (p && p.why) || 'bad-request' });
       return reply(200, p);
     }
-    if (b.action === 'migrate' || b.action === 'apply') {
+    if (b.action === 'migrate') {
       const discard = b.discardBadLines === undefined ? [] : b.discardBadLines;
       if (!Array.isArray(discard) || !discard.every((n) => Number.isInteger(n) && n > 0)) return reply(400, { ok: false, reason: 'bad-args' });
       const res = applyMigration({ ...opts, discardBadLines: discard });
