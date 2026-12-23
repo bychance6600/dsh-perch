@@ -233,20 +233,22 @@ test('跨人隐私只豁免主人与姐妹私聊：熟人和陌生人私聊/群�
   }
   {
     const h = host({ ledgerFile, sisterIds: [SISTER] });
-    // hostSend 主人私聊（真实聊天回复路径）：豁免
+    // hostSend 主人私聊（真实聊天回复路径）：豁免（owner 与 person:ownerId 两种写法都认）
     await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT));
     assert.equal(envText(h.envs[0]), LEAK_TEXT);
+    await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: OWNER } }));
+    assert.equal(envText(h.envs[1]), LEAK_TEXT);
     // 姐妹私聊：豁免；带空 refs 时仍走 outputCheck 前缀，但不再被 crossAudience 替换
     await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: SISTER }, refs: [] }));
-    assert.equal(envText(h.envs[1]), KNOWN_UNCERTAIN_PREFIX + LEAK_TEXT);
+    assert.equal(envText(h.envs[2]), KNOWN_UNCERTAIN_PREFIX + LEAK_TEXT);
     // 熟人与陌生人私聊：仍拦
     await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: OTHER_B } }));
-    assert.equal(envText(h.envs[2]), CROSS_REFUSAL);
-    await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: '900000099' } }));
     assert.equal(envText(h.envs[3]), CROSS_REFUSAL);
+    await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: '900000099' } }));
+    assert.equal(envText(h.envs[4]), CROSS_REFUSAL);
     // 群聊：不豁免，仍拦
     await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'group', id: 'g0' } }));
-    assert.equal(envText(h.envs[4]), CROSS_REFUSAL);
+    assert.equal(envText(h.envs[5]), CROSS_REFUSAL);
     // outgate 秘密硬禁不随私聊豁免：发给主人/姐妹照样拦，不发送、不回显
     for (const audience of [{ kind: 'owner', id: null }, { kind: 'person', id: SISTER }]) {
       const before = h.envs.length;

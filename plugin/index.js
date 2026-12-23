@@ -1096,7 +1096,7 @@ export async function hostSend(qqState, config, payload) {
       // 仅主人私聊与姐妹名单私聊豁免跨人隐私检测；熟人/陌生人私聊和群聊仍检测（outgate 秘密硬禁/脱敏/回声打码保留）。
       let sisterIds = [];
       try { sisterIds = qqInboundPolicy(c).sisterIds; } catch { sisterIds = []; }
-      const exempt = isCrossAudienceExempt(aud, sisterIds);
+      const exempt = isCrossAudienceExempt(aud, sisterIds, ownerId);
       const pool = exempt ? [] : outboundPoolOf(ledgerEvents, { now: nowMs, ownerId });
       const adv = advanceOutgoing({
         text: guarded.text,
