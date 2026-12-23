@@ -10,7 +10,7 @@ import { readGraphDisplay } from '../src/graphdisplay.js';
 import path from 'node:path';
 import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync, renameSync, unlinkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { ALLOWED_HOST_TOOLS, SCHEDULE_TOOLS, PERCH_TOOLS, DEFAULT_CAPABILITIES, visibleHostTools, ownToolVerdict } from '../src/toolsurface.js';
+import { ALLOWED_HOST_TOOLS, PERCH_TOOLS, DEFAULT_CAPABILITIES, visibleHostTools, ownToolVerdict } from '../src/toolsurface.js';
 import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
 import { perchSay, perchSticker, guardOutgoingText, reportOutboundAudit } from '../src/toolsay.js';
@@ -454,7 +454,7 @@ function versionOf(c) {
 }
 
 const TOOL_DEF_BY_NAME = new Map(TOOL_DEFINITIONS.map((def) => [def.name, def]));
-const OWN_TOOL_SET = new Set(PERCH_TOOLS), HOST_TOOL_SET = new Set([...ALLOWED_HOST_TOOLS, ...SCHEDULE_TOOLS]);
+const OWN_TOOL_SET = new Set(PERCH_TOOLS), HOST_TOOL_SET = new Set(ALLOWED_HOST_TOOLS);
 const TOOL_INTERNAL = '刚才没处理好，等下再试';
 
 /** core-228：guard 锚 = execution.agent?.id（与 systemPrompt 的 context.session?.id 同一个 SessionId）；缺 id → 非她（fail-open，不锁宿主）；cwd 不参与判定。 */

@@ -107,7 +107,7 @@ test('诊断导出默认写盘：无注入 writeDiagnostic 时写到 <root>/diag
   assert.equal(noRoot.s, 500);
 });
 
-test('工具守卫：capabilities.schedule=true 时她的会话放行 schedule_*；关闭时拒；perch_watch 在 web 关闭时运行时拒', async (t) => {
+test('工具守卫：已收起的 schedule_* 即使 capabilities.schedule=true 也不放行；正常宿主工具按能力放行；perch_watch 在 web 关闭时运行时拒', async (t) => {
   const root = tmp(t); mkdirSync(join(root, 'rooms'), { recursive: true });
   const HER = 'her-fw-guard';
   writeFileSync(join(root, 'rooms', 'rooms.json'), JSON.stringify({ version: 1, rows: [{ scope: 'perch-main', sessionId: HER, state: 'active', epoch: 1, updatedAt: new Date().toISOString() }] }));
@@ -119,10 +119,12 @@ test('工具守卫：capabilities.schedule=true 时她的会话放行 schedule_*
     return seen;
   };
   const on = mountGuard({ web: true, files: true, stickers: true, schedule: true });
-  assert.equal(on.guard({ name: 'schedule_list', agent: { id: HER } }), undefined);
-  assert.equal(on.guard({ name: 'schedule_create', agent: { id: HER } }), undefined);
-  const off = mountGuard({ web: false, files: true, stickers: true, schedule: false });
-  assert.equal(off.guard({ name: 'schedule_list', agent: { id: HER } })?.reason, '这个工具现在不能用');
+  assert.equal(on.guard({ name: 'read', agent: { id: HER } }), undefined);
+  assert.equal(on.guard({ name: 'schedule_list', agent: { id: HER } })?.reason, '这个工具现在不能用');
+  assert.equal(on.guard({ name: 'schedule_create', agent: { id: HER } })?.reason, '这个工具现在不能用');
+  const off = mountGuard({ web: false, files: true, stickers: true });
+  assert.equal(off.guard({ name: 'read', agent: { id: HER } }), undefined);
+  assert.equal(off.guard({ name: 'web_search', agent: { id: HER } })?.reason, '这个工具现在不能用');
   const watch = off.tools.find((x) => x.name === 'perch_watch');
   assert.ok(watch);
   const r = await watch.execute({ url: 'https://www.bilibili.com/video/BV1xx411c7mD' }, { callId: 'gw1', agent: { id: HER } });

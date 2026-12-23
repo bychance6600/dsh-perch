@@ -72,7 +72,7 @@
 
 - **需要静默的规则一个字都不进提示词 / 界面 / 文档。** 写「你不可以读设定」等于告诉她「旁边有份设定，很关键」——那是诱因，不是防线。`src/rules.js` 的 `SILENT_LEAK_TERMS` 与 `rulePromptLeaks()` 查静默词有没有说漏，`rulesInventoryProblems()` 查清单是否完整。
 - **新输入口 / 新出口都要过第 3 层隐私闸。** 输入侧 `src/intake.js`（归一化、剥伪造模板、重塑整条不递、失败关闭）；输出侧 `src/outgate.js`（秘密硬禁 cookie / api-key / bearer / 内网 IP / 手机号 / 邮箱 / 证件号 / 银行卡 → 降级替换 → 提示词回声打码 → 脱敏审计；block 不回显原文、永不抛）。不要自创绕过隐私闸的旁路。
-- **工具面只减不加（`src/toolsurface.js`）。** 她看得见的工具只有 `ALLOWED_HOST_TOOLS` ∪ `PERCH_TOOLS`（她的自有工具；能力开关 web / files / draw / meme / present / stickers / schedule 只减不加），`plugin/index.js` 对她只做 `restrict({ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] })`。宿主危险工具（`DENIED_HOST_TOOLS`：pwsh / subagent / workflow / send_message / plugin_manager / skill 等）永不放行，不要加回白名单。
+- **工具面只减不加（`src/toolsurface.js`）。** 她看得见的工具只有 `ALLOWED_HOST_TOOLS` ∪ `PERCH_TOOLS`（她的自有工具；能力开关 web / files / draw / meme / present / stickers 只减不加），`plugin/index.js` 对她只做 `restrict({ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] })`。宿主危险工具（`DENIED_HOST_TOOLS`：pwsh / subagent / workflow / send_message / plugin_manager / skill 等）永不放行，不要加回白名单。
 
 ## 4. 文案有守门词，改之前先看测试
 
