@@ -1,3 +1,8 @@
+## 1.2.4（2026-12-23）
+
+- **QQ 气泡拆分**：纯文字回复按空行拆成多条气泡，按原顺序发送、每条间隔默认 800ms；段落内单换行不拆，带图片的消息保持单条；整段只过一次隐私/出站检查，账本仍按一次表达记；中途某条失败会停住剩余气泡，自动回发不把已发出的整条重新排队重发。
+- **测试基线**：全量 `node --test` 2288 条（2287 过 / 0 红 / 1 skip）；`node tools/test-rewrite.mjs` 2287 条（2286 过 / 0 红 / 1 skip）；`release-check --strict --run-tests`（带 pack dry-run）PASS 27 / FAIL 0 / INFO 1。
+
 ## 1.2.3（2026-12-23）
 
 - **显式数据根配置修复**：真实 DSH profile 只给 `root` / `settingsRoot` 时，插件会按同一数据根补齐设置根、账本路径、工作区与 `instanceId`，不再因路径缺失导致设置 → 数据页读不到迁移状态、旧判断复核不显示、`perch_recall` 返回 `internal`；生命周期入口同时支持从 `root` 回退定位数据根。嵌入调用与只给 `ledgerFile` / `workspaceRoot` 的配置保持原口径。
