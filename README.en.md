@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch share card: switch models, she is still herself" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.3-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.4-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>Append-only ledger</strong>　·　<strong>Switch models, keep her</strong>　·　<strong>Auditable permissions and sources</strong></p>
 
@@ -66,9 +66,9 @@ After migration, to have her re-judge the old judgments herself: follow the [Use
 
 You can also call the owner-only `/perch/api/migrate` endpoint directly (GET preview; POST `preview` / `migrate` / `rollback`). See [`docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md).
 
-## What 1.2.3 does not do yet
+## What 1.2.4 does not do yet
 
-- `1.2.3` fixes path derivation when a real DSH profile only sets `root`: the Settings → Data migration status, legacy-judgment review button, and `perch_recall` work again, and lifecycle entry points fall back to `root` when locating the data root; it also refreshes the marketplace gallery and promo header. The focused fixes from `1.2.2`, the `1.2.1` QQ wake context, and the `1.2.0` video/image/Douyin/QQ drawing features remain.
+- `1.2.4` adds QQ bubble splitting: plain-text replies are split on blank lines into multiple messages sent in order with an ~0.8s pause, single newlines inside a paragraph are kept, messages with images stay as one message, and the ledger still records one expression. `1.2.3` fixes path derivation when a real DSH profile only sets `root`: the Settings → Data migration status, legacy-judgment review button, and `perch_recall` work again, and lifecycle entry points fall back to `root` when locating the data root; it also refreshes the marketplace gallery and promo header. The focused fixes from `1.2.2`, the `1.2.1` QQ wake context, and the `1.2.0` video/image/Douyin/QQ drawing features remain.
 - `1.2.2` is a focused fix release: `perch_*` tools are restricted to her bound session; QQ group participation, owner activity window, private-chat routing, identity checks, retry behavior, and auto-reply delivery records; persisted world-look state and Bilibili login cookies; overnight/all-day waking windows taking effect immediately; consistent settings defaults with fixed/read-only items really consumed at runtime, plus settings save accepting host-preparsed request bodies; ledger-level per-event-id dedupe for QQ inbound and DSH capture; feedback link/API cleanup, dev-only module isolation, and documentation alignment. The `1.2.1` QQ wake context and `1.2.0` video/image/Douyin/QQ drawing features remain.
 - Settings → Data now opens “Reset her” and “Complete deletion”: review the scope preview first, enter a reason for reset, type “完全删除” for deletion, and confirm with a second click; execution is polled. After reset, old epochs are hidden by default (owner endpoints can request `includeHistory`); after complete deletion only the root-level `deletion-audit.json` remains, interrupted deletion keeps a recovery marker and resumes on restart while wake and QQ stay held.
 - ASR exposes prepare, cancel, and status only. The host has no uninstall interface and no voiceprint installation interface.
