@@ -293,7 +293,7 @@ test('真实挂载接线：QQ 入站落账 → 唤醒绑定会话 agent → 她�
     createUserMessage: (input) => { const m = { id: 'um-1', ...input }; made.push(m); return m; },
   };
   const cfg = {
-    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i1', ownerId: OWNER,
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i1', ownerId: OWNER, qqBubbleMergeMs: 0,
     qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
   };
   apply(ctx, cfg);
@@ -365,7 +365,7 @@ test('真实挂载接线：宿主 ctx 无 createUserMessage（rc.4 真机）→ 
     get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-fb' ? agent : null) } : null; },
   };
   const cfg = {
-    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-fb', ownerId: OWNER,
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-fb', ownerId: OWNER, qqBubbleMergeMs: 0,
     qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
   };
   apply(ctx, cfg);
@@ -406,7 +406,7 @@ test('真实挂载接线：DSH 重启后绑定会话不在线 → 经 sessionCon
     },
   };
   const cfg = {
-    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-resume', ownerId: OWNER,
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-resume', ownerId: OWNER, qqBubbleMergeMs: 0,
     qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
   };
   apply(ctx, cfg);
@@ -440,7 +440,7 @@ test('真实挂载接线：QQ 群回复按 group 受众入账，出站跨人检�
     createUserMessage: (input) => ({ id: 'um-g', ...input }),
   };
   const cfg = {
-    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-group', ownerId: OWNER,
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-group', ownerId: OWNER, qqBubbleMergeMs: 0,
     groupAccess: { [GROUP]: { access: 'mention-only', level: 'balanced' } },
     qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
   };
@@ -505,7 +505,7 @@ test('真实挂载接线（G03）：QQ 群回合里 perch_recall 只看见当前
     createUserMessage: (input) => ({ id: 'um-g03', ...input }),
   };
   const cfg = {
-    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-g03', ownerId: OWNER,
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-g03', ownerId: OWNER, qqBubbleMergeMs: 0,
     groupAccess: { [GROUP]: { access: 'mention-only', level: 'balanced' } },
     qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
   };
@@ -551,7 +551,7 @@ test('真实挂载接线（G04）：QQ 群回合里 perch_sticker 经 hostSend �
     createUserMessage: (input) => ({ id: 'um-g04', ...input }),
   };
   const cfg = {
-    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-g04', ownerId: OWNER,
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-g04', ownerId: OWNER, qqBubbleMergeMs: 0,
     groupAccess: { [GROUP]: { access: 'mention-only', level: 'balanced' } },
     qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
   };
@@ -785,7 +785,7 @@ test('真实挂载接线：QQ 入站图片经宿主 attachments.saveImage → �
     createUserMessage: (input) => ({ id: 'um-img-qq', ...input }),
   };
   const cfg = {
-    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-img', ownerId: OWNER,
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-img', ownerId: OWNER, qqBubbleMergeMs: 0,
     fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.byteLength) }),
     qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
   };
@@ -833,7 +833,7 @@ test('真实挂载接线：当前模型看不了图片时不硬塞 ImageBlock，
     createUserMessage: (input) => ({ id: 'um-img-qq2', ...input }),
   };
   const cfg = {
-    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-img2', ownerId: OWNER,
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-img2', ownerId: OWNER, qqBubbleMergeMs: 0,
     fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.byteLength) }),
     qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
   };
@@ -879,7 +879,7 @@ test('真实挂载接线：DSH 里主人直接说话时 perch_say 直发主人 Q
     get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-1' ? agent : null) } : null; },
   };
   const cfg = {
-    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-owner-say', ownerId: OWNER,
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-owner-say', ownerId: OWNER, qqBubbleMergeMs: 0,
     speech: { sentThisRound: 0, sinceLastContactMin: 1, hour: 10 },
     qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
   };
@@ -959,4 +959,41 @@ test('createQqWaker：忙时连续排队多条消息，按顺序各递一次，�
   const f3 = await w.flush({ sessionId: 'her-queue' });
   assert.equal(f3.why, 'empty-queue');
   assert.equal(followups.length, 3, '队列清空后不再重复唤醒');
+});
+
+test('真实挂载接线：同一人连续气泡在接收侧合并窗口内并成一次唤醒，账本仍各记一条', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-merge-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-1', 1);
+  const followups = [], seen = { disposers: [] };
+  const agent = { id: 'her-session-1', status: 'idle', followup: (m) => followups.push(m) };
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register() { return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); seen.disposers.push(d); return d; },
+    on() { return off; },
+    get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-1' ? agent : null) } : null; },
+    createUserMessage: (input) => ({ id: 'um-merged', ...input }),
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-merge-wire', ownerId: OWNER, qqBubbleMergeMs: 30,
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  apply(ctx, cfg);
+  const ws = FakeWS.inst[0];
+  ws.emit('open');
+  ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
+  ws.emit('message', rawMsg({ message_id: 'mb1', message: [T('第一段。')] }));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  ws.emit('message', rawMsg({ message_id: 'mb2', message: [T('第二段。')] }));
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(followups.length, 1, '两条气泡合成一次唤醒');
+  const txt = followups[0].content[0].text;
+  assert.ok(txt.includes('连着发来 2 条消息'));
+  assert.ok(txt.includes('第一段。') && txt.includes('第二段。'));
+  assert.equal(readEvents(ledgerFile).filter((e) => e.type === 'utterance').length, 2, '账本仍按 QQ 消息各记一条');
+  for (const d of seen.disposers) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
 });

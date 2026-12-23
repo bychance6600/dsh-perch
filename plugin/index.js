@@ -21,7 +21,7 @@ import { hostSeeRecord } from '../src/hostsee.js';
 import { dshMessageOf, recordDshMessage } from '../src/dshcapture.js';
 import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
-import { createQqWaker } from '../src/qqwake.js';
+import { createQqWaker, QQ_BUBBLE_MERGE_MS } from '../src/qqwake.js';
 import { qqImageUrlsOf, prepareQqImageBlocks } from '../src/qqimages.js';
 import { prepareOutboundImages } from '../src/qqoutimages.js';
 import { splitQqBubbles, QQ_BUBBLE_DELAY_MS } from '../src/qqbubbles.js';
@@ -2835,12 +2835,15 @@ function mount(ctx, config = {}) {
       const qqWakeRoot = typeof runtimeConfig?.settingsRoot === 'string' && runtimeConfig.settingsRoot.trim() !== '' ? runtimeConfig.settingsRoot : (typeof runtimeConfig?.ledgerFile === 'string' && runtimeConfig.ledgerFile !== '' ? path.dirname(runtimeConfig.ledgerFile) : '');
       const qqWakePendingFile = qqWakeRoot !== '' ? path.join(qqWakeRoot, 'derived', 'qq-wake-pending.json') : '';
       const saveWakePending = (data) => { if (qqWakePendingFile === '') return; let tmp = null; try { mkdirSync(path.dirname(qqWakePendingFile), { recursive: true }); tmp = `${qqWakePendingFile}.tmp-${process.pid}-${randomUUID()}`; writeFileSync(tmp, `${JSON.stringify(data)}\n`, { encoding: 'utf8', mode: 0o600 }); renameSync(tmp, qqWakePendingFile); } catch { if (tmp) { try { unlinkSync(tmp); } catch { /* 忽略 */ } } } };
+      const rawMergeMs = runtimeConfig && runtimeConfig.qqBubbleMergeMs !== undefined && runtimeConfig.qqBubbleMergeMs !== null ? Number(runtimeConfig.qqBubbleMergeMs) : NaN;
+      const qqMergeMs = Number.isFinite(rawMergeMs) && rawMergeMs >= 0 ? rawMergeMs : QQ_BUBBLE_MERGE_MS;
       const qqWaker = createQqWaker({
         config: runtimeConfig,
         now: () => Date.now(),
         getSessionId: qqSessionId,
         getAgent: (sid) => hostAgentOf(ctx, sid),
         requireInput: true,
+        mergeMs: qqMergeMs,
         createUserMessage: qqCreateUserMessage,
         send: async (payload) => hostSend(qqState, runtimeConfig, payload),
         onDelivery: autoReplyDeliveryRecorder(runtimeConfig.ledgerFile, () => new Date()),
