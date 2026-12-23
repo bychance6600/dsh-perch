@@ -1905,7 +1905,13 @@ function settingsHandler(config, hooks = {}) {
   };
 }
 const reply = (status, body) => ({ status, body });
-const rootOf = (c) => (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '' ? c.settingsRoot : '');
+const rootOf = (c) => {
+  try {
+    if (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '') return c.settingsRoot;
+    if (typeof c.root === 'string' && c.root.trim() !== '') return c.root;
+  } catch { /* ignore */ }
+  return '';
+};
 const ledgerEvents = (c, includeHistory = false) => (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? cachedReadEvents(c.ledgerFile, includeHistory) : []);
 /** owner-only 路由统一壳：先鉴权（401/403）再判方法（405+Allow），POST/DELETE 走 readBody ≤64KB；响应 no-store。
  * guard 可选：路由自带的身份校验（如 lifecycle 的 owner-only 校验），在方法与 body 解析之前执行，
@@ -2536,18 +2542,31 @@ export function stopGovernance(state) {
 }
 
 /** 把宿主 config 补全成可用配置（纯读、不改入参）：
- * - 只有「真实 Cordis 宿主（ctx.get 是函数）且完全没给 root/settingsRoot/ledgerFile/workspaceRoot」的干净安装，
- *   才用默认根 DSH_PERCH_HOME / DSH_ROOST_HOME / ~/.dsh-perch 并推导 pathsFor(root) 的各路径、补 capabilities/instanceId，同时标记 provision；
- * - 其它显式配置/嵌入调用原样返回同一个 config 对象（保留旧口径：不补路径、不建目录、调用方后续改 cfg 仍可见）。 */
+ * - 真实 Cordis 宿主（ctx.get 是函数）且完全没给 root/settingsRoot/ledgerFile/workspaceRoot 的干净安装：
+ *   用默认根 DSH_PERCH_HOME / DSH_ROOST_HOME / ~/.dsh-perch 并推导 pathsFor(root) 的各路径、补 capabilities/instanceId，同时标记 provision；
+ * - 真实 Cordis 宿主只给了数据根（root/settingsRoot）：按同一数据根补齐缺失的 settingsRoot/ledgerFile/workspaceRoot/instanceId（返回副本，不建目录，不 provision）；
+ * - 只给 ledgerFile/workspaceRoot 的嵌入配置或其它非宿主调用：原样返回同一个 config 对象（保留旧口径：不补路径、不建目录、调用方后续改 cfg 仍可见）。 */
 export function resolvePluginConfig(ctx, config = {}) {
   let c;
   try { c = plainObj(config) ? config : {}; } catch { return { config, root: '', provision: false, defaulted: false }; }
   const safeStr = (k) => { try { const v = c[k]; return typeof v === 'string' && v.trim() !== '' ? v : ''; } catch { return ''; } };
   const rootGiven = safeStr('root'), settingsGiven = safeStr('settingsRoot'), ledgerGiven = safeStr('ledgerFile'), wsGiven = safeStr('workspaceRoot');
-  if (rootGiven !== '' || settingsGiven !== '' || ledgerGiven !== '' || wsGiven !== '') {
-    return { config, root: rootGiven || settingsGiven, provision: false, defaulted: false };
-  }
   const hostCtx = !!(ctx && typeof ctx === 'object' && typeof ctx.get === 'function');
+  if (rootGiven !== '' || settingsGiven !== '' || ledgerGiven !== '' || wsGiven !== '') {
+    // 真实宿主只给 root/settingsRoot 时，按同一数据根补齐缺失的派生路径；
+    // 嵌入调用（无 ctx.get）与只给 ledgerFile/workspaceRoot 的配置仍原样返回，保留可变引用旧口径。
+    const baseRoot = rootGiven || settingsGiven;
+    if (baseRoot === '' || !hostCtx) return { config, root: baseRoot, provision: false, defaulted: false };
+    let paths; try { paths = pathsFor(baseRoot); } catch { return { config, root: baseRoot, provision: false, defaulted: false }; }
+    let out; try { out = { ...c }; } catch { return { config, root: baseRoot, provision: false, defaulted: false }; }
+    out.root = paths.root;
+    out.settingsRoot = paths.root;
+    if (ledgerGiven === '') out.ledgerFile = paths.events;
+    if (wsGiven === '') out.workspaceRoot = paths.workspace;
+    let iid; try { iid = c.instanceId; } catch { iid = undefined; }
+    if (typeof iid !== 'string' || iid.trim() === '') out.instanceId = 'dsh-perch';
+    return { config: out, root: paths.root, provision: false, defaulted: false };
+  }
   if (!hostCtx) return { config, root: '', provision: false, defaulted: false };
   let envRoot = '';
   try { envRoot = String(process.env.DSH_PERCH_HOME || process.env.DSH_ROOST_HOME || ''); } catch { envRoot = ''; }
@@ -2617,7 +2636,7 @@ function mount(ctx, config = {}) {
     } catch { return undefined; }
   };
   const runtimeCleanups = [];
-  const earlyLifecycleRoot = typeof config?.settingsRoot === 'string' ? config.settingsRoot : '';
+  const earlyLifecycleRoot = settingsRootOf(config);
   let runtimeHeldForLifecycle = earlyLifecycleRoot !== '' && (existsSync(path.join(earlyLifecycleRoot, 'deletion-audit.json')) || existsSync(path.join(earlyLifecycleRoot, 'deletion-in-progress.json')));
   let lifecycleRecoveryComplete = false;
   const startWake = () => {
@@ -2841,7 +2860,7 @@ function mount(ctx, config = {}) {
   applyQqRuntime({ start: false });
   // 生命周期运行时（重置/完全删除）：从 Card C 分支接入；任何删除标记或恢复失败都保持停运行时与写入栅栏，绝不先启动服务。
   const lifecycleConfig = cfgOf(config);
-  const lifecycleRoot = typeof lifecycleConfig.settingsRoot === 'string' ? lifecycleConfig.settingsRoot : '';
+  const lifecycleRoot = settingsRootOf(lifecycleConfig);
   // 每次操作现算（改 QQ 主人设置后无需重启）：显式 config.ownerId/qq.ownerId → 当前 QQ 配置 → 设置文件已存 ownerId → 默认 'owner'。
   const currentLifecycleOwnerId = () => {
     try {
