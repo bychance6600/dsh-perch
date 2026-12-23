@@ -8,19 +8,19 @@ const throwingProps = (...keys) => { const o = {}; for (const k of keys) Object.
 
 test('常量：DEFAULT_POLICY / SPEECH_OUTCOMES 冻结，AUTO_RESEND=false', () => {
   assert.equal(Object.isFrozen(DEFAULT_POLICY) && Object.isFrozen(SPEECH_OUTCOMES), true);
-  assert.deepEqual({ ...DEFAULT_POLICY }, { perRoundMax: 1, ownerCooldownMin: 15, othersCooldownMin: 60, groupDailyMax: 5, quietStartHour: 23, quietEndHour: 8, acquaintanceEnabled: false, strangerProactive: false, sisterEnabled: true, strangerDmEnabled: true, ownerExempt: true });
+  assert.deepEqual({ ...DEFAULT_POLICY }, { perRoundMax: 1, ownerCooldownMin: 30, othersCooldownMin: 60, groupDailyMax: 5, quietStartHour: 23, quietEndHour: 8, acquaintanceEnabled: false, strangerProactive: false, sisterEnabled: true, strangerDmEnabled: true, ownerExempt: true });
   assert.deepEqual([...SPEECH_OUTCOMES], ['chosen_silence', 'deferred_by_policy', 'blocked_by_platform', 'delivered', 'delivery_unknown']);
   assert.equal(AUTO_RESEND, false);
 });
 
 test('resolvePolicy：区间与类型严格校验，不合法保持默认', () => {
   assert.equal(resolvePolicy({ ownerCooldownMin: 20 }).ownerCooldownMin, 20);
-  assert.equal(resolvePolicy({ ownerCooldownMin: 5 }).ownerCooldownMin, 15);
-  assert.equal(resolvePolicy({ ownerCooldownMin: 60 }).ownerCooldownMin, 15);
+  assert.equal(resolvePolicy({ ownerCooldownMin: 5 }).ownerCooldownMin, 30);
+  assert.equal(resolvePolicy({ ownerCooldownMin: 60 }).ownerCooldownMin, 30);
   assert.equal(resolvePolicy({ ownerCooldownMin: 30 }).ownerCooldownMin, 30);
-  assert.equal(resolvePolicy({ ownerCooldownMin: 14 }).ownerCooldownMin, 15);
-  assert.equal(resolvePolicy({ ownerCooldownMin: 15.5 }).ownerCooldownMin, 15);
-  assert.equal(resolvePolicy({ ownerCooldownMin: '20' }).ownerCooldownMin, 15);
+  assert.equal(resolvePolicy({ ownerCooldownMin: 14 }).ownerCooldownMin, 30);
+  assert.equal(resolvePolicy({ ownerCooldownMin: 15.5 }).ownerCooldownMin, 30);
+  assert.equal(resolvePolicy({ ownerCooldownMin: '20' }).ownerCooldownMin, 30);
   assert.equal(resolvePolicy({ othersCooldownMin: 0 }).othersCooldownMin, 60);
   assert.equal(resolvePolicy({ othersCooldownMin: 1 }).othersCooldownMin, 1);
   assert.equal(resolvePolicy({ othersCooldownMin: 1440 }).othersCooldownMin, 1440);
@@ -55,7 +55,7 @@ test('resolvePolicy：缺键/坏对象/getter 抛/Proxy 不抛，返回新对象
     assert.equal(Object.getPrototypeOf(r), Object.prototype);
   }
   const r = resolvePolicy(throwingProps('ownerCooldownMin', 'acquaintanceEnabled'));
-  assert.equal(r.ownerCooldownMin, 15);
+  assert.equal(r.ownerCooldownMin, 30);
   assert.equal(r.acquaintanceEnabled, false);
 
   const input = deepFreeze({ ownerCooldownMin: 20, groupDailyMax: 10, extra: 'x' });
@@ -67,16 +67,16 @@ test('resolvePolicy：缺键/坏对象/getter 抛/Proxy 不抛，返回新对象
   assert.equal(JSON.stringify(input), snap);
   out.ownerCooldownMin = 30;
   assert.equal(input.ownerCooldownMin, 20);
-  assert.equal(DEFAULT_POLICY.ownerCooldownMin, 15);
+  assert.equal(DEFAULT_POLICY.ownerCooldownMin, 30);
 });
 
-test('proactiveVerdict：owner 豁免静默时段、冷却 15 分钟', () => {
+test('proactiveVerdict：owner 豁免静默时段、默认冷却 30 分钟', () => {
   assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, hour: 2 }), { allowed: true, reason: null });
   assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, hour: 23 }), { allowed: true, reason: null });
   assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, sinceLastContactMin: 5 }), { allowed: false, reason: 'cooldown' });
-  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, sinceLastContactMin: 14 }), { allowed: false, reason: 'cooldown' });
-  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, sinceLastContactMin: 15 }), { allowed: true, reason: null });
-  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, sinceLastContactMin: 16 }), { allowed: true, reason: null });
+  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, sinceLastContactMin: 29 }), { allowed: false, reason: 'cooldown' });
+  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, sinceLastContactMin: 30 }), { allowed: true, reason: null });
+  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, sinceLastContactMin: 31 }), { allowed: true, reason: null });
   assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, hour: 2 }, resolvePolicy({ ownerExempt: false })), { allowed: false, reason: 'quiet-hours' });
   assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, sinceLastContactMin: 20 }, resolvePolicy({ ownerCooldownMin: 20 })), { allowed: true, reason: null });
   assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 1 }), { allowed: false, reason: 'per-round' });
@@ -107,7 +107,7 @@ test('proactiveVerdict：sister 默认开，可关；stranger 永不主动', () 
   assert.deepEqual(proactiveVerdict({ targetKind: 'sister', sentThisRound: 0, hour: 10, sinceLastContactMin: 60 }), { allowed: true, reason: null });
   const stranger = { targetKind: 'stranger', sentThisRound: 0, hour: 10 };
   assert.deepEqual(proactiveVerdict(stranger), { allowed: false, reason: 'stranger-never' });
-  assert.deepEqual(proactiveVerdict(stranger, resolvePolicy({ strangerProactive: true })), { allowed: false, reason: 'stranger-never' });
+  assert.deepEqual(proactiveVerdict(stranger, resolvePolicy({ strangerProactive: true })), { allowed: true, reason: null }, 'strangerProactive=true 才放开陌生人主动');
   assert.deepEqual(proactiveVerdict(stranger, DEFAULT_POLICY), { allowed: false, reason: 'stranger-never' });
   assert.deepEqual(proactiveVerdict({ targetKind: 'stranger', sentThisRound: 0, hour: 2 }), { allowed: false, reason: 'stranger-never' });
 });
@@ -228,4 +228,26 @@ test('resolveSpeechOutcome：不改入参、两次一致、无 score、深冻结
   assert.equal(JSON.stringify(input), snap);
   assert.equal(JSON.stringify(input).includes('score'), false);
   assert.equal(Object.keys(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0 })).includes('score'), false);
+});
+
+
+test('G14：分钟级静默边界与 quietStartMin/quietEndMin', () => {
+  const p = { targetKind: 'sister', sentThisRound: 0, sinceLastContactMin: 60 };
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 22 * 60 + 59 }), { allowed: true, reason: null });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 23 * 60 }), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 7 * 60 + 59 }), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 8 * 60 }), { allowed: true, reason: null });
+  const custom = resolvePolicy({ quietStartMin: 22 * 60 + 30, quietEndMin: 7 * 60 + 30 });
+  assert.equal(custom.quietStartMin, 1350); assert.equal(custom.quietEndMin, 450);
+  assert.equal(custom.quietStartHour, 23); assert.equal(custom.quietEndHour, 8);
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 22 * 60 + 29 }, custom), { allowed: true, reason: null });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 22 * 60 + 30 }, custom), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 7 * 60 + 29 }, custom), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(proactiveVerdict({ ...p, minute: 7 * 60 + 30 }, custom), { allowed: true, reason: null });
+  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, minute: 23 * 60 }), { allowed: true, reason: null });
+  assert.deepEqual(proactiveVerdict({ targetKind: 'owner', sentThisRound: 0, minute: 23 * 60 }, resolvePolicy({ ownerExempt: false })), { allowed: false, reason: 'quiet-hours' });
+  for (const bad of [1440, -1, 1.5, '1380', NaN]) assert.deepEqual(proactiveVerdict({ ...p, minute: bad }), { allowed: false, reason: 'bad-input' });
+  assert.equal(resolvePolicy({ quietStartMin: 1440 }).quietStartMin, undefined);
+  assert.equal(resolvePolicy({ quietEndMin: 450 }).quietEndMin, 450);
+  assert.deepEqual(proactiveVerdict({ ...p, hour: 23 }), { allowed: false, reason: 'quiet-hours' });
 });

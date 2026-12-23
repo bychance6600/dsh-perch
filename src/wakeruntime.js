@@ -99,8 +99,7 @@ export function localDayMinute(nowMs, tzOffsetMin) {
  *   tzOffsetMin: number                        必填，本地时区相对 UTC 的分钟（东八区 480）
  *   agent(): AgentLike | null                  必填，每次现取她当前活着的 agent（{ status, followup, whenIdle }）；没有 → skip no-agent
  *   createUserMessage(input): UserMessage      必填，宿主消息工厂；缺失 → skip host-unavailable（不领取）
- *   policy?: object | () => object             可选，调度 policy（缺省 DEFAULT；真实设置用 schedulehost.schedulePolicyFromSettings）
- *   changedOn?, previousPolicy?                可选，原样传 schedulehost（改配置次日生效的口径在纯函数里）
+ *   policy?: object | () => object             可选，调度 policy（缺省 DEFAULT；真实设置用 schedulehost.schedulePolicyFromSettings）；每次 tick 现取，改完立即生效
  *   collectWorld?({claimId,date,minute,nowMs}): Promise<{screenOk?,partial?,allOk?,dailyQuota?}>   可选，取世界/逛一屏
  *   worldState?(): state | Promise<state>      可选，逛一屏额度状态（与 saveWorldState 成对注入）
  *   saveWorldState?(state): void | Promise     可选，保存结算后的额度状态
@@ -168,7 +167,7 @@ export function createWakeRuntime(deps = {}) {
       if (!dm) return done({ ok: false, action: 'skip', why: 'bad-now' });
       const { date, minute } = dm;
       const rawPolicy = policyNow();
-      const resolved = resolveSchedulePolicy(d.changedOn === date ? (d.previousPolicy ?? rawPolicy) : rawPolicy);
+      const resolved = resolveSchedulePolicy(rawPolicy);
 
       // 3) 纯决策：tickWake（rest 链路已删，不传 isRestDay；owner 活动由账本现算；busy 来自 agent.status）。
       const events = await readEventsSafe();
@@ -176,7 +175,7 @@ export function createWakeRuntime(deps = {}) {
       const busy = agent.status !== 'idle';
       let decision;
       try {
-        decision = tickWake({ date, minute, nowMs: now, instanceId, events, policy: rawPolicy, changedOn: d.changedOn, previousPolicy: d.previousPolicy, signals: { busy } });
+        decision = tickWake({ date, minute, nowMs: now, instanceId, events, policy: rawPolicy, signals: { busy } });
       } catch { decision = { ok: false, action: 'skip', why: 'bad-input' }; }
       if (!decision || decision.ok !== true) return done({ ok: false, action: 'skip', why: (decision && decision.why) || 'bad-tick' });
       if (decision.action !== 'claim' || !decision.claim) return done({ ok: true, action: 'skip', why: decision.why });

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { migrateAssets, NON_EVENT_CLASSES, settingsFromConfig } from '../../src/migrationassets.js';
+import { migrateAssets, NON_EVENT_CLASSES, settingsFromConfig } from '../../tools/offline/migrationassets.js';
 
 const cli = fileURLToPath(new URL('../../tools/migrate-assets.mjs', import.meta.url));
 const sha = (b) => `sha256:${createHash('sha256').update(b).digest('hex')}`;

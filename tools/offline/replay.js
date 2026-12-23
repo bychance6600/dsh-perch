@@ -6,8 +6,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fail } from './errors.js';
-import { readEvents } from './snapshot.js';
+import { fail } from '../../src/errors.js';
+import { readEvents } from '../../src/snapshot.js';
 
 const EVENTS_FILE_NAME = 'events.jsonl';
 const IDENTITY_FILE_NAME = 'identity.json';

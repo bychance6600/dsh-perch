@@ -133,7 +133,8 @@ const cleanTarget = (t) => (validTarget(t) ? (t.kind === 'owner' ? { kind: 'owne
  *   getAgent(sid): AgentLike|null           她当前活着的 agent（需 followup 方法）
  *   createUserMessage(input): UserMessage|null 宿主消息工厂
  *   send({audience, text}): Promise<result>     经 hostSend 过闸后发送
- *   now(): number, timeoutMs?, batchMs?, retryMs?
+ *   onDelivery({phase, recordId, target, text, result?}): void  可选投递账回调（每次实际发送 attempt/result 各调一次）
+ *   now(): number, timeoutMs?, batchMs?, fallbackMs?, retryMs?
  *   loadPending(): object|null, savePending(data): void  pending 落盘（可选）
  *   setTimer(fn, ms): id, clearTimer(id)  定时器（可选；不注入时不自动重试/合并）
  */
@@ -165,9 +166,12 @@ export function createQqWaker(deps = {}) {
   };
   const timers = new Map();
   const sending = new Set();
+  const retryAttempts = new Map();
   const nowOf = () => { try { const t = isFn(d.now) ? d.now() : Date.now(); return Number.isFinite(t) ? t : Date.now(); } catch { return Date.now(); } };
   const timeout = Number.isFinite(d.timeoutMs) && d.timeoutMs > 0 ? d.timeoutMs : WAKE_TIMEOUT_MS;
   const batchMs = Number.isFinite(d.batchMs) && d.batchMs >= 0 ? d.batchMs : 500;
+  // G05：requireInput 下等不到 turn/end 时的静默兜底；给足正常轮结束的时间但不无限挂着。
+  const fallbackMs = Number.isFinite(d.fallbackMs) && d.fallbackMs >= 0 ? d.fallbackMs : 5000;
   const retryMs = Number.isFinite(d.retryMs) && d.retryMs > 0 ? d.retryMs : 1500;
   const setT = isFn(d.setTimer) ? d.setTimer : null;
   const clearT = isFn(d.clearTimer) ? d.clearTimer : null;
@@ -235,32 +239,62 @@ export function createQqWaker(deps = {}) {
     return fresh;
   };
   const scheduleBatch = (sid) => {
-    if (!setT || requireInput) return;
-    schedule(`batch:${sid}`, batchMs, () => flushReply(sid));
+    if (!setT) return;
+    schedule(`batch:${sid}`, requireInput ? fallbackMs : batchMs, () => flushReply(sid));
   };
   const scheduleFlush = (sid, ms = retryMs) => {
     if (!setT || disposed) return;
     schedule(`flush:${sid}`, ms, () => drainQueued(sid));
   };
+  // 发送失败退回 pending 后按 retryMs 指数退避（封顶 30s）重试；到账或清空即重置。
+  const scheduleRetry = (sid) => {
+    if (!setT || disposed) return;
+    const n = (retryAttempts.get(sid) || 0) + 1;
+    retryAttempts.set(sid, n);
+    const delay = Math.min(retryMs * (2 ** Math.min(n - 1, 10)), 30000);
+    schedule(`retry:${sid}`, delay, () => flushReply(sid));
+  };
 
   async function sendPendingReply(sid) {
     if (sending.has(sid)) return { ok: false, why: 'in-flight' };
     const q = prune(sid);
-    if (q.length === 0) return { ok: false, why: 'no-pending' };
+    if (q.length === 0) { retryAttempts.delete(sid); return { ok: false, why: 'no-pending' }; }
     const item = q[0];
     if (item.texts.length === 0) return { ok: false, why: 'empty' };
     sending.add(sid);
     const text = item.texts.join('\n');
-    pushRecent(sid, { who: 'her', name: '你', text });
     q.shift();
     if (q.length === 0) pending.delete(sid); else pending.set(sid, q);
     persist();
+    const notifyDelivery = (phase, result) => {
+      if (!isFn(d.onDelivery)) return;
+      try {
+        const out = d.onDelivery({ phase, recordId: item.recordId, target: item.target, text, ...(phase === 'result' ? { result } : {}) });
+        if (out && typeof out.catch === 'function') out.catch(() => {});
+      } catch { /* 投递账失败不影响发送 */ }
+    };
+    notifyDelivery('attempt');
     let sent = null;
     try {
-      if (!isFn(d.send)) return { ok: false, why: 'no-transport', recordId: item.recordId, target: item.target };
-      try { sent = await d.send({ audience: item.target, text }); } catch { sent = null; }
-      const ok = sent != null && (sent.status === 'sent' || (sent.ok === true && sent.status === undefined));
-      return { ok, ...(ok ? {} : { why: sent?.why ?? sent?.status ?? 'send-failed' }), recordId: item.recordId, target: item.target, text, sent };
+      let why = null;
+      if (!isFn(d.send)) { why = 'no-transport'; notifyDelivery('result', null); }
+      else {
+        try { sent = await d.send({ audience: item.target, text }); } catch { sent = null; }
+        notifyDelivery('result', sent);
+        const ok = sent != null && (sent.status === 'sent' || (sent.ok === true && sent.status === undefined));
+        if (!ok) why = sent?.why ?? sent?.status ?? 'send-failed';
+      }
+      if (why === null) {
+        pushRecent(sid, { who: 'her', name: '你', text });
+        retryAttempts.delete(sid);
+        clearTimer(`retry:${sid}`);
+        return { ok: true, recordId: item.recordId, target: item.target, text, sent };
+      }
+      // G05：发送失败先把整条回复退回 pending 队首（保留原 at 受 TTL 约束）再安排退避重试；成功前不写前情。
+      const cur = pending.get(sid) || [];
+      if (!cur.includes(item)) { pending.set(sid, [item, ...cur]); persist(); }
+      scheduleRetry(sid);
+      return { ok: false, why, recordId: item.recordId, target: item.target, text, sent, requeued: true };
     } finally {
       sending.delete(sid);
       if (setT && (queued.get(sid) || []).length > 0) scheduleFlush(sid, 0);
@@ -326,7 +360,8 @@ export function createQqWaker(deps = {}) {
     try {
       const sid = activeSid();
       if (disposed || typeof sid !== 'string' || sid === '') return { ok: false, why: 'no-session' };
-      if (queueFor(sid).length === 0) { clearTimer(`flush:${sid}`); return { ok: false, why: 'empty-queue' }; }
+      clearTimer(`flush:${sid}`); // 直接调用（如入站唤醒）时撤掉之前排的延迟 flush，避免残留定时器
+      if (queueFor(sid).length === 0) return { ok: false, why: 'empty-queue' };
       if (prune(sid).length > 0 || sending.has(sid)) { scheduleFlush(sid); return { ok: false, why: 'busy', queued: true }; }
       let agent = isFn(d.getAgent) ? d.getAgent(sid) : null;
       if (agent && typeof agent.then === 'function') { try { agent = await agent; } catch { agent = null; } }
@@ -336,13 +371,13 @@ export function createQqWaker(deps = {}) {
       if (q.length === 0) return { ok: false, why: 'empty-queue' };
       if (!isObj(agent) || !isFn(agent.followup)) { scheduleFlush(sid); return { ok: false, why: 'no-agent', queued: true }; }
       if (prune(sid).length > 0 || sending.has(sid) || agent.status !== 'idle') { scheduleFlush(sid); return { ok: false, why: 'busy', queued: true }; }
-      if (!isFn(d.createUserMessage)) return { ok: false, why: 'host-unavailable' };
+      if (!isFn(d.createUserMessage)) { scheduleFlush(sid); return { ok: false, why: 'host-unavailable', queued: true }; }
       const item = q[0], rpcId = randomUUID();
       let message = null;
       const content = [{ type: 'text', text: item.text }];
       if (Array.isArray(item.images)) for (const blk of item.images) if (isObj(blk)) content.push(blk);
       try { message = d.createUserMessage({ content, source: { kind: WAKE_SOURCE_KIND, rpcId } }); } catch { /* 坏消息工厂 */ }
-      if (!message) return { ok: false, why: 'create-message' };
+      if (!message) { scheduleFlush(sid); return { ok: false, why: 'create-message', queued: true }; }
       const flight = { target: item.target, recordId: item.recordId, at: nowOf(), texts: [], rpcId, messageId: message.id, confirmed: !requireInput };
       // 先占位，宿主可能在 followup 内同步发 user/message。
       pending.set(sid, [flight]);
@@ -353,7 +388,12 @@ export function createQqWaker(deps = {}) {
         if (pending.get(sid)?.[0] !== flight) return;
         pending.delete(sid);
         persist();
-        if (!disposed && (queued.get(sid) || []).length) scheduleFlush(sid, 0);
+        // G05：followup 被拒/抛错时把这条输入退回 queued 队首，别丢；随后再试。
+        if (!disposed && activeSid() === sid) {
+          const cur = queued.get(sid) || [];
+          if (!cur.some((x) => x.recordId === item.recordId)) queued.set(sid, [item, ...cur].slice(0, 20));
+          scheduleFlush(sid);
+        }
       };
       try {
         const started = agent.followup(message);
@@ -469,6 +509,7 @@ export function createQqWaker(deps = {}) {
     queued.clear();
     recentBySid.clear();
     sending.clear();
+    retryAttempts.clear();
     lastEnd.clear();
     openTurns.clear();
     persist();

@@ -16,7 +16,7 @@ import { L2_REST_SECTIONS } from '../../src/l2restpresent.js';
 import { PERCH_TOOLS } from '../../src/toolsurface.js';
 import { willState, STATUS_BY_TYPE } from '../../src/will.js';
 import { HAZARDS, hazardsOf, provenanceChain } from '../../src/hazards.js';
-import { indexCorrections, aliasProposalEvents, indexProposalProblems, proposalUsage } from '../../src/indexowner.js';
+import { indexCorrections, aliasProposalEvents, indexProposalProblems, proposalUsage } from '../../tools/offline/indexowner.js';
 import { scanHotEntities } from '../../src/hot.js';
 import { nameSearch } from '../../src/namesearch.js';
 import { conflictFacts, claimStance } from '../../src/pastcheck.js';

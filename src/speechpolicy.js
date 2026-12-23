@@ -1,13 +1,13 @@
 /**
  * 第 4 层 · 主动开口与私聊策略（core-135）。
  * 纯函数：零依赖、不读时钟、不改入参、无分数、永不抛。
- * 陌生人永不主动；冷却/配额/规则只算 deferred_by_policy（不等于她选择沉默）；
+ * 陌生人默认永不主动（strangerProactive=true 才放开）；冷却/配额/规则只算 deferred_by_policy（不等于她选择沉默）；
  * 平台失败记 blocked_by_platform（不记成她沉默）；被挡的文本不自动补发。
  */
 
 export const DEFAULT_POLICY = Object.freeze({
   perRoundMax: 1,
-  ownerCooldownMin: 15,
+  ownerCooldownMin: 30,
   othersCooldownMin: 60,
   groupDailyMax: 5,
   quietStartHour: 23,
@@ -37,6 +37,9 @@ const INT_KEYS = Object.freeze({
   groupDailyMax: [0, 100],
   quietStartHour: [0, 23],
   quietEndHour: [0, 23],
+  // G14：分钟精度可选覆盖（0..1439）；缺省回落 quietStartHour/quietEndHour。
+  quietStartMin: [0, 1439],
+  quietEndMin: [0, 1439],
 });
 const BOOL_KEYS = Object.freeze([
   'acquaintanceEnabled', 'strangerProactive', 'sisterEnabled', 'strangerDmEnabled', 'ownerExempt',
@@ -83,10 +86,15 @@ function policyForVerdict(policy) {
   } catch { return null; }
 }
 
-/** hour 是否落在 [start, end) 的跨夜区间；start===end 视为空区间。 */
+/** 当前分钟（或小时）是否落在 [start, end) 的跨夜区间；start===end 视为空区间。 */
 function inQuietHours(hour, start, end) {
   if (start === end) return false;
   return start < end ? hour >= start && hour < end : hour >= start || hour < end;
+}
+/** 静默边界取分钟字段（若合法）否则小时*60。 */
+function quietBoundary(p, keyMin, keyHour) {
+  const mm = p[keyMin];
+  return Number.isInteger(mm) && mm >= 0 && mm <= 1439 ? mm : p[keyHour] * 60;
 }
 
 /** 能不能主动开口 → { allowed, reason }。坏 input/policy → bad-input。永不抛。 */
@@ -97,16 +105,18 @@ export function proactiveVerdict(input, policy = DEFAULT_POLICY) {
     if (p === null) return badInput();
     const kind = input.targetKind;
     if (typeof kind !== 'string' || !TARGET_KINDS.includes(kind)) return badInput();
-    if (kind === 'stranger') return { allowed: false, reason: 'stranger-never' };
+    if (kind === 'stranger' && p.strangerProactive !== true) return { allowed: false, reason: 'stranger-never' };
     if (kind === 'acquaintance' && p.acquaintanceEnabled !== true) return { allowed: false, reason: 'switch-off' };
     if (kind === 'sister' && p.sisterEnabled !== true) return { allowed: false, reason: 'switch-off' };
     const sent = input.sentThisRound;
     if (isFiniteNonNeg(sent) && sent >= p.perRoundMax) return { allowed: false, reason: 'per-round' };
-    const hour = input.hour;
-    if (hour !== undefined) {
-      if (!Number.isInteger(hour) || hour < 0 || hour > 23) return badInput();
+    const hour = input.hour, minute = input.minute;
+    if (hour !== undefined && (!Number.isInteger(hour) || hour < 0 || hour > 23)) return badInput();
+    if (minute !== undefined && (!Number.isInteger(minute) || minute < 0 || minute > 1439)) return badInput();
+    const curMin = minute !== undefined ? minute : (hour !== undefined ? hour * 60 : undefined);
+    if (curMin !== undefined) {
       const exempt = kind === 'owner' && p.ownerExempt === true;
-      if (!exempt && inQuietHours(hour, p.quietStartHour, p.quietEndHour)) return { allowed: false, reason: 'quiet-hours' };
+      if (!exempt && inQuietHours(curMin, quietBoundary(p, 'quietStartMin', 'quietStartHour'), quietBoundary(p, 'quietEndMin', 'quietEndHour'))) return { allowed: false, reason: 'quiet-hours' };
     }
     const since = input.sinceLastContactMin;
     if (isFiniteNonNeg(since)) {

@@ -27,7 +27,7 @@ test('perch_look 配额落盘：重启后当天已用次数仍在；坏文件按
   assert.equal(r1.state.used, 1);
   const stateFile = join(dir, 'look-state.json');
   assert.equal(existsSync(stateFile), true);
-  assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).used, 1);
+  assert.deepEqual([JSON.parse(readFileSync(stateFile, 'utf8')).state.used, JSON.parse(readFileSync(stateFile, 'utf8')).seen], [1, ['u:https://www.bilibili.com/video/v1']], '配额与已见一起落盘');
   const r2 = await mount(dir).execute({ source: 'bilibili', what: 'home' }, { callId: 'look-p2' });
   assert.equal(r2.ok, true, JSON.stringify(r2));
   assert.equal(r2.state.used, 2, '重新挂载不清零');

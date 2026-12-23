@@ -9,7 +9,7 @@
  *   - 只读：不写盘、不建目录。
  */
 import { describeError } from '../src/errors.js';
-import { coldStart } from '../src/replay.js';
+import { coldStart } from './offline/replay.js';
 
 const dir = process.env.PERCH_REPLAY_DIR || process.cwd();
 

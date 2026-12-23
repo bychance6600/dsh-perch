@@ -1,7 +1,7 @@
 // M7b · 迁移专项探针测试：精确定位/撤销复活/权限边界 gold 机器可判。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMigrationProbes } from '../../src/migprobes.js';
+import { buildMigrationProbes } from '../../tools/offline/migprobes.js';
 
 const ev = (id, type, body, over = {}) => ({ seq: 0, id, turn_id: `t:${id}`, type, ts: '2026-11-02T10:00:00.000Z', body, refs: [], tags: [], fidelity: 'original', source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null }, action: 'say', ...over });
 

@@ -1,7 +1,7 @@
 // 诊断：云雀 retrieval miss 明细。
 import { readFileSync } from 'node:fs';
 import { planLegacyImport } from '../src/ledgerimport.js';
-import { buildRetrievalSet } from '../src/migrateeval.js';
+import { buildRetrievalSet } from './offline/migrateeval.js';
 import { search } from '../src/search.js';
 
 const raw = readFileSync('D:/perch/integration/2026-12-16/yunque-copy/events.jsonl', 'utf8');

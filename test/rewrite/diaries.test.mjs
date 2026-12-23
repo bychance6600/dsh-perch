@@ -9,7 +9,7 @@ import { apply } from '../../plugin/index.js';
 import { readDiaries, DIARY_READ_DEFAULT_LIMIT, DIARY_READ_MAX_LIMIT, DIARY_READ_DEFAULT_MAXLEN } from '../../src/diaryread.js';
 import { herSpeak, observe, writeDiary, startEpisode } from '../../src/capture.js';
 import { openLedger } from '../../src/ledger.js';
-import { tombstoneEvent } from '../../src/amend.js';
+import { tombstoneEvent } from '../../tools/offline/amend.js';
 
 const OWNER = { viewer: 'owner', instanceId: 'o1' };
 const GUEST = { viewer: 'guest', instanceId: 'g1' };

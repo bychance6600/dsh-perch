@@ -1,8 +1,8 @@
 // M7 · 统计口径实现测试：Clopper–Pearson 下界/双侧、McNemar 精确检验、配对非劣效下界。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clopperPearsonLower, clopperPearsonInterval, mcnemarExact, pairedNonInferiority } from '../../src/blindstats.js';
-import { clopperPearsonUpper } from '../../src/blindscore.js';
+import { clopperPearsonLower, clopperPearsonInterval, mcnemarExact, pairedNonInferiority } from '../../tools/offline/blindstats.js';
+import { clopperPearsonUpper } from '../../tools/offline/blindscore.js';
 
 test('Clopper–Pearson 下界/双侧区间：已知数值与边界', () => {
   // 95/100 双侧 Clopper–Pearson 约 (0.886, 0.978)

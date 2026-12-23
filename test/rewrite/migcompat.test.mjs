@@ -1,8 +1,8 @@
 // M8 · 上报白名单/兼容矩阵/灰度熔断测试。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sanitizeMigrationReport, bucketCount, bucketDuration, aggregateRare } from '../../src/migreport.js';
-import { legacyVariantSupport, compatibilityCheck, makeRollout } from '../../src/migcompat.js';
+import { sanitizeMigrationReport, bucketCount, bucketDuration, aggregateRare } from '../../tools/offline/migreport.js';
+import { legacyVariantSupport, compatibilityCheck, makeRollout } from '../../tools/offline/migcompat.js';
 
 test('sanitizeMigrationReport：白名单+桶化', () => {
   const r = sanitizeMigrationReport({

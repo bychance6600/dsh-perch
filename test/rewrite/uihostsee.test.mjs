@@ -275,3 +275,32 @@ test('静态：HOST_PERCEIVE_TOOLS 冻结 6 项不含 perch_*；plugin/hostsee �
   assert.ok(plugin.includes('hostSeeRecord'));
   assert.ok(hostsee.includes('capture.js'));
 });
+
+
+test('G15：hostSeeRecord 接受注入受众，坏受众回落 owner', (t) => {
+  const file = join(dirOf(t), 'ledger.jsonl');
+  let r = rec(file, 'read', { path: 'a.txt' }, { value: '群内容' }, { audience: { kind: 'group', id: ' g1 ' } });
+  assert.equal(r.ok, true);
+  assert.deepEqual(sees(file).at(-1).audience, { kind: 'group', id: 'g1' });
+  const file2 = join(dirOf(t), 'ledger2.jsonl');
+  r = rec(file2, 'read', { path: 'a.txt' }, { value: '私聊内容' }, { audience: { kind: 'person', id: 'p1' } });
+  assert.equal(r.ok, true);
+  assert.deepEqual(sees(file2).at(-1).audience, { kind: 'person', id: 'p1' });
+  const file3 = join(dirOf(t), 'ledger3.jsonl');
+  r = rec(file3, 'read', { path: 'a.txt' }, { value: '坏受众' }, { audience: { kind: 'group', id: '' } });
+  assert.equal(r.ok, true);
+  assert.deepEqual(sees(file3).at(-1).audience, { kind: 'owner', id: null });
+});
+
+test('G15：plugin tools/result 写 host-see 时沿用当前群受众', async (t) => {
+  const root = dirOf(t), file = join(root, 'ledger.jsonl');
+  await createRoomStore({ root }).bind('perch-main', 'her-session-1', 1);
+  const { ctx, seen } = makeCtx();
+  apply(ctx, { ledgerFile: file, activeConversation: { audience: { kind: 'group', id: 'g1' } } });
+  const fire = seen.listeners['tools/result'];
+  fire({ name: 'read', callId: 'g1', arguments: { path: 'a.txt' }, agent: { id: 'her-session-1' } }, { isError: false, value: '群里的文件' });
+  const all = sees(file);
+  assert.equal(all.length, 1);
+  assert.deepEqual(all[0].audience, { kind: 'group', id: 'g1' });
+  for (const d of seen.disposers) if (typeof d === 'function') d();
+});

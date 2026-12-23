@@ -35,7 +35,7 @@ export function createWorldAutoCollector(opts = {}) {
       const claimId = typeof c.claimId === 'string' && c.claimId !== '' ? c.claimId : 'auto';
       const deps = {
         now: () => t, lookDay: date, lookState: { day: date, used: pre.used, riskUntil: pre.riskUntil, riskHalved: pre.riskHalved },
-        lookSeen: Array.isArray(lookMemo.seen) ? lookMemo.seen : [], look, lookQuota: w.lookQuota, lookWindow: w.lookWindow, lookBlacklist: w.lookBlacklist, worldEnabled: true,
+        lookSeen: Array.isArray(lookMemo.seen) ? lookMemo.seen : [], look, lookQuota: w.lookQuota, lookWindow: w.lookWindow, lookBlacklist: w.lookBlacklist, lookShortVideoSeconds: w.shortVideoSeconds, worldEnabled: true,
       };
       const fail = { screenOk: false, partial: false, allOk: false, dailyQuota: w.lookQuota };
       const slot = Number.isInteger(c.slotIndex) ? c.slotIndex : 0;
@@ -56,6 +56,7 @@ export function createWorldAutoCollector(opts = {}) {
       });
       if (!ing || ing.ok !== true) return fail; // 入账失败：不当作成功、不扣配额、不推进已见
       lookMemo.seen = Array.isArray(r.seenIds) ? r.seenIds : lookMemo.seen;
+      try { if (typeof o.saveSeen === 'function') o.saveSeen(lookMemo.seen); } catch { /* 已见落盘失败不当作采集失败 */ }
       return { screenOk: true, partial: false, allOk: true, dailyQuota: w.lookQuota, items: r.items.length, source: r.source, what: r.what, eventId: ing.event.id };
     } catch { return { screenOk: false, partial: false, allOk: false, dailyQuota: 0 }; }
   };

@@ -10,7 +10,7 @@ import { readGraphDisplay } from '../src/graphdisplay.js';
 import path from 'node:path';
 import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync, renameSync, unlinkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { ALLOWED_HOST_TOOLS, SCHEDULE_TOOLS, PERCH_TOOLS, DEFAULT_CAPABILITIES, visibleHostTools, ownToolVerdict } from '../src/toolsurface.js';
+import { ALLOWED_HOST_TOOLS, PERCH_TOOLS, DEFAULT_CAPABILITIES, visibleHostTools, ownToolVerdict } from '../src/toolsurface.js';
 import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
 import { perchSay, perchSticker, guardOutgoingText, reportOutboundAudit } from '../src/toolsay.js';
@@ -24,6 +24,7 @@ import { ingestInbound } from '../src/inboundflow.js';
 import { createQqWaker } from '../src/qqwake.js';
 import { qqImageUrlsOf, prepareQqImageBlocks } from '../src/qqimages.js';
 import { prepareOutboundImages } from '../src/qqoutimages.js';
+import { QQ_CAPABILITIES } from '../src/qqadapter.js';
 import { scanHotEntities } from '../src/hot.js';
 import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
 import { openLedger, setLifecycleWriteFence } from '../src/ledger.js';
@@ -34,7 +35,8 @@ import { buildWakeContextInput, buildSituationText, buildWorldSituation } from '
 import { createWakeRuntime, createFallbackUserMessage, deliverOwnTurnMessage, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
 import { buildOwnTurnContent } from '../src/ownturn.js';
 import { buildLookEvents, ingestLookSeen } from '../src/lookintake.js';
-import { filterRoamItems, normalizeItem, dedupeSeen } from '../src/sourcepolicy.js';
+import { filterRoamItems, normalizeItem, dedupeSeen, windowAllowsAt, LOOK_SEEN_MAX } from '../src/sourcepolicy.js';
+import { speechOutcomeOfDelivery } from '../src/adaptercontract.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
 import { readSettingsStore, writeSettingsStore, settingsFile } from '../src/settingsstore.js';
@@ -82,7 +84,7 @@ import { L2_REST_SECTIONS } from '../src/l2restpresent.js';
 import { L2_WIRE_SECTIONS } from '../src/l2wirepresent.js';
 import { filterVisible } from '../src/visibility.js';
 import { queryPeriodFromConfig } from '../src/queryperiod.js';
-import { worldSettingsOf, dayAtOffset } from '../src/worldsettings.js';
+import { worldSettingsOf, dayAtOffset, worldDataRootOf } from '../src/worldsettings.js';
 import { createWorldAutoCollector } from '../src/worldauto.js';
 import { createWorldLook } from '../src/worldlook.js';
 import { createWorldHear, createWorldPull } from '../src/worldmedia.js';
@@ -410,6 +412,28 @@ function restrictAgent(agent, config) {
   } catch { /* 无 scoped systemPrompt 跳过 */ }
   return true;
 }
+
+/** G01：非她的 agent 只从自己的 scoped context 隐藏 11 个 perch_* 工具（host 文档：agent.ctx.tools.restrict 保持 schema/查找/执行一致）；不碰全局、不碰宿主工具面。 */
+function hidePerchToolsFromAgent(agent) {
+  if (!agent || typeof agent !== 'object') return false;
+  try {
+    const t = agent.ctx && agent.ctx.tools;
+    if (t && typeof t.restrict === 'function') { t.restrict({ deny: [...PERCH_TOOLS] }); return true; }
+  } catch { /* 单个 agent 隐藏失败不影响；执行仍由 toolGuard 拒绝 */ }
+  return false;
+}
+
+/** 列出已在线 agent（宿主 ctx.agents.list()；取不到当空），用于给插件挂载前已存在的 agent 补工具面掩码。 */
+function liveAgentsOf(ctx) {
+  try {
+    const reg = (ctx && ctx.agents) || (ctx && typeof ctx.get === 'function' ? ctx.get('agents') : null);
+    if (!reg || typeof reg.list !== 'function') return [];
+    const list = reg.list();
+    if (Array.isArray(list)) return list;
+    if (list && typeof list[Symbol.iterator] === 'function') { try { return Array.from(list); } catch { return []; } }
+    return [];
+  } catch { return []; }
+}
 function sessionIdOf(context) {
   try { const s = context && context.session; return s && typeof s.id === 'string' ? s.id : ''; } catch { return ''; }
 }
@@ -430,7 +454,7 @@ function versionOf(c) {
 }
 
 const TOOL_DEF_BY_NAME = new Map(TOOL_DEFINITIONS.map((def) => [def.name, def]));
-const OWN_TOOL_SET = new Set(PERCH_TOOLS), HOST_TOOL_SET = new Set([...ALLOWED_HOST_TOOLS, ...SCHEDULE_TOOLS]);
+const OWN_TOOL_SET = new Set(PERCH_TOOLS), HOST_TOOL_SET = new Set(ALLOWED_HOST_TOOLS);
 const TOOL_INTERNAL = '刚才没处理好，等下再试';
 
 /** core-228：guard 锚 = execution.agent?.id（与 systemPrompt 的 context.session?.id 同一个 SessionId）；缺 id → 非她（fail-open，不锁宿主）；cwd 不参与判定。 */
@@ -443,9 +467,15 @@ function isHerToolGuardScope(execution, config = {}) {
 function toolGuard(execution, config = {}) {
   const name = execution?.name;
   if (typeof name !== 'string') return undefined;
-  if (OWN_TOOL_SET.has(name)) return undefined; // 自有工具能力闸由工具执行器处理（capability-off）
+  // G01：自有工具只属于她——必须锚定她的绑定点会话；非她或拿不到 session id 一律拒绝（fail-closed）。
+  // 她的会话里 capability-off 仍由工具执行器按既有口径处理。
+  if (OWN_TOOL_SET.has(name)) {
+    if (isHerToolGuardScope(execution, config)) return undefined;
+    try { if (!(execution && execution.agent && execution.agent.id)) console.warn('perch: 自有工具守卫缺少 session id，按非她的会话拒绝'); } catch { /* 无 console 也不抛 */ }
+    return { reason: '这个工具现在不能用' };
+  }
   if (HOST_TOOL_SET.has(name) && allowedHostToolsOf(config).includes(name)) return undefined; // 清单内且能力开启
-  // 只对她的会话生效（fail-closed 拒清单外/能力关闭工具）；其余会话（lead/主人）用宿主自己的工具面（fail-open）。
+  // 宿主/调度工具只对她的会话收紧（fail-closed 拒清单外/能力关闭工具）；其余会话（lead/主人）用宿主自己的工具面（fail-open）。
   if (!isHerToolGuardScope(execution, config)) {
     try { if (!(execution && execution.agent && execution.agent.id)) console.warn('perch: 工具守卫缺少 session id，按非她的会话放行'); } catch { /* 无 console 也不抛 */ }
     return undefined;
@@ -516,6 +546,16 @@ function stickerRootOf(config) {
     return herRootOf(c);
   } catch { return null; }
 }
+/** 表情库规则从真实设置读取（settings.stickers.libraryLimit/idleDays），读不到才回落 STICKER_RULES。 */
+function stickerRulesOf(config) {
+  try {
+    const cur = currentSettingsOf(config);
+    const st = cur && cur.ok === true && cur.settings && plainObj(cur.settings.stickers) ? cur.settings.stickers : null;
+    const limit = st && Number.isInteger(st.libraryLimit) ? st.libraryLimit : STICKER_RULES.limit;
+    const idleDays = st && Number.isInteger(st.idleDays) ? st.idleDays : STICKER_RULES.idleDays;
+    return { limit, idleDays };
+  } catch { return { limit: STICKER_RULES.limit, idleDays: STICKER_RULES.idleDays }; }
+}
 /** 入站图片（QQ image 段）异步收进表情库：只按来源 scope 可见，≤5MB；失败静默，不阻断入站落账。永不抛。 */
 function collectInboundSticker(config, event) {
   try {
@@ -543,7 +583,8 @@ function collectInboundSticker(config, event) {
           const ct = res.headers && typeof res.headers.get === 'function' ? String(res.headers.get('content-type') || '') : '';
           const mime = /^image\/(png|jpeg|jpg|gif|webp)/i.test(ct) ? ct.split(';')[0].trim().toLowerCase().replace('image/jpg', 'image/jpeg') : null;
           if (!mime) return;
-          saveSticker({ root, input: { scope, mime, channel: 'qq', source: 'inbound', label: null, caption: '' }, bytes: buf, now: Date.now(), fsImpl: c.fsImpl });
+          const rules = stickerRulesOf(c);
+          saveSticker({ root, input: { scope, mime, channel: 'qq', source: 'inbound', label: null, caption: '' }, bytes: buf, now: Date.now(), fsImpl: c.fsImpl, limit: rules.limit, idleDays: rules.idleDays });
         } catch { /* 单张失败忽略 */ }
       })();
       try { task.catch(() => {}); } catch { /* 忽略 */ }
@@ -556,6 +597,31 @@ function settingsRootOf(config) {
     if (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '') return c.settingsRoot;
     if (typeof c.root === 'string' && c.root.trim() !== '') return c.root;
   } catch { /* ignore */ }
+  return '';
+}
+/** G08：读取已保存的 B 站登录 cookie（只给看世界/看视频请求用；绝不进日志、账本或响应）。动态现读，登录后立即生效。 */
+function savedBiliCookieOf(config) {
+  try {
+    const c = plainObj(config) ? config : {};
+    const root = settingsRootOf(c) || (typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? path.dirname(c.ledgerFile) : '');
+    if (root !== '') {
+      const key = loadSecretKey({ root, explicitKey: c.secretKey, fsImpl: c.fsImpl });
+      if (key !== undefined) {
+        const v = readSecretField({ root, key, field: 'bilibiliCookie', fsImpl: c.fsImpl });
+        if (typeof v === 'string' && v.trim() !== '') return v;
+      }
+      try {
+        const oj = JSON.parse(readFileSync(path.join(root, 'owner.json'), 'utf8'));
+        if (oj && typeof oj.cookie === 'string' && oj.cookie.trim() !== '') return oj.cookie;
+      } catch { /* 无旧登录态 */ }
+    }
+    try {
+      if (c.loginManager && typeof c.loginManager.biliCookie === 'function') {
+        const v = c.loginManager.biliCookie();
+        if (typeof v === 'string' && v.trim() !== '') return v;
+      }
+    } catch { /* 登录管理器不可用 */ }
+  } catch { /* fail-closed：读不到 cookie 就按未登录采集 */ }
   return '';
 }
 /** ownerId 口径：一个字段可写多个主人号（逗号/空白/分号分隔）；列表解析走 ownerids.ownerIdsOf，primary 取第一个。 */
@@ -616,7 +682,7 @@ function qqConfig(config, opts = {}) {
 
 /** core-235 G0（A10，2026-12-20 裁决）：QQ 入站策略由哪来。真实真机 config 带 settingsRoot → 读 <root>/config.json 的 speech；
  * 无 settingsRoot 才看内存 config.settings.speech。读不到/文件缺失/坏 JSON/读异常/settings 或 speech 结构坏 → null（安全默认 drop）。
- * settings 有效时 strangerPrivate 按 settingsschema 归一化（复用 readSettings）：缺省/undefined/坏值 → 默认 true，显式 false 才 drop
+ * settings 有效时 strangerPrivate 按 settingsschema 归一化（复用 readSettings）：缺省/undefined/坏值 → 默认 false（完全不认识的陌生私聊不理），显式 true 才放行
  * ——与设置页显示一致。其它字段（groupWhitelist/groupLevels/sisterIds）原样返回，映射不变。不回传 secret；不放宽 qqConfig。 */
 function settingsSpeechOf(c) {
   try {
@@ -637,25 +703,32 @@ function settingsSpeechOf(c) {
   } catch { return null; }
 }
 /** settings.speech → speechpolicy/groupDeliveryVerdict 可用的 policy 覆盖（冷却/静默/群每日上限/熟人开关/每轮上限）。 */
-function speechPolicyFromSettings(settings) {
+export function speechPolicyFromSettings(settings) {
   const sp = plainObj(settings) && plainObj(settings.speech) ? settings.speech : null;
   if (sp === null) return {};
-  const hourOf = (hhmm) => { const m = /^(\d{2}):(\d{2})$/.exec(typeof hhmm === 'string' ? hhmm : ''); return m ? Number(m[1]) : undefined; };
+  // G14：HH:MM 换算成分钟并同时保留整点字段；静默判定优先用 quietStartMin/quietEndMin。
+  const minuteOf = (hhmm) => {
+    const m = /^(\d{2}):(\d{2})$/.exec(typeof hhmm === 'string' ? hhmm : '');
+    if (!m) return undefined;
+    const h = Number(m[1]), mi = Number(m[2]);
+    return h >= 0 && h <= 23 && mi >= 0 && mi <= 59 ? h * 60 + mi : undefined;
+  };
   const out = {};
   if (Number.isInteger(sp.ownerCooldownMin)) out.ownerCooldownMin = sp.ownerCooldownMin;
   if (Number.isInteger(sp.othersCooldownMin)) out.othersCooldownMin = sp.othersCooldownMin;
   if (Number.isInteger(sp.groupDailyLimit)) out.groupDailyMax = sp.groupDailyLimit;
   if (Number.isInteger(sp.perRoundMax)) out.perRoundMax = sp.perRoundMax;
-  const qs = hourOf(sp.quietStart), qe = hourOf(sp.quietEnd);
-  if (qs !== undefined) out.quietStartHour = qs;
-  if (qe !== undefined) out.quietEndHour = qe;
+  const qs = minuteOf(sp.quietStart), qe = minuteOf(sp.quietEnd);
+  if (qs !== undefined) { out.quietStartHour = Math.floor(qs / 60); out.quietStartMin = qs; }
+  if (qe !== undefined) { out.quietEndHour = Math.floor(qe / 60); out.quietEndMin = qe; }
   if (typeof sp.acquaintanceEnabled === 'boolean') out.acquaintanceEnabled = sp.acquaintanceEnabled;
+  if (typeof sp.neverProactiveStrangers === 'boolean') out.strangerProactive = sp.neverProactiveStrangers !== true;
   return out;
 }
 /** core-235 G0（A10）：settings.speech → createQqInboundHandler 的 deps 字段（纯读取、每次入站现算，保存设置后即生效）。
  * groupWhitelist 是唯一群准入名单：每个白名单群 → groupAccess[gid]={access,level}（quiet=只应 @ → mention-only；
  * balanced/lively → active；level 缺省/非法回落 balanced）；非白名单群即使 groupLevels 有值也不放行。
- * sisterIds → sisterIds；strangerPrivate 经 settingsSpeechOf 按 schema 归一（缺省 true、显式 false 才 drop）。
+ * sisterIds → sisterIds；strangerPrivate 经 settingsSpeechOf 按 schema 归一（缺省 false、显式 true 才放行陌生私聊）。
  * config 顶层显式同名字段（allowStrangerPrivate/sisterIds/groupAccess）优先于设置映射；allowedPersons/ownAccountIds/groupPolicy/ownerId
  * 无设置对应项，仍原样取 config 顶层（qq.ownerId 兜底）；占位 ownerId 仍是 other/drop 口径，不做真假 QQ 号校验或改写。 */
 export function qqInboundPolicy(config) {
@@ -750,6 +823,86 @@ function appendHotRecords(ledger, view, writtenRecords) {
   return wrote;
 }
 
+/** G09：当前是否在她的醒着时段（day.windowStart/windowEnd，缺省/坏值回落默认 08:00–23:00）。 */
+function awakeNowOfSettings(config) {
+  try {
+    const cur = currentSettingsOf(config);
+    const settings = cur && cur.ok === true ? cur.settings : readSettings({}).settings;
+    const win = schedulePolicyFromSettings(settings).window;
+    if (!win || !Number.isInteger(win.start) || !Number.isInteger(win.end)) return true;
+    const nd = new Date();
+    const endMin = win.end === 1440 ? 0 : win.end; // G13：跨夜/相等窗口；24:00 视为 0 点边界
+    return windowAllowsAt('home', nd.getHours() * 60 + nd.getMinutes(), { startMin: win.start, endMin });
+  } catch { return true; }
+}
+function autoReplyStatusOf(res) {
+  try {
+    if (!res || typeof res !== 'object') return 'unknown';
+    if (res.selfLoop === true) return 'unknown';
+    if (res.status === 'sent' || res.status === 'failed' || res.status === 'unknown') return res.status;
+    if (res.ok === false) return 'failed';
+    if (res.ok === true) return res.confirmed === true ? 'sent' : 'unknown';
+    return 'unknown';
+  } catch { return 'unknown'; }
+}
+/** G09：QQ 自动回复也写投递账（speech-intent / delivery-attempt / delivery-result，tag auto-reply），
+ *  记录对象优先认领原来的入站 recordId，每次实际发送生成一对唯一 toolUseId（重试各自结算）。永不抛。 */
+export function autoReplyDeliveryRecorder(file, now = () => new Date()) {
+  const latest = new Map();
+  const stamp = () => {
+    try {
+      const v = typeof now === 'function' ? now() : new Date();
+      const d = v instanceof Date ? v : new Date(v);
+      return Number.isFinite(d.getTime()) ? d.toISOString() : new Date().toISOString();
+    } catch { return new Date().toISOString(); }
+  };
+  const append = (id, type, body, tags, audience, ts) => {
+    try {
+      if (typeof file !== 'string' || file === '') return;
+      openLedger({ file }).append({
+        id, turn_id: 'auto-reply', type, action: 'say', ts, recorded_at: ts, body, refs: [],
+        tags, fidelity: 'original', source: { kind: 'her', person_id: null }, audience,
+        taint: null, taint_refs: [],
+      });
+    } catch { /* 单条投递账写失败不影响发送 */ }
+  };
+  return function onAutoReplyDelivery(evt) {
+    try {
+      if (evt === null || typeof evt !== 'object' || Array.isArray(evt)) return;
+      const recordId = typeof evt.recordId === 'string' && evt.recordId !== '' ? evt.recordId : null;
+      const target = evt.target;
+      if (recordId === null || target === null || typeof target !== 'object' || Array.isArray(target)) return;
+      let audience = null;
+      if (target.kind === 'owner' && target.id === null) audience = { kind: 'owner', id: null };
+      else if ((target.kind === 'person' || target.kind === 'group') && typeof target.id === 'string' && target.id.trim() !== '') audience = { kind: target.kind, id: target.id.trim() };
+      if (audience === null) return;
+      const text = typeof evt.text === 'string' ? evt.text : '';
+      if (evt.phase === 'attempt') {
+        // 投递账同样不落未过出站闸的原始文本（秘密硬禁会 block，软规则降级/打码）。
+        let safeText = '';
+        try {
+          const guarded = guardOutgoingText(text);
+          safeText = guarded && guarded.blocked !== true && typeof guarded.text === 'string' ? guarded.text : '[blocked]';
+        } catch { safeText = '[blocked]'; }
+        const base = `auto-reply:${recordId}:${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+        latest.set(recordId, { base, audience });
+        if (latest.size > 500) { const k = latest.keys().next().value; if (k !== undefined) latest.delete(k); }
+        const ts = stamp();
+        append(`${base}:intent`, 'speech-intent', safeText, ['auto-reply'], audience, ts);
+        append(`${base}:attempt`, 'delivery-attempt', safeText, ['auto-reply'], audience, ts);
+      } else if (evt.phase === 'result') {
+        const cur = latest.get(recordId);
+        if (!cur) return;
+        const status = autoReplyStatusOf(evt.result);
+        const outcome = speechOutcomeOfDelivery(status) ?? 'delivery_unknown';
+        const tags = ['auto-reply'];
+        try { if (status === 'failed' && evt.result && evt.result.retcode !== undefined && evt.result.retcode !== null) tags.push(`retcode:${evt.result.retcode}`); } catch { /* 忽略 */ }
+        append(`${cur.base}:result`, 'delivery-result', `outcome:${outcome}`, tags, cur.audience, stamp());
+        if (status === 'sent') latest.delete(recordId);
+      }
+    } catch { /* 自动回复投递账永不外抛 */ }
+  };
+}
 /** core-234（A3）：QQ 入站只落账的 onEvent。事件原样交 inboundflow.ingestInbound（准入/notice/自回流全按既有口径），
  * 只把返回的合法 events 经账本追加；落账前按事件 id（由 messageDedupeKey / noticeDedupeKey 派生）对照账本已有 id 保证幂等。
  * 账本只追加，缓存以 tail().bytes / self_hash 判鲜，重启或别的实例写入后自动重读账本。
@@ -778,10 +931,28 @@ export function createQqInboundHandler(config, qqState = null) {
       const rawAcc = event.accountId;
       const accountId = typeof rawAcc === 'string' && rawAcc !== '' ? rawAcc
         : (typeof rawAcc === 'number' && Number.isFinite(rawAcc) ? String(rawAcc) : (state.accountId ?? null));
+      // G10：显式期望账号与入站事件的 self_id/accountId 不符时直接丢弃，不落账不唤醒。
+      const expectedRaw = (() => {
+        try {
+          const qq = isRec(c.qq) ? c.qq : {};
+          const v = c.expectedAccountId ?? qq.expectedAccountId ?? c.accountId ?? qq.accountId;
+          if (typeof v === 'string' && v.trim() !== '') return v.trim();
+          if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+        } catch { /* 忽略 */ }
+        return null;
+      })();
+      if (expectedRaw !== null && (accountId === null || String(accountId).trim() !== expectedRaw)) return null;
+      // G02：每条入站消息生成一个 0≤roll<1 的随机数，供群参与度闸（balanced/lively）使用；state.random 仅测试可注入。
+      const rollNow = (() => {
+        try { if (typeof state.random === 'function') { const v = state.random(); if (typeof v === 'number' && Number.isFinite(v)) return v; } } catch { /* 回退真随机 */ }
+        return Math.random();
+      })();
       const deps = {
         channel: 'qq', accountId,
         ...qqInboundPolicy(c), // A10：settings.speech → allowStrangerPrivate/sisterIds/groupAccess（顶层显式优先）
-        events: before.events, now: () => new Date(),
+        events: before.events, now: () => new Date(), roll: rollNow,
+        // G09：半熟人/名单内非主人私聊按她的醒着时段判断；测试可注入 state.awakeNow。
+        awakeNow: typeof state.awakeNow === 'function' ? state.awakeNow : () => awakeNowOfSettings(c),
       };
       const r = ingestInbound({ msg: event, deps });
       const records = r && Array.isArray(r.events) ? r.events : [];
@@ -792,7 +963,9 @@ export function createQqInboundHandler(config, qqState = null) {
         try {
           if (!isRec(rec) || typeof rec.id !== 'string' || rec.id === '' || before.ids.has(rec.id)) continue;
           if (!validateEvent(rec).ok) continue;
-          const written = ledger.append(rec);
+          // G24：跨进程按事件 id 只写一次；别的实例已写同 id 时返回 null，按重复处理不重复扫热实体/唤醒。
+          const written = ledger.appendUnique(rec);
+          if (written === null) { before.ids.add(rec.id); continue; }
           before.ids.add(rec.id); before.events.push(written); writtenNow.push(written);
         } catch { /* 单条写失败不回滚、不外抛 */ }
       }
@@ -967,6 +1140,7 @@ function defaultWorldLookOf(c) {
   try { const w = worldSettingsOf(cfg); realSettings = w.source === 'file' || w.source === 'memory'; } catch { realSettings = false; }
   return createWorldLook({
     fetchImpl,
+    getCookie: () => savedBiliCookieOf(cfg),
     douyin: realSettings ? createDouyinCollector({
       fetchImpl,
       profileDir: douyinRoot ? path.join(douyinRoot, 'douyin-profile') : null,
@@ -993,7 +1167,8 @@ function qqActiveAudienceOf(qqState, exec) {
 function speechInputOf(c, events, nowMs) {
   try {
     if (plainObj(c.speech) && Object.keys(c.speech).length > 0) return c.speech;
-    const out = { hour: new Date(nowMs).getHours() };
+    const nowD = new Date(nowMs);
+    const out = { hour: nowD.getHours(), minute: nowD.getHours() * 60 + nowD.getMinutes() };
     let lastMs = null;
     for (const e of Array.isArray(events) ? events : []) {
       try {
@@ -1009,7 +1184,7 @@ function speechInputOf(c, events, nowMs) {
     }
     if (lastMs !== null) out.sinceLastContactMin = Math.max(0, (nowMs - lastMs) / 60000);
     return out;
-  } catch { return { hour: new Date(nowMs).getHours() }; }
+  } catch { const d = new Date(nowMs); return { hour: d.getHours(), minute: d.getHours() * 60 + d.getMinutes() }; }
 }
 /** 群聊策略实时输入：白名单/参与度来自设置映射（groupAccess），冷却与今日已发从账本现读。 */
 function groupInputOf(c, audience, events, nowMs, light = false) {
@@ -1057,6 +1232,7 @@ function groupInputOf(c, audience, events, nowMs, light = false) {
       ...(lastMs !== null ? { sinceLastGroupMin: Math.max(0, (nowMs - lastMs) / 60000) } : {}),
       groupSentToday: sentToday,
       hour: new Date(nowMs).getHours(),
+      minute: new Date(nowMs).getHours() * 60 + new Date(nowMs).getMinutes(),
     };
   } catch { return undefined; }
 }
@@ -1098,8 +1274,8 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   const speechPolicy = explicitPolicy !== null ? { ...settingsSpeech, ...explicitPolicy } : (Object.keys(settingsSpeech).length > 0 ? settingsSpeech : undefined);
   const explicitGroupPolicy = plainObj(c.groupPolicy) ? c.groupPolicy : null;
   const groupPolicy = explicitGroupPolicy !== null ? { ...settingsSpeech, ...explicitGroupPolicy } : (Object.keys(settingsSpeech).length > 0 ? settingsSpeech : undefined);
-  // 看世界设置：真实安装读 <settingsRoot>/config.json 的 world 组（每次调用现读 → 保存后下一次调用生效；坏文件 fail-closed）。
-  // 无 settingsRoot / settings.world 时保持旧口径：只有显式 c.worldEnabled === false 才关总闸，配额/时段/黑名单沿用调用方注入。
+  // 看世界设置：真实安装读数据根（settingsRoot → root → ledgerFile 所在目录）config.json 的 world 组（每次调用现读 → 保存后下一次调用生效；坏文件 fail-closed）。
+  // 无 settingsRoot / settings.world 且推断根里没有 config.json 时保持旧口径：只有显式 c.worldEnabled === false 才关总闸，配额/时段/黑名单沿用调用方注入。
   let world;
   try { world = worldSettingsOf(c); } catch { world = { ok: false, source: 'file', worldEnabled: false, lookQuota: 0, lookWindow: undefined, lookBlacklist: { keywords: [], uploaders: [] }, lookDayLocal: false }; }
   const worldFromSettings = world.source === 'file' || world.source === 'memory';
@@ -1131,6 +1307,27 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   const pendingAud = liveQq ? qqActiveAudienceOf(qqState, exec) : null;
   const liveEventsOf = () => { try { return typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? cachedReadEvents(c.ledgerFile) : []; } catch { return []; } };
   const activeConversation = plainObj(c.activeConversation) ? c.activeConversation : (pendingAud ? { audience: pendingAud } : null);
+  // G03：真实 QQ 回合的 pending 受众优先；其次静态 config.conversation；最后 c.activeConversation.audience 兜底。
+  const convNow = (() => {
+    const pick = (aud) => {
+      if (!plainObj(aud)) return null;
+      if (aud.kind === 'owner') return { kind: 'owner', id: null };
+      if ((aud.kind === 'group' || aud.kind === 'person') && typeof aud.id === 'string' && aud.id.trim() !== '') return { kind: aud.kind, id: aud.id.trim() };
+      return null;
+    };
+    const fromPending = pick(pendingAud);
+    if (fromPending) return fromPending;
+    if (c.conversation !== undefined && c.conversation !== null) { const fromConv = pick(c.conversation); if (fromConv) return fromConv; }
+    const ac = plainObj(c.activeConversation) ? (plainObj(c.activeConversation.audience) ? c.activeConversation.audience : c.activeConversation) : null;
+    return pick(ac) || c.conversation;
+  })();
+  const audienceNow = (() => {
+    if (convNow && typeof convNow === 'object') {
+      if (convNow.kind === 'owner') return { kind: 'owner', id: null };
+      if ((convNow.kind === 'group' || convNow.kind === 'person') && typeof convNow.id === 'string' && convNow.id.trim() !== '') return { kind: convNow.kind, id: convNow.id.trim() };
+    }
+    return lookAudienceOf(c);
+  })();
   const execSid = execSessionKey(exec);
   const ownerInteractive = (() => { try { return execSid !== null && qqState && typeof qqState.ownerTurnActive === 'function' && qqState.ownerTurnActive(execSid) === true; } catch { return false; } })();
   const qqCanSend = (() => { try { if (!qqState || !qqState.client || typeof qqState.client.status !== 'function') return false; const st = qqState.client.status(); return !!(st && st.canSend === true); } catch { return false; } })();
@@ -1151,7 +1348,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     herSelf: (() => { try { const sid = execSessionKey(exec); return sid !== null && isHerId(sid, c); } catch { return false; } })(),
     toolUseId: String(exec?.callId ?? ''),
     now: () => new Date(),
-    allowedScopes: toolScopesForConversation(c.conversation, reader.viewer),
+    allowedScopes: toolScopesForConversation(convNow, reader.viewer),
     reader,
     workspaceRoot: ws,
     capabilities: (() => { const caps = capabilitiesOf(c); return { web: caps.web === true, files: caps.files === true }; })(),
@@ -1164,7 +1361,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     readFile: fn('readFile', rt.readFile),
     readBytes: fn('readBytes', rt.readBytes),
     turnId: typeof c.turnId === 'string' ? c.turnId : undefined,
-    audience: lookAudienceOf(c),
+    audience: audienceNow,
     resolvePath: fn('resolvePath', (p) => path.resolve(wsBase, p)),
     ownerId: c.ownerId ?? qqState?.ownerId ?? null,
     channel: c.channel ?? 'default',
@@ -1184,7 +1381,8 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     stickerLibrary,
     stickerScope: typeof c.stickerScope === 'string' ? c.stickerScope : undefined,
     onStickerUsed,
-    channelCaps: { sticker: stickerCap },
+    // G04：按真实渠道能力声明（QQ 出站无 sticker 段，走 image 降级）；stickers 能力关则什么都发不了。
+    channelCaps: stickerCap ? { send: [...QQ_CAPABILITIES.send] } : { send: [] },
     recallTaintRefs: [],
     look: fn('look', defaultLook ?? (async () => ({ ok: false, why: 'not-configured' }))),
     lookState: lookMemo ? lookMemo.state : c.lookState,
@@ -1194,6 +1392,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     lookWindow: worldFromSettings ? world.lookWindow : c.lookWindow,
     lookBlacklist: worldFromSettings ? world.lookBlacklist : c.lookBlacklist,
     lookSeen: lookMemo ? lookMemo.seen : (Array.isArray(c.lookSeen) ? c.lookSeen : []),
+    lookShortVideoSeconds: worldFromSettings ? world.shortVideoSeconds : (Number.isFinite(c.lookShortVideoSeconds) && c.lookShortVideoSeconds >= 0 ? c.lookShortVideoSeconds : undefined),
     // A1：调用方可选注入提示词片段与脱敏审计回调（perch_say 出站闸用；无则行为不变）。
     promptFragments: c.promptFragments,
     onOutboundAudit: typeof c.onOutboundAudit === 'function' ? c.onOutboundAudit : undefined,
@@ -1263,33 +1462,45 @@ function rememberContextRefs(name, result, exec, refsMemo) {
 /** 看世界配额/已见状态的落盘文件：数据根下的 look-state.json（优先 settingsRoot → root → ledgerFile 所在根）。 */
 function lookRootOf(config) {
   try {
-    const c = config && typeof config === 'object' ? config : {};
-    if (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '') return path.resolve(c.settingsRoot);
-    if (typeof c.root === 'string' && c.root.trim() !== '') return path.resolve(c.root);
-    if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') {
-      const dir = path.dirname(path.resolve(c.ledgerFile));
-      return path.basename(dir) === 'ledger' ? path.dirname(dir) : dir;
-    }
-  } catch { /* 忽略 */ }
-  return null;
+    const root = worldDataRootOf(config);
+    return root === null ? null : path.resolve(root);
+  } catch { return null; }
 }
 function lookStateFileOf(config) {
   const root = lookRootOf(config);
   return root === null ? null : path.join(root, 'look-state.json');
 }
+function normalizeLookSeen(v) {
+  const out = [], seen = new Set();
+  try {
+    if (!Array.isArray(v)) return out;
+    for (const e of v) { if (typeof e === 'string' && e !== '' && !seen.has(e)) { seen.add(e); out.push(e); } }
+  } catch { /* 忽略 */ }
+  return out.slice(-LOOK_SEEN_MAX);
+}
+/** 读 look-state.json：新格式 {state, seen}；旧格式（裸配额状态 {day,used,...}）兼容按 seen=[] 处理；坏文件忽略。 */
 function readLookStateFile(file) {
   try {
     if (typeof file !== 'string' || file === '') return undefined;
     const o = JSON.parse(readFileSync(file, 'utf8'));
-    return o !== null && typeof o === 'object' && !Array.isArray(o) ? o : undefined;
+    if (o === null || typeof o !== 'object' || Array.isArray(o)) return undefined;
+    if (Array.isArray(o.seen) || (o.state !== null && typeof o.state === 'object' && !Array.isArray(o.state))) {
+      return { state: o.state !== null && typeof o.state === 'object' && !Array.isArray(o.state) ? o.state : undefined, seen: normalizeLookSeen(o.seen) };
+    }
+    return { state: o, seen: [] };
   } catch { return undefined; }
 }
-function saveLookStateFile(file, state) {
+/** 写 look-state.json（原子 0600）：state 与 seen 一起落盘；state 缺失时仅保存 seen（自动看世界先推进已见、配额稍后结算）。 */
+function saveLookStateFile(file, state, seen) {
   try {
-    if (typeof file !== 'string' || file === '' || state === null || typeof state !== 'object' || Array.isArray(state)) return;
+    if (typeof file !== 'string' || file === '') return;
+    const stateOk = state !== null && typeof state === 'object' && !Array.isArray(state);
+    const seenList = normalizeLookSeen(seen);
+    if (!stateOk && seenList.length === 0 && !Array.isArray(seen)) return;
+    const payload = stateOk ? { state, seen: seenList } : { seen: seenList };
     mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
     renameSync(tmp, file);
   } catch { try { if (typeof file === 'string' && file !== '') unlinkSync(`${file}.tmp-${process.pid}`); } catch { /* 忽略 */ } }
 }
@@ -1327,8 +1538,10 @@ async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMem
       case 'perch_look': {
         const r = await perchLook(args, deps);
         if (lookMemo && r && typeof r === 'object') {
-          if (r.state && typeof r.state === 'object') { lookMemo.state = r.state; saveLookStateFile(lookMemo.stateFile, r.state); }
-          if (Array.isArray(r.seenIds)) lookMemo.seen = r.seenIds;
+          let dirty = false;
+          if (r.state && typeof r.state === 'object') { lookMemo.state = r.state; dirty = true; }
+          if (Array.isArray(r.seenIds)) { lookMemo.seen = normalizeLookSeen(r.seenIds); dirty = true; }
+          if (dirty) saveLookStateFile(lookMemo.stateFile, lookMemo.state, lookMemo.seen);
         }
         try {
           const c = config || {};
@@ -1623,6 +1836,24 @@ function readBody(req, maxBytes = MAX_BODY) {
     } catch { resolve({ ok: false, why: 'io' }); }
   });
 }
+/** 读 JSON 请求体：宿主可能预解析成对象（req.body），也可能是字符串/Buffer/可读流。
+ *  对象路径与流路径同口径：UTF-8 序列化后按 maxBytes 限长，序列化/解析失败 → bad-json；空体默认 bad-json（allowEmpty 时给 {}）。 */
+async function readJsonBody(req, maxBytes = MAX_BODY, { allowEmpty = false } = {}) {
+  try {
+    const rb = req ? req.body : undefined;
+    if (rb !== undefined && rb !== null && typeof rb !== 'string' && !Buffer.isBuffer(rb)) {
+      let raw;
+      try { raw = JSON.stringify(rb); } catch { return { ok: false, reason: 'bad-json' }; }
+      if (typeof raw !== 'string') return { ok: false, reason: 'bad-json' };
+      if (Buffer.byteLength(raw, 'utf8') > maxBytes) return { ok: false, reason: 'too-large' };
+      try { return { ok: true, body: JSON.parse(raw) }; } catch { return { ok: false, reason: 'bad-json' }; }
+    }
+    const b = await readBody(req, maxBytes);
+    if (!b.ok) return { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' };
+    if (b.raw.trim() === '') return allowEmpty ? { ok: true, body: {} } : { ok: false, reason: 'bad-json' };
+    try { return { ok: true, body: JSON.parse(b.raw) }; } catch { return { ok: false, reason: 'bad-json' }; }
+  } catch { return { ok: false, reason: 'bad-request' }; }
+}
 function currentSettingsOf(config, secretKey) {
   try {
     const c = plainObj(config) ? config : {};
@@ -1650,9 +1881,9 @@ function settingsHandler(config, hooks = {}) {
         sendJson(res, 200, { ok: true, schema: getSettingsSchema(), settings: cur.settings, hasAccessToken: cur.hasAccessToken === true }); return;
       }
       if (method === 'POST') {
-        const b = await readBody(req);
-        if (!b.ok) { sendJson(res, b.why === 'too-large' ? 413 : 400, { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' }); return; }
-        let body; try { body = JSON.parse(b.raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
+        const b = await readJsonBody(req);
+        if (!b.ok) { sendJson(res, b.reason === 'too-large' ? 413 : 400, { ok: false, reason: b.reason }); return; }
+        const body = b.body;
         const c = plainObj(config) ? config : {};
         if (typeof c.settingsRoot !== 'string' || c.settingsRoot.trim() === '') { sendJson(res, 400, { ok: false, reason: 'no-store' }); return; }
         const needsKey = plainObj(body) && ((typeof body['qq.accessToken'] === 'string' && body['qq.accessToken'] !== '') || (plainObj(body.qq) && typeof body.qq.accessToken === 'string' && body.qq.accessToken !== '') || (typeof body.accessToken === 'string' && body.accessToken !== ''));
@@ -1696,20 +1927,9 @@ function ownerRoute(config, allow, run, emptyBody = false, guard = null, bodyLim
       if (!methods.includes(method)) { res.statusCode = 405; res.setHeader('Allow', allow); res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify({ ok: false, reason: 'method-not-allowed' })); return; }
       let body = {};
       if (method === 'POST' || method === 'DELETE') {
-        const rb = req ? req.body : undefined;
-        if (rb !== undefined && rb !== null && typeof rb !== 'string' && !Buffer.isBuffer(rb)) {
-          // 宿主已解析的对象 body：与流式路径同口径，按 JSON 序列化字节数限 64KB；stringify 抛错即坏 JSON。
-          let raw;
-          try { raw = JSON.stringify(rb); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
-          if (typeof raw !== 'string') { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
-          if (Buffer.byteLength(raw, 'utf8') > bodyLimit) { sendJson(res, 413, { ok: false, reason: 'too-large' }); return; }
-          try { body = JSON.parse(raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
-        } else {
-          const b = await readBody(req, bodyLimit);
-          if (!b.ok) { sendJson(res, b.why === 'too-large' ? 413 : 400, { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' }); return; }
-          if (b.raw.trim() === '') { if (method === 'POST' && !emptyBody) { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
-          else { try { body = JSON.parse(b.raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
-        }
+        const b = await readJsonBody(req, bodyLimit, { allowEmpty: method !== 'POST' || emptyBody });
+        if (!b.ok) { sendJson(res, b.reason === 'too-large' ? 413 : 400, { ok: false, reason: b.reason }); return; }
+        body = b.body;
       }
       const out = await run({ req, url: new URL(req.url, 'http://x'), reader: acc ? acc.reader : null, identity, peer, body, config });
       if (out) sendJson(res, out.status, out.body); else fail(res);
@@ -1765,12 +1985,12 @@ function ownerDmAuditDeleteHandler(x) {
   if (r && r.ok === true) return reply(200, { ok: true, removed: r.removed, kept: r.kept });
   return reply(r && r.why === 'bad-args' ? 400 : 500, { ok: false, reason: r && r.why === 'bad-args' ? 'bad-args' : 'io' });
 }
-/** 数据生命周期备份入口（owner-only）：备份现在真接 ledgerstore.backupRoll（滚动保留最近 3 份，不复制 secrets）。
- *  重置/完全删除改走 /perch/api/lifecycle/{reset,delete}/prepare 与 execute（需要 confirmToken）；此旧入口对 reset/delete 返回 400 bad-args，不假装成功。响应不回绝对路径。 */
+/** 数据生命周期备份入口（owner-only）：只负责备份 ledgerstore.backupRoll（滚动保留最近 3 份，不复制 secrets）。
+ *  重置/完全删除改走 /perch/api/lifecycle/{reset,delete}/prepare 与 execute（需要 confirmToken）；此旧入口 GET 如实只报 backup 可用，reset/delete 均 false，POST reset/delete 返回 400 bad-args，不假装成功。响应不回绝对路径。 */
 function lifecycleHandler(x) {
   try {
     const c = cfgOf(x.config);
-    if (x.req && x.req.method === 'GET') return reply(200, { ok: true, actions: { backup: true, reset: true, delete: true } });
+    if (x.req && x.req.method === 'GET') return reply(200, { ok: true, actions: { backup: true, reset: false, delete: false } });
     const b = plainObj(x.body) ? x.body : {};
     if (b.action === 'backup') {
       const root = rootOf(c);
@@ -1987,7 +2207,7 @@ async function migrateHandler(x) {
       if (!p || p.ok !== true) return reply(400, { ok: false, reason: (p && p.why) || 'bad-request' });
       return reply(200, p);
     }
-    if (b.action === 'migrate' || b.action === 'apply') {
+    if (b.action === 'migrate') {
       const discard = b.discardBadLines === undefined ? [] : b.discardBadLines;
       if (!Array.isArray(discard) || !discard.every((n) => Number.isInteger(n) && n > 0)) return reply(400, { ok: false, reason: 'bad-args' });
       const res = applyMigration({ ...opts, discardBadLines: discard });
@@ -2035,7 +2255,9 @@ function restartStatusHandler(x, liveJobs) {
 }
 function aboutHandler(x) {
   const c = cfgOf(x.config);
-  const r = aboutInfo({ version: versionOf(c), system: c.system ?? { os: process.platform, arch: process.arch, node: process.version }, links: linksOf(c), now: new Date().toISOString() });
+  let updateMode = 'link-only';
+  try { const cur = currentSettingsOf(c); if (cur && cur.ok === true && cur.settings && cur.settings.other) updateMode = cur.settings.other.updateMode; } catch { /* 回退 link-only */ }
+  const r = aboutInfo({ version: versionOf(c), system: c.system ?? { os: process.platform, arch: process.arch, node: process.version }, links: linksOf(c), updateMode, now: new Date().toISOString() });
   return reply(200, { ok: true, info: r.info });
 }
 function diagInputOf(c) {
@@ -2070,9 +2292,22 @@ async function diagExportHandler(x) {
   const why = ex && typeof ex.why === 'string' ? ex.why : 'bad-args';
   return reply(why === 'io' ? 500 : 400, { ok: false, reason: why });
 }
+/** 生成 issue 的目标仓库：显式配置的 links.githubIssue 优先（从 GitHub 链接解析 owner/repo），否则用 links.repo（含默认值）。 */
+function issueRepoUrlOf(c) {
+  try {
+    const raw = plainObj(c) && plainObj(c.links) ? c.links : {};
+    const issue = typeof raw.githubIssue === 'string' ? raw.githubIssue.trim() : '';
+    if (issue !== '') {
+      const m = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]+)(?:[/?#].*)?$/i.exec(issue);
+      if (m && m[2] !== '.' && m[2] !== '..') return `https://github.com/${m[1]}/${m[2]}`;
+    }
+  } catch { /* 回退 links.repo */ }
+  const links = linksOf(c);
+  return links.repo ?? links.githubIssue;
+}
 function issueUrlHandler(x) {
-  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {}; const links = linksOf(c);
-  const r = issueNewUrl({ repoUrl: links.repo ?? links.githubIssue, title: b.title, body: b.body, labels: b.labels });
+  const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {};
+  const r = issueNewUrl({ repoUrl: issueRepoUrlOf(c), title: b.title, body: b.body, labels: b.labels });
   if (r && r.ok === true) return reply(200, { ok: true, url: r.url });
   return reply(400, { ok: false, reason: 'bad-args' });
 }
@@ -2127,11 +2362,12 @@ function loginFail(r) {
 }
 function stickersListHandler(x) {
   const c = cfgOf(x.config); const r = listStickers({ config: c, fsImpl: c.fsImpl });
-  return r && r.ok === true ? reply(200, { ok: true, items: r.items, rules: STICKER_RULES }) : reply(500, { ok: false, why: 'io' });
+  return r && r.ok === true ? reply(200, { ok: true, items: r.items, rules: stickerRulesOf(c) }) : reply(500, { ok: false, why: 'io' });
 }
 function stickerImportHandler(x) {
   const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {};
-  const r = importSticker({ config: c, input: x.body, bytesBase64: b.bytesBase64, fsImpl: c.fsImpl, now: Date.now() });
+  const rules = stickerRulesOf(c);
+  const r = importSticker({ config: c, input: x.body, bytesBase64: b.bytesBase64, fsImpl: c.fsImpl, now: Date.now(), limit: rules.limit, idleDays: rules.idleDays });
   if (r && r.ok === true) return reply(200, r);
   const why = r && typeof r.why === 'string' ? r.why : 'io';
   return reply(why === 'io' ? 500 : 400, { ok: false, why });
@@ -2351,7 +2587,7 @@ function mount(ctx, config = {}) {
   // wire-gov：运行治理（进程标记/日志/启动自检/账本锚点校验/资产说明）。无数据根时跳过；永不抛、不拦启动、不改路由与账本口径。
   const governance = startGovernance(config);
   // 表情库维护：已有 media/stickers 目录时，缺索引先重建、再按 30 天/上限淘汰（无目录不建文件）。
-  try { const sr = stickerRootOf(config); if (sr && existsSync(path.join(sr, 'media', 'stickers'))) { rebuildStickerLibrary({ root: sr, fsImpl: config?.fsImpl }); pruneStickerLibrary({ root: sr, now: Date.now(), fsImpl: config?.fsImpl }); } } catch { /* 表情库维护失败不拦启动 */ }
+  try { const sr = stickerRootOf(config); if (sr && existsSync(path.join(sr, 'media', 'stickers'))) { const rules = stickerRulesOf(config); rebuildStickerLibrary({ root: sr, fsImpl: config?.fsImpl }); pruneStickerLibrary({ root: sr, now: Date.now(), fsImpl: config?.fsImpl, limit: rules.limit, idleDays: rules.idleDays }); } } catch { /* 表情库维护失败不拦启动 */ }
   // core-235 G2（A4）：启动补写上次中断的 wake 领取（账本只追加；坏账本/读不到时静默跳过）。
   try { recoverInterruptedWakes(config); } catch { /* 恢复失败不阻断挂载 */ }
   // A15 挂载：叫醒运行时接进真实挂载生命周期。上一行启动恢复先补写 interrupted，再建运行时；60s tick 只调 wake.tick()（永不抛）。
@@ -2360,8 +2596,10 @@ function mount(ctx, config = {}) {
   // 真机 rc.4 两者都没有时用 hostCreateUserMessageOf 的宿主同形冻结消息兜底。清理并进既有 bootstrap effect 的 disposer（不新增 effect）。
   // 看世界共享内存态（配额/已见）：perch_look 工具与背景自主 collectWorld 共用同一份；配额由 wakeruntime 的 settleWorldScreen 统一 +1 后落回这里。
   const lookStateFile = lookStateFileOf(config);
-  const initialLookState = config?.lookState !== undefined ? config.lookState : readLookStateFile(lookStateFile);
-  const lookMemo = { state: initialLookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [], stateFile: lookStateFile };
+  const persistedLook = readLookStateFile(lookStateFile);
+  const initialLookState = config?.lookState !== undefined ? config.lookState : persistedLook?.state;
+  const initialLookSeen = Array.isArray(config?.lookSeen) ? normalizeLookSeen(config.lookSeen) : (persistedLook?.seen ?? []);
+  const lookMemo = { state: initialLookState, seen: initialLookSeen, stateFile: lookStateFile };
   let worldPushInFlight = false;
   const worldPushMemo = { bilibili: { sig: '', offset: 0 }, douyin: { sig: '', offset: 0 } };
   let wake = null, wakeTimer = null;
@@ -2404,9 +2642,10 @@ function mount(ctx, config = {}) {
         collectWorld: createWorldAutoCollector({
           config: wakeCfg, lookMemo,
           look: capabilitiesOf(wakeCfg).web !== true ? (async () => ({ ok: false, why: 'capability-off' })) : (typeof wakeCfg.look === 'function' ? wakeCfg.look : (() => { try { return defaultWorldLookOf(wakeCfg); } catch { return async () => ({ ok: false, why: 'not-configured' }); } })()),
+          saveSeen: (seen) => { lookMemo.seen = normalizeLookSeen(seen); saveLookStateFile(lookStateFile, lookMemo.state, lookMemo.seen); },
         }),
         worldState: () => lookMemo.state,
-        saveWorldState: (s) => { lookMemo.state = s; saveLookStateFile(lookStateFile, s); },
+        saveWorldState: (s) => { lookMemo.state = s; saveLookStateFile(lookStateFile, s, lookMemo.seen); },
         // 叫醒上下文与处境：从账本现算未结束的意愿/兴趣/计划与还没合上的问题；处境只念选中条目的原文与编号，不造话题。
         context: async ({ events, nowMs }) => buildWakeContextInput({ events, nowMs }),
         situation: async ({ selected, world }) => {
@@ -2447,21 +2686,25 @@ function mount(ctx, config = {}) {
   const affectCacheFile = (() => { try { return config && typeof config.ledgerFile === 'string' && config.ledgerFile !== '' ? config.ledgerFile : null; } catch { return null; } })();
   const settleBootstrap = (out) => {
     bootstrapped = true;
-    for (const a of pendingAgents.splice(0)) restrictAgent(a, config);
+    const maskOne = (a) => { if (!restrictAgent(a, config)) hidePerchToolsFromAgent(a); };
+    const seen = new Set();
+    for (const a of pendingAgents.splice(0)) { seen.add(a); maskOne(a); }
+    // G01：挂载前已在线/挂载瞬间已存在的 agent 也补一次掩码（她的 → allow 收窄；别的 → 只 deny perch_*）。
+    for (const a of liveAgentsOf(ctx)) { if (!seen.has(a)) maskOne(a); }
     try { if (out && out.ok !== true && !['no-root', 'no-workspace-registry', 'no-session-controller'].includes(out.why)) console.warn('perch: 她的家/会话 bootstrap 未完成：' + String(out.why)); } catch { /* 无 console 也不抛 */ }
   };
   const runBootstrap = () => {
     if (bootDisposed) return;
     let p = null;
     try { p = ensureHerHome(ctx, config); } catch { /* 降级不阻断 */ }
-    if (!p || typeof p.then !== 'function') { bootstrapped = true; return; }
+    if (!p || typeof p.then !== 'function') { settleBootstrap(null); return; }
     p.then((out) => {
       const why = out && out.why;
       // core-229：真机 rc.4 实测 apply 瞬间 workspaceRegistry/sessionController 尚未 provide（ctx.get 为 undefined）→ 有界重试。
       const wantRetry = !!out && out.ok !== true && (why === 'no-workspace-registry' || why === 'no-session-controller') && typeof ctx.get === 'function' && bootTries < BOOT_RETRY_DELAYS.length && !bootDisposed;
       if (wantRetry) { const d = BOOT_RETRY_DELAYS[bootTries]; bootTries += 1; bootTimer = setTimeout(() => { bootTimer = null; runBootstrap(); }, d); return; }
       settleBootstrap(out);
-    }).catch(() => { bootstrapped = true; });
+    }).catch(() => { settleBootstrap(null); });
   };
   runBootstrap();
   // 第 8 层运行时换房：每轮结束（drain 后）按宿主投影的水位/轮数触发；生命周期未就绪/停摆时不换。
@@ -2509,7 +2752,7 @@ function mount(ctx, config = {}) {
       browserPath: typeof hc.douyinBrowserPath === 'string' ? hc.douyinBrowserPath : '',
       transportFactory: typeof hc.douyinTransportFactory === 'function' ? hc.douyinTransportFactory : undefined,
     });
-    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage, imageChannel: (exec) => imageChannelOf(ctx, config, exec), resolveVideo, extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
+    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage, imageChannel: (exec) => imageChannelOf(ctx, config, exec), resolveVideo, getCookie: () => savedBiliCookieOf(hc), extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
     hostMedia = { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
   } catch { hostMedia = null; }
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
@@ -2552,6 +2795,7 @@ function mount(ctx, config = {}) {
         requireInput: true,
         createUserMessage: qqCreateUserMessage,
         send: async (payload) => hostSend(qqState, runtimeConfig, payload),
+        onDelivery: autoReplyDeliveryRecorder(runtimeConfig.ledgerFile, () => new Date()),
         savePending: saveWakePending,
         setTimer: (fn, ms) => setTimeout(fn, ms),
         clearTimer: (id) => clearTimeout(id),
@@ -2616,7 +2860,8 @@ function mount(ctx, config = {}) {
     } catch { /* 回退默认 */ }
     return 'owner';
   };
-  const lifecycleInstanceId = typeof lifecycleConfig.instanceId === 'string' ? lifecycleConfig.instanceId : '';
+  // G12：显式配置路径未填 instanceId 时沿用默认宿主身份号 'dsh-perch'（与 readerForRequest 缺省一致），否则生命周期五入口恒 403。
+  const lifecycleInstanceId = typeof lifecycleConfig.instanceId === 'string' && lifecycleConfig.instanceId.trim() !== '' ? lifecycleConfig.instanceId : 'dsh-perch';
   const lifecycleManager = createLifecycleManager({
     root: lifecycleRoot, ledgerFile: lifecycleConfig.ledgerFile, ownerId: currentLifecycleOwnerId, instanceId: lifecycleInstanceId, fsImpl: lifecycleConfig.fsImpl,
     stopForLifecycle() {
@@ -2775,7 +3020,7 @@ function mount(ctx, config = {}) {
         }
         const raw = Array.isArray(res.items) ? res.items : [];
         const blacklist = w.lookBlacklist && typeof w.lookBlacklist === 'object' ? w.lookBlacklist : { keywords: [], uploaders: [] };
-        const filt = filterRoamItems(raw, { blacklist, source, what: 'home', max: 20 });
+        const filt = filterRoamItems(raw, { blacklist, source, what: 'home', max: 20, shortVideoSeconds: w.shortVideoSeconds });
         const kept = filt && filt.ok === true && Array.isArray(filt.items) ? filt.items : raw;
         const normalized = [];
         for (const it of kept) { const n = normalizeItem(it, source); if (n !== null) normalized.push(n); }
@@ -2984,7 +3229,7 @@ function mount(ctx, config = {}) {
     add(guardOff);
     // 2026-12-18 真机 bug（DSH 0.3.0-rc.4）：tools.restrict 是 scope 级掩码——插件在 profile scope 调用会把宿
     // 主所有 agent 的工具面收窄成 ALLOWED_HOST_TOOLS（主人的 pwsh/subagent 等也没了、可写路径被限）。
-    // 止血：去掉全局 restrict；她的工具面由 guard 兜底（清单外工具调用一律拒）。per-agent 收窄方案另开卡。
+    // 因此绝不全局 restrict；只在她/别的 agent 各自的 scoped context 上收窄（见 restrictAgent / hidePerchToolsFromAgent）。
     for (const name of PERCH_TOOLS) {
       const def = TOOL_DEF_BY_NAME.get(name);
       if (!def) continue;
@@ -3024,7 +3269,16 @@ function mount(ctx, config = {}) {
             const toolSid = execSessionKey(exec);
             if (toolSid === null || !isHerId(toolSid, c)) return;
             if (reviewQuiet.turns.has(toolSid)) return; // 旧判断复核这一轮里的宿主工具读取也不入账
-            hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), now: () => new Date() });
+            const audNow = (() => {
+              try {
+                if (qqState && qqState.waker && typeof qqState.waker.currentTarget === 'function') {
+                  const t = qqState.waker.currentTarget(toolSid);
+                  if (t) return dshAudienceOfQqTarget(t);
+                }
+                return lookAudienceOf(c);
+              } catch { return { kind: 'owner', id: null }; }
+            })();
+            hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), audience: audNow, now: () => new Date() });
           } catch { /* 观察者失败不抛 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }
@@ -3108,14 +3362,16 @@ function mount(ctx, config = {}) {
           } catch { /* 单个会话事件入账失败不影响宿主 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }
-      // core-228 per-agent 收窄：只对她的 agent 调 agent.ctx.tools.restrict；禁止任何 profile/全局 scope 调 restrict。
+      // core-228 per-agent 收窄：她的 agent 在 scoped context 上 allow 收窄；别的 agent 只 deny 11 个 perch_*（G01）。禁止任何 profile/全局 scope 调 restrict。
       try {
         add(ctx.on('agent/created', (payload) => {
           try {
             const agent = payload && payload.agent;
             if (restrictAgent(agent, config)) return;
-            // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定补收窄
-            if (!bootstrapped && agent && agent.id) pendingAgents.push(agent);
+            // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定定夺（她 → allow；别的 → 隐藏 perch_*）
+            if (!bootstrapped && agent && agent.id) { pendingAgents.push(agent); return; }
+            // G01：已是她的之外的新 agent，只在其 scoped context 隐藏 11 个 perch_* 工具。
+            hidePerchToolsFromAgent(agent);
           } catch { /* 单个 agent 收窄失败不影响 */ }
         }));
       } catch { /* 宿主没有该事件时忽略 */ }

@@ -33,6 +33,65 @@ const NL = 0x0a;
 const TAIL_CHUNK = 8 * 1024; // tail 的读块：只从尾部往前扩，不读全量
 const FILE_CHUNK = 64 * 1024; // verifyChain 的顺读块
 
+// appendUnique 的按文件 id 缓存：只存已写入的事件 id 与已读到哪个字节，可按账本重放；不是第二份真相。
+// 同进程多实例共享，锁内每次从上次字节处增量补读（别的进程写进来的也会被看进来）；文件被替换/变短则重建。
+const ID_CACHE_MAX = 8;
+const idCaches = new Map();
+const idCacheKey = (file) => { try { return resolve(file); } catch { return file; } };
+function cacheFor(file) {
+  const key = idCacheKey(file);
+  let c = idCaches.get(key);
+  if (c === undefined) {
+    c = { ids: new Set(), bytes: 0, ino: null };
+    idCaches.set(key, c);
+    if (idCaches.size > ID_CACHE_MAX) {
+      const oldest = idCaches.keys().next().value;
+      if (oldest !== key) idCaches.delete(oldest);
+    }
+  }
+  return { key, c };
+}
+function refreshIdCache(c, file) {
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+  } catch (cause) {
+    if (cause?.code === 'ENOENT') { c.ids = new Set(); c.bytes = 0; c.ino = null; return; }
+    fail('E_LEDGER_PARSE', `账本打不开：${file}`, { cause, context: { file } });
+  }
+  try {
+    const st = fstatSync(fd);
+    const ino = typeof st.ino === 'number' && st.ino !== 0 ? st.ino : null;
+    if (st.size < c.bytes || (c.ino !== null && ino !== null && c.ino !== ino)) {
+      c.ids = new Set(); c.bytes = 0; c.ino = null;
+    }
+    if (ino !== null) c.ino = ino;
+    const len = st.size - c.bytes;
+    if (len <= 0) return;
+    const buf = Buffer.allocUnsafe(len);
+    let got = 0;
+    while (got < len) {
+      const read = readSync(fd, buf, got, len - got, c.bytes + got);
+      if (read === 0) break;
+      got += read;
+    }
+    // 只吃以换行收尾的完整行；末尾半行留给 appendLocked 的 tail().partial 判断，缓存不越过它。
+    let start = 0;
+    let lastNl = -1;
+    for (let i = 0; i < got; i += 1) {
+      if (buf[i] !== NL) continue;
+      let ev = null;
+      try { ev = JSON.parse(buf.subarray(start, i).toString('utf8')); } catch { ev = null; }
+      if (isPlainObject(ev) && typeof ev.id === 'string' && ev.id !== '') c.ids.add(ev.id);
+      start = i + 1;
+      lastNl = i;
+    }
+    if (lastNl >= 0) c.bytes += lastNl + 1;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function sha256(text) {
   return `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
 }
@@ -193,6 +252,35 @@ export function openLedger({ file, lockOptions, migrationGuard, migrationStateFs
     }
   }
 
+  /** 按事件 id 只写一次：与 append 同一把跨进程锁；锁内增量核对已有 id，已存在直接返回 null（不写盘、不消耗 seq、不动迁移计数）。
+   *  给可能重复投递的入站路径（QQ 入站、DSH 会话捕获）用；id 必须是非空字符串。其它追加仍走 append。 */
+  function appendUnique(input) {
+    try {
+      if (lifecyclePermit !== true && lifecycleFences.has(fenceKey(file))) {
+        fail('E_LEDGER_APPEND', '账本当前暂停写入（lifecycle-busy）', { context: { why: 'lifecycle-busy' } });
+      }
+      if (!isPlainObject(input) || typeof input.id !== 'string' || input.id === '') {
+        fail('E_BAD_ARGUMENT', 'appendUnique：事件 id 必须是非空字符串', { context: { field: 'id' } });
+      }
+      return withLedgerAppendLock(file, () => {
+        const { key, c } = cacheFor(file);
+        refreshIdCache(c, file);
+        if (c.ids.has(input.id)) return null;
+        const event = appendLocked(input);
+        try {
+          refreshIdCache(c, file);
+          c.ids.add(event.id);
+        } catch {
+          idCaches.delete(key); // 缓存没跟上：下次重读，不影响已落盘的这条
+        }
+        return event;
+      }, lockOpts);
+    } catch (cause) {
+      if (isPerchError(cause)) throw cause;
+      fail('E_LEDGER_APPEND', `账本写不进去：${file}`, { cause, context: { file } });
+    }
+  }
+
   /** 锁内：makeEvent 补默认值并校验（body 非字符串在算哈希前就拒）→ 读末行补 seq/prev_hash/两个哈希 → 再校验 → 落盘。 */
   function appendLocked(input) {
     // M3：持锁后、读末行/写盘前过写闸；未通过一个字节都不写（不建文件、不消耗 seq）。
@@ -279,5 +367,5 @@ export function openLedger({ file, lockOptions, migrationGuard, migrationStateFs
     return report;
   }
 
-  return Object.freeze({ file, append, tail, verifyChain });
+  return Object.freeze({ file, append, appendUnique, tail, verifyChain });
 }

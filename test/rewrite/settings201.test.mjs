@@ -38,9 +38,9 @@ test('schema：八组顺序/深冻结/secret 无默认值；readSettings 默认�
 });
 test('updateSettings：合法 patch/changedKeys、固定项整拒、只读、未知、越界、hhmm、坏值、QQ 桥字段与令牌、不改入参', () => {
   const cur = { day: { wakesPerDay: 4 }, qq: { hasAccessToken: false } }; const cur0 = JSON.stringify(cur);
-  const ok = updateSettings({ current: cur, patch: { 'day.wakesPerDay': 2, speech: { strangerPrivate: false }, 'world.blacklistKeywords': ['a', 'a', 'b'], 'speech.groupLevels': { g1: 'lively' } } });
+  const ok = updateSettings({ current: cur, patch: { 'day.wakesPerDay': 2, speech: { strangerPrivate: true }, 'world.blacklistKeywords': ['a', 'a', 'b'], 'speech.groupLevels': { g1: 'lively' } } });
   assert.equal(ok.ok, true);
-  assert.equal(ok.settings.day.wakesPerDay, 2); assert.equal(ok.settings.speech.strangerPrivate, false);
+  assert.equal(ok.settings.day.wakesPerDay, 2); assert.equal(ok.settings.speech.strangerPrivate, true);
   assert.deepEqual(ok.settings.world.blacklistKeywords, ['a', 'b']); assert.deepEqual(ok.settings.speech.groupLevels, { g1: 'lively' });
   for (const k of ['day.wakesPerDay', 'speech.strangerPrivate', 'world.blacklistKeywords', 'speech.groupLevels']) assert.ok(ok.changedKeys.includes(k), k);
   assert.equal(JSON.stringify(cur), cur0, '不修改入参');

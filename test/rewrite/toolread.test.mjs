@@ -183,7 +183,11 @@ test('失败形状、internal、坏账本、永不 reject、常量冻结', async
   assert.equal((await R({ text: 'x' }, h2.deps)).why, 'internal');
   assert.equal((await R({ text: 'x' }, { ...h.deps, now: 5 })).why, 'internal');
   assert.ok(Object.isFrozen(M.READ_TOOL_WHY));
-  assert.deepEqual([...M.READ_TOOL_WHY].sort(), ['bad-args', 'bad-url', 'capability-off', 'denied', 'internal', 'pull-failed', 'too-large', 'unreadable'].sort());
+  for (const why of ['bad-args', 'denied', 'capability-off', 'bad-url', 'pull-failed', 'unreadable', 'too-large', 'internal',
+    'not-configured', 'no-ffmpeg', 'no-asr', 'no-image-channel', 'no-image-model', 'no-service', 'prepare-failed', 'empty-audio',
+    'transcribe-failed', 'download-failed', 'hear-failed', 'decode-failed', 'save-failed', 'extract-failed', 'network', 'timeout',
+    'http', 'bad-response', 'no-stream', 'unsupported', 'transcript-only', 'no-wbi', 'risk', 'api-error', 'no-duration', 'empty-text']) assert.ok(M.READ_TOOL_WHY.includes(why), why);
+  assert.equal(new Set(M.READ_TOOL_WHY).size, M.READ_TOOL_WHY.length);
   assert.equal(M.READ_LIMIT_DEFAULT, 500); assert.equal(M.READ_LIMIT_MAX, 500); assert.equal(M.READ_LIMIT_MAX, TEXT_LIMIT_CHARS);
   assert.equal(M.WATCH_FRAMES_MAX, 12); assert.equal(M.WATCH_FRAMES_MAX, FRAME_BUDGET.storyboardCells);
   assert.equal(M.WATCH_MINUTES_DEFAULT, 10); assert.equal(M.WATCH_MINUTES_MAX, 30); assert.equal(M.WATCH_ASR_CUT_MIN, 10);
@@ -212,4 +216,52 @@ test('perchWatch：画面元信息（storyboard/coverage/transcriptSource/hasVis
   const r = await W({ url: URLV, frames: 1 }, { ...h.deps, pull: async () => ({ text: '画面与字幕', partial: false, images: [ref], hasVisual: true, transcriptSource: 'subtitle', storyboard, coverage: { minutes: 10, cells: 1 } }) });
   assert.equal(r.ok, true); assert.deepEqual(r.images, [ref]); assert.equal(r.hasVisual, true);
   assert.equal(r.transcriptSource, 'subtitle'); assert.deepEqual(r.storyboard, storyboard); assert.deepEqual(r.coverage, { minutes: 10, cells: 1 });
+});
+
+
+test('G16：pull/hear 的真实失败原因与消息透传；readFile/readBytes 的对象错误区分 too-large/denied/not-configured', async (t) => {
+  const h = mk(t);
+  let r = await R({ url: 'https://example.com/a' }, { ...h.deps, pull: async () => ({ ok: false, why: 'network', message: '网络断了' }) });
+  assert.deepEqual(r, { ok: false, why: 'network', message: '网络断了' });
+  r = await R({ url: 'https://example.com/a' }, { ...h.deps, pull: async () => ({ ok: false, why: 'not-a-known-why', message: '细节' }) });
+  assert.deepEqual(r, { ok: false, why: 'pull-failed', message: '细节' });
+  for (const why of ['no-asr', 'transcribe-failed', 'download-failed', 'timeout', 'http', 'bad-response']) {
+    r = await R({ url: 'https://example.com/a' }, { ...h.deps, pull: async () => ({ ok: false, why, message: '拉取失败' }) });
+    assert.deepEqual(r, { ok: false, why, message: '拉取失败' }, why);
+    r = await W({ url: URLV }, { ...h.deps, pull: async () => ({ ok: false, why, message: '拉取失败' }) });
+    assert.deepEqual(r, { ok: false, why, message: '拉取失败' }, 'watch ' + why);
+  }
+  const rp = { ...h.deps, resolvePath: inWs(h) };
+  for (const why of ['too-large', 'denied', 'not-configured']) {
+    r = await R({ path: 'notes/a.txt' }, { ...rp, readFile: async () => ({ ok: false, why, message: '读文件失败' }) });
+    assert.deepEqual(r, { ok: false, why, message: '读文件失败' }, 'read ' + why);
+    r = await H({ path: 'notes/a.mp3' }, { ...rp, readBytes: async () => ({ ok: false, why, message: '读音频失败' }) });
+    assert.deepEqual(r, { ok: false, why, message: '读音频失败' }, 'hear ' + why);
+  }
+  r = await R({ path: 'notes/a.txt' }, { ...rp, readFile: async () => ({ ok: false, why: 'too-large' }) });
+  assert.deepEqual(r, { ok: false, why: 'too-large', message: '文件太大了，读不了' });
+  r = await H({ path: 'notes/a.mp3' }, { ...rp, readBytes: async () => ({ ok: false, why: 'too-large' }) });
+  assert.deepEqual(r, { ok: false, why: 'too-large', message: '文件太大了，听不了' });
+  r = await H({ path: 'notes/a.mp3' }, { ...rp, hear: async () => ({ ok: false, why: 'no-asr', message: '没有转写服务' }) });
+  assert.deepEqual(r, { ok: false, why: 'no-asr', message: '没有转写服务' });
+  r = await H({ url: 'https://example.com/a.mp3' }, { ...rp, hear: async () => ({ ok: false, why: 'hear-failed', message: '转写失败' }) });
+  assert.deepEqual(r, { ok: false, why: 'hear-failed', message: '转写失败' });
+});
+
+test('G15：see 事件受众跟随依赖注入的当前受众，坏受众回落 owner', async (t) => {
+  const h = mk(t);
+  let r = await R({ text: '群里的内容' }, { ...h.deps, audience: { kind: 'group', id: ' g1 ' } });
+  assert.equal(r.ok, true);
+  assert.deepEqual(h.sees().at(-1).audience, { kind: 'group', id: 'g1' });
+  r = await R({ text: '私聊内容' }, { ...h.deps, audience: { kind: 'person', id: 'p1' } });
+  assert.equal(r.ok, true);
+  assert.deepEqual(h.sees().at(-1).audience, { kind: 'person', id: 'p1' });
+  for (const bad of [null, { kind: 'group', id: '' }, { kind: 'person', id: '  ' }, { kind: 'other', id: 'x' }]) {
+    r = await R({ text: '兜底内容' }, { ...h.deps, audience: bad });
+    assert.equal(r.ok, true);
+    assert.deepEqual(h.sees().at(-1).audience, { kind: 'owner', id: null });
+  }
+  r = await H({ path: 'notes/a.mp3' }, { ...h.deps, audience: { kind: 'group', id: 'g2' }, resolvePath: inWs(h) });
+  assert.equal(r.ok, true);
+  assert.deepEqual(h.sees().at(-1).audience, { kind: 'group', id: 'g2' });
 });

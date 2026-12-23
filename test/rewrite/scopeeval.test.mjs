@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { SCOPE_EVAL_EVENTS, SCOPE_EVAL_CASES, runScopeEval, scopeEvalPassed } from '../../src/scopeeval.js';
+import { SCOPE_EVAL_EVENTS, SCOPE_EVAL_CASES, runScopeEval, scopeEvalPassed } from '../../tools/offline/scopeeval.js';
 import { search } from '../../src/search.js';
 import { filterReadable } from '../../src/acl.js';
 import { validateEvent } from '../../src/event.js';

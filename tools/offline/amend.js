@@ -1,9 +1,9 @@
 /** 第 1 层 · 删改程序（B1 §3）：correction 追加不覆盖；墓碑只在原始目标行内替换顶层 body 值（其余字节不动，body_hash / self_hash 留），追加 deleted 审计与 derived-invalidated；仅主人可删；ACL 字段不可更正。 */
 import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
-import { makeEvent } from './event.js';
-import { fail } from './errors.js';
-import { openLedger } from './ledger.js';
+import { makeEvent } from '../../src/event.js';
+import { fail } from '../../src/errors.js';
+import { openLedger } from '../../src/ledger.js';
 
 const CORRECTABLE = new Set(['body', 'refs', 'tags', 'inferred', 'fidelity', 'action', 'taint', 'taint_refs']);
 const FORBIDDEN = new Set(['source', 'audience', 'seq', 'id', 'type', 'ts', 'recorded_at', 'self_hash', 'prev_hash', 'body_hash']);

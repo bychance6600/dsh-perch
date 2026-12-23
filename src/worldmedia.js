@@ -1,7 +1,7 @@
 /** 集成层 · 「看世界·听/看」真运行时（wire/world-runtime·D）：
  *  - perch_hear：本地 path 或 http(s) 音频 URL → ffmpeg 解码 16kHz 单声道 PCM16 WAV（canonicalWav）→ 宿主 speechToText（resolve/transcribe）→ {ok:true,text}。
  *  - perch_watch：真实 B 站视频——画面走平台无关的故事板内核（均布抽帧、烧格号/时间码、拼图 JPG → 宿主附件图片）；
- *    声音走公开字幕轨，没有字幕就用公开 playurl 音轨经 ffmpeg 解 WAV + 宿主 ASR（长音频自动分块）。
+ *    声音走字幕轨，没有字幕就用 playurl 音轨经 ffmpeg 解 WAV + 宿主 ASR（长音频自动分块）；已登录时请求附带 B 站 cookie。
  *    只看画面或只听音轨都可以；两者都拿不到才 {ok:false}（不写 see，不拿网页 HTML 或简介冒充看过视频）。
  *  - ffmpeg 查找 走 executor.resolveFfmpeg（DSH_ROOST_FFMPEG → 自带 bin → PATH），缺了就明确失败。
  * 零依赖：node:child_process / node:fs / node:os / node:crypto / node:path；全部失败 resolve 成 {ok:false, why}，永不抛。 */
@@ -9,8 +9,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { mixinKey, signQuery, BILI_API, BILI_UA } from './worldlook.js';
+import { randomUUID, createHash } from 'node:crypto';
+import { mixinKey, signQuery, BILI_API, BILI_UA, cookieHeaderValue } from './worldlook.js';
 import { buildStoryboard, probeVideoDuration } from './storyboard.js';
 
 export const HEAR_MAX_BYTES = 25 * 1024 * 1024;
@@ -281,7 +281,7 @@ const stripSubText = (s) => String(s ?? '').replace(/\r/g, '').replace(/\n{3,}/g
  * 平台翻译器只把链接换成「视频流 + 时长 + 请求头」：B 站视频链（公开字幕/公开低清流）、可注入的渠道 translator（如抖音详情页接口）、公网视频直链；
  * 画面走平台无关的 storyboard.buildStoryboard（均布抽帧/烧格号时间码/拼图）→ saveImage 落成宿主附件引用；
  * 声音：B 站公开字幕轨优先，没有字幕才取音轨做 ASR；直链直接解码音轨做 ASR（长音频自动分块）。
- * opts {fetchImpl, getFfmpegPath(), speech, saveImage?(image), imageChannel?(exec), resolveVideo?(url), extractStoryboardImpl?, probeImpl?, runFfmpegImpl?, probeRunImpl?, fontFile?, decodeImpl?, transcribeImpl?, timeoutMs?, wbiCache?}。
+ * opts {fetchImpl, getFfmpegPath(), speech, saveImage?(image), imageChannel?(exec), resolveVideo?(url), extractStoryboardImpl?, probeImpl?, runFfmpegImpl?, probeRunImpl?, fontFile?, decodeImpl?, transcribeImpl?, timeoutMs?, wbiCache?, cookie|getCookie}。
  * 返回 {ok:true, text, partial, transcriptSource, hasVisual, images, storyboard?, durationSec} 或 {ok:false, why, message}；永不抛，不写账本。 */
 export function createWorldPull(opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {};
@@ -296,12 +296,23 @@ export function createWorldPull(opts = {}) {
   /** 平台视频翻译器（如抖音）：链接 → {ok:true, streamUrl, durationSec, inputHeaders, label, title, author, id}；非本平台 → {ok:false,why:'unsupported'}。 */
   const resolveVideo = typeof o.resolveVideo === 'function' ? o.resolveVideo : null;
   const headers = { 'user-agent': BILI_UA, referer: 'https://www.bilibili.com/', accept: 'application/json, text/plain, */*', 'accept-language': 'zh-CN,zh;q=0.9' };
-  const getJson = (url) => fetchJson(url, { fetchImpl, headers, timeoutMs });
+  const readCookie = () => {
+    try { return cookieHeaderValue(typeof o.getCookie === 'function' ? o.getCookie() : o.cookie); } catch { return ''; }
+  };
+  const cookieTag = (ck) => (ck === '' ? '' : createHash('sha256').update(ck).digest('hex').slice(0, 12));
+  const headersForUrl = (url) => {
+    const ck = readCookie();
+    if (ck === '') return headers;
+    try { if (new URL(String(url)).hostname === 'api.bilibili.com') return { ...headers, cookie: ck }; } catch { /* 非法 URL 不带 */ }
+    return headers;
+  };
+  const getJson = (url) => fetchJson(url, { fetchImpl, headers: headersForUrl(url), timeoutMs });
   async function api(pathName, params, signed = false) {
     let query;
     if (signed) {
+      const tag = cookieTag(readCookie());
       let mk = '';
-      if (typeof wbiCache.mk === 'string' && wbiCache.mk.length === 32) mk = wbiCache.mk;
+      if (typeof wbiCache.mk === 'string' && wbiCache.mk.length === 32 && (typeof wbiCache.ckTag === 'string' ? wbiCache.ckTag : '') === tag) mk = wbiCache.mk;
       else {
         const nav = await getJson(`${BILI_API}/x/web-interface/nav`);
         if (!nav.ok) return nav;
@@ -309,7 +320,7 @@ export function createWorldPull(opts = {}) {
         const base = (u) => String(u ?? '').split('?')[0].split('/').pop().split('.')[0];
         mk = mixinKey(base(w.img_url), base(w.sub_url));
         if (mk.length !== 32) return { ok: false, why: 'no-wbi' };
-        wbiCache.mk = mk; wbiCache.at = Date.now();
+        wbiCache.mk = mk; wbiCache.at = Date.now(); wbiCache.ckTag = tag;
       }
       query = signQuery(params, mk, Math.floor(Date.now() / 1000));
     } else {

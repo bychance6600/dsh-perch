@@ -715,3 +715,21 @@ test('lifecycle route handlers reject non-owner identities directly, independent
   const out = await invoke(bareStatus, 'GET', '/perch/api/lifecycle/status?opId=x', undefined, OWNER);
   assert.deepEqual([out.status, out.body?.reason], [403, 'not-owner']);
 });
+
+
+test('G12：显式配置路径未填 instanceId 时沿用默认宿主身份 dsh-perch', async (t) => {
+  const h = fixture(t);
+  const routes = [];
+  const ctx = { webServer: { register(route) { routes.push(route); return () => {}; } }, effect(fn) { return fn(); } };
+  apply(ctx, { settingsRoot: h.root, ledgerFile: h.ledgerFile, ownerId: 'owner-1' });
+  const status = routes.find((r) => r.path === '/perch/api/lifecycle/status');
+  const invoke = async (peer) => {
+    const res = { statusCode: null, headers: {}, body: undefined, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(c) { if (c !== undefined) this.body = String(c); } };
+    await status.handler({ method: 'GET', url: '/perch/api/lifecycle/status?opId=x' }, res, peer);
+    return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
+  };
+  const host = await invoke({ authenticated: true, viewer: 'owner', instanceId: 'dsh-perch' });
+  assert.notEqual(host.status, 403); assert.notEqual(host.body?.reason, 'not-owner');
+  const wrong = await invoke({ authenticated: true, viewer: 'owner', instanceId: 'instance-1' });
+  assert.deepEqual([wrong.status, wrong.body?.reason], [403, 'not-owner']);
+});

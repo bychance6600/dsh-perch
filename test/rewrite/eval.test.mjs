@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { EVAL_EVENTS, EVAL_CASES, runEval, failedCases } from '../../src/eval.js';
+import { EVAL_EVENTS, EVAL_CASES, runEval, failedCases } from '../../tools/offline/eval.js';
 import { search } from '../../src/search.js';
 import { validateEvent } from '../../src/event.js';
 import { indexTagProblems } from '../../src/indexing.js';
