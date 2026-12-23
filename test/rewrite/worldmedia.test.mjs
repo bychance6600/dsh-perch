@@ -232,7 +232,7 @@ test('plugin 接线：perch_watch 默认 pull 走 B 站字幕真运行时并入�
   assert.deepEqual([r.ok, r.why, readEvents(file).length], [false, 'no-image-channel', 1]);
   // 无字幕 + 无 ASR（宿主没 speechToText，且没注入 transcribeImpl）：pull 返回 no-asr → 透传失败原因，不写 see
   const net2 = fakeWatchNet('nosub'); const reg2 = [];
-  apply(mkCtx(reg2, null), { settingsRoot: d, ledgerFile: join(d, 'e2.jsonl'), capabilities: { web: true }, budgetOk: true, authorized: true, workspaceRoot: d, fetchImpl: net2.fetchImpl });
+  apply(mkCtx(reg2, null), { settingsRoot: d, ledgerFile: join(d, 'e2.jsonl'), capabilities: { web: true }, budgetOk: true, authorized: true, workspaceRoot: d, env: { DSH_ROOST_FFMPEG: process.execPath }, fetchImpl: net2.fetchImpl });
   r = await reg2.find((x) => x.name === 'perch_watch').execute({ url: `https://www.bilibili.com/video/${BV}`, frames: 3 }, { callId: 'wm-w3' });
   assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e2.jsonl'))], [false, 'no-asr', false]);
 
