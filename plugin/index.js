@@ -1836,6 +1836,24 @@ function readBody(req, maxBytes = MAX_BODY) {
     } catch { resolve({ ok: false, why: 'io' }); }
   });
 }
+/** 读 JSON 请求体：宿主可能预解析成对象（req.body），也可能是字符串/Buffer/可读流。
+ *  对象路径与流路径同口径：UTF-8 序列化后按 maxBytes 限长，序列化/解析失败 → bad-json；空体默认 bad-json（allowEmpty 时给 {}）。 */
+async function readJsonBody(req, maxBytes = MAX_BODY, { allowEmpty = false } = {}) {
+  try {
+    const rb = req ? req.body : undefined;
+    if (rb !== undefined && rb !== null && typeof rb !== 'string' && !Buffer.isBuffer(rb)) {
+      let raw;
+      try { raw = JSON.stringify(rb); } catch { return { ok: false, reason: 'bad-json' }; }
+      if (typeof raw !== 'string') return { ok: false, reason: 'bad-json' };
+      if (Buffer.byteLength(raw, 'utf8') > maxBytes) return { ok: false, reason: 'too-large' };
+      try { return { ok: true, body: JSON.parse(raw) }; } catch { return { ok: false, reason: 'bad-json' }; }
+    }
+    const b = await readBody(req, maxBytes);
+    if (!b.ok) return { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' };
+    if (b.raw.trim() === '') return allowEmpty ? { ok: true, body: {} } : { ok: false, reason: 'bad-json' };
+    try { return { ok: true, body: JSON.parse(b.raw) }; } catch { return { ok: false, reason: 'bad-json' }; }
+  } catch { return { ok: false, reason: 'bad-request' }; }
+}
 function currentSettingsOf(config, secretKey) {
   try {
     const c = plainObj(config) ? config : {};
@@ -1863,9 +1881,9 @@ function settingsHandler(config, hooks = {}) {
         sendJson(res, 200, { ok: true, schema: getSettingsSchema(), settings: cur.settings, hasAccessToken: cur.hasAccessToken === true }); return;
       }
       if (method === 'POST') {
-        const b = await readBody(req);
-        if (!b.ok) { sendJson(res, b.why === 'too-large' ? 413 : 400, { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' }); return; }
-        let body; try { body = JSON.parse(b.raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
+        const b = await readJsonBody(req);
+        if (!b.ok) { sendJson(res, b.reason === 'too-large' ? 413 : 400, { ok: false, reason: b.reason }); return; }
+        const body = b.body;
         const c = plainObj(config) ? config : {};
         if (typeof c.settingsRoot !== 'string' || c.settingsRoot.trim() === '') { sendJson(res, 400, { ok: false, reason: 'no-store' }); return; }
         const needsKey = plainObj(body) && ((typeof body['qq.accessToken'] === 'string' && body['qq.accessToken'] !== '') || (plainObj(body.qq) && typeof body.qq.accessToken === 'string' && body.qq.accessToken !== '') || (typeof body.accessToken === 'string' && body.accessToken !== ''));
@@ -1909,20 +1927,9 @@ function ownerRoute(config, allow, run, emptyBody = false, guard = null, bodyLim
       if (!methods.includes(method)) { res.statusCode = 405; res.setHeader('Allow', allow); res.setHeader('Content-Type', JSON_TYPE); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify({ ok: false, reason: 'method-not-allowed' })); return; }
       let body = {};
       if (method === 'POST' || method === 'DELETE') {
-        const rb = req ? req.body : undefined;
-        if (rb !== undefined && rb !== null && typeof rb !== 'string' && !Buffer.isBuffer(rb)) {
-          // 宿主已解析的对象 body：与流式路径同口径，按 JSON 序列化字节数限 64KB；stringify 抛错即坏 JSON。
-          let raw;
-          try { raw = JSON.stringify(rb); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
-          if (typeof raw !== 'string') { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
-          if (Buffer.byteLength(raw, 'utf8') > bodyLimit) { sendJson(res, 413, { ok: false, reason: 'too-large' }); return; }
-          try { body = JSON.parse(raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; }
-        } else {
-          const b = await readBody(req, bodyLimit);
-          if (!b.ok) { sendJson(res, b.why === 'too-large' ? 413 : 400, { ok: false, reason: b.why === 'too-large' ? 'too-large' : 'bad-request' }); return; }
-          if (b.raw.trim() === '') { if (method === 'POST' && !emptyBody) { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
-          else { try { body = JSON.parse(b.raw); } catch { sendJson(res, 400, { ok: false, reason: 'bad-json' }); return; } }
-        }
+        const b = await readJsonBody(req, bodyLimit, { allowEmpty: method !== 'POST' || emptyBody });
+        if (!b.ok) { sendJson(res, b.reason === 'too-large' ? 413 : 400, { ok: false, reason: b.reason }); return; }
+        body = b.body;
       }
       const out = await run({ req, url: new URL(req.url, 'http://x'), reader: acc ? acc.reader : null, identity, peer, body, config });
       if (out) sendJson(res, out.status, out.body); else fail(res);
