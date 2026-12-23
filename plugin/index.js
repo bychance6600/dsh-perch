@@ -963,7 +963,9 @@ export function createQqInboundHandler(config, qqState = null) {
         try {
           if (!isRec(rec) || typeof rec.id !== 'string' || rec.id === '' || before.ids.has(rec.id)) continue;
           if (!validateEvent(rec).ok) continue;
-          const written = ledger.append(rec);
+          // G24：跨进程按事件 id 只写一次；别的实例已写同 id 时返回 null，按重复处理不重复扫热实体/唤醒。
+          const written = ledger.appendUnique(rec);
+          if (written === null) { before.ids.add(rec.id); continue; }
           before.ids.add(rec.id); before.events.push(written); writtenNow.push(written);
         } catch { /* 单条写失败不回滚、不外抛 */ }
       }

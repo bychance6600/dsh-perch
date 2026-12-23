@@ -159,7 +159,7 @@ export function isDiary(event) {
 export function herSpeak(args = {}) {
   return guarded('herSpeak', () => {
   const { file, body, refs = [], tags = [], entities, audience = { kind: 'owner', id: null }, taint = null,
-    taint_refs = [], fidelity = 'original', now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
+    taint_refs = [], fidelity = 'original', now = () => new Date(), id, recallTaintRefs = [], dedupe = false, ...extra } = args ?? {};
   rejectSource('herSpeak', extra);
   const snap = {
     file, body, refs: snapArray(refs), tags: snapArray(tags), audience: snapAudience(audience),
@@ -175,12 +175,15 @@ export function herSpeak(args = {}) {
   const time = nowIso('herSpeak', now);
   const computed = computeWriteTaint({ events: currentEpochEvents(readEvents(snap.file)), kind: 'herSpeak', refs: snap.refs, recallTaintRefs });
   const merged = unionRefs(snap.taint_refs, computed.taint_refs);
-  return openLedger({ file: snap.file }).append({
+  const event = {
     id: finalId, turn_id: CAPTURE_TURN, type: 'utterance', action: 'say',
     ts: time, recorded_at: time, body: snap.body, refs: snap.refs, tags: finalTags, fidelity: snap.fidelity,
     source: { kind: 'her', person_id: null }, audience: snap.audience,
     taint: merged.length > 0 ? 'untrusted' : null, taint_refs: merged,
-  });
+  };
+  // dedupe（DSH 自动捕获用）：按事件 id 只写一次，已存在返回 null。
+  const ledger = openLedger({ file: snap.file });
+  return dedupe === true ? ledger.appendUnique(event) : ledger.append(event);
   });
 }
 
