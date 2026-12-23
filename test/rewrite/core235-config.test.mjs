@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createQqInboundHandler, qqInboundPolicy } from '../../plugin/index.js';
+import { createQqInboundHandler, qqInboundPolicy, speechPolicyFromSettings } from '../../plugin/index.js';
 import { inbound } from '../../src/qqadapter.js';
 import { ingestInbound } from '../../src/inboundflow.js';
 import { writeSettingsStore } from '../../src/settingsstore.js';
@@ -51,7 +51,7 @@ test('② 设置→策略形状：白名单→groupAccess（quiet 只应 @=menti
   assert.equal(q.allowStrangerPrivate, false); assert.deepEqual(q.sisterIds, [OWNER]); assert.deepEqual(q.groupAccess, { [G2]: 'mention-only' });
   assert.deepEqual(q.allowedPersons, [SIS]); assert.deepEqual(q.ownAccountIds, [SELF2]); assert.deepEqual(q.groupPolicy, { access: 'ignore' });
   const r = qqInboundPolicy({ settings: { speech: { groupWhitelist: [G] } } });
-  assert.equal(r.allowStrangerPrivate, true, 'speech 缺 strangerPrivate 字段 → 按 settingsschema 默认 true（2026-12-20 裁决）');
+  assert.equal(r.allowStrangerPrivate, false, 'speech 缺 strangerPrivate 字段 → 按 settingsschema 默认 false（G09：完全不认识的陌生私聊不理）');
   assert.deepEqual(r.groupAccess, { [G]: { access: 'active', level: 'balanced' } });
 });
 
@@ -78,6 +78,20 @@ test('③ settingsRoot 真落盘 → handler：白名单群 record/wake 都落�
   assert.deepEqual(evs[3].source, { kind: 'other', person_id: OTHER });
 });
 
+test('G02 真实入站 handler：每条群消息带 roll，lively 可按 0.8 参与度叫醒，roll 不中则只落账', (t) => {
+  const dir = tmp(t), ledgerFile = join(dir, 'ledger.jsonl');
+  const cfg = { ledgerFile, ownerId: OWNER, settings: { speech: { groupWhitelist: [G], groupLevels: { [G]: 'lively' } } } };
+  const wakes = []; let roll = 0.1;
+  const state = { accountId: SELF, client: null, random: () => roll, onWake: (info) => wakes.push(info.result && info.result.why) };
+  const onEvent = createQqInboundHandler(cfg, state);
+  onEvent(evOf(raw({ message_type: 'group', group_id: G, user_id: OTHER, message_id: 'gr-g02-hit', message: [T('普通群聊')] })));
+  assert.deepEqual(wakes, ['participation'], 'roll=0.1 < lively 0.8 → 主动参与叫醒');
+  roll = 0.9;
+  onEvent(evOf(raw({ message_type: 'group', group_id: G, user_id: OTHER, message_id: 'gr-g02-miss', message: [T('普通群聊二')] })));
+  assert.deepEqual(wakes, ['participation'], 'roll=0.9 不中 → 不叫醒');
+  const evs = readEvents(ledgerFile);
+  assert.equal(evs.length, 2, '两条普通群消息都落账');
+});
 test('④ 映射后的 deps 按 inboundflow 规则：群 record/wake、level 参与度、姐妹号 AI 链、陌生私聊仅 true 才 wake', () => {
   const p = qqInboundPolicy({ ownerId: OWNER, settings: { speech: { groupWhitelist: [G, G2], groupLevels: { [G]: 'lively', [G2]: 'quiet' }, sisterIds: [SIS], strangerPrivate: true } } });
   const deps = { ...p, channel: 'qq', accountId: SELF, events: [] };
@@ -127,4 +141,20 @@ test('⑤ ownerId 只认真实合成 QQ 号（占位 → other/drop）；ownAcco
   on(m, raw({ user_id: SIS, message_id: 'allow' }));
   on(m, raw({ user_id: OTHER, message_id: 'other-drop' }));
   assert.deepEqual(all(m).map((e) => [e.id, e.source.kind]), [[`in:qq:${SELF}:own`, 'her'], [`in:qq:${SELF}:allow`, 'other']]);
+});
+
+
+test('G14：设置 hh:mm 转成分钟内静默边界，不再截断成整点', () => {
+  assert.deepEqual(speechPolicyFromSettings({ speech: { quietStart: '22:30', quietEnd: '07:15' } }), {
+    quietStartHour: 22, quietStartMin: 1350, quietEndHour: 7, quietEndMin: 435,
+  });
+  assert.deepEqual(speechPolicyFromSettings({ speech: { quietStart: '23:00', quietEnd: '08:00', ownerCooldownMin: 20, groupDailyLimit: 3, perRoundMax: 2 } }), {
+    ownerCooldownMin: 20, groupDailyMax: 3, perRoundMax: 2,
+    quietStartHour: 23, quietStartMin: 1380, quietEndHour: 8, quietEndMin: 480,
+  });
+  assert.deepEqual(speechPolicyFromSettings({ speech: { quietStart: '24:00', quietEnd: '8:5' } }), {});
+  assert.deepEqual(speechPolicyFromSettings({ speech: { quietStart: '08:00', quietEnd: '08:00' } }), {
+    quietStartHour: 8, quietStartMin: 480, quietEndHour: 8, quietEndMin: 480,
+  });
+  assert.deepEqual(speechPolicyFromSettings(null), {});
 });

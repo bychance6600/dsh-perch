@@ -25,17 +25,32 @@ export function createOneBotClient(options) {
   const clearT = typeof clearRaw === 'function' ? (id) => clearRaw.call(timers, id) : (id) => clearTimeout(id);
   const pos = (k, d) => { const v = rd(opt, k); return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : d; };
   const callTimeoutMs = pos('callTimeoutMs', 15000), minSendIntervalMs = pos('minSendIntervalMs', 0);
-  let running = false, connected = false, metaSeen = false, identityOk = false, sock = null, retry = 0, reTimer = null, seq = 0, nextAt = -Infinity;
+  let running = false, connected = false, metaSeen = false, identityOk = false, lastId = null, sock = null, retry = 0, reTimer = null, seq = 0, nextAt = -Infinity;
   const pending = new Map(), rateJobs = [];
   const clr = (id) => { if (id != null) { try { clearT(id); } catch {} } };
   const now = () => { try { const t = nowFn(); return typeof t === 'number' && Number.isFinite(t) ? t : Date.now(); } catch { return Date.now(); } };
   const status = () => { try { const bridge = connected && sock !== null, online = connected && metaSeen, match = connected && identityOk; return Object.freeze({ connected, bridge, accountOnline: online, identityMatch: match, canSend: connected && bridge && online && match }); } catch { return ZERO; } };
   const notify = () => { try { if (typeof onStatus === 'function') onStatus(status()); } catch {} };
-  // 身份：配了 expectedAccountId 必须严格相等；没配时接受桥在 meta/get_login_info 上报的 self_id 并回传（fail-closed 在未见到 id 前保持 false）。
+  // 身份：配了 expectedAccountId 必须严格相等；没配时接受桥在 meta/get_login_info/message 上报的 self_id 并回传（fail-closed 在未见到 id 前保持 false）。
   const checkId = (v) => {
-    const s = idStr(v); if (s === null) return;
+    const s = idStr(v); if (s === null) return false;
+    const wasOk = identityOk, wasId = lastId;
+    lastId = s;
     identityOk = expected === null || s === expected;
-    if (identityOk) { try { if (typeof onIdentity === 'function') onIdentity(s); } catch { /* ignore */ } }
+    if (identityOk && (!wasOk || wasId !== s)) { try { if (typeof onIdentity === 'function') onIdentity(s); } catch { /* ignore */ } }
+    return identityOk;
+  };
+  // G10：发送前必须身份已确认且与期望/桥上报账号一致；消息体 accountId 也不能是别的账号。
+  const sendIdentityVerdict = (accountId) => {
+    if (!connected || sock === null) return { ok: false, why: 'not-connected' };
+    if (!metaSeen) return { ok: false, why: 'not-ready' };
+    if (expected !== null && !identityOk) return { ok: false, why: 'identity-mismatch' };
+    if (expected !== null && lastId !== null && lastId !== expected) return { ok: false, why: 'identity-mismatch' };
+    const want = expected ?? lastId;
+    const acc = idStr(accountId);
+    if (want !== null && acc !== want) return { ok: false, why: 'account-mismatch' };
+    if (want === null && !identityOk) return { ok: false, why: 'identity-mismatch' };
+    return { ok: true, why: null };
   };
   const scheduleReconnect = () => {
     if (!running || reTimer !== null || sock !== null) return;
@@ -47,7 +62,7 @@ export function createOneBotClient(options) {
   };
   const drainPending = (why) => { for (const [, p] of pending) { clr(p.timer); p.resolve({ ok: false, why }); } pending.clear(); };
   const drainRate = () => { while (rateJobs.length > 0) { const j = rateJobs.shift(); clr(j.timer); j.resolve({ ok: false, why: 'closed' }); } };
-  const down = (s) => { if (s !== sock) return; sock = null; connected = false; metaSeen = false; identityOk = false; drainPending('closed'); drainRate(); try { if (typeof s.close === 'function') s.close(); } catch {} notify(); scheduleReconnect(); };
+  const down = (s) => { if (s !== sock) return; sock = null; connected = false; metaSeen = false; identityOk = false; lastId = null; drainPending('closed'); drainRate(); try { if (typeof s.close === 'function') s.close(); } catch {} notify(); scheduleReconnect(); };
   const normalizeResp = (m) => {
     const rawSt = rd(m, 'status'), st = rawSt === 'ok' || rawSt === 'failed' || rawSt === 'async' ? rawSt : 'failed';
     const r = { ok: st === 'ok', status: st, retcode: rd(m, 'retcode'), data: rd(m, 'data') };
@@ -73,7 +88,13 @@ export function createOneBotClient(options) {
       if (mt === 'lifecycle' || mt === 'heartbeat') { metaSeen = true; const sid = rd(msg, 'self_id'); if (sid !== undefined && sid !== null) checkId(sid); notify(); }
       return;
     }
-    if (pt === 'message' || pt === 'notice') { const r = inbound(msg); if (r && r.ok && r.event) { try { if (typeof onEvent === 'function') onEvent(r.event); } catch {} } }
+    if (pt === 'message' || pt === 'notice') {
+      // G10：配了 expectedAccountId 时，错账号的入站 message/notice 不落账、不唤醒；收到匹配事件也可确认身份。
+      const sid = idStr(rd(msg, 'self_id'));
+      if (sid !== null) { const ok = checkId(sid); notify(); if (!ok) return; }
+      else if (expected !== null) return;
+      const r = inbound(msg); if (r && r.ok && r.event) { try { if (typeof onEvent === 'function') onEvent(r.event); } catch {} }
+    }
   };
   const connect = () => {
     if (sock !== null) return { ok: true, why: null };
@@ -97,7 +118,7 @@ export function createOneBotClient(options) {
   };
   const stop = () => {
     try {
-      running = false; connected = false; metaSeen = false; identityOk = false; retry = 0;
+      running = false; connected = false; metaSeen = false; identityOk = false; lastId = null; retry = 0;
       clr(reTimer); reTimer = null;
       const s = sock; sock = null;
       if (s) { try { if (typeof s.close === 'function') s.close(); } catch {} }
@@ -134,7 +155,14 @@ export function createOneBotClient(options) {
       const out = outbound(envelope);
       if (!out || !out.ok) return resolve({ ok: false, why: out && typeof out.why === 'string' ? out.why : 'bad-target' });
       if (!connected || sock === null) return resolve({ ok: false, why: 'not-connected' });
-      const fire = () => call(out.action, out.params).then((r) => resolve(deliver(r)), () => resolve({ ok: false, why: 'send-failed' }));
+      const envAccountId = rd(envelope, 'accountId');
+      const gate = sendIdentityVerdict(envAccountId);
+      if (!gate.ok) return resolve({ ok: false, why: gate.why });
+      const fire = () => {
+        const g = sendIdentityVerdict(envAccountId);
+        if (!g.ok) return resolve({ ok: false, why: g.why });
+        call(out.action, out.params).then((r) => resolve(deliver(r)), () => resolve({ ok: false, why: 'send-failed' }));
+      };
       if (minSendIntervalMs <= 0) { fire(); return; }
       const t = now(), at = Math.max(t, nextAt); nextAt = at + minSendIntervalMs;
       if (at <= t) { fire(); return; }

@@ -114,7 +114,7 @@ export function importSticker(opts = {}) {
     if (bytes === null) return { ok: false, why: 'bad-args' };
     if (bytes.length > STICKER_BYTES_MAX) return { ok: false, why: 'bad-input' };
     if (visibilityForScope(input.scope) === 'none') return { ok: false, why: 'bad-input' };
-    const r = saveSticker({ root: rootOf(c), input, bytes, mime: input.mime, label: input.label, caption: input.caption, channel: 'owner-import', scope: input.scope, source: 'owner', now: o.now, fsImpl: o.fsImpl });
+    const r = saveSticker({ root: rootOf(c), input, bytes, mime: input.mime, label: input.label, caption: input.caption, channel: 'owner-import', scope: input.scope, source: 'owner', now: o.now, fsImpl: o.fsImpl, limit: o.limit, idleDays: o.idleDays });
     if (!r || r.ok !== true) return { ok: false, why: r && typeof r.why === 'string' ? r.why : 'io' };
     return { ok: true, status: r.status, sticker: publicSticker(r.sticker) };
   } catch { return { ok: false, why: 'io' }; }

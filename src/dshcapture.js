@@ -85,10 +85,10 @@ export function recordDshMessage({ file, message, seen, audience, tags, late = f
     if (late === true && !extraTags.includes('late')) extraTags.push('late');
     if (message.role === 'her') {
       const aud = cleanAudience(audience) || { kind: 'owner', id: null };
-      written = herSpeak({ file, id: message.id, body: message.body, audience: aud, tags: extraTags, fidelity: 'original', now: () => new Date(message.ts) });
+      written = herSpeak({ file, id: message.id, body: message.body, audience: aud, tags: extraTags, fidelity: 'original', dedupe: true, now: () => new Date(message.ts) });
     } else {
       const ts = message.ts;
-      written = openLedger({ file }).append({
+      written = openLedger({ file }).appendUnique({
         id: message.id, turn_id: 'capture', type: 'see', action: 'see', ts, recorded_at: ts,
         body: message.body, refs: [], tags: extraTags, fidelity: 'original',
         source: { kind: 'owner', person_id: null }, audience: { kind: 'owner', id: null },

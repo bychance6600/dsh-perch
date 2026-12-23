@@ -1,7 +1,7 @@
 // M10 终验：gate 复测（retrieval 用真实小集分回填；continuity 按替代口径=主人 A/B 判定）。
 import { readFileSync } from 'node:fs';
 import { planLegacyImport } from '../src/ledgerimport.js';
-import { buildEvaluations } from '../src/migrateeval.js';
+import { buildEvaluations } from './offline/migrateeval.js';
 import { buildInheritedView } from '../src/inheritedview.js';
 
 const cases = [

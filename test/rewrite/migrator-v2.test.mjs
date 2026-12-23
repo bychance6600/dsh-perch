@@ -345,6 +345,10 @@ test('真实路由：/perch/api/migrate owner-only、GET 预览、POST 确认迁
   assert.equal(fs.existsSync(path.join(newRoot, 'ledger', 'events.jsonl')), false, '预览不写盘');
   const badArg = await call('POST', { action: 'migrate', discardBadLines: 'nope' });
   assert.equal(badArg.s, 400); assert.equal(badArg.j.reason, 'bad-args');
+  const oldApply = await call('POST', { action: 'apply', discardBadLines: [] });
+  assert.deepEqual([oldApply.s, oldApply.j.reason], [400, 'bad-args'], '旧 apply 别名已移除，只认 migrate');
+  const pv = await call('POST', { action: 'preview' });
+  assert.deepEqual([pv.s, pv.j.ok, pv.j.ready], [200, true, false], '公开的 POST preview 仍可用');
   const unconf = await call('POST', { action: 'migrate', discardBadLines: [] });
   assert.equal(unconf.s, 409); assert.equal(unconf.j.reason, 'bad-lines-unconfirmed');
   const lines = g.j.badLines.map((b) => b.line);
@@ -372,6 +376,8 @@ test('真实路由：空数据根（无旧版 events.jsonl）GET/POST preview �
     await route.handler(req, res);
     return { s: res.statusCode, j: res.body ? JSON.parse(res.body) : null };
   };
+  const oldApply = await call('POST', { action: 'apply', discardBadLines: [] });
+  assert.deepEqual([oldApply.s, oldApply.j.reason], [400, 'bad-args']);
   for (const [method, body] of [['GET', undefined], ['POST', { action: 'preview' }]]) {
     const r = await call(method, body);
     assert.equal(r.s, 200, JSON.stringify(r.j));

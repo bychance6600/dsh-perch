@@ -23,7 +23,7 @@ function isPlainObject(v) {
 }
 
 const POLICY_KEYS = Object.freeze([
-  'perRoundMax', 'ownerCooldownMin', 'othersCooldownMin', 'groupDailyMax', 'quietStartHour', 'quietEndHour',
+  'perRoundMax', 'ownerCooldownMin', 'othersCooldownMin', 'groupDailyMax', 'quietStartHour', 'quietEndHour', 'quietStartMin', 'quietEndMin',
   'acquaintanceEnabled', 'strangerProactive', 'sisterEnabled', 'strangerDmEnabled', 'ownerExempt', 'groupCooldownMin',
 ]);
 
@@ -65,10 +65,14 @@ const RULE_FNS = Object.freeze({
       ? { allowed: false, reason: 'group-quota' } : null
   ),
   'quiet-hours': (i, p) => {
-    const h = i.hour;
-    if (h === undefined) return null;
-    if (!Number.isInteger(h) || h < 0 || h > 23) return { allowed: false, reason: 'bad-input' };
-    return inQuietHours(h, p.quietStartHour, p.quietEndHour) ? { allowed: false, reason: 'quiet-hours' } : null;
+    const h = i.hour, m = i.minute;
+    if (h !== undefined && (!Number.isInteger(h) || h < 0 || h > 23)) return { allowed: false, reason: 'bad-input' };
+    if (m !== undefined && (!Number.isInteger(m) || m < 0 || m > 1439)) return { allowed: false, reason: 'bad-input' };
+    const curMin = m !== undefined ? m : (h !== undefined ? h * 60 : undefined);
+    if (curMin === undefined) return null;
+    const start = Number.isInteger(p.quietStartMin) && p.quietStartMin >= 0 && p.quietStartMin <= 1439 ? p.quietStartMin : p.quietStartHour * 60;
+    const end = Number.isInteger(p.quietEndMin) && p.quietEndMin >= 0 && p.quietEndMin <= 1439 ? p.quietEndMin : p.quietEndHour * 60;
+    return inQuietHours(curMin, start, end) ? { allowed: false, reason: 'quiet-hours' } : null;
   },
   'per-round': (i, p) => (
     isFiniteNonNeg(i.sentThisRound) && i.sentThisRound >= p.perRoundMax
@@ -94,6 +98,7 @@ export function groupDeliveryVerdict(input, policy) {
       sinceLastGroupMin: input.sinceLastGroupMin,
       groupSentToday: input.groupSentToday,
       hour: input.hour,
+      minute: input.minute,
       sentThisRound: input.sentThisRound,
       mentionStrangers: input.mentionStrangers,
     };
@@ -138,6 +143,7 @@ export function leaveVerdict(input, policy) {
       sentThisRound: input.sentThisRound,
       sinceLastContactMin: input.sinceLastContactMin,
       hour: input.hour,
+      minute: input.minute,
     };
     return proactiveVerdict(payload, policy === undefined ? undefined : policy);
   } catch { return bad(); }

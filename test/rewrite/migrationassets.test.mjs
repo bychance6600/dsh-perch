@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ASSET_TABLE, ASSET_POLICIES, assetPlan, configMigrate, mediaRefsIn, checkMediaAssets } from '../../src/migrationassets.js';
+import { ASSET_TABLE, ASSET_POLICIES, assetPlan, configMigrate, mediaRefsIn, checkMediaAssets } from '../../tools/offline/migrationassets.js';
 
 test('资产表：账本/附件 carry，派生 rebuild，凭据 keep，世界书 keep-legacy', () => {
   assert.equal(ASSET_TABLE['events.jsonl'].policy, ASSET_POLICIES.carry);

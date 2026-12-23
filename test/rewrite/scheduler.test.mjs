@@ -35,14 +35,18 @@ test('resolveSchedulePolicy：合法覆盖逐键接受（含边界）', () => {
 test('resolveSchedulePolicy：坏值/缺键/坏对象/抛错回落默认，新对象不改入参', () => {
   const r0 = resolveSchedulePolicy();
   assert.deepEqual(r0, DEF); assert.notEqual(r0, DEFAULT_POLICY); assert.notEqual(r0.window, DEFAULT_POLICY.window);
-  for (const w of [null, 'x', [], { start: 100, end: 100 }, { start: 200, end: 100 }, { start: -1, end: 100 }, { start: 0, end: 1441 }, { start: 1.5, end: 10 }, { start: '480', end: 1000 }, { start: 0 }, { end: 1000 }, { start: 0, end: 'x' }]) {
+  for (const w of [null, 'x', [], { start: -1, end: 100 }, { start: 1440, end: 100 }, { start: 0, end: 1441 }, { start: 1.5, end: 10 }, { start: '480', end: 1000 }, { start: 0 }, { end: 1000 }, { start: 0, end: 'x' }]) {
     assert.deepEqual(resolveSchedulePolicy({ window: w }).window, DEF.window, JSON.stringify(w));
   }
+  // G13：start===end 全天；start>end 跨夜（原样保存，不再回落默认）
+  assert.deepEqual(resolveSchedulePolicy({ window: { start: 100, end: 100 } }).window, { start: 100, end: 100 });
+  assert.deepEqual(resolveSchedulePolicy({ window: { start: 200, end: 100 } }).window, { start: 200, end: 100 });
+  assert.deepEqual(resolveSchedulePolicy({ window: { start: 1320, end: 0 } }).window, { start: 1320, end: 0 });
   for (const v of [5, 25, -1, 4.5, '4', null, NaN, Infinity]) assert.equal(resolveSchedulePolicy({ wakesPerDay: v }).wakesPerDay, 4);
   for (const v of [0, 721, -1, 1.5, '45', null, NaN]) assert.equal(resolveSchedulePolicy({ minGapMin: v }).minGapMin, 45);
   for (const v of [0, 241, -1, 30.5, '30', null, NaN]) assert.equal(resolveSchedulePolicy({ ownerActiveWindowMin: v }).ownerActiveWindowMin, 30);
   for (const v of ['true', 1, 0, null, undefined]) assert.equal(resolveSchedulePolicy({ eveningSummary: v }).eveningSummary, true);
-  assert.deepEqual(resolveSchedulePolicy({ wakesPerDay: 3, window: { start: 100, end: 100 }, minGapMin: 'x', eveningSummary: false }), { ...DEF, wakesPerDay: 3, eveningSummary: false });
+  assert.deepEqual(resolveSchedulePolicy({ wakesPerDay: 3, window: { start: 100, end: 100 }, minGapMin: 'x', eveningSummary: false }), { ...DEF, window: { start: 100, end: 100 }, wakesPerDay: 3, eveningSummary: false });
   for (const bad of BAD_INPUTS) { const r = resolveSchedulePolicy(bad); assert.deepEqual(r, DEF); assert.notEqual(r, DEFAULT_POLICY); }
   assert.deepEqual(resolveSchedulePolicy(throwingProps('window', 'wakesPerDay', 'minGapMin', 'ownerActiveWindowMin', 'eveningSummary')), DEF);
   assert.deepEqual(resolveSchedulePolicy({ window: throwingProps('start', 'end'), wakesPerDay: 2 }), { ...DEF, wakesPerDay: 2 });

@@ -8,9 +8,9 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { planLegacyImport, parseLegacyLedger, LEDGER_CONVERTER_VERSION } from '../src/ledgerimport.js';
-import { reconcileSemantics } from '../src/normative.js';
-import { makeCalibrationPlan, commonEvents, comparePrefixOutputs, judgeCalibration, CALIBRATION_ROLES } from '../src/calibration.js';
-import { sanitizeMigrationReport } from '../src/migreport.js';
+import { reconcileSemantics } from './offline/normative.js';
+import { makeCalibrationPlan, commonEvents, comparePrefixOutputs, judgeCalibration, CALIBRATION_ROLES } from './offline/calibration.js';
+import { sanitizeMigrationReport } from './offline/migreport.js';
 
 function fail(msg, code = 2) { process.stderr.write(`${msg}\n`); process.exit(code); }
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);

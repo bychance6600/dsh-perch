@@ -3,8 +3,8 @@
  * 跑法 = search 检索 → filterReadable 按读上下文过滤 → expect 全在、forbid 一条不在（泄漏 = 红，不用分数）。
  * 纯数据 + 纯函数，不读时钟、不碰 fs、不改入参、同输入同输出、永不抛。
  */
-import { search } from './search.js';
-import { filterReadable } from './acl.js';
+import { search } from '../../src/search.js';
+import { filterReadable } from '../../src/acl.js';
 
 const safeIsArray = (value) => { try { return Array.isArray(value); } catch { return false; } };
 const isObjectLike = (value) => (typeof value === 'object' && value !== null) || typeof value === 'function';

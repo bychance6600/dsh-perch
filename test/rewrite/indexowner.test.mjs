@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   INDEX_FIELDS, SOURCE_TYPES, INDEX_STATUSES,
   indexProposalProblems, proposalUsage, indexCorrections, aliasProposalEvents,
-} from '../../src/indexowner.js';
+} from '../../tools/offline/indexowner.js';
 
 const TS = '2026-12-14T10:00:00+08:00';
 const base = (over = {}) => ({

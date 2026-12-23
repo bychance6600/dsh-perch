@@ -23,8 +23,8 @@ export async function perchLook(args, deps) {
     const a = readArgs(args);
     if (!a.ok) return fail('bad-args');
     if (deps === null || typeof deps !== 'object') return fail('internal');
-    let lookFn, nowFn, state, win, blacklist, seen;
-    try { lookFn = deps.look; nowFn = deps.now; state = deps.lookState; win = deps.lookWindow; blacklist = deps.lookBlacklist; seen = deps.lookSeen; }
+    let lookFn, nowFn, state, win, blacklist, seen, shortSec;
+    try { lookFn = deps.look; nowFn = deps.now; state = deps.lookState; win = deps.lookWindow; blacklist = deps.lookBlacklist; seen = deps.lookSeen; shortSec = deps.lookShortVideoSeconds; }
     catch { return fail('internal'); }
     if (typeof lookFn !== 'function' || typeof nowFn !== 'function') return fail('internal');
     // 世界总闸（world settings）：关闭（或设置读坏 fail-closed）→ 一律拒绝：不采集、不扣配额、不记 see。
@@ -61,7 +61,7 @@ export async function perchLook(args, deps) {
       itemsRaw = Array.isArray(res.items) ? res.items.slice() : (res.item !== undefined && res.item !== null ? [res.item] : []);
     } catch { return fail('collect-failed'); }
     const nextState = settleRoam(state, { what: a.what, ok: true, day, dailyQuota: quota, now }).state;
-    const filt = roam ? filterRoamItems(itemsRaw, { blacklist, source: a.source, what: a.what }) : { ok: true, items: itemsRaw };
+    const filt = roam ? filterRoamItems(itemsRaw, { blacklist, source: a.source, what: a.what, shortVideoSeconds: shortSec }) : { ok: true, items: itemsRaw };
     const keptRaw = Array.isArray(filt.items) ? filt.items : itemsRaw;
     const normalized = [];
     for (const raw of keptRaw) { const n = normalizeItem(raw, a.source); if (n !== null) normalized.push(n); }

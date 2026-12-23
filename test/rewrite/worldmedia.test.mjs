@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
+import { ensureSecretKey, writeSecretField } from '../../src/secretstore.js';
 import { canonicalWav, wavDurationSec, decodeToWav, createWorldHear, createWorldPull, createSpeechTranscriber, ensureSpeechReady, splitWavChunks } from '../../src/worldmedia.js';
 import { writeSettingsStore } from '../../src/settingsstore.js';
 import { readEvents } from '../../src/snapshot.js';
@@ -219,21 +220,21 @@ test('plugin 接线：perch_watch 默认 pull 走 B 站字幕真运行时并入�
   assert.equal(saved.ok, true);
   const net = fakeWatchNet('subtitle');
   const reg = [];
-  apply(mkCtx(reg, null), { settingsRoot: d, ledgerFile: file, capabilities: { web: true, files: true }, budgetOk: true, authorized: true, workspaceRoot: d, fetchImpl: net.fetchImpl });
+  apply(mkCtx(reg, null), { settingsRoot: d, ledgerFile: file, capabilities: { web: true, files: true }, budgetOk: true, authorized: true, workspaceRoot: d, env: { DSH_ROOST_FFMPEG: process.execPath }, fetchImpl: net.fetchImpl });
   const watch = reg.find((x) => x.name === 'perch_watch');
   let r = await watch.execute({ url: `https://www.bilibili.com/video/${BV}`, frames: 3, max_minutes: 1 }, { callId: 'wm-w1' });
   assert.equal(r.ok, true); assert.equal(r.partial, true); assert.ok(r.text.includes('第一句字幕'));
   let evs = readEvents(file); assert.equal(evs.length, 1);
   assert.deepEqual([evs[0].type, evs[0].action, evs[0].source, evs[0].taint], ['see', 'see', { kind: 'world', person_id: null }, 'untrusted']);
   assert.ok(evs[0].body.includes('第一句字幕') && Array.isArray(evs[0].tags), '看视频只写 see 观察（tags 为空数组），正文是真实字幕文本');
-  // 失败（非 B 站 URL）：pull 返回 unsupported → pull-failed，不写 see；即便 URL 看起来像网页也不拿 HTML 冒充
+  // 失败（非 B 站 URL）：pull 返回真实原因 no-image-channel（G16 透传），不写 see；即便 URL 看起来像网页也不拿 HTML 冒充
   r = await watch.execute({ url: 'https://example.com/watch?v=1', frames: 3, max_minutes: 1 }, { callId: 'wm-w2' });
-  assert.deepEqual([r.ok, r.why, readEvents(file).length], [false, 'pull-failed', 1]);
-  // 无字幕 + 无 ASR（宿主没 speechToText，且没注入 transcribeImpl）：pull 返回 no-asr → 失败，不写 see
+  assert.deepEqual([r.ok, r.why, readEvents(file).length], [false, 'no-image-channel', 1]);
+  // 无字幕 + 无 ASR（宿主没 speechToText，且没注入 transcribeImpl）：pull 返回 no-asr → 透传失败原因，不写 see
   const net2 = fakeWatchNet('nosub'); const reg2 = [];
-  apply(mkCtx(reg2, null), { settingsRoot: d, ledgerFile: join(d, 'e2.jsonl'), capabilities: { web: true }, budgetOk: true, authorized: true, workspaceRoot: d, fetchImpl: net2.fetchImpl });
+  apply(mkCtx(reg2, null), { settingsRoot: d, ledgerFile: join(d, 'e2.jsonl'), capabilities: { web: true }, budgetOk: true, authorized: true, workspaceRoot: d, env: { DSH_ROOST_FFMPEG: process.execPath }, fetchImpl: net2.fetchImpl });
   r = await reg2.find((x) => x.name === 'perch_watch').execute({ url: `https://www.bilibili.com/video/${BV}`, frames: 3 }, { callId: 'wm-w3' });
-  assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e2.jsonl'))], [false, 'pull-failed', false]);
+  assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e2.jsonl'))], [false, 'no-asr', false]);
 
   // perch_hear（本地 path 在 workspace 内）：解码+转写默认运行时经 config 注入的 decodeImpl/transcribeImpl 走真实 toolread → writeSee
   const fs = await import('node:fs'); fs.mkdirSync(join(d, 'workspace'), { recursive: true });
@@ -250,11 +251,11 @@ test('plugin 接线：perch_watch 默认 pull 走 B 站字幕真运行时并入�
   evs = readEvents(join(d, 'e3.jsonl')); assert.equal(evs.length, 1);
   assert.deepEqual([evs[0].type, evs[0].source, evs[0].taint], ['see', { kind: 'world', person_id: null }, null]);
   assert.ok(evs[0].body.includes('这是听到的一句话'));
-  // 解码失败 → pull-failed，不写 see
+  // 解码失败 → 透传 decode-failed，不写 see
   const reg4 = [];
   apply(mkCtx(reg4, null), { settingsRoot: d, ledgerFile: join(d, 'e4.jsonl'), capabilities: { files: true }, workspaceRoot: d, env: { DSH_ROOST_FFMPEG: process.execPath }, decodeImpl: async () => ({ ok: false, why: 'decode-failed' }), transcribeImpl: async () => ({ ok: true, text: '不该到这一步' }) });
   r = await reg4.find((x) => x.name === 'perch_hear').execute({ path: 'workspace/x.wav' }, { callId: 'wm-h2' });
-  assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e4.jsonl'))], [false, 'pull-failed', false]);
+  assert.deepEqual([r.ok, r.why, existsSync(join(d, 'e4.jsonl'))], [false, 'decode-failed', false]);
 });
 
 test('createWorldPull：画面故事板经 saveImage 变成图片引用；字幕/ASR 与画面可组合、partial 如实；transcript_only 不抽帧；抽帧/保存失败不拖垮字幕', async () => {
@@ -535,4 +536,49 @@ test('createWorldPull：平台 translator 钩子（抖音）→ 通用故事板/
   r = await pull('https://cdn.example/clip.mp4', { operation: 'video', frames: 1 });
   assert.equal(r.ok, true); assert.equal(probeCalls.at(-1).url, 'https://cdn.example/clip.mp4');
   assert.equal(extractCalls.at(-1).input, 'https://cdn.example/clip.mp4');
+});
+
+
+test('G08：B 站视频 API 请求带登录 cookie，字幕 CDN 不透传；ffmpeg 参数与账本不含 cookie', async (t) => {
+  const cookie = 'SESSDATA=WATCH_SECRET; bili_jct=JCT';
+  const net = fakeWatchNet('subtitle');
+  let current = cookie;
+  const pull = createWorldPull({ fetchImpl: net.fetchImpl, getCookie: () => current, getFfmpegPath: () => null, decodeImpl: async () => ({ ok: true, wav: WAV1 }), transcribeImpl: async () => ({ ok: true, text: 'x' }) });
+  let r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', frames: 6, maxMinutes: 1 });
+  assert.equal(r.ok, true);
+  const apiCalls = net.calls.filter((c) => new URL(c.url).hostname === 'api.bilibili.com');
+  assert.ok(apiCalls.length >= 3);
+  assert.ok(apiCalls.every((c) => c.headers.cookie === cookie), 'api.bilibili.com 全部带 cookie');
+  const cdnCalls = net.calls.filter((c) => new URL(c.url).hostname === 'aisubtitle.hdslb.com');
+  assert.ok(cdnCalls.length >= 1);
+  assert.ok(cdnCalls.every((c) => !('cookie' in c.headers)), '字幕 CDN 不拿 cookie');
+  assert.ok(!JSON.stringify(r).includes('WATCH_SECRET'));
+  // 换 cookie 后 WBI 缓存刷新，新请求用新 cookie
+  current = 'SESSDATA=WATCH_NEW; bili_jct=JCT2';
+  const before = net.calls.length;
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', transcriptOnly: true });
+  assert.equal(r.ok, true);
+  assert.ok(net.calls.slice(before).some((c) => c.url.includes('/x/web-interface/nav') && c.headers.cookie === current));
+  // 缺/坏 cookie 按未登录请求
+  current = 'SESSDATA=x\r\nX-Evil: 1';
+  const before2 = net.calls.length;
+  r = await pull(`https://www.bilibili.com/video/${BV}`, { operation: 'video', transcriptOnly: true });
+  assert.equal(r.ok, true);
+  assert.ok(net.calls.slice(before2).every((c) => !('cookie' in c.headers)));
+});
+
+test('G08：plugin 默认 perch_watch 使用加密保存的 B 站 cookie，账本不含 cookie', async (t) => {
+  const d = TMP(t); const file = join(d, 'events.jsonl');
+  const key = ensureSecretKey({ root: d });
+  const cookie = 'SESSDATA=PLUGIN_WATCH_SECRET; bili_jct=JCT';
+  assert.equal(writeSecretField({ root: d, key, field: 'bilibiliCookie', value: cookie }).ok, true);
+  const net = fakeWatchNet('subtitle'); const reg = [];
+  apply(mkCtx(reg, null), { settingsRoot: d, ledgerFile: file, capabilities: { web: true, files: true }, budgetOk: true, authorized: true, workspaceRoot: d, fetchImpl: net.fetchImpl });
+  const r = await reg.find((x) => x.name === 'perch_watch').execute({ url: `https://www.bilibili.com/video/${BV}`, frames: 3, max_minutes: 1 }, { callId: 'g08-w1' });
+  assert.equal(r.ok, true);
+  const apiCalls = net.calls.filter((c) => new URL(c.url).hostname === 'api.bilibili.com');
+  assert.ok(apiCalls.length >= 2 && apiCalls.every((c) => c.headers.cookie === cookie));
+  const evs = readEvents(file);
+  assert.equal(evs.length, 1);
+  assert.ok(!JSON.stringify(evs).includes('PLUGIN_WATCH_SECRET'));
 });

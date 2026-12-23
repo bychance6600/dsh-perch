@@ -63,7 +63,7 @@ test('resolveGroupPolicy：默认/边界/坏值回落/永不抛/新对象', () =
   const thrower = new Proxy({}, { get() { throw new Error('boom'); } });
   const p = resolveGroupPolicy(thrower);
   assert.equal(p.groupCooldownMin, 10);
-  assert.equal(p.ownerCooldownMin, 15);
+  assert.equal(p.ownerCooldownMin, 30);
   const revoked = Proxy.revocable({}, {});
   revoked.revoke();
   assert.equal(resolveGroupPolicy(revoked.proxy).groupCooldownMin, 10);
@@ -209,26 +209,26 @@ test('suppressedRecord：只出 speech-suppressed/deferred_by_policy', () => {
   assert.notEqual(r1, r2);
 });
 
-test('leaveVerdict：owner 同一套 proactive 规则', () => {
-  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 16, hour: 10 }), GO);
-  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 5, hour: 10 }), { allowed: false, reason: 'cooldown' });
-  assert.deepEqual(leaveVerdict({ sentThisRound: 1, sinceLastContactMin: 16, hour: 10 }), { allowed: false, reason: 'per-round' });
-  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 16, hour: 2 }), GO);
-  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 16, hour: 23 }), GO);
-  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 16, hour: 99 }), BAD);
+test('leaveVerdict：owner 同一套 proactive 规则（默认冷却 30 分钟）', () => {
+  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 30, hour: 10 }), GO);
+  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 29, hour: 10 }), { allowed: false, reason: 'cooldown' });
+  assert.deepEqual(leaveVerdict({ sentThisRound: 1, sinceLastContactMin: 30, hour: 10 }), { allowed: false, reason: 'per-round' });
+  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 30, hour: 2 }), GO);
+  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 30, hour: 23 }), GO);
+  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 30, hour: 99 }), BAD);
   assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 25, hour: 10 }, { ownerCooldownMin: 30 }),
     { allowed: false, reason: 'cooldown' });
   assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 20, hour: 10 }, { ownerCooldownMin: 30 }),
     { allowed: false, reason: 'cooldown' });
   assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 30, hour: 10 }, { ownerCooldownMin: 30 }), GO);
-  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 16, hour: 2 }, { ownerExempt: false }),
+  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 30, hour: 2 }, { ownerExempt: false }),
     { allowed: false, reason: 'quiet-hours' });
-  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 16 }), GO);
+  assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 30 }), GO);
   for (const x of [null, undefined, 'x', 5, [], () => {}]) {
     assert.deepEqual(leaveVerdict(x), BAD);
   }
   for (const p of [null, 'x', 5, [], new Proxy({}, { get() { throw new Error('x'); } })]) {
-    assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 16, hour: 10 }, p), BAD);
+    assert.deepEqual(leaveVerdict({ sentThisRound: 0, sinceLastContactMin: 30, hour: 10 }, p), BAD);
   }
   const revoked = Proxy.revocable({}, {});
   revoked.revoke();
@@ -243,4 +243,19 @@ test('leaveVerdict：owner 同一套 proactive 规则', () => {
   assert.deepEqual(leaveVerdict(input, policy), r1);
   assert.equal(JSON.stringify(input), snap);
   assert.deepEqual(Object.keys(r1).sort(), ['allowed', 'reason']);
+});
+
+
+test('G14：群投递静默时段支持分钟精度与 quietStartMin/quietEndMin', () => {
+  assert.deepEqual(gv({ minute: 22 * 60 + 59 }), GO);
+  assert.deepEqual(gv({ minute: 23 * 60 }), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(gv({ minute: 7 * 60 + 59 }), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(gv({ minute: 8 * 60 }), GO);
+  const custom = { quietStartMin: 22 * 60 + 30, quietEndMin: 7 * 60 + 30 };
+  assert.deepEqual(gv({ minute: 22 * 60 + 29 }, custom), GO);
+  assert.deepEqual(gv({ minute: 22 * 60 + 30 }, custom), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(gv({ minute: 7 * 60 + 29 }, custom), { allowed: false, reason: 'quiet-hours' });
+  assert.deepEqual(gv({ minute: 7 * 60 + 30 }, custom), GO);
+  for (const bad of [1440, -1, 1.5, '1380']) assert.deepEqual(gv({ minute: bad }), BAD);
+  assert.deepEqual(gv({ minute: 22 * 60 + 59 }, { quietStartHour: 22, quietEndHour: 6 }), { allowed: false, reason: 'quiet-hours' });
 });

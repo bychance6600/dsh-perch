@@ -1,5 +1,5 @@
-/** 集成层 · 看世界只读采集器（B 站公开只读接口；零依赖：内置 fetch + node:crypto md5 WBI 签名）。
- * 只读：不带登录 cookie、不带账号凭据，只用普通浏览器 UA + Referer。
+/** 集成层 · 看世界只读采集器（B 站只读接口；零依赖：内置 fetch + node:crypto md5 WBI 签名）。
+ * 只读：配置了 B 站登录 cookie 时，仅对 B 站 API 请求附带 Cookie；cookie 不进日志/账本/结果。
  * 覆盖 bilibili：home → popular；rank → ranking/v2；search → search/all/v2（WBI 签名，取 video 模块）；video → view；comments → view(aid) + reply(type=1&oid=aid)。
  * 映射为 sourcepolicy.normalizeItem / filterRoamItems 认得的形状：{id,source,url,title,author/uploader,durationSec,desc,cover,extra:{views,likes,bvid,aid}}。
  * 返回 {ok:true, items} 或 {ok:false, why}（why: risk（风控码，交 toollook 标冷却）/ http / timeout / network / bad-response / api-error / empty / bad-args / no-wbi）。
@@ -9,6 +9,14 @@ import { createHash } from 'node:crypto';
 export const BILI_API = 'https://api.bilibili.com';
 export const BILI_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 export const WORLD_LOOK_TIMEOUT_MS = 8000;
+/** 登录 cookie 作为请求头的安全值：非串/空/含换行 → 空串（绝不把脏值拼进 Header）。 */
+export function cookieHeaderValue(raw) {
+  try {
+    if (typeof raw !== 'string') return '';
+    const v = raw.trim();
+    return v === '' || /[\r\n]/.test(v) ? '' : v;
+  } catch { return ''; }
+}
 const WBI_TTL_MS = 6 * 3600 * 1000;
 /** WBI 混淆表（B 站前端公开常量，不是密钥）。 */
 export const WBI_MIXIN = Object.freeze([46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52]);
@@ -148,7 +156,7 @@ function qs(params) {
   return Object.keys(params || {}).filter((k) => params[k] !== undefined && params[k] !== null && params[k] !== '').map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(String(params[k]))}`).join('&');
 }
 
-/** 创建 B 站只读采集器：opts {fetchImpl, now, timeoutMs, wbiCache, userAgent}。返回 async look(req) → {ok, items|why}。 */
+/** 创建 B 站只读采集器：opts {fetchImpl, now, timeoutMs, wbiCache, userAgent, cookie|getCookie}。返回 async look(req) → {ok, items|why}。 */
 export function createBilibiliCollector(opts = {}) {
   const o = opts && typeof opts === 'object' ? opts : {};
   const fetchImpl = typeof o.fetchImpl === 'function' ? o.fetchImpl : globalThis.fetch;
@@ -156,17 +164,23 @@ export function createBilibiliCollector(opts = {}) {
   const timeoutMs = typeof o.timeoutMs === 'number' && o.timeoutMs > 0 ? o.timeoutMs : WORLD_LOOK_TIMEOUT_MS;
   const cache = o.wbiCache && typeof o.wbiCache === 'object' ? o.wbiCache : sharedWbiCache;
   const headers = { 'user-agent': typeof o.userAgent === 'string' && o.userAgent !== '' ? o.userAgent : BILI_UA, referer: 'https://www.bilibili.com/', accept: 'application/json, text/plain, */*', 'accept-language': 'zh-CN,zh;q=0.9' };
+  const readCookie = () => {
+    try { return cookieHeaderValue(typeof o.getCookie === 'function' ? o.getCookie() : o.cookie); } catch { return ''; }
+  };
+  const headersNow = () => { const ck = readCookie(); return ck === '' ? headers : { ...headers, cookie: ck }; };
+  const cookieTag = (ck) => (ck === '' ? '' : createHash('sha256').update(ck).digest('hex').slice(0, 12));
 
-  const getJson = (pathWithQuery) => fetchJson(BILI_API + pathWithQuery, { fetchImpl, headers, timeoutMs });
+  const getJson = (pathWithQuery) => fetchJson(BILI_API + pathWithQuery, { fetchImpl, headers: headersNow(), timeoutMs });
   async function wbiKey(force) {
-    if (!force && typeof cache.mk === 'string' && cache.mk.length === 32 && typeof cache.at === 'number' && now() - cache.at < WBI_TTL_MS) return cache.mk;
+    const tag = cookieTag(readCookie());
+    if (!force && typeof cache.mk === 'string' && cache.mk.length === 32 && typeof cache.at === 'number' && now() - cache.at < WBI_TTL_MS && (typeof cache.ckTag === 'string' ? cache.ckTag : '') === tag) return cache.mk;
     const r = await getJson('/x/web-interface/nav');
     if (!r.ok) return '';
     const w = r.json?.data?.wbi_img || {};
     const base = (u) => String(u ?? '').split('?')[0].split('/').pop().split('.')[0];
     const mk = mixinKey(base(w.img_url), base(w.sub_url));
     if (mk.length !== 32) return '';
-    cache.mk = mk; cache.at = now();
+    cache.mk = mk; cache.at = now(); cache.ckTag = tag;
     return mk;
   }
   async function api(path, params, signed = false) {

@@ -150,6 +150,7 @@ test('工具外发串 qqclient：owner→send_private_msg，failed/async/timeout
   const cfg = cfgOf(t, { qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: ft.timers, callTimeoutMs: 5000 } });
   apply(ctx, cfg);
   const ws = FakeWS.inst[0]; ws.emit('open');
+  ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
   const say = sayTool(seen);
   let p = say.execute({ to: 'owner', text: '在吗' }, { callId: 's1' });
   await until(() => ws.sent.length === 1);

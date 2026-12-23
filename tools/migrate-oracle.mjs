@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { diffQueries, historyQueries } from '../src/migratediff.js';
+import { diffQueries, historyQueries } from './offline/migratediff.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 function parse() { const argv = process.argv.slice(2), o = {}; for (let i = 0; i < argv.length; i += 2) { if (!argv[i].startsWith('--') || argv[i + 1] === undefined) return null; o[argv[i].slice(2)] = argv[i + 1]; } return o; }

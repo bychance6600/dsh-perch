@@ -8,6 +8,15 @@ export const HOST_PERCEIVE_TOOLS = Object.freeze(['read', 'glob', 'grep', 'web_s
 export const HOST_SEE_MAX_CHARS = 2000;
 
 const skipped = () => ({ ok: false, why: 'skipped', message: '这次调用没成，不记' });
+function cleanAudience(a) {
+  try {
+    if (!a || typeof a !== 'object') return null;
+    if (a.kind === 'owner') return { kind: 'owner', id: null };
+    if (a.kind === 'public') return { kind: 'public', id: null };
+    if ((a.kind === 'group' || a.kind === 'person') && typeof a.id === 'string' && a.id.trim() !== '') return { kind: a.kind, id: a.id.trim() };
+  } catch { /* 坏受众回落 owner */ }
+  return null;
+}
 const badArgs = () => ({ ok: false, why: 'bad-args', message: '这次调用读不出来' });
 const internal = () => ({ ok: false, why: 'internal', message: '这次没记下来' });
 
@@ -48,13 +57,14 @@ export function hostSeeRecord(exec, result, deps = {}) {
   } catch { return badArgs(); }
   if (!HOST_PERCEIVE_TOOLS.includes(name) || isErr) return skipped();
 
-  let file, toolUseId, now, recallTaintRefs;
+  let file, toolUseId, now, recallTaintRefs, audience;
   try {
     if (deps === null || typeof deps !== 'object') return internal();
     file = deps.file;
     toolUseId = deps.toolUseId;
     now = typeof deps.now === 'function' ? deps.now : () => new Date();
     recallTaintRefs = deps.recallTaintRefs;
+    audience = cleanAudience(deps.audience) || { kind: 'owner', id: null };
   } catch { return internal(); }
   if (typeof file !== 'string' || file === '') return internal();
   if (typeof toolUseId !== 'string' || toolUseId === '') return internal();
@@ -105,7 +115,7 @@ export function hostSeeRecord(exec, result, deps = {}) {
   try {
     const seen = observe({
       file, from: { kind: 'world', person_id: null }, body, refs: [], tags: ['host-see'],
-      audience: { kind: 'owner', id: null }, taint, taint_refs: taintRefs, now, recallTaintRefs,
+      audience, taint, taint_refs: taintRefs, now, recallTaintRefs,
     });
     return { ok: true, seenId: seen?.id, truncated };
   } catch { return internal(); }

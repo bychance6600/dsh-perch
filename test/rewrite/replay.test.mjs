@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isPerchError } from '../../src/errors.js';
-import { coldStart } from '../../src/replay.js';
+import { coldStart } from '../../tools/offline/replay.js';
 
 /** 探针路径（唯一常量）：卡里定名 tools/replay-probe-rewrite.mjs；旧同名文件属于旧世界，这里不碰。 */
 const PROBE = fileURLToPath(new URL('../../tools/replay-probe-rewrite.mjs', import.meta.url));

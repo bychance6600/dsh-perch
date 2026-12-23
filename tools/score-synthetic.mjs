@@ -1,7 +1,7 @@
 // 合成 300 题基准跑分：search 在合成世界上答题，scoreBlindSet 判分。
-import { generateBlindSet, synthWorld } from '../src/blindgen.js';
+import { generateBlindSet, synthWorld } from './offline/blindgen.js';
 import { search } from '../src/search.js';
-import { scoreBlindSet } from '../src/blindscore.js';
+import { scoreBlindSet } from './offline/blindscore.js';
 
 const s = generateBlindSet({ seed: 1, perGroup: 30 });
 const world = synthWorld(1);

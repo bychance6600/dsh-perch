@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 7.9 覆盖矩阵跑一遍（只合成数据、只读内存/不写正式数据）：每个用例生成旧账 → 真实 planLegacyImport → 输出每行摘要。
 // 用法：node tools/migcorpus-matrix.mjs [--seed N]
-import { generateLegacyCorpus, migrationCoverageCases, MIGCORPUS_VERSION } from '../src/migcorpus.js';
+import { generateLegacyCorpus, migrationCoverageCases, MIGCORPUS_VERSION } from './offline/migcorpus.js';
 import { planLegacyImport } from '../src/ledgerimport.js';
 
 const EVAL = { retrieval: { retrievalMeetsThreshold: true, keyEventCoverageMeets: true }, selfRelation: { selfEvidence: true, relationEvidence: true }, continuity: { pairedDiffs: [{ category: 'c', lowerBound: -0.02 }] } };

@@ -236,7 +236,7 @@ test('生命周期路由：owner-only；备份现在真写 backups/；重置/删
   assert.equal(guest.status, 403);
   const g = await call('GET');
   assert.equal(g.status, 200);
-  assert.deepEqual(g.json.actions, { backup: true, reset: true, delete: true });
+  assert.deepEqual(g.json.actions, { backup: true, reset: false, delete: false }, '旧入口不再谎报能做重置/删除');
   const b = await call('POST', { action: 'backup' });
   assert.equal(b.status, 200);
   assert.equal(b.json.ok, true);

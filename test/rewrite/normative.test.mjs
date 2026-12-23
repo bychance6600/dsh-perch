@@ -1,7 +1,7 @@
 // M1 · 独立规范语义（校验侧）测试：语义等价、audience 扩大/收缩、source 漂移、有损标记、与转换器交叉验证。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { semanticEquivalence, audienceCheck, sourceCheck, expectAudience, expectSource, lossyOf, semanticHash, semanticProjection, latestStateKey } from '../../src/normative.js';
+import { semanticEquivalence, audienceCheck, sourceCheck, expectAudience, expectSource, lossyOf, semanticHash, semanticProjection, latestStateKey } from '../../tools/offline/normative.js';
 import { convertLegacyEvent } from '../../src/ledgerimport.js';
 
 const OLD_HEARD = { id: 'ev_h1', type: 'heard', ts: '2026-11-02T13:18:06.461Z', origin: 'guest', person: 'u_323978714', text: 'by_chance6600：在吗雀雀', refs: [], visibility: 'private' };

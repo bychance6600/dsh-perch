@@ -1,30 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ALLOWED_HOST_TOOLS, SCHEDULE_TOOLS, DENIED_HOST_TOOLS, DEFAULT_CAPABILITIES, TOOL_CAPABILITY,
+  ALLOWED_HOST_TOOLS, DENIED_HOST_TOOLS, DEFAULT_CAPABILITIES, TOOL_CAPABILITY,
   KNOWN_TOOL_NAMES, PERCH_TOOLS, OWN_TOOLS_ALWAYS_VISIBLE,
   isDeniedTool, isKnownHostTool, visibleHostTools, narrowTools, webGateOpen, promptToolsMatch,
   visibleOwnTools, ownToolVerdict, promptToolList,
 } from '../../src/toolsurface.js';
 
 const ALLOWED_14 = ['read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'comfy_draw', 'comfy_edit', 'comfy_refs', 'comfy_status', 'search_meme_wiki', 'present', 'read_image'];
-const SCHEDULE_4 = ['schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view'];
+const SCHEDULE_4 = ['schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view']; // 已收起：不再是已知宿主工具
 const DENIED_13 = ['pwsh', 'subagent', 'subagent_fork', 'workflow', 'send_message', 'list_agents', 'skill', 'skill_search', 'plugin_manager', 'create_goal', 'enter_worktree', 'ask_user_question', 'load_workspace_dependencies'];
 const FILES_6 = ['read', 'write', 'edit', 'glob', 'grep', 'read_image'];
 const PERCH_11 = ['perch_remember', 'perch_reflect', 'perch_replay', 'perch_recall', 'perch_diary', 'perch_say', 'perch_read', 'perch_watch', 'perch_sticker', 'perch_hear', 'perch_look'];
-const FULL = [...ALLOWED_14, ...SCHEDULE_4];
+const FULL = [...ALLOWED_14];
 const cap = (patch = {}) => ({ ...DEFAULT_CAPABILITIES, ...patch });
 const errOf = (res, tool) => res.errors.find((e) => e.tool === tool);
 const deepFreeze = (v) => { if (v !== null && typeof v === 'object') { for (const k of Object.keys(v)) deepFreeze(v[k]); Object.freeze(v); } return v; };
 const revoked = (target = {}) => { const { proxy, revoke } = Proxy.revocable(target, {}); revoke(); return proxy; };
 const boom = (keys) => { const o = {}; for (const k of keys) Object.defineProperty(o, k, { get() { throw new Error('boom'); }, enumerable: true, configurable: true }); return o; };
-test('冻结常量：白名单 14 / 看情况 4 / 不给 13 / 能力映射齐全', () => {
+test('冻结常量：白名单 14 / 不给 13 / 能力映射齐全（schedule_* 已收起）', () => {
   assert.deepEqual([...ALLOWED_HOST_TOOLS], ALLOWED_14);
-  assert.deepEqual([...SCHEDULE_TOOLS], SCHEDULE_4);
   assert.deepEqual([...DENIED_HOST_TOOLS], DENIED_13);
   assert.deepEqual([...KNOWN_TOOL_NAMES], FULL);
-  for (const arr of [ALLOWED_HOST_TOOLS, SCHEDULE_TOOLS, DENIED_HOST_TOOLS, KNOWN_TOOL_NAMES]) assert.ok(Object.isFrozen(arr));
-  assert.deepEqual(DEFAULT_CAPABILITIES, { web: true, files: true, draw: true, meme: true, present: true, stickers: true, schedule: false });
+  for (const arr of [ALLOWED_HOST_TOOLS, DENIED_HOST_TOOLS, KNOWN_TOOL_NAMES]) assert.ok(Object.isFrozen(arr));
+  assert.deepEqual(DEFAULT_CAPABILITIES, { web: true, files: true, draw: true, meme: true, present: true, stickers: true });
+  assert.equal(Object.prototype.hasOwnProperty.call(DEFAULT_CAPABILITIES, 'schedule'), false);
   assert.ok(Object.isFrozen(DEFAULT_CAPABILITIES) && Object.isFrozen(TOOL_CAPABILITY));
   assert.deepEqual(Object.keys(TOOL_CAPABILITY).sort(), [...FULL].sort());
   for (const n of FILES_6) assert.equal(TOOL_CAPABILITY[n], 'files');
@@ -42,10 +42,14 @@ test('冻结常量：白名单 14 / 看情况 4 / 不给 13 / 能力映射齐全
     assert.ok(!KNOWN_TOOL_NAMES.includes(n));
     assert.equal(isKnownHostTool(n), false);
   }
-  for (const n of SCHEDULE_4) assert.equal(TOOL_CAPABILITY[n], 'schedule');
+  for (const n of SCHEDULE_4) {
+    assert.equal(Object.prototype.hasOwnProperty.call(TOOL_CAPABILITY, n), false);
+    assert.ok(!KNOWN_TOOL_NAMES.includes(n));
+    assert.equal(isKnownHostTool(n), false);
+  }
   for (const v of Object.values(DEFAULT_CAPABILITIES)) assert.equal(typeof v, 'boolean');
 });
-test('能力开关：默认（web 开、schedule 关）、web 总闸、schedule、files、其余各类', () => {
+test('能力开关：默认（web 等开）、web 总闸、files、其余各类；schedule_* 不再出现', () => {
   const def = visibleHostTools();
   assert.deepEqual(def, ALLOWED_14);
   assert.ok(!def.some((n) => n.startsWith('schedule_')));
@@ -61,7 +65,7 @@ test('能力开关：默认（web 开、schedule 关）、web 总闸、schedule�
   assert.equal(webGateOpen(null), false);
   assert.equal(webGateOpen(boom(['web'])), false);
   assert.equal(webGateOpen(revoked({ web: true })), false);
-  assert.deepEqual(visibleHostTools({ capabilities: cap({ schedule: true }) }).filter((n) => n.startsWith('schedule_')), SCHEDULE_4);
+  assert.deepEqual(visibleHostTools({ capabilities: cap({ schedule: true }) }), ALLOWED_14, 'schedule=true 是未知能力键，不会放出任何 schedule_*');
   const noFiles = visibleHostTools({ capabilities: cap({ files: false }) });
   for (const n of FILES_6) assert.ok(!noFiles.includes(n));
   assert.equal(noFiles.length, 8);
@@ -73,7 +77,7 @@ test('能力开关：默认（web 开、schedule 关）、web 总闸、schedule�
   assert.ok(!visibleHostTools({ capabilities: cap({ stickers: false }) }).includes('send_sticker'));
   assert.ok(visibleHostTools({ capabilities: cap({ stickers: false }) }).includes('read_image'));
   assert.deepEqual(visibleHostTools({ capabilities: cap({ hack: true }) }), ALLOWED_14);
-  assert.deepEqual(visibleHostTools({ capabilities: cap({ web: false, files: false, draw: false, meme: false, present: false, stickers: false, schedule: false }) }), []);
+  assert.deepEqual(visibleHostTools({ capabilities: cap({ web: false, files: false, draw: false, meme: false, present: false, stickers: false }) }), []);
   assert.deepEqual(visibleHostTools({ capabilities: null }), []);
 });
 test('visibleHostTools：baseTools 只能减、保序去重；bad/稀疏/getter/Proxy 不抛', () => {
@@ -81,9 +85,9 @@ test('visibleHostTools：baseTools 只能减、保序去重；bad/稀疏/getter/
   assert.deepEqual(visibleHostTools({ baseTools: ['present', 'read', 'present', 'read'] }), ['present', 'read']);
   assert.deepEqual(visibleHostTools({ baseTools: ['write'] }), ['write']); assert.deepEqual(visibleHostTools({ baseTools: [] }), []);
   assert.deepEqual(visibleHostTools({ baseTools: ['read', 'pwsh', 'subagent', 'job_x', 'write', 'bogus', 'toString', '__proto__', 'constructor'] }), ['read', 'write']);
-  assert.deepEqual(visibleHostTools({ baseTools: ['schedule_list', 'read'], capabilities: cap({ schedule: true }) }), ['schedule_list', 'read']);
+  assert.deepEqual(visibleHostTools({ baseTools: ['schedule_list', 'read'], capabilities: cap({ schedule: true }) }), ['read'], '已收起的 schedule_* 在 baseTools 里也被滤掉');
   for (const bad of [undefined, null, 'read', 7, {}, revoked(['read'])]) assert.deepEqual(visibleHostTools({ baseTools: bad }), ALLOWED_14);
-  // 混合数组（含非串 / 稀疏洞 / 索引 getter 抛错）不是字符串数组 → 当没给 base，回退 ALLOWED+SCHEDULE
+  // 混合数组（含非串 / 稀疏洞 / 索引 getter 抛错）不是字符串数组 → 当没给 base，回退 ALLOWED
   const sparse = ['read', , 7, 'write', null];
   assert.deepEqual(visibleHostTools({ baseTools: ['read', 7] }), ALLOWED_14);
   assert.deepEqual(visibleHostTools({ baseTools: sparse }), ALLOWED_14);
@@ -108,14 +112,14 @@ test('visibleHostTools：baseTools 只能减、保序去重；bad/稀疏/getter/
   const first = visibleHostTools();
   first.push('pwsh');
   assert.deepEqual(visibleHostTools(), ALLOWED_14);
-  const opts = { capabilities: cap({ schedule: true }), baseTools: ['schedule_view', 'read'] };
+  const opts = { capabilities: cap({ web: true }), baseTools: ['present', 'read'] };
   assert.deepEqual(visibleHostTools(opts), visibleHostTools(opts));
 });
 test('isDeniedTool / isKnownHostTool：清单、job_ 前缀、非串不抛', () => {
   for (const n of DENIED_13) assert.equal(isDeniedTool(n), true);
   for (const n of ['job_list', 'job_x', 'job_']) assert.ok(isDeniedTool(n) && isKnownHostTool(n));
   for (const n of ALLOWED_14) assert.ok(!isDeniedTool(n) && isKnownHostTool(n));
-  for (const n of SCHEDULE_4) assert.ok(!isDeniedTool(n) && isKnownHostTool(n));
+  for (const n of SCHEDULE_4) assert.ok(!isDeniedTool(n) && !isKnownHostTool(n), n + ' 已收起');
   for (const n of ['bogus', 'toString', '__proto__', 'constructor', '']) assert.ok(!isDeniedTool(n) && !isKnownHostTool(n));
   for (const bad of [null, undefined, 7, {}, [], Symbol('x'), revoked({})]) {
     assert.equal(isDeniedTool(bad), false);
@@ -131,13 +135,13 @@ test('narrowTools：正常收窄（含默认能力）——只减、报错不静
   assert.deepEqual(errOf(res, 'pwsh'), { tool: 'pwsh', why: 'denied' });
   assert.deepEqual(errOf(res, 'subagent'), { tool: 'subagent', why: 'denied' });
   assert.deepEqual(errOf(res, 'bogus'), { tool: 'bogus', why: 'unknown-name' });
-  assert.deepEqual(errOf(res, 'schedule_list'), { tool: 'schedule_list', why: 'capability-off' });
+  assert.deepEqual(errOf(res, 'schedule_list'), { tool: 'schedule_list', why: 'unknown-name' });
   for (const e of res.errors) assert.deepEqual(Object.keys(e).sort(), ['tool', 'why']);
   for (const t of res.tools) assert.ok(base.includes(t));
-  const schedOff = narrowTools(['schedule_create', 'web_fetch'], { registry: FULL });
+  const schedOff = narrowTools(['schedule_create', 'web_fetch'], { capabilities: cap({ schedule: true }), registry: FULL });
   assert.deepEqual(schedOff.tools, ['web_fetch']);
-  assert.deepEqual(errOf(schedOff, 'schedule_create'), { tool: 'schedule_create', why: 'capability-off' });
-  assert.deepEqual(narrowTools(['schedule_list', 'web_search', 'read'], { capabilities: cap({ schedule: true, web: false }), registry: FULL }).tools, ['schedule_list', 'read']);
+  assert.deepEqual(errOf(schedOff, 'schedule_create'), { tool: 'schedule_create', why: 'unknown-name' });
+  assert.deepEqual(narrowTools(['schedule_list', 'web_search', 'read'], { capabilities: cap({ schedule: true, web: false }), registry: FULL }).tools, ['read']);
   assert.deepEqual(errOf(narrowTools(['web_search'], { capabilities: cap({ web: false }), registry: FULL }), 'web_search'), { tool: 'web_search', why: 'capability-off' });
   const jobRes = narrowTools(['job_x', 'job_', 'whatever'], { registry: FULL });
   assert.deepEqual(jobRes.tools, []);
@@ -169,7 +173,7 @@ test('narrowTools：登记没齐整批延后（不半收窄）', () => {
   assert.deepEqual(incomplete.tools, base);
   assert.notEqual(incomplete.tools, base);
   assert.deepEqual(incomplete.errors, []);
-  const missingOne = FULL.filter((n) => n !== 'schedule_view');
+  const missingOne = FULL.filter((n) => n !== 'present');
   const r1 = narrowTools(base, { registry: missingOne });
   assert.equal(r1.deferred, true);
   assert.deepEqual(r1.tools, base);
@@ -226,7 +230,7 @@ test('promptToolsMatch：集合相等（不计序/重复）；非数组/坏输�
   assert.equal(promptToolsMatch([...visible, 'pwsh'], visible), false);
 });
 test('纯函数：两次一致、无 score、永不抛', () => {
-  const opts = { capabilities: cap({ schedule: true }), baseTools: ['read', 'schedule_list', 'pwsh', 'web_search'] };
+  const opts = { capabilities: cap({ web: false }), baseTools: ['read', 'web_search', 'pwsh'] };
   const one = visibleHostTools(opts);
   assert.deepEqual(one, visibleHostTools(opts));
   assert.equal(JSON.stringify(one).includes('score'), false);
