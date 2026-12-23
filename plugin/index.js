@@ -24,6 +24,7 @@ import { ingestInbound } from '../src/inboundflow.js';
 import { createQqWaker } from '../src/qqwake.js';
 import { qqImageUrlsOf, prepareQqImageBlocks } from '../src/qqimages.js';
 import { prepareOutboundImages } from '../src/qqoutimages.js';
+import { splitQqBubbles, QQ_BUBBLE_DELAY_MS } from '../src/qqbubbles.js';
 import { QQ_CAPABILITIES } from '../src/qqadapter.js';
 import { scanHotEntities } from '../src/hot.js';
 import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
@@ -1097,6 +1098,34 @@ export async function hostSend(qqState, config, payload) {
       if (adv.ok !== true) { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'send-failed' }; }
       reportOutboundAudit(c.onOutboundAudit, adv.text === guarded.text ? guarded.audit : { ...guarded.audit, sample: adv.text.slice(0, 40) });
       outgoingText = adv.text;
+    }
+    // 纯文字按空行拆成多条气泡发送；带图片的回复保持单条，避免打乱图文顺序。
+    if (media.images.length === 0 && outgoingText.trim() !== '') {
+      const bubbles = splitQqBubbles(outgoingText);
+      if (bubbles.length > 1) {
+        const rawDelay = Number(c.qqBubbleDelayMs);
+        const delayMs = Number.isFinite(rawDelay) && rawDelay >= 0 ? rawDelay : QQ_BUBBLE_DELAY_MS;
+        const sleep = typeof c.qqBubbleSleep === 'function' ? c.qqBubbleSleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        let lastResult = null;
+        for (let i = 0; i < bubbles.length; i += 1) {
+          if (i > 0 && delayMs > 0) {
+            try { await sleep(delayMs); }
+            catch { return { ok: false, why: 'send-failed', partial: true, sent: i, total: bubbles.length }; }
+          }
+          const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments: [{ type: 'text', data: { text: bubbles[i] } }] };
+          let r;
+          try { r = await client.sendEnvelope(envelope); } catch { r = { ok: false, why: 'send-failed' }; }
+          if (r && r.ok === true && r.result) {
+            if (r.result.status === 'sent') { lastResult = r.result; continue; }
+            if (i === 0) return r.result;
+            return { ...r.result, partial: true, sent: i, total: bubbles.length };
+          }
+          const why = r && typeof r.why === 'string' && r.why !== '' ? r.why : 'send-failed';
+          if (i === 0) return { ok: false, why };
+          return { ok: false, why, partial: true, sent: i, total: bubbles.length };
+        }
+        return lastResult;
+      }
     }
     const segments = [];
     if (outgoingText.trim() !== '') segments.push({ type: 'text', data: { text: outgoingText } });
