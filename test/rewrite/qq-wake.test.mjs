@@ -9,6 +9,7 @@ import { inbound } from '../../src/qqadapter.js';
 import { readEvents } from '../../src/snapshot.js';
 import { openLedger } from '../../src/ledger.js';
 import { createRoomStore } from '../../src/roomtx.js';
+import { saveSticker } from '../../src/stickerstore.js';
 import { qqReplyTargetOf, buildQqWakeContent, createQqWaker } from '../../src/qqwake.js';
 import { WAKE_SOURCE_KIND } from '../../src/wakeruntime.js';
 
@@ -525,6 +526,64 @@ test('真实挂载接线（G03）：QQ 群回合里 perch_recall 只看见当前
     const r = await recall.execute({ query: '暗号口令', limit: 20 }, { callId: 'g03-recall', agent: { id: 'her-session-g03' } });
     assert.equal(r.ok, true);
     assert.deepEqual(r.items.map((x) => x.id), ['ev-g03-group'], '只看见当前 QQ 群受众的记忆');
+  } finally {
+    for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
+  }
+});
+test('真实挂载接线（G04）：QQ 群回合里 perch_sticker 经 hostSend 真正发出图片段', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-g04-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-g04', 1);
+  const saved = saveSticker({ root: dir, input: { scope: 'public', mime: 'image/png', label: 'wave' }, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]), now: Date.now() });
+  assert.equal(saved.ok, true);
+  const followups = [], listeners = { 'session/event': [] }, tools = [], disposers = [];
+  const agent = { id: 'her-session-g04', status: 'idle', followup: (m) => followups.push(m) };
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register(tool) { tools.push(tool); return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on(name, fn) { if (name in listeners) listeners[name].push(fn); return off; },
+    get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-g04' ? agent : null) } : null; },
+    createUserMessage: (input) => ({ id: 'um-g04', ...input }),
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-g04', ownerId: OWNER,
+    groupAccess: { [GROUP]: { access: 'mention-only', level: 'balanced' } },
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  try {
+    apply(ctx, cfg);
+    const ws = FakeWS.inst[0];
+    ws.emit('open');
+    ws.emit('message', rawMsg({
+      message_type: 'group', group_id: GROUP, user_id: OTHER, message_id: 'g04-1', self_id: '999',
+      message: [{ type: 'at', data: { qq: '999' } }, T(' 发个表情')],
+    }));
+    await until(() => followups.length === 1);
+    for (const fn of listeners['session/event']) {
+      fn({ id: 'her-session-g04' }, { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 1 } });
+      fn({ id: 'her-session-g04' }, { type: 'user/message', seq: 1, time: Date.now(), data: { role: 'user', ...followups[0] } });
+    }
+    const sticker = tools.find((x) => x.name === 'perch_sticker');
+    assert.ok(sticker);
+    const p = sticker.execute({ name: 'wave' }, { callId: 'g04-sticker', agent: { id: 'her-session-g04' } });
+    await until(() => ws.sent.length >= 1);
+    const frame = ws.frames()[0];
+    assert.equal(frame.action, 'send_group_msg');
+    assert.equal(String(frame.params.group_id), GROUP);
+    assert.equal(frame.params.message.length, 1, '表情是纯图片段');
+    assert.equal(frame.params.message[0].type, 'image');
+    assert.ok(frame.params.message[0].data.file.startsWith('base64://'));
+    ws.reply(0, { status: 'ok', retcode: 0, data: { message_id: 904 } });
+    const r = await p;
+    assert.deepEqual(r, { ok: true, degraded: 'image', stickerId: saved.sticker.id, outcome: 'delivered' });
+    const evs = readEvents(ledgerFile);
+    for (const ty of ['speech-intent', 'delivery-attempt', 'delivery-result']) assert.ok(evs.some((e) => e.type === ty && e.id.startsWith('g04-sticker:')), ty);
+    const resEv = evs.find((e) => e.id === 'g04-sticker:result');
+    assert.equal(resEv.body, 'outcome:delivered'); assert.deepEqual(resEv.audience, { kind: 'group', id: GROUP });
   } finally {
     for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
   }

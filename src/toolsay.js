@@ -419,9 +419,13 @@ export async function perchSticker(args, deps) {
     const verdict = stickerUseVerdict(sticker, deps.channelCaps);
     if (verdict === 'unsupported') return { ok: false, why: 'sticker-unsupported', message: '这个渠道发不了表情' };
     const degraded = verdict === 'image';
-    const body = degraded ? (str(sticker.path) ? sticker.path : str(sticker.relPath) ? sticker.relPath : sticker.id) : sticker.id;
+    const imagePath = degraded ? (str(sticker.relPath) ? sticker.relPath : str(sticker.path) ? sticker.path : null) : null;
+    if (degraded && imagePath === null) return { ok: false, why: 'sticker-unsupported', message: '这个渠道发不了表情' };
+    if (degraded && typeof deps.send !== 'function') return INT();
+    const body = degraded ? imagePath : sticker.id;
     const tags = degraded ? ['sticker', 'image-fallback'] : ['sticker'];
-    const okRes = degraded ? { ok: true, degraded: 'image', stickerId: sticker.id } : { ok: true };
+    const baseRes = degraded ? { ok: true, degraded: 'image', stickerId: sticker.id } : { ok: true };
+    const doneRes = (entry) => degraded ? { ...baseRes, outcome: entry && typeof entry.outcome === 'string' ? entry.outcome : 'delivery_unknown' } : baseRes;
     const fp = idemFingerprint(args);
     if (!fp) return BAD();
     const intentId = toolUseId + SPEECH_STAGES.intent;
@@ -429,22 +433,44 @@ export async function perchSticker(args, deps) {
       try {
         const look = lookupIdem(indexFile, toolUseId, fp);
         if (look.state === 'conflict') return BAD();
-        if (look.state === 'done') return okRes;
+        if (look.state === 'done') return doneRes(look.entry);
         if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
+        const evs = currentEpochEvents(readEvents(file));
+        if (degraded && look.state === 'processing') {
+          const resEv = evs.find((e) => e.id === toolUseId + SPEECH_STAGES.result);
+          if (resEv) return { ...baseRes, outcome: readOutcome(resEv) };
+          if (evs.some((e) => e.id === toolUseId + SPEECH_STAGES.attempt)) return { ...baseRes, outcome: 'delivery_unknown' };
+        }
         let wrote = false;
-        if (!currentEpochEvents(readEvents(file)).some((e) => e.id === intentId && e.type === 'speech-intent')) {
+        if (!evs.some((e) => e.id === intentId && e.type === 'speech-intent')) {
           if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
           const nowMs = timeMs(deps), sentCount = stickerQuotaCount(deps, nowMs);
-          const count = sentCount !== null ? sentCount : currentEpochEvents(readEvents(file)).filter((e) => e.type === 'speech-intent' && Array.isArray(e.tags) && e.tags.includes('sticker') && ((t) => t <= nowMs && t > nowMs - STICKER_WINDOW_MS)(Date.parse(e.ts))).length;
+          const count = sentCount !== null ? sentCount : evs.filter((e) => e.type === 'speech-intent' && Array.isArray(e.tags) && e.tags.includes('sticker') && ((t) => t <= nowMs && t > nowMs - STICKER_WINDOW_MS)(Date.parse(e.ts))).length;
           if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
           appendSpeech(deps, { id: intentId, type: 'speech-intent', body, tags, audience: aud });
           wrote = true;
         }
-        if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', eventId: intentId })) throw new Error('idem');
+        if (!degraded) {
+          if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', eventId: intentId })) throw new Error('idem');
+          if (wrote && typeof deps.onStickerUsed === 'function') {
+            try { const r = deps.onStickerUsed(sticker.id); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch { /* 钩子错误不影响结果 */ }
+          }
+          return baseRes;
+        }
+        // G04：image 降级真正外发（QQ 发图片段；文本是出站图片标记，由 hostSend 解析成 OneBot image）。
+        appendSpeech(deps, { id: toolUseId + SPEECH_STAGES.attempt, type: 'delivery-attempt', body: '[图片]' + body, tags: ['sticker'], audience: aud });
+        let res;
+        try { res = await deps.send({ channel: deps.channel ?? 'default', to: aud.kind, target: aud.kind === 'owner' ? null : aud.id, audience: aud, text: '[图片]' + body }); } catch { res = { status: 'unknown' }; }
+        const status = deliveryStatusOf(res);
+        const outcome = speechOutcomeOfDelivery(status) ?? 'delivery_unknown';
+        let retcode = null;
+        try { if (status === 'failed' && res && typeof res === 'object' && res.retcode !== undefined && res.retcode !== null) retcode = res.retcode; } catch {}
+        appendSpeech(deps, { id: toolUseId + SPEECH_STAGES.result, type: 'delivery-result', body: 'outcome:' + outcome, tags: retcode === null ? [] : [`retcode:${retcode}`], audience: aud });
+        if (!appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'done', eventId: intentId, outcome })) throw new Error('idem');
         if (wrote && typeof deps.onStickerUsed === 'function') {
           try { const r = deps.onStickerUsed(sticker.id); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch { /* 钩子错误不影响结果 */ }
         }
-        return okRes;
+        return { ...baseRes, outcome };
       } catch { return INT(); }
     });
   } catch { return INT(); }

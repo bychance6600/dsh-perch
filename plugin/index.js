@@ -24,6 +24,7 @@ import { ingestInbound } from '../src/inboundflow.js';
 import { createQqWaker } from '../src/qqwake.js';
 import { qqImageUrlsOf, prepareQqImageBlocks } from '../src/qqimages.js';
 import { prepareOutboundImages } from '../src/qqoutimages.js';
+import { QQ_CAPABILITIES } from '../src/qqadapter.js';
 import { scanHotEntities } from '../src/hot.js';
 import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
 import { openLedger, setLifecycleWriteFence } from '../src/ledger.js';
@@ -1231,7 +1232,8 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     stickerLibrary,
     stickerScope: typeof c.stickerScope === 'string' ? c.stickerScope : undefined,
     onStickerUsed,
-    channelCaps: { sticker: stickerCap },
+    // G04：按真实渠道能力声明（QQ 出站无 sticker 段，走 image 降级）；stickers 能力关则什么都发不了。
+    channelCaps: stickerCap ? { send: [...QQ_CAPABILITIES.send] } : { send: [] },
     recallTaintRefs: [],
     look: fn('look', defaultLook ?? (async () => ({ ok: false, why: 'not-configured' }))),
     lookState: lookMemo ? lookMemo.state : c.lookState,

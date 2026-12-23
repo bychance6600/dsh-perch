@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply } from '../../plugin/index.js';
+import { apply, hostSend } from '../../plugin/index.js';
 import { saveSticker, loadStickerLibrary } from '../../src/stickerstore.js';
 import { createLogger } from '../../src/log.js';
 import { readEvents } from '../../src/snapshot.js';
@@ -32,18 +32,29 @@ test('表情库接线：真实导入的表情经 perch_sticker 可用（默认 s
   const root = tmp(t); mkdirSync(join(root, 'ledger'), { recursive: true });
   const saved = saveSticker({ root, input: { scope: 'public', mime: 'image/png', label: 'wave', caption: '挥挥手' }, bytes: Buffer.from('synthetic-sticker-bytes'), now: Date.now() });
   assert.equal(saved.ok, true); assert.equal(saved.status, 'added');
-  const { ctx, seen } = makeCtx();
+  const { ctx, seen } = makeCtx(); const sends = [];
   apply(ctx, {
     settingsRoot: root, ledgerFile: join(root, 'ledger', 'events.jsonl'), indexFile: join(root, 'idem.jsonl'), workspaceRoot: root,
-    instanceId: 'i1', activeConversation: { audience: { kind: 'owner', id: null } }, budgetOk: true, send: async () => ({ ok: true }),
+    instanceId: 'i1', activeConversation: { audience: { kind: 'owner', id: null } }, budgetOk: true,
+    send: async (p) => { sends.push(p); return { ok: true, confirmed: true }; },
   });
   const tool = seen.registered.find((x) => x.name === 'perch_sticker');
   assert.ok(tool);
   const r = await tool.execute({ name: 'wave' }, { callId: 'st1' });
-  assert.deepEqual(r, { ok: true });
+  assert.deepEqual(r, { ok: true, degraded: 'image', stickerId: saved.sticker.id, outcome: 'delivered' });
+  assert.equal(sends.length, 1, '表情真正外发'); assert.deepEqual(sends[0].audience, { kind: 'owner', id: null });
+  assert.equal(sends[0].text, '[图片]' + saved.sticker.relPath, 'QQ 走 image 降级，hostSend 解析成图片段');
   const events = readEvents(join(root, 'ledger', 'events.jsonl'));
-  assert.equal(events.length, 1); assert.equal(events[0].type, 'speech-intent');
-  assert.ok(events[0].tags.includes('sticker')); assert.equal(events[0].body, saved.sticker.id);
+  assert.deepEqual(events.map((e) => e.type), ['speech-intent', 'delivery-attempt', 'delivery-result']);
+  assert.ok(events[0].tags.includes('sticker')); assert.equal(events[0].body, saved.sticker.relPath);
+  assert.equal(events[2].body, 'outcome:delivered');
+  // hostSend 把纯图片标记（无正文）解析成 OneBot image 段，真正可经 QQ 发出。
+  const envs = [];
+  const qqState = { accountId: '999', client: { sendEnvelope: async (env) => { envs.push(env); return { ok: true, result: { status: 'sent', messageId: 'm1' } }; } } };
+  const hs = await hostSend(qqState, { settingsRoot: root, ownerId: '900000001' }, { audience: { kind: 'owner', id: null }, text: sends[0].text });
+  assert.deepEqual(hs, { status: 'sent', messageId: 'm1' });
+  assert.deepEqual(envs[0].segments.map((x) => x.type), ['image']);
+  assert.equal(envs[0].segments[0].data.file.startsWith('base64://'), true);
   const after = loadStickerLibrary({ root });
   assert.equal(after.length, 1); assert.equal(after[0].usedCount, 1); assert.equal(typeof after[0].lastUsedAt, 'number');
   // 未注入 library 但能力显式关闭 stickers → 不能用
