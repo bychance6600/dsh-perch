@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.1-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.2-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
@@ -68,7 +68,7 @@ npm install dsh-perch
 
 ## 现在还不能做什么
 
-- `1.2.1` 补丁已发布：QQ 唤醒带上刚聊过的前情，减少刚说完就忘；`1.2.0` 正式版新增看视频抽帧故事板（B 站 / 公网直链 / 抖音）、QQ 入站图片多模态看图、ComfyUI 画图经 QQ 出站发回主人、抖音推荐流/搜索/详情链路修复，以及出站括号动作保留和主人 QQ 直发；1.1.0 的旧判断重新判断入口、操作说明与 UI 视觉统一继续保留。
+- `1.2.2` 集中修复：`perch_*` 只允许她的绑定会话调用；QQ 群参与度、主人活动窗、私聊分流、身份校验、失败重试与自动回复投递账；看世界已看列表持久化与 B 站登录 cookie；作息跨夜/全天立即生效；设置默认一致且固定项真正生效、保存接口兼容宿主预解析请求体；账本按事件 id 去重（QQ 入站与 DSH 捕获）；反馈链接与接口清理、开发代码隔离和文档对齐。`1.2.1` 的 QQ 唤醒前情与 `1.2.0` 的看视频/看图/抖音/QQ 发图继续保留。
 - 设置 → 数据已开放「重置她」与「完全删除」：先看范围预览、重置需填原因、删除需输入「完全删除」，均需二次点击，执行后轮询状态；重置后旧 epoch 默认不可见（owner 接口可显式 `includeHistory`），完全删除后数据根只保留根级 `deletion-audit.json`，中断会留恢复标记并在重启后续删，期间不启动叫醒与 QQ。
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
 - 作息时间：醒来时段支持跨夜（如 22:00–08:00）和起止相同（视为全天）；保存后立即按新时段排期与叫醒，不再等次日生效。
