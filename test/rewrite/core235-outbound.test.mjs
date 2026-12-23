@@ -208,7 +208,7 @@ test('crossAudience 真实生效（perchSay 主路径）：命中换文本后照
   }
 });
 
-test('私聊豁免 crossAudience：主人/普通私聊/姐妹私聊不换 CROSS_REFUSAL；群聊仍拦；outgate 硬禁仍生效', async (t) => {
+test('跨人隐私只豁免主人与姐妹私聊：熟人和陌生人私聊/群聊仍拦；outgate 硬禁仍生效', async (t) => {
   const { dir, ledgerFile, indexFile } = tmp(t, 'exempt');
   const SISTER = '900000004';
   seed(ledgerFile, 'seed-a', SECRET_TEXT, { kind: 'person', id: OTHER_A }, { source: { kind: 'other', person_id: OTHER_A } });
@@ -218,28 +218,35 @@ test('私聊豁免 crossAudience：主人/普通私聊/姐妹私聊不换 CROSS_
     return { deps, calls, audits };
   };
   {
-    // perch_say 给姐妹/普通私聊：豁免跨人检测，原文发送并原样入账
-    for (const target of [SISTER, OTHER_B]) {
-      const h = mk();
-      assert.deepEqual(await perchSay({ text: LEAK_TEXT, to: 'person', target }, h.deps), { ok: true, outcome: 'delivered' });
-      assert.equal(h.calls[0].text, LEAK_TEXT);
-      assert.equal(readEvents(ledgerFile).find((e) => e.id === h.deps.toolUseId + ':intent').body, LEAK_TEXT);
-    }
+    // perch_say 给姐妹私聊：豁免跨人检测，原文发送并原样入账
+    const h = mk({ sisterIds: [SISTER] });
+    assert.deepEqual(await perchSay({ text: LEAK_TEXT, to: 'person', target: SISTER }, h.deps), { ok: true, outcome: 'delivered' });
+    assert.equal(h.calls[0].text, LEAK_TEXT);
+    assert.equal(readEvents(ledgerFile).find((e) => e.id === h.deps.toolUseId + ':intent').body, LEAK_TEXT);
   }
   {
-    const h = host({ ledgerFile });
+    // 熟人/普通私聊（不在姐妹名单）：仍换 CROSS_REFUSAL
+    const h = mk({ sisterIds: [SISTER] });
+    assert.deepEqual(await perchSay({ text: LEAK_TEXT, to: 'person', target: OTHER_B }, h.deps), { ok: true, outcome: 'delivered' });
+    assert.equal(h.calls[0].text, CROSS_REFUSAL);
+    assert.equal(readEvents(ledgerFile).find((e) => e.id === h.deps.toolUseId + ':intent').body, CROSS_REFUSAL);
+  }
+  {
+    const h = host({ ledgerFile, sisterIds: [SISTER] });
     // hostSend 主人私聊（真实聊天回复路径）：豁免
     await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT));
     assert.equal(envText(h.envs[0]), LEAK_TEXT);
     // 姐妹私聊：豁免；带空 refs 时仍走 outputCheck 前缀，但不再被 crossAudience 替换
     await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: SISTER }, refs: [] }));
     assert.equal(envText(h.envs[1]), KNOWN_UNCERTAIN_PREFIX + LEAK_TEXT);
-    // 普通私聊 EXEMPT：也不受跨人限制
+    // 熟人与陌生人私聊：仍拦
     await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: OTHER_B } }));
-    assert.equal(envText(h.envs[2]), LEAK_TEXT);
+    assert.equal(envText(h.envs[2]), CROSS_REFUSAL);
+    await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: '900000099' } }));
+    assert.equal(envText(h.envs[3]), CROSS_REFUSAL);
     // 群聊：不豁免，仍拦
     await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'group', id: 'g0' } }));
-    assert.equal(envText(h.envs[3]), CROSS_REFUSAL);
+    assert.equal(envText(h.envs[4]), CROSS_REFUSAL);
     // outgate 秘密硬禁不随私聊豁免：发给主人/姐妹照样拦，不发送、不回显
     for (const audience of [{ kind: 'owner', id: null }, { kind: 'person', id: SISTER }]) {
       const before = h.envs.length;
@@ -250,16 +257,19 @@ test('私聊豁免 crossAudience：主人/普通私聊/姐妹私聊不换 CROSS_
     }
   }
   {
-    // 插件真实接线：apply→perch_say 私聊目标同样豁免（群聊走 group 分支另测）
+    // 插件真实接线：settings.speech.sisterIds 经 toolDeps 贯通到 perch_say；非姐妹私聊仍拦
     const calls = [];
     const { say } = mount({
       ledgerFile, indexFile: join(dir, 'm.idem.jsonl'), workspaceRoot: dir, ownerId: OWNER,
-      settings: { speech: { acquaintanceEnabled: true } },
+      settings: { speech: { acquaintanceEnabled: true, sisterIds: [SISTER] } },
       speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 10 },
       send: async (p) => { calls.push(p); return { ok: true, confirmed: true }; },
     });
     assert.deepEqual(await say.execute({ to: 'person', target: SISTER, text: LEAK_TEXT + '！' }, { callId: 's1' }), { ok: true, outcome: 'delivered' });
     assert.equal(calls[0].text, LEAK_TEXT + '！');
+    const r2 = await say.execute({ to: 'person', target: '900000088', text: LEAK_TEXT + '？' }, { callId: 's2' });
+    assert.equal(r2.outcome, 'delivered');
+    assert.equal(calls[1].text, CROSS_REFUSAL);
   }
 });
 

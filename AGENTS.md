@@ -73,7 +73,7 @@
 - 桥（SnowLuma 首选，NapCat / LLOneBot 可换）是独立进程，暴露 OneBot v11 正向 WebSocket；本插件只做 OneBot 客户端：连 WS、发 `send_*`、收 `message`/`notice`。
 - 只用 OneBot 11 标准子集，不用任何桥的扩展动作。
 - QQ 配置从「设置 → QQ 渠道」可编辑（启用、桥 WS 地址、令牌、主人 QQ 号、机器人 QQ 号）；令牌加密落盘、不回显、不进日志/状态；显式 `config.qq` 嵌入配置优先，旧 `channels.qq` 只作兼容初值。
-- 适配器只管送到与收进：入站过 `intake`/策略闸，出站过 `outgate` + `crossAudience`（跨人检测只对群聊生效，一对一私聊——主人/熟人/姐妹/陌生人——豁免；outgate 秘密硬禁/脱敏/回声打码对所有渠道保留）；可见性按受众判；私聊事件只对对应人可见。自动回复也写投递账（speech-intent / delivery-attempt / delivery-result）。
+- 适配器只管送到与收进：入站过 `intake`/策略闸，出站过 `outgate` + `crossAudience`（跨人检测只豁免主人私聊与 speech.sisterIds 里的姐妹私聊；熟人/陌生人私聊和群聊仍检测；outgate 秘密硬禁/脱敏/回声打码对所有渠道保留）；可见性按受众判；私聊事件只对对应人可见。自动回复也写投递账（speech-intent / delivery-attempt / delivery-result）。
 - 配置了 `expectedAccountId` / 机器人 QQ 号时，错账号入站丢弃、身份未确认/不符时自动发送拒绝。
 - 群聊默认只接点名；白名单、冷却、每日上限、静默时段、每群参与度都在 `settings.speech` 里生效；非白名单群即使 @ 也不回。
 - 待回发目标只在本次进程内保留（`WAKE_TIMEOUT_MS`）；`derived/qq-wake-pending.json` 是诊断快照，重启前未结束的回复不自动重发。

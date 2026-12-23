@@ -1093,8 +1093,10 @@ export async function hostSend(qqState, config, payload) {
       try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = currentEpochEvents(readEvents(c.ledgerFile)); } catch { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'outbound-pool-unavailable' }; }
       let nowMs = NaN; try { nowMs = typeof c.now === 'function' ? c.now() : Date.now(); } catch { nowMs = NaN; }
       const ownerId = c.ownerId ?? (qqState && qqState.ownerId);
-      // 私聊（主人/姐妹/其他一对一）豁免跨人隐私检测；群聊仍检测（outgate 秘密硬禁/脱敏/回声打码对所有目标保留）。
-      const exempt = isCrossAudienceExempt(aud);
+      // 仅主人私聊与姐妹名单私聊豁免跨人隐私检测；熟人/陌生人私聊和群聊仍检测（outgate 秘密硬禁/脱敏/回声打码保留）。
+      let sisterIds = [];
+      try { sisterIds = qqInboundPolicy(c).sisterIds; } catch { sisterIds = []; }
+      const exempt = isCrossAudienceExempt(aud, sisterIds);
       const pool = exempt ? [] : outboundPoolOf(ledgerEvents, { now: nowMs, ownerId });
       const adv = advanceOutgoing({
         text: guarded.text,
@@ -1412,6 +1414,8 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     groupInput,
     groupPolicy,
     policy: speechPolicy,
+    // 姐妹私聊名单（动态读设置页 speech.sisterIds；顶层显式优先），供 perch_say 豁免跨人隐私检测。
+    sisterIds: (() => { try { return qqInboundPolicy(c).sisterIds; } catch { return []; } })(),
     stickerCatalog: Array.isArray(c.stickerCatalog) ? c.stickerCatalog : [],
     stickerLibrary,
     stickerScope: typeof c.stickerScope === 'string' ? c.stickerScope : undefined,
