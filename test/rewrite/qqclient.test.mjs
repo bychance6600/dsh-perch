@@ -155,6 +155,7 @@ test('sendEnvelope：文本群/私→outbound 帧；sent/failed(retcode)/async/�
   assert.deepEqual(await t.client.sendEnvelope(env('group:42')), { ok: false, why: 'not-connected' });
   assert.deepEqual(await t.client.sendEnvelope(env('bad:1')), { ok: false, why: 'bad-scope' });
   t.client.start(); const ws = FakeWS.inst[0]; ws.emit('open');
+  ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
   const pg = t.client.sendEnvelope(env('group:42'));
   const f0 = ws.frames()[0];
   assert.deepEqual(f0, { action: 'send_group_msg', params: { group_id: '42', message: [{ type: 'text', data: { text: 'hi' } }] }, echo: f0.echo });
@@ -188,13 +189,16 @@ test('sendEnvelope：文本群/私→outbound 帧；sent/failed(retcode)/async/�
   const rc = await pc;
   assert.deepEqual([rc, 'messageId' in rc.result, 'error' in rc.result, rc.result.at, ws.sent.length], [deliveryResult({ status: 'unknown', at: AT }), false, false, AT, sentN]);
   t.client.stop();
-  const u = started(), p2 = u.client.sendEnvelope(env('group:42'));
+  const u = started();
+  u.ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
+  const p2 = u.client.sendEnvelope(env('group:42'));
   u.client.stop();
   const r2 = await p2;
   assert.deepEqual([r2, 'messageId' in r2.result, 'error' in r2.result, r2.result.at, u.ws.sent.length], [deliveryResult({ status: 'unknown', at: AT }), false, false, AT, 1]);
 });
 test('限速：minSendIntervalMs 串行排队按间隔发，停止时排队的收尾 closed', async () => {
   const t = started({ minSendIntervalMs: 100, now: () => 1000 }); const ws = t.ws;
+  ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
   const p1 = t.client.sendEnvelope(env('group:42', 'a')), p2 = t.client.sendEnvelope(env('group:42', 'b'));
   assert.equal(ws.sent.length, 1);
   const entry = t.ft.list().find((x) => x.ms === 100);
@@ -210,7 +214,9 @@ test('限速：minSendIntervalMs 串行排队按间隔发，停止时排队的�
   assert.deepEqual(t.client.stop(), { ok: true, why: null });
   assert.deepEqual(await p3, { ok: false, why: 'closed' });
   assert.equal(t.ft.count(), 0);
-  const f = started({ minSendIntervalMs: 100, now: () => 1000 }); const p5 = f.client.sendEnvelope(env('group:42', 'd')), p6 = f.client.sendEnvelope(env('group:42', 'e'));
+  const f = started({ minSendIntervalMs: 100, now: () => 1000 });
+  f.ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
+  const p5 = f.client.sendEnvelope(env('group:42', 'd')), p6 = f.client.sendEnvelope(env('group:42', 'e'));
   f.ws.emit('close');
   assert.deepEqual([(await p5).result.status, await p6, f.ft.list().map((x) => x.ms), f.ws.closed], ['unknown', { ok: false, why: 'closed' }, [1000], 1]);
   f.ft.fire(f.ft.list()[0].id); assert.equal(FakeWS.inst[1].sent.length, 0); f.client.stop();

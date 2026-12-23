@@ -13,7 +13,7 @@ import { saveSticker } from '../../src/stickerstore.js';
 import { qqReplyTargetOf, buildQqWakeContent, createQqWaker } from '../../src/qqwake.js';
 import { WAKE_SOURCE_KIND } from '../../src/wakeruntime.js';
 
-const SELF = '100000001', OWNER = '900000001', OTHER = '900000002', GROUP = '800000001';
+const SELF = '999', OWNER = '900000001', OTHER = '900000002', GROUP = '800000001';
 const TIME = 1790000000;
 const T = (text) => ({ type: 'text', data: { text } });
 const rawMsg = (o = {}) => ({ post_type: 'message', message_type: 'private', self_id: SELF, user_id: OWNER, message_id: 'm1', time: TIME, message: [T('合成消息')], ...o });
@@ -447,6 +447,7 @@ test('真实挂载接线：QQ 群回复按 group 受众入账，出站跨人检�
   apply(ctx, cfg);
   const ws = FakeWS.inst[0];
   ws.emit('open');
+  ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
   ws.emit('message', rawMsg({
     message_type: 'group', group_id: GROUP, user_id: OTHER, message_id: 'g-1', self_id: '999',
     message: [{ type: 'at', data: { qq: '999' } }, T(' 雀雀~')],
@@ -558,6 +559,7 @@ test('真实挂载接线（G04）：QQ 群回合里 perch_sticker 经 hostSend �
     apply(ctx, cfg);
     const ws = FakeWS.inst[0];
     ws.emit('open');
+    ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
     ws.emit('message', rawMsg({
       message_type: 'group', group_id: GROUP, user_id: OTHER, message_id: 'g04-1', self_id: '999',
       message: [{ type: 'at', data: { qq: '999' } }, T(' 发个表情')],

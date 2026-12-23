@@ -918,6 +918,17 @@ export function createQqInboundHandler(config, qqState = null) {
       const rawAcc = event.accountId;
       const accountId = typeof rawAcc === 'string' && rawAcc !== '' ? rawAcc
         : (typeof rawAcc === 'number' && Number.isFinite(rawAcc) ? String(rawAcc) : (state.accountId ?? null));
+      // G10：显式期望账号与入站事件的 self_id/accountId 不符时直接丢弃，不落账不唤醒。
+      const expectedRaw = (() => {
+        try {
+          const qq = isRec(c.qq) ? c.qq : {};
+          const v = c.expectedAccountId ?? qq.expectedAccountId ?? c.accountId ?? qq.accountId;
+          if (typeof v === 'string' && v.trim() !== '') return v.trim();
+          if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+        } catch { /* 忽略 */ }
+        return null;
+      })();
+      if (expectedRaw !== null && (accountId === null || String(accountId).trim() !== expectedRaw)) return null;
       // G02：每条入站消息生成一个 0≤roll<1 的随机数，供群参与度闸（balanced/lively）使用；state.random 仅测试可注入。
       const rollNow = (() => {
         try { if (typeof state.random === 'function') { const v = state.random(); if (typeof v === 'number' && Number.isFinite(v)) return v; } } catch { /* 回退真随机 */ }
