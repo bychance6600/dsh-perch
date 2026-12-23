@@ -546,6 +546,16 @@ function stickerRootOf(config) {
     return herRootOf(c);
   } catch { return null; }
 }
+/** 表情库规则从真实设置读取（settings.stickers.libraryLimit/idleDays），读不到才回落 STICKER_RULES。 */
+function stickerRulesOf(config) {
+  try {
+    const cur = currentSettingsOf(config);
+    const st = cur && cur.ok === true && cur.settings && plainObj(cur.settings.stickers) ? cur.settings.stickers : null;
+    const limit = st && Number.isInteger(st.libraryLimit) ? st.libraryLimit : STICKER_RULES.limit;
+    const idleDays = st && Number.isInteger(st.idleDays) ? st.idleDays : STICKER_RULES.idleDays;
+    return { limit, idleDays };
+  } catch { return { limit: STICKER_RULES.limit, idleDays: STICKER_RULES.idleDays }; }
+}
 /** 入站图片（QQ image 段）异步收进表情库：只按来源 scope 可见，≤5MB；失败静默，不阻断入站落账。永不抛。 */
 function collectInboundSticker(config, event) {
   try {
@@ -573,7 +583,8 @@ function collectInboundSticker(config, event) {
           const ct = res.headers && typeof res.headers.get === 'function' ? String(res.headers.get('content-type') || '') : '';
           const mime = /^image\/(png|jpeg|jpg|gif|webp)/i.test(ct) ? ct.split(';')[0].trim().toLowerCase().replace('image/jpg', 'image/jpeg') : null;
           if (!mime) return;
-          saveSticker({ root, input: { scope, mime, channel: 'qq', source: 'inbound', label: null, caption: '' }, bytes: buf, now: Date.now(), fsImpl: c.fsImpl });
+          const rules = stickerRulesOf(c);
+          saveSticker({ root, input: { scope, mime, channel: 'qq', source: 'inbound', label: null, caption: '' }, bytes: buf, now: Date.now(), fsImpl: c.fsImpl, limit: rules.limit, idleDays: rules.idleDays });
         } catch { /* 单张失败忽略 */ }
       })();
       try { task.catch(() => {}); } catch { /* 忽略 */ }
@@ -711,6 +722,7 @@ export function speechPolicyFromSettings(settings) {
   if (qs !== undefined) { out.quietStartHour = Math.floor(qs / 60); out.quietStartMin = qs; }
   if (qe !== undefined) { out.quietEndHour = Math.floor(qe / 60); out.quietEndMin = qe; }
   if (typeof sp.acquaintanceEnabled === 'boolean') out.acquaintanceEnabled = sp.acquaintanceEnabled;
+  if (typeof sp.neverProactiveStrangers === 'boolean') out.strangerProactive = sp.neverProactiveStrangers !== true;
   return out;
 }
 /** core-235 G0（A10）：settings.speech → createQqInboundHandler 的 deps 字段（纯读取、每次入站现算，保存设置后即生效）。
@@ -1378,6 +1390,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     lookWindow: worldFromSettings ? world.lookWindow : c.lookWindow,
     lookBlacklist: worldFromSettings ? world.lookBlacklist : c.lookBlacklist,
     lookSeen: lookMemo ? lookMemo.seen : (Array.isArray(c.lookSeen) ? c.lookSeen : []),
+    lookShortVideoSeconds: worldFromSettings ? world.shortVideoSeconds : (Number.isFinite(c.lookShortVideoSeconds) && c.lookShortVideoSeconds >= 0 ? c.lookShortVideoSeconds : undefined),
     // A1：调用方可选注入提示词片段与脱敏审计回调（perch_say 出站闸用；无则行为不变）。
     promptFragments: c.promptFragments,
     onOutboundAudit: typeof c.onOutboundAudit === 'function' ? c.onOutboundAudit : undefined,
@@ -2233,7 +2246,9 @@ function restartStatusHandler(x, liveJobs) {
 }
 function aboutHandler(x) {
   const c = cfgOf(x.config);
-  const r = aboutInfo({ version: versionOf(c), system: c.system ?? { os: process.platform, arch: process.arch, node: process.version }, links: linksOf(c), now: new Date().toISOString() });
+  let updateMode = 'link-only';
+  try { const cur = currentSettingsOf(c); if (cur && cur.ok === true && cur.settings && cur.settings.other) updateMode = cur.settings.other.updateMode; } catch { /* 回退 link-only */ }
+  const r = aboutInfo({ version: versionOf(c), system: c.system ?? { os: process.platform, arch: process.arch, node: process.version }, links: linksOf(c), updateMode, now: new Date().toISOString() });
   return reply(200, { ok: true, info: r.info });
 }
 function diagInputOf(c) {
@@ -2325,11 +2340,12 @@ function loginFail(r) {
 }
 function stickersListHandler(x) {
   const c = cfgOf(x.config); const r = listStickers({ config: c, fsImpl: c.fsImpl });
-  return r && r.ok === true ? reply(200, { ok: true, items: r.items, rules: STICKER_RULES }) : reply(500, { ok: false, why: 'io' });
+  return r && r.ok === true ? reply(200, { ok: true, items: r.items, rules: stickerRulesOf(c) }) : reply(500, { ok: false, why: 'io' });
 }
 function stickerImportHandler(x) {
   const c = cfgOf(x.config); const b = plainObj(x.body) ? x.body : {};
-  const r = importSticker({ config: c, input: x.body, bytesBase64: b.bytesBase64, fsImpl: c.fsImpl, now: Date.now() });
+  const rules = stickerRulesOf(c);
+  const r = importSticker({ config: c, input: x.body, bytesBase64: b.bytesBase64, fsImpl: c.fsImpl, now: Date.now(), limit: rules.limit, idleDays: rules.idleDays });
   if (r && r.ok === true) return reply(200, r);
   const why = r && typeof r.why === 'string' ? r.why : 'io';
   return reply(why === 'io' ? 500 : 400, { ok: false, why });
@@ -2549,7 +2565,7 @@ function mount(ctx, config = {}) {
   // wire-gov：运行治理（进程标记/日志/启动自检/账本锚点校验/资产说明）。无数据根时跳过；永不抛、不拦启动、不改路由与账本口径。
   const governance = startGovernance(config);
   // 表情库维护：已有 media/stickers 目录时，缺索引先重建、再按 30 天/上限淘汰（无目录不建文件）。
-  try { const sr = stickerRootOf(config); if (sr && existsSync(path.join(sr, 'media', 'stickers'))) { rebuildStickerLibrary({ root: sr, fsImpl: config?.fsImpl }); pruneStickerLibrary({ root: sr, now: Date.now(), fsImpl: config?.fsImpl }); } } catch { /* 表情库维护失败不拦启动 */ }
+  try { const sr = stickerRootOf(config); if (sr && existsSync(path.join(sr, 'media', 'stickers'))) { const rules = stickerRulesOf(config); rebuildStickerLibrary({ root: sr, fsImpl: config?.fsImpl }); pruneStickerLibrary({ root: sr, now: Date.now(), fsImpl: config?.fsImpl, limit: rules.limit, idleDays: rules.idleDays }); } } catch { /* 表情库维护失败不拦启动 */ }
   // core-235 G2（A4）：启动补写上次中断的 wake 领取（账本只追加；坏账本/读不到时静默跳过）。
   try { recoverInterruptedWakes(config); } catch { /* 恢复失败不阻断挂载 */ }
   // A15 挂载：叫醒运行时接进真实挂载生命周期。上一行启动恢复先补写 interrupted，再建运行时；60s tick 只调 wake.tick()（永不抛）。
@@ -2982,7 +2998,7 @@ function mount(ctx, config = {}) {
         }
         const raw = Array.isArray(res.items) ? res.items : [];
         const blacklist = w.lookBlacklist && typeof w.lookBlacklist === 'object' ? w.lookBlacklist : { keywords: [], uploaders: [] };
-        const filt = filterRoamItems(raw, { blacklist, source, what: 'home', max: 20 });
+        const filt = filterRoamItems(raw, { blacklist, source, what: 'home', max: 20, shortVideoSeconds: w.shortVideoSeconds });
         const kept = filt && filt.ok === true && Array.isArray(filt.items) ? filt.items : raw;
         const normalized = [];
         for (const it of kept) { const n = normalizeItem(it, source); if (n !== null) normalized.push(n); }

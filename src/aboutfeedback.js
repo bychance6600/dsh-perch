@@ -74,7 +74,9 @@ export function aboutInfo(input) {
     if (isObj(raw)) for (const [k, fn] of [['githubIssue', ghLink], ['qqGroup', httpLink], ['repo', ghLink]]) {
       try { const v = fn(raw[k]); if (v !== '') links[k] = v; } catch { /* 跳过坏链接 */ }
     }
-    return { ok: true, info: { version, system, links, versionLabel: '版本 ' + version, updateMode: 'link-only' } };
+    let mode; try { mode = src.updateMode; } catch { mode = undefined; }
+    const updateMode = mode === 'link-only' ? mode : 'link-only';
+    return { ok: true, info: { version, system, links, versionLabel: '版本 ' + version, updateMode } };
   } catch {
     return { ok: true, info: { version: '', system: { os: '', arch: '', node: '' }, links: {}, versionLabel: '版本 ', updateMode: 'link-only' } };
   }

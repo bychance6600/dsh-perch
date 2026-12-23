@@ -35,7 +35,7 @@ export function createWorldAutoCollector(opts = {}) {
       const claimId = typeof c.claimId === 'string' && c.claimId !== '' ? c.claimId : 'auto';
       const deps = {
         now: () => t, lookDay: date, lookState: { day: date, used: pre.used, riskUntil: pre.riskUntil, riskHalved: pre.riskHalved },
-        lookSeen: Array.isArray(lookMemo.seen) ? lookMemo.seen : [], look, lookQuota: w.lookQuota, lookWindow: w.lookWindow, lookBlacklist: w.lookBlacklist, worldEnabled: true,
+        lookSeen: Array.isArray(lookMemo.seen) ? lookMemo.seen : [], look, lookQuota: w.lookQuota, lookWindow: w.lookWindow, lookBlacklist: w.lookBlacklist, lookShortVideoSeconds: w.shortVideoSeconds, worldEnabled: true,
       };
       const fail = { screenOk: false, partial: false, allOk: false, dailyQuota: w.lookQuota };
       const slot = Number.isInteger(c.slotIndex) ? c.slotIndex : 0;

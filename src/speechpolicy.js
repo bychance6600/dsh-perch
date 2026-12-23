@@ -1,13 +1,13 @@
 /**
  * 第 4 层 · 主动开口与私聊策略（core-135）。
  * 纯函数：零依赖、不读时钟、不改入参、无分数、永不抛。
- * 陌生人永不主动；冷却/配额/规则只算 deferred_by_policy（不等于她选择沉默）；
+ * 陌生人默认永不主动（strangerProactive=true 才放开）；冷却/配额/规则只算 deferred_by_policy（不等于她选择沉默）；
  * 平台失败记 blocked_by_platform（不记成她沉默）；被挡的文本不自动补发。
  */
 
 export const DEFAULT_POLICY = Object.freeze({
   perRoundMax: 1,
-  ownerCooldownMin: 15,
+  ownerCooldownMin: 30,
   othersCooldownMin: 60,
   groupDailyMax: 5,
   quietStartHour: 23,
@@ -105,7 +105,7 @@ export function proactiveVerdict(input, policy = DEFAULT_POLICY) {
     if (p === null) return badInput();
     const kind = input.targetKind;
     if (typeof kind !== 'string' || !TARGET_KINDS.includes(kind)) return badInput();
-    if (kind === 'stranger') return { allowed: false, reason: 'stranger-never' };
+    if (kind === 'stranger' && p.strangerProactive !== true) return { allowed: false, reason: 'stranger-never' };
     if (kind === 'acquaintance' && p.acquaintanceEnabled !== true) return { allowed: false, reason: 'switch-off' };
     if (kind === 'sister' && p.sisterEnabled !== true) return { allowed: false, reason: 'switch-off' };
     const sent = input.sentThisRound;

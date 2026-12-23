@@ -8,7 +8,6 @@ export const STICKER_IDLE_DAYS = 30;
 export const STICKER_CAPTION_MAX = 200;
 export const STICKER_VISIBILITY_KINDS = Object.freeze(['public', 'owner', 'person', 'group', 'none']);
 export const STICKER_DEGRADE = Object.freeze(['sticker', 'image', 'unsupported']);
-const IDLE_MS = STICKER_IDLE_DAYS * 24 * 60 * 60 * 1000;
 const BAD = Object.freeze({ ok: false, why: 'bad-input' });
 const BAD_STICKER = Object.freeze({ ok: false, why: 'bad-input', sticker: null });
 const isPlain = (v) => { try { if (v === null || typeof v !== 'object') return false; const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; } catch { return false; } };
@@ -76,11 +75,15 @@ export function normalizeSticker(input, now) {
     };
   } catch { return { ...BAD_STICKER }; }
 }
-/** 淘汰：先 30 天未动（now - (lastUsedAt ?? addedAt) >= IDLE_MS），再超 300 淘汰最久未动（并列靠前先淘汰）；返回 {library, evicted}
- * （evicted 为被淘汰条目，新数组，不改入参）；坏 library → 空库；坏条目丢弃（返回库只含合法 plain 条目）；now 非法 → 只去坏条目 + 上限裁剪，不做 30 天判定。永不抛。 */
-export function evictStickers(library, now) {
+/** 淘汰：先 idleDays 天未动（默认 30，now - (lastUsedAt ?? addedAt) >= idleDays*DAY），再超 limit（默认 300）淘汰最久未动（并列靠前先淘汰）；返回 {library, evicted}
+ * （evicted 为被淘汰条目，新数组，不改入参）；坏 library → 空库；坏条目丢弃（返回库只含合法 plain 条目）；now 非法 → 只去坏条目 + 上限裁剪，不做闲置判定。永不抛。 */
+export function evictStickers(library, now, options) {
   try {
     if (!Array.isArray(library)) return { library: [], evicted: [] };
+    const o = options && typeof options === 'object' ? options : {};
+    const limit = Number.isInteger(o.limit) && o.limit >= 1 ? o.limit : STICKER_LIBRARY_LIMIT;
+    const idleDays = typeof o.idleDays === 'number' && Number.isFinite(o.idleDays) && o.idleDays >= 0 ? o.idleDays : STICKER_IDLE_DAYS;
+    const idleMs = idleDays * 24 * 60 * 60 * 1000;
     const at = validNow(now);
     const items = [], entries = [];
     for (let i = 0; i < library.length; i += 1) {
@@ -91,11 +94,11 @@ export function evictStickers(library, now) {
       entries.push({ i: items.length - 1, t: touchTime(item) });
     }
     const drop = new Set();
-    if (at !== null) for (const e of entries) if (e.t !== null && at - e.t >= IDLE_MS) drop.add(e.i);
+    if (at !== null) for (const e of entries) if (e.t !== null && at - e.t >= idleMs) drop.add(e.i);
     const alive = entries.filter((e) => !drop.has(e.i));
-    if (alive.length > STICKER_LIBRARY_LIMIT) {
+    if (alive.length > limit) {
       const ordered = alive.sort((a, b) => (a.t ?? 0) - (b.t ?? 0) || a.i - b.i);
-      for (const e of ordered.slice(0, alive.length - STICKER_LIBRARY_LIMIT)) drop.add(e.i);
+      for (const e of ordered.slice(0, alive.length - limit)) drop.add(e.i);
     }
     const kept = [], evicted = [];
     items.forEach((item, i) => (drop.has(i) ? evicted : kept).push(item));
@@ -103,7 +106,7 @@ export function evictStickers(library, now) {
   } catch { return { library: [], evicted: [] }; }
 }
 /** 收集：同 fingerprint 已存在 → deduped 不新建；新 → 加入后立即淘汰；有淘汰 status='replaced'，否则 'added'；坏条目丢弃；now 非法 → bad-input 不新增。永不抛。 */
-export function collectSticker(library, input, now) {
+export function collectSticker(library, input, now, options) {
   try {
     if (!Array.isArray(library)) return { ...BAD };
     if (validNow(now) === null) return { ...BAD };
@@ -122,7 +125,7 @@ export function collectSticker(library, input, now) {
         }
       } catch { /* 坏条目跳过 */ }
     }
-    const ev = evictStickers(copy.concat([made.sticker]), now);
+    const ev = evictStickers(copy.concat([made.sticker]), now, options);
     return { ok: true, library: ev.library, status: ev.evicted.length > 0 ? 'replaced' : 'added', sticker: made.sticker, evicted: ev.evicted };
   } catch { return { ...BAD }; }
 }

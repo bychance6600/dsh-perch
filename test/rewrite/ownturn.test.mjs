@@ -188,7 +188,7 @@ test('makeWakeEvent：三事件、拒 intention-created、refs 拷贝与归一',
   assert.equal(hasScore(a), false);
 });
 test('ownTurnDelivery：F5 投递判定（同 her_say/leaveVerdict）', () => {
-  const base = { directText: '在吗', sentThisRound: 0, sinceLastOwnerMin: 16, hour: 10 };
+  const base = { directText: '在吗', sentThisRound: 0, sinceLastOwnerMin: 30, hour: 10 };
   assert.deepEqual(ownTurnDelivery(base), { ok: true, allowed: true, reason: null });
   assert.deepEqual(ownTurnDelivery({ ...base, sinceLastOwnerMin: 5 }), { ok: true, allowed: false, reason: 'cooldown' });
   assert.deepEqual(ownTurnDelivery({ ...base, sentThisRound: 1 }), { ok: true, allowed: false, reason: 'per-round' });
@@ -237,7 +237,7 @@ test('永不抛：坏输入/稀疏/getter 抛错/撤销 Proxy 扫一遍；不改
   const src = deepFreeze({
     candidates: [{ kind: 'open-plan', ref: 'p1' }], recentSelectedRefs: [], maxCandidates: 2, context: '可选：p1',
     type: 'wake-context-selected', triggerReason: 'schedule', candidateRefs: ['p1'], outcome: null, deliveryStatus: null,
-    directText: '在吗', sentThisRound: 0, sinceLastOwnerMin: 16, hour: 10,
+    directText: '在吗', sentThisRound: 0, sinceLastOwnerMin: 30, hour: 10,
     schedulerTriggered: true, hasCandidates: true, suitable: true,
   });
   const before = snap(src);
@@ -249,7 +249,7 @@ test('永不抛：坏输入/稀疏/getter 抛错/撤销 Proxy 扫一遍；不改
 
 
 test('G14：ownTurnDelivery 透传 minute 到静默判断', () => {
-  const base = { directText: '在吗', sentThisRound: 0, sinceLastOwnerMin: 16, hour: 22 };
+  const base = { directText: '在吗', sentThisRound: 0, sinceLastOwnerMin: 30, hour: 22 };
   const policy = { ownerExempt: false, quietStartMin: 22 * 60 + 30, quietEndMin: 7 * 60 + 30 };
   assert.deepEqual(ownTurnDelivery({ ...base, minute: 22 * 60 + 29 }, policy), { ok: true, allowed: true, reason: null });
   assert.deepEqual(ownTurnDelivery({ ...base, minute: 22 * 60 + 30 }, policy), { ok: true, allowed: false, reason: 'quiet-hours' });

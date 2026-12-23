@@ -19,7 +19,7 @@ function strList(v) {
 function readBlacklist(bl) {
   try { if (bl === null || typeof bl !== 'object') return { keywords: [], uploaders: [] }; return { keywords: strList(bl.keywords), uploaders: strList(bl.uploaders) }; } catch { return { keywords: [], uploaders: [] }; }
 }
-/** 只对逛列表生效：关键词（title/desc 原样子串）、UP 主（仅 B 站）、太短（<60s）丢；坏条目跳过；上限 10。非逛→原样浅拷贝。 */
+/** 只对逛列表生效：关键词（title/desc 原样子串）、UP 主（仅 B 站）、太短（<shortVideoSeconds，默认 60s）丢；坏条目跳过；上限 10。非逛→原样浅拷贝。 */
 export function filterRoamItems(items, options) {
   try {
     if (!Array.isArray(items)) return { ok: false, why: 'bad-input' };
@@ -29,6 +29,7 @@ export function filterRoamItems(items, options) {
       return { ok: true, items: copy, filtered: 0 };
     }
     const bl = readBlacklist(o.blacklist), max = Number.isInteger(o.max) && o.max >= 0 ? o.max : ROAM_MAX_ITEMS;
+    const shortSec = Number.isFinite(o.shortVideoSeconds) && o.shortVideoSeconds >= 0 ? o.shortVideoSeconds : SHORT_VIDEO_SECONDS;
     const kept = []; let filtered = 0;
     for (let i = 0; i < items.length; i += 1) {
       if (kept.length >= max) break;
@@ -38,7 +39,7 @@ export function filterRoamItems(items, options) {
       try { title = S(it.title); desc = S(it.desc); author = S(it.author); uploader = S(it.uploader); dur = N(it.durationSec); } catch { filtered += 1; continue; }
       const drop = bl.keywords.some((k) => title.includes(k) || desc.includes(k))
         || (o.source === 'bilibili' && ((author !== '' && bl.uploaders.includes(author)) || (uploader !== '' && bl.uploaders.includes(uploader))))
-        || (dur !== null && dur < SHORT_VIDEO_SECONDS);
+        || (dur !== null && dur < shortSec);
       if (drop) { filtered += 1; continue; }
       kept.push(it);
     }
