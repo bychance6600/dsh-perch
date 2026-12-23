@@ -3,7 +3,7 @@
  * planDay / tickWake（领取）/ wake 三事件 / interrupted 补写 / preFollowupRecheck / 取上下文 / 逛一屏结算。
  * 不启动定时器、不真调 agent.followup（归宿主集成）；调度只给机会不造话题。
  */
-import { DEFAULT_POLICY, resolveSchedulePolicy, scheduleDay } from './scheduler.js';
+import { DEFAULT_POLICY, resolveSchedulePolicy, scheduleDay, scheduleWindowLastMinute } from './scheduler.js';
 import { selectWakeContext } from './ownturn.js';
 import { settleRoam, normalizeState } from './sourcepolicy.js';
 import { readSettings } from './settingsschema.js';
@@ -36,9 +36,9 @@ function hhmmToMinute(v) {
 /**
  * A15（A4 余项）：真实设置 → 调度 policy。只读 day 组（windowStart/windowEnd/wakesPerDay/minGapMin/ownerActiveWindowMin/eveningSummary）；
  * 入参可以是 settingsstore.readSettingsStore 的 settings、readSettings 的归一出参或原始 config.json 对象（先经 readSettings 归一，坏值回落默认）。
- * world 组的同名 windowStart/windowEnd 不参与。windowEnd <= windowStart（如 00:00 或跨夜）→ 整个 window 回落默认（resolveSchedulePolicy 既有口径），
+ * world 组的同名 windowStart/windowEnd 不参与。G13：windowEnd<=windowStart 不再回落默认——start>end 表示跨夜，start===end 表示全天。
  * 其余字段各自生效；缺/坏入参 → DEFAULT_POLICY 等价策略。返回新对象，不改入参；永不抛。
- * 注意：保存当天即生效/次日生效的 changedOn、previousPolicy 需调用方另行传入（settingsstore 目前不记变更日期）。永不抛。 */
+ * 设置每次现读，用户改完立即按新策略调度（无次日生效）。永不抛。 */
 export function schedulePolicyFromSettings(settings) {
   try {
     const src = isObj(settings) ? settings : {};
@@ -48,19 +48,19 @@ export function schedulePolicyFromSettings(settings) {
       wakesPerDay: day.wakesPerDay, minGapMin: day.minGapMin,
       ownerActiveWindowMin: day.ownerActiveWindowMin, eveningSummary: day.eveningSummary,
     };
-    if (start !== null && end !== null && start < end) overrides.window = { start, end };
+    if (start !== null && end !== null) overrides.window = { start, end };
     return resolveSchedulePolicy(overrides);
   } catch { return resolveSchedulePolicy(); }
 }
 /** 槽位 / 领取稳定 id。永不抛。 */
 export function wakeSlotId(date, index) { try { return `wake:${date}:${index}`; } catch { return null; } }
 export function claimIdOf(date, index, instanceId) { try { return `wake-opportunity:${date}:${index}:${instanceId}`; } catch { return null; } }
-/** 当天排期：seed = date|instanceId；changedOn===date 用 previousPolicy ?? policy（配置改次日生效）。 */
+/** 当天排期：seed = date|instanceId；G13：始终按当前 policy 立即排期（忽略旧 changedOn/previousPolicy 的次日语义）。 */
 export function planDay(input) {
   try {
     const o = isObj(input) ? input : {}, date = o.date, instanceId = o.instanceId;
     if (typeof date !== 'string' || !DAY_RE.test(date) || !str(instanceId)) return { ok: false, slots: null, reason: 'bad-input' };
-    const p = resolveSchedulePolicy(o.changedOn === date ? (o.previousPolicy ?? o.policy) : o.policy);
+    const p = resolveSchedulePolicy(o.policy);
     return scheduleDay({ seed: `${date}|${instanceId}`, window: p.window, wakesPerDay: p.wakesPerDay, minGapMin: p.minGapMin,
       ownerActiveWindowMin: p.ownerActiveWindowMin, eveningSummary: p.eveningSummary });
   } catch { return { ok: false, slots: null, reason: 'bad-input' }; }
@@ -140,9 +140,10 @@ export function tickWake(input) {
       || typeof nowMs !== 'number' || !Number.isFinite(nowMs) || !str(instanceId) || !Array.isArray(events)) return badTick();
     let signals = {};
     try { if (isObj(input.signals)) signals = input.signals; } catch { signals = {}; }
-    const { policy, changedOn, previousPolicy } = input;
-    const p = resolveSchedulePolicy(changedOn === date ? (previousPolicy ?? policy) : policy);
-    const plan = planDay({ date, instanceId, policy, changedOn, previousPolicy });
+    const { policy } = input;
+    // G13：改设置立即生效，不再有“保存当天沿用 previousPolicy”的延迟。
+    const p = resolveSchedulePolicy(policy);
+    const plan = planDay({ date, instanceId, policy });
     if (!plan.ok) return badTick();
     let restDay = false, busy = false, sigActive = null;
     try { restDay = signals.isRestDay === true; } catch { restDay = false; }
@@ -151,8 +152,8 @@ export function tickWake(input) {
     let index = plan.slots.indexOf(minute);
     let evening = false;
     if (index < 0) {
-      // 晚间总结：开启时在窗口最后一分钟（end-1）给一次机会，占当天额度、同受 already-claimed/daily-limit/min-gap/busy/owner-active 闸门。
-      if (p.eveningSummary === true && minute === p.window.end - 1 && p.wakesPerDay > 0) { index = plan.slots.length; evening = true; }
+      // 晚间总结：开启时在窗口最后一分钟（跨夜/全天也按窗口终点算）给一次机会，占当天额度、同受各闸门。
+      if (p.eveningSummary === true && minute === scheduleWindowLastMinute(p.window) && p.wakesPerDay > 0) { index = plan.slots.length; evening = true; }
       else return skip('not-scheduled');
     }
     const claimId = claimIdOf(date, index, instanceId);

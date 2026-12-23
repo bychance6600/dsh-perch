@@ -819,7 +819,8 @@ function awakeNowOfSettings(config) {
     const win = schedulePolicyFromSettings(settings).window;
     if (!win || !Number.isInteger(win.start) || !Number.isInteger(win.end)) return true;
     const nd = new Date();
-    return windowAllowsAt('home', nd.getHours() * 60 + nd.getMinutes(), { startMin: win.start, endMin: win.end });
+    const endMin = win.end === 1440 ? 0 : win.end; // G13：跨夜/相等窗口；24:00 视为 0 点边界
+    return windowAllowsAt('home', nd.getHours() * 60 + nd.getMinutes(), { startMin: win.start, endMin });
   } catch { return true; }
 }
 function autoReplyStatusOf(res) {

@@ -36,12 +36,13 @@ test('scheduler 边界：wakesPerDay 0–4；0 → 空槽位 / daily-limit（含
   assert.deepEqual(shouldWake({ minute: 600, isRestDay: true, scheduled: true }, { wakesPerDay: 0 }), { ok: true, wake: false, why: 'daily-limit' });
   for (const n of [1, 2, 3, 4]) assert.equal(scheduleDay({ seed: 's', wakesPerDay: n }).slots.length, n);
 });
-test('planDay / id / 三事件：确定性、改配置次日生效、validateEvent 合法', () => {
+test('planDay / id / 三事件：确定性、改配置立即生效（忽略旧 changedOn/previousPolicy）、validateEvent 合法', () => {
   const a = H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 2 } });
   assert.equal(a.ok, true); assert.equal(a.slots.length, 2);
   assert.deepEqual(a, H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 2 } }));
   assert.deepEqual(H.planDay({ date: DATE, instanceId: INST }), scheduleDay({ seed: `${DATE}|${INST}` }));
-  assert.equal(H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 1 }, previousPolicy: { wakesPerDay: 3 }, changedOn: DATE }).slots.length, 3);
+  // G13：用户改完立即生效，不给 previousPolicy 延迟
+  assert.equal(H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 1 }, previousPolicy: { wakesPerDay: 3 }, changedOn: DATE }).slots.length, 1);
   assert.equal(H.planDay({ date: '2026-12-17', instanceId: INST, policy: { wakesPerDay: 1 }, previousPolicy: { wakesPerDay: 3 }, changedOn: DATE }).slots.length, 1);
   assert.equal(H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 1 }, previousPolicy: null, changedOn: DATE }).slots.length, 1);
   assert.equal(H.planDay({ date: DATE, instanceId: INST, policy: { wakesPerDay: 1 }, changedOn: '2026-12-15' }).slots.length, 1);
