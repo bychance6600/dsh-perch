@@ -11,11 +11,11 @@ import { createRoomStore } from '../../src/roomtx.js';
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-root-config-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 const resOf = () => ({ statusCode: null, headers: {}, body: undefined, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(c) { if (c !== undefined) this.body = String(c); } });
-const hostCtx = (routes) => {
+const hostCtx = (routes, registered = []) => {
   const disposers = [];
   const ctx = {
     webServer: { register(r) { routes.push(r); return () => {}; } },
-    tools: { register() { return () => {}; }, guard() { return () => {}; }, restrict() { return () => {}; } },
+    tools: { register(tool) { registered.push(tool); return () => {}; }, guard() { return () => {}; }, restrict() { return () => {}; } },
     systemPrompt: { section() { return () => {}; }, context() { return () => {}; } },
     on() { return () => {}; },
     get() { return undefined; },
@@ -56,8 +56,8 @@ test('root-only 配置挂载后：设置可读写，迁移状态可读且旧判�
   }));
   assert.equal((await createRoomStore({ root }).bind('perch-main', 'her-1', 1)).ok, true);
 
-  const routes = [];
-  const h = hostCtx(routes);
+  const routes = [], registered = [];
+  const h = hostCtx(routes, registered);
   t.after(() => h.dispose());
   apply(h.ctx, { root });
 
@@ -84,4 +84,16 @@ test('root-only 配置挂载后：设置可读写，迁移状态可读且旧判�
   assert.equal(j.legacyReview.total, 2);
   assert.equal(j.legacyReview.remaining, 2);
   assert.deepEqual(j.legacyReview.sessions.map((s) => s.id), ['her-1'], '旧判断复核列绑定会话');
+
+  const recall = registered.find((x) => x.name === 'perch_recall');
+  assert.ok(recall, 'perch_recall 已注册');
+  const names = await recall.execute({ kind: 'names' }, { callId: 'root-only-recall-1' });
+  assert.equal(names.ok, true, JSON.stringify(names));
+  assert.ok(Array.isArray(names.items));
+  const legacy = await recall.execute({ kind: 'legacy', category: 'judgment', limit: 10 }, { callId: 'root-only-recall-2' });
+  assert.equal(legacy.ok, true, JSON.stringify(legacy));
+  assert.equal(legacy.total, 2, '旧判断参考件从 root/memory 读到');
+  const hit = await recall.execute({ query: '旧代判', limit: 10 }, { callId: 'root-only-recall-3' });
+  assert.equal(hit.ok, true, JSON.stringify(hit));
+  assert.ok(hit.items.length > 0, '普通回忆能读到 root/ledger 账本');
 });
