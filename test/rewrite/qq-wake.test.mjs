@@ -921,3 +921,42 @@ test('真实挂载接线：DSH 里主人直接说话时 perch_say 直发主人 Q
     for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
   }
 });
+
+test('createQqWaker：忙时连续排队多条消息，按顺序各递一次，不反复重放第一条', async () => {
+  const followups = [], sent = [];
+  const agent = { status: 'idle', followup: (m) => followups.push(m) };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => 1000, timeoutMs: 10000,
+    getSessionId: () => 'her-queue', getAgent: () => agent,
+    createUserMessage: (i) => ({ ...i }), send: async (payload) => { sent.push(payload); return { status: 'sent' }; },
+  });
+  await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:q0', body: '第一条' })] });
+  assert.equal(followups.length, 1);
+  assert.ok(followups[0].content[0].text.includes('第一条'));
+  assert.equal((await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:q1', body: '第二条' })] })).queued, true);
+  assert.equal((await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:q2', body: '第三条' })] })).queued, true);
+  assert.equal(w.queueCount('her-queue'), 2);
+
+  await w.onAssistantMessage({ sessionId: 'her-queue', body: '回第一条' });
+  await w.onTurnEnd({ sessionId: 'her-queue' });
+  const f1 = await w.flush({ sessionId: 'her-queue' });
+  assert.equal(f1.ok, true);
+  assert.equal(followups.length, 2);
+  assert.ok(followups[1].content[0].text.includes('第二条'), '先递排在队首的第二条');
+  assert.equal(w.queueCount('her-queue'), 1, '递出后队首必须真正移除');
+
+  await w.onAssistantMessage({ sessionId: 'her-queue', body: '回第二条' });
+  await w.onTurnEnd({ sessionId: 'her-queue' });
+  const f2 = await w.flush({ sessionId: 'her-queue' });
+  assert.equal(f2.ok, true);
+  assert.equal(followups.length, 3);
+  assert.ok(followups[2].content[0].text.includes('第三条'), '接着递第三条，而不是重放第二条');
+  assert.equal(w.queueCount('her-queue'), 0);
+
+  await w.onAssistantMessage({ sessionId: 'her-queue', body: '回第三条' });
+  await w.onTurnEnd({ sessionId: 'her-queue' });
+  assert.equal(sent.map((x) => x.text).join('|'), '回第一条|回第二条|回第三条');
+  const f3 = await w.flush({ sessionId: 'her-queue' });
+  assert.equal(f3.why, 'empty-queue');
+  assert.equal(followups.length, 3, '队列清空后不再重复唤醒');
+});

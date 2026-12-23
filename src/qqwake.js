@@ -235,7 +235,9 @@ export function createQqWaker(deps = {}) {
     if (!q) return [];
     const t = nowOf();
     const fresh = q.filter((item) => t - item.at <= timeout);
-    if (fresh.length === 0) queued.delete(sid); else if (fresh.length !== q.length) queued.set(sid, fresh);
+    // 返回的数组必须就是 queued 里那份：drainQueued 会对它 shift() 移除已递出的消息，
+    // 否则多条的队列会一直重放第一条（重复唤醒/来回刷屏）。
+    if (fresh.length === 0) queued.delete(sid); else queued.set(sid, fresh);
     return fresh;
   };
   const scheduleBatch = (sid) => {
