@@ -1,3 +1,9 @@
+## 1.2.3（2026-12-23）
+
+- **显式数据根配置修复**：真实 DSH profile 只给 `root` / `settingsRoot` 时，插件会按同一数据根补齐设置根、账本路径、工作区与 `instanceId`，不再因路径缺失导致设置 → 数据页读不到迁移状态、旧判断复核不显示、`perch_recall` 返回 `internal`；生命周期入口同时支持从 `root` 回退定位数据根。嵌入调用与只给 `ledgerFile` / `workspaceRoot` 的配置保持原口径。
+- **插件市场素材**：更新市场图集与宣传头图。
+- **测试基线**：全量 `node --test` 2282 条（2281 过 / 0 红 / 1 skip）；`node tools/test-rewrite.mjs` 2281 条（2280 过 / 0 红 / 1 skip）；`release-check --strict --run-tests`（带 pack dry-run）PASS 27 / FAIL 0 / INFO 1。
+
 ## 1.2.2（2026-12-23）
 
 - **权限与会话边界（G01）**：11 个 `perch_*` 工具只允许她的绑定会话调用；其他会话隐藏并拒绝，已在线 agent 也会补上拒绝掩码，权限收窄失败关闭。

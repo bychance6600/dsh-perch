@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.2-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.3-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
@@ -68,6 +68,7 @@ npm install dsh-perch
 
 ## 现在还不能做什么
 
+- `1.2.3` 修复真实 DSH 只配 `root` 时的路径推导：设置 → 数据页的迁移状态、旧判断复核按钮和 `perch_recall` 恢复正常，生命周期入口也能从 `root` 回退定位数据根；同时更新插件市场图集与宣传头图。`1.2.2` 的集中修复、`1.2.1` 的 QQ 唤醒前情与 `1.2.0` 的看视频/看图/抖音/QQ 发图继续保留。
 - `1.2.2` 集中修复：`perch_*` 只允许她的绑定会话调用；QQ 群参与度、主人活动窗、私聊分流、身份校验、失败重试与自动回复投递账；看世界已看列表持久化与 B 站登录 cookie；作息跨夜/全天立即生效；设置默认一致且固定项真正生效、保存接口兼容宿主预解析请求体；账本按事件 id 去重（QQ 入站与 DSH 捕获）；反馈链接与接口清理、开发代码隔离和文档对齐。`1.2.1` 的 QQ 唤醒前情与 `1.2.0` 的看视频/看图/抖音/QQ 发图继续保留。
 - 设置 → 数据已开放「重置她」与「完全删除」：先看范围预览、重置需填原因、删除需输入「完全删除」，均需二次点击，执行后轮询状态；重置后旧 epoch 默认不可见（owner 接口可显式 `includeHistory`），完全删除后数据根只保留根级 `deletion-audit.json`，中断会留恢复标记并在重启后续删，期间不启动叫醒与 QQ。
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
@@ -83,7 +84,7 @@ npm install dsh-perch
 - 设置保存：`/perch/api/settings` 与其它 POST 接口共用请求体读取逻辑，同时接受宿主预解析好的对象请求体、字符串、Buffer 与可读流；对象请求体同样受 64KB 限长与坏值校验约束。
 - QQ 渠道：入站消息落账后会唤醒她；重启后绑定会话不在线时会先经宿主恢复该会话再唤醒；她忙碌时先排队等空闲，同一轮多条可见回复会合并后经出站闸发回同一个 QQ 目标，发送失败会退回队列重试，等不到轮结束会静默兜底发送。待回发目标在本次进程内保留 5 分钟；落盘文件只作诊断快照，重启前未结束的回复不自动重发。无绑定会话、无宿主消息工厂或超时只落账不回发。群聊仍按群规则决定是否唤醒（默认只接点名）；真实群聊与超过 5 分钟过期仅单测覆盖。私聊按人分流：主人随时必回并落账；名单内熟人和姐妹只在醒着时段自动回，静默时段只落账，姐妹连续约 5 轮（10 条机器人消息）后刹车 30 分钟；账本有历史但不在名单的半熟人只在醒着时段低频回（同一人 10 分钟最多一次、每天最多 20 条）；完全不认识的陌生私聊默认不理（设置里可显式开启）。非白名单群即使主人在群里 @ 也不回；自动回复同样写投递账（speech-intent / delivery-attempt / delivery-result）。配置了 `expectedAccountId` 或机器人 QQ 号时，桥错连到别的账号的入站 message/notice 会直接丢弃，身份未确认/不符或信封账号对不上时自动发送也会拒绝。
 - 关于与反馈页默认显示项目仓库、GitHub 反馈、QQ 群与 GitHub Star 入口；可用插件配置 `links`（repo / githubIssue / qqGroup）覆盖；仓库不内置任何个人 token。
-- 测试基线：最近一次全量 `node --test` 2280 条（2279 过 / 0 红 / 1 skip）；当前 `node tools/test-rewrite.mjs` 2279 条（2278 过 / 0 红 / 1 skip）。
+- 测试基线：最近一次全量 `node --test` 2282 条（2281 过 / 0 红 / 1 skip）；当前 `node tools/test-rewrite.mjs` 2281 条（2280 过 / 0 红 / 1 skip）。
 
 ## 推广与分享
 
