@@ -84,8 +84,10 @@ function recentLinesOf(raw) {
   } catch { return []; }
 }
 
-/** 连续气泡合并的默认窗口：发送侧气泡间隔 800ms，接收侧按「最后一条到后 1200ms 内还有同人消息就继续并」处理。 */
-export const QQ_BUBBLE_MERGE_MS = 1200;
+/** 连续气泡合并的默认窗口：发送侧气泡间隔 800ms，加上 QQ 桥往返耗时后偶发超过 1.2s；留到 2.5s。 */
+export const QQ_BUBBLE_MERGE_MS = 2500;
+/** 她正忙/上一条还在队列里没递出时，同一人继续来的消息按更宽的宽限继续并入同一条唤醒（默认 10s，随 mergeMs 缩放并封顶）。 */
+export const QQ_BUBBLE_MERGE_BUSY_MS = 10000;
 
 /** 构造递给她的唤醒文本（不可信素材包裹）；支持多条连续气泡合并、纯图片消息和入站闸，输入侧闸 drop → {ok:false}。永不抛。 */
 export function buildQqWakeContent(input = {}) {
@@ -197,6 +199,8 @@ export function createQqWaker(deps = {}) {
   const clearT = isFn(d.clearTimer) ? d.clearTimer : null;
   const mergeMs = Number.isFinite(d.mergeMs) && d.mergeMs >= 0 ? d.mergeMs : 0;
   const mergeOn = mergeMs > 0 && isFn(d.setTimer) && isFn(d.clearTimer);
+  // 队列里还没递出的同人消息（比如她正忙着上一轮）允许更宽的到达间隔，避免拆分气泡被切成两组唤醒。
+  const busyMergeMs = mergeOn ? Math.max(mergeMs, Math.min(QQ_BUBBLE_MERGE_BUSY_MS, mergeMs * 4)) : 0;
 
   const sanitizePendingItem = (item) => {
     if (!isObj(item)) return null;
@@ -373,7 +377,9 @@ export function createQqWaker(deps = {}) {
       if (mergeOn && pureText) {
         const q = pruneQueued(sid);
         const last = q.length > 0 ? q[q.length - 1] : null;
-        if (last && last.mergeKey === mergeKey && now - (Number.isFinite(last.lastAt) ? last.lastAt : last.at) <= mergeMs) {
+        const lastGap = last ? now - (Number.isFinite(last.lastAt) ? last.lastAt : last.at) : Infinity;
+        // last 还在 queued 里说明它尚未递给她；窗口内正常并，窗口外但仍在忙时宽限内也继续并。
+        if (last && last.mergeKey === mergeKey && lastGap <= busyMergeMs) {
           const prevIds = Array.isArray(last.recordIds) ? last.recordIds : [last.recordId];
           if (prevIds.includes(record.id)) return { ok: false, why: 'duplicate', queued: true };
           const nextRecords = [...(Array.isArray(last.records) ? last.records : [record]), record];
