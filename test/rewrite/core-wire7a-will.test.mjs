@@ -234,7 +234,7 @@ test('负向：更新缺 refs / 指不到 / 跨 kind / 指向非 will / 用判�
   // 合法更新指到同类条目：成。
   assert.equal((await h.remember({ text: '又想起画画', kind: 'interest-revisited', refs: [other.eventId] })).ok, true);
   // 引用校验仍生效：写意愿时 refs 指到被删事件要拒。
-  const { tombstoneEvent } = await import('../../src/amend.js');
+  const { tombstoneEvent } = await import('../../tools/offline/amend.js');
   tombstoneEvent({ file: h.file, targetSeq: judge.seq, reason: '删', by: 'owner', confirm: true, now: AT });
   assert.equal((await h.remember({ text: '想回应那句被删的判断', kind: 'intention-created', refs: [judge.id] })).why, 'bad-refs');
   // 创建带 refs 指向可见经历：允许，且 taint 按写时继承规则算（world see 本身无 taint → 仍 null）。

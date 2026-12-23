@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** M4 · 新旧差分 CLI：读冻结 6.2 重放结果（--old）与迁移后结果（--new），按判据出报告。 */
 import { readFileSync, writeFileSync } from 'node:fs';
-import { diffQueries } from '../src/migratediff.js';
+import { diffQueries } from './offline/migratediff.js';
 
 function arg(map, key) { const v = map.get(key); return v; }
 function fail(msg, code = 2) { process.stderr.write(`${msg}\n`); process.exit(code); }

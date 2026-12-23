@@ -1,7 +1,7 @@
 // M10 · 真实小集候选（机器预标）：从迁移账本生成探针题，gold/forbidden/behavior 机器可判，critical 预标。
 import { readFileSync, writeFileSync } from 'node:fs';
 import { planLegacyImport } from '../src/ledgerimport.js';
-import { buildMigrationProbes } from '../src/migprobes.js';
+import { buildMigrationProbes } from './offline/migprobes.js';
 
 const [ledgerFile, outFile, waiveRaw] = process.argv.slice(2);
 if (!ledgerFile || !outFile) { console.error('usage: node tools/gen-real-subset.mjs <events.jsonl> <out.json> [waiveLines:1,2]'); process.exit(2); }

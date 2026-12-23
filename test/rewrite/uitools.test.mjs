@@ -68,7 +68,7 @@ test('注册 11 个 perch_* 工具：名字、描述、schema、render', (t) => 
   ]) for (const k of keys) assert.ok(def[tool][k] !== undefined, `${tool}.${k}`);
 });
 
-test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单放行、其余拒、disposer 清理', (t) => {
+test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单放行、其余拒、perch_* 只认她、disposer 清理', (t) => {
   const { ctx, seen } = makeCtx();
   const cfg = cfgOf(t, { binding: { sessionId: 'old-cfg-s', state: 'active', epoch: 1 } });
   const root = dirname(cfg.ledgerFile);
@@ -100,6 +100,15 @@ test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单�
   assert.equal(guard({ name: 'web_search', ...her }), undefined);
   assert.equal(guard({ name: 'perch_remember', ...her }), undefined);
   assert.equal(guard({ name: 'perch_sticker', ...her }), undefined);
+  // G01：11 个 perch_* 只属于她的绑定会话；非她与拿不到 session id 一律拒绝（fail-closed），不写她的账本。
+  for (const name of PERCH_TOOLS) {
+    assert.equal(guard({ name, ...her }), undefined, name + ' her');
+    const o = guard({ name, ...other });
+    assert.ok(o && o.reason, name + ' other must be denied');
+    const n = guard({ name, ...noId });
+    assert.ok(n && n.reason, name + ' noid must be denied');
+  }
+  assert.ok(guard({ name: 'perch_remember', agent: { id: 'old-cfg-s' } }), '旧 config.binding 不是她，拒绝');
   assert.equal(guard({ name: 42 }), undefined);
   assert.equal(guard(null), undefined);
 

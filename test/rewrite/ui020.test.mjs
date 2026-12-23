@@ -119,7 +119,8 @@ test('设置：页头/强调条/8 组卡片与徽标/紧凑控件/保存仍 POST
 test('便利贴：两栏留言卡/读过栏/读过了移入并 POST/查看出处切换/说明齐全/空态', async () => {
   const calls = [], B = boot(mk({}, calls)); let el = await enter(B, ['便利贴']);
   const t = text(el);
-  for (const s of ['只读留言', '没有正在进行的对话时，她留给你的话会出现在这里。', '她留给你的话，内容直接来自账本，不在这里改写。', '这和投递到 QQ 的话不同', '这里显示的是没有活跃对话时留下的留言', '来源：账本记录 · 留言', '状态：还没读', '仅显示部分原文', '显示与消失', '显示条件', '读过标记', '何时消失', '只在这次打开页面期间暂存']) assert.ok(t.includes(s), s);
+  for (const s of ['只读留言', '没有正在进行的对话时，她留给你的话会出现在这里。', '她留给你的话，内容直接来自账本，不在这里改写。', '这和投递到 QQ 的话不同', '这里显示的是没有活跃对话时留下的留言', '来源：账本记录 · 留言', '状态：还没读', '仅显示部分原文', '显示与消失', '显示条件', '读过标记', '何时消失', '已读状态保存在本地 notes-read.json，关闭页面或重启后仍然保留', '已读状态记在本地 notes-read.json，重启后保留']) assert.ok(t.includes(s), s);
+  assert.ok(!t.includes('只在这次打开页面期间暂存') && !t.includes('不写硬盘。') && t.includes('不写账本、不写硬盘'), '不再声称读过状态是临时/不落盘的');
   assert.ok(!t.includes('perch_say') && !t.includes('owner') && !t.includes('留话 /') && t.includes('没有正在进行的对话时，她留给你的话会出现在这里；查询结果不再符合时消失。'), '便利贴页面不出现技术字段字样且说明为自然语言');
   const grid = byC(el, 'lt-notes-grid')[0]; assert.ok(grid && all(grid, (e) => e.type === 'section' && hasC(e, 'perch-notes-new')).length === 1 && all(grid, (e) => e.type === 'aside' && hasC(e, 'perch-notes-read')).length === 1, '留言在左、读过栏在右');
   assert.equal(all(el, (e) => e.type === 'button' && text(e.props.children) === '读过了').length, 2);

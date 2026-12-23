@@ -2,7 +2,7 @@
  * 第 2 层 · 翻旧事 · B2 评测集（core-101）：合成事件流 EVAL_EVENTS + 「提问 → 期望事件 id」用例 EVAL_CASES，
  * 用 search 跑 runEval 逐条判召回；纯数据 + 纯函数，不读时钟、不碰 fs、不改入参、同输入同输出、永不抛。
  */
-import { search } from './search.js';
+import { search } from '../../src/search.js';
 
 const safeIsArray = (value) => { try { return Array.isArray(value); } catch { return false; } };
 const isObjectLike = (value) => (typeof value === 'object' && value !== null) || typeof value === 'function';

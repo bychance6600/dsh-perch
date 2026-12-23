@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertCopySource, assertCopyTarget, assertCopyDir, planLegacyImport } from '../src/ledgerimport.js';
-import { materializeLedger, buildEvaluations } from '../src/migrateeval.js';
+import { materializeLedger, buildEvaluations } from './offline/migrateeval.js';
 import { buildInheritedView } from '../src/inheritedview.js';
 const FLAGS = { '--source': 'source', '--copy-root': 'copyRoot', '--out': 'out', '--samples': 'samples', '--waive-lines': 'waiveLines', '--limit': 'limit', '--generation': 'generation', '--inherited': 'inherited' };
 const INH_FILES = { snapshot: 'snapshot-6.2.json', people: 'people-6.2.json', notes: 'notes-6.2.json', worldbook: 'worldbook-6.2.json' };

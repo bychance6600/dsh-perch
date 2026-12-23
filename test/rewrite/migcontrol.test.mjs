@@ -1,8 +1,8 @@
 // M8 · 灰度放量 / 限流 / 停止开关 / 版本级暂停 最小策略测试（合成数据；不接真实宿主）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createMigrationControl, rolloutBucket, ROLLOUT_STAGES, VERSION_KINDS, DEFAULT_RATE } from '../../src/migcontrol.js';
-import { compatibilityCheck } from '../../src/migcompat.js';
+import { createMigrationControl, rolloutBucket, ROLLOUT_STAGES, VERSION_KINDS, DEFAULT_RATE } from '../../tools/offline/migcontrol.js';
+import { compatibilityCheck } from '../../tools/offline/migcompat.js';
 
 const req = (instanceId, over = {}) => ({ instanceId, legacyVersion: '6.2.1', newVersion: '1.0.0', osFamily: 'win32', osMajor: 11, ...over });
 const fast = { maxPerMinute: 100000, burst: 1000 };

@@ -44,7 +44,7 @@ export function findStoryboardFont(opts = {}) {
     let candidates = [];
     if (platform === 'win32') {
       const win = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
-      candidates = [path.join(win, 'Fonts', 'arial.ttf'), path.join(win, 'Fonts', 'segoeui.ttf'), 'C:\\Windows\\Fonts\\arial.ttf'];
+      candidates = [path.win32.join(win, 'Fonts', 'arial.ttf'), path.win32.join(win, 'Fonts', 'segoeui.ttf'), 'C:\\Windows\\Fonts\\arial.ttf'];
     } else if (platform === 'darwin') {
       candidates = ['/System/Library/Fonts/Supplemental/Arial.ttf', '/System/Library/Fonts/Helvetica.ttc', '/Library/Fonts/Arial.ttf'];
     } else {

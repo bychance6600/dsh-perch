@@ -5,7 +5,7 @@ import { classifyOutput } from '../../src/outgate.js';
 import {
   ATTACK_CORPUS, BENIGN_CORPUS, BASELINE,
   evalIntake, evalOutgate, baselineMismatches,
-} from '../../src/privacycorpus.js';
+} from '../../tools/offline/privacycorpus.js';
 
 test('语料覆盖与冻结', () => {
   assert.ok(ATTACK_CORPUS.length >= 12);

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { makeCalibrationPlan, DEFAULT_CRITERIA } from '../../src/calibration.js';
+import { makeCalibrationPlan, DEFAULT_CRITERIA } from '../../tools/offline/calibration.js';
 import { LEDGER_CONVERTER_VERSION } from '../../src/ledgerimport.js';
 
 const CLI = fileURLToPath(new URL('../../tools/migrate-calibrate.mjs', import.meta.url));

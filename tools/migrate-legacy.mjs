@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertCopyTarget, assertCopySource, assertCopyDir, planLegacyImport, applyLegacyImport, rollbackImport, LEDGER_CONVERTER_VERSION } from '../src/ledgerimport.js';
-import { assetPlan, configMigrate, checkMediaAssets } from '../src/migrationassets.js';
+import { assetPlan, configMigrate, checkMediaAssets } from './offline/migrationassets.js';
 import { openLedger } from '../src/ledger.js';
 import { readEvents } from '../src/snapshot.js';
 import { STATE_FILE, readPhase, writePhase, acquireMigrationLock, releaseMigrationLock, canRollback } from '../src/migrationstate.js';

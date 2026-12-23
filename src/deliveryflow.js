@@ -79,6 +79,7 @@ export function planDelivery(input) {
       sentThisRound: read(input, 'sentThisRound'),
       sinceLastOwnerMin: read(input, 'sinceLastOwnerMin'),
       hour: read(input, 'hour'),
+      minute: read(input, 'minute'),
     }, policy);
     const verdict = { ok: v.ok, allowed: v.allowed, reason: v.reason };
     if (!v.ok) {

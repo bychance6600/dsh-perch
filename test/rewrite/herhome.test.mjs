@@ -110,8 +110,8 @@ test('rename 缺失 → no-session-rename 且不 create', async (t) => {
   const root = rootOf(t), h = hostMock(); const r = await ensureTalkSession({ workspaceRegistry: h.reg, sessionController: { async create() { throw new Error('不该 create'); } }, root });
   assert.equal(r.ok, false); assert.equal(r.why, 'no-session-rename'); assert.equal(h.calls.createSession, 0);
 });
-test('挂载接线：bootstrap 落盘 → entry 现查 rooms 绑定 → agent/created 只对她的 agent restrict', async (t) => {
-  const root = rootOf(t), h = hostMock(), routes = [], listeners = {}, restricted = [], sect = [];
+test('挂载接线：bootstrap 落盘 → entry 现查 rooms 绑定 → agent/created 对她 allow、对别的 agent 只 deny perch_*', async (t) => {
+  const root = rootOf(t), h = hostMock(), routes = [], listeners = {}, restricted = [], denied = [], sect = [];
   const ctx = { webServer: { register(route) { routes.push(route); return () => {}; } }, tools: { register() { return () => {}; }, guard() { return () => {}; }, restrict() { throw new Error('不该全局 restrict'); } },
     on(name, fn) { listeners[name] = fn; return () => {}; }, effect(fn) { return fn(); }, workspaceRegistry: h.reg, sessionController: h.sc };
   apply(ctx, { root });
@@ -122,16 +122,32 @@ test('挂载接线：bootstrap 落盘 → entry 现查 rooms 绑定 → agent/cr
   listeners['agent/created']({ agent: { id: 's-new-1', ctx: { tools: { restrict(x) { restricted.push(x); } }, systemPrompt: { section(s) { sect.push(s); return () => {}; } } } } });
   assert.deepEqual(restricted, [{ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] }]);
   assert.deepEqual(sect.map((s) => [s.name, s.order, s.text]), [['harness:identity', -1000, '']]);
-  listeners['agent/created']({ agent: { id: 'lead-s1', ctx: { tools: { restrict() { throw new Error('不该收窄别的 agent'); } }, systemPrompt: { section(s) { sect.push(s); return () => {}; } } } } });
+  listeners['agent/created']({ agent: { id: 'lead-s1', ctx: { tools: { restrict(x) { denied.push(x); } }, systemPrompt: { section() { throw new Error('不该给别的 agent 加 section'); } } } } });
+  assert.deepEqual(denied, [{ deny: [...PERCH_TOOLS] }], 'G01：别的 agent 只隐藏 perch_*，不碰宿主工具面');
   listeners['agent/created']({ agent: { id: 's-new-1', ctx: { tools: { restrict() { throw new Error('boom'); } } } } });
   listeners['agent/created']({ agent: { id: 's-new-1' } });
-  assert.equal(restricted.length, 1); assert.equal(sect.length, 1);
+  listeners['agent/created']({ agent: { id: 'lead-no-tools' } });
+  assert.equal(restricted.length, 1); assert.equal(denied.length, 1); assert.equal(sect.length, 1);
   const ctx2 = { webServer: { register(route) { routes.push(route); return () => {}; } }, effect(fn) { return fn(); } }; apply(ctx2, { root, requestEpoch: 99 });
   const j2 = ask(routes.filter((x) => x.path === '/perch/api/entry').at(-1));
   assert.equal(j2.mode, 'stop'); assert.equal(j2.reason, 'stale-epoch'); assert.equal(j2.target, null);
   const routes3 = [], ctx3 = { webServer: { register(route) { routes3.push(route); return () => {}; } }, effect(fn) { return fn(); } };
   apply(ctx3, { root: rootOf(t), binding: { sessionId: 'cfg-s', state: 'active', epoch: 1 } });
   const j3 = ask(routes3.find((x) => x.path === '/perch/api/entry')); assert.equal(j3.mode, 'first'); assert.equal(j3.reason, 'no-binding');
+});
+test('挂载时已在线的 agent 也按身份补掩码：她 allow 收窄，别的只 deny perch_*', async (t) => {
+  const root = rootOf(t), h = hostMock(), restricted = [], denied = [], sect = [];
+  const herAgent = { id: 's-new-1', ctx: { tools: { restrict(x) { restricted.push(x); } }, systemPrompt: { section(s) { sect.push(s); return () => {}; } } } };
+  const otherAgent = { id: 'lead-existing', ctx: { tools: { restrict(x) { denied.push(x); } } } };
+  const agents = { list() { return [herAgent, otherAgent]; } };
+  const ctx = { webServer: { register() { return () => {}; } }, tools: { register() { return () => {}; }, guard() { return () => {}; } },
+    agents, on() { return () => {}; }, effect(fn) { return fn(); }, workspaceRegistry: h.reg, sessionController: h.sc };
+  apply(ctx, { root });
+  for (let i = 0; i < 200 && !herActiveBinding(root); i += 1) await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(restricted, [{ allow: [...ALLOWED_HOST_TOOLS, ...PERCH_TOOLS] }]);
+  assert.deepEqual(denied, [{ deny: [...PERCH_TOOLS] }]);
+  assert.deepEqual(sect.map((s) => s.name), ['harness:identity']);
 });
 test('创建期间 agent/created 先挂起，bootstrap 绑定落盘后按 rooms 补 restrict', async (t) => {
   const root = rootOf(t), wsList = [], listeners = {}, restricted = [], sect = [];

@@ -19,27 +19,28 @@ const tmp = (t, tag = 'g2') => { const d = mkdtempSync(join(tmpdir(), `perch-c23
 const evOf = (raw) => { const r = inbound(raw); assert.equal(r.ok, true); return r.event; };
 const rawPrivate = (id) => evOf({ post_type: 'message', message_type: 'private', self_id: SELF, user_id: OTHER, message_id: id, time: TIME, message: [{ type: 'text', data: { text: '合成陌生私聊' } }] });
 
-test('① G0 裁决：strangerPrivate 按 schema 归一（缺省/undefined/坏值→true，显式 false 才 drop）；结构坏/坏 JSON/缺失/读异常→drop；其它映射不变；入站行为', (t) => {
+test('① G0 裁决：strangerPrivate 按 schema 归一（G09 起缺省/undefined/坏值→false，显式 true 才放行陌生私聊）；结构坏/坏 JSON/缺失/读异常→drop；其它映射不变；入站行为', (t) => {
   // 内存 config.settings 路径
-  assert.equal(qqInboundPolicy({ settings: { speech: {} } }).allowStrangerPrivate, true);
-  assert.equal(qqInboundPolicy({ settings: { speech: { strangerPrivate: undefined } } }).allowStrangerPrivate, true);
+  assert.equal(qqInboundPolicy({ settings: { speech: {} } }).allowStrangerPrivate, false);
+  assert.equal(qqInboundPolicy({ settings: { speech: { strangerPrivate: undefined } } }).allowStrangerPrivate, false);
   assert.equal(qqInboundPolicy({ settings: { speech: { strangerPrivate: false } } }).allowStrangerPrivate, false);
-  assert.equal(qqInboundPolicy({ settings: { speech: { strangerPrivate: 'broken' } } }).allowStrangerPrivate, true, '坏值按 settingsschema 回落默认 true');
-  assert.equal(qqInboundPolicy({ settings: {} }).allowStrangerPrivate, true, 'settings 存在、speech 缺省 → schema 默认真开');
+  assert.equal(qqInboundPolicy({ settings: { speech: { strangerPrivate: true } } }).allowStrangerPrivate, true);
+  assert.equal(qqInboundPolicy({ settings: { speech: { strangerPrivate: 'broken' } } }).allowStrangerPrivate, false, '坏值按 settingsschema 回落默认 false');
+  assert.equal(qqInboundPolicy({ settings: {} }).allowStrangerPrivate, false, 'settings 存在、speech 缺省 → schema 默认关闭陌生私聊');
   assert.equal(qqInboundPolicy({}).allowStrangerPrivate, undefined, '没有任何 settings 来源 → 不放大');
   assert.equal(qqInboundPolicy({ settings: { speech: null } }).allowStrangerPrivate, undefined, 'speech 结构坏 → drop');
   const keep = qqInboundPolicy({ settings: { speech: { groupWhitelist: [G], groupLevels: { [G]: 'quiet' }, sisterIds: [SIS] } } });
   assert.deepEqual(keep.groupAccess, { [G]: { access: 'mention-only', level: 'quiet' } }, '群映射不变');
   assert.deepEqual(keep.sisterIds, [SIS], '姐妹映射不变');
-  assert.equal(keep.allowStrangerPrivate, true);
+  assert.equal(keep.allowStrangerPrivate, false);
   // settingsRoot 落盘路径
   const root = join(tmp(t), 'root'); mkdirSync(root);
   const file = join(root, 'config.json');
   const pol = (text) => { writeFileSync(file, text, 'utf8'); return qqInboundPolicy({ settingsRoot: root }); };
-  assert.equal(pol('{"speech":{}}').allowStrangerPrivate, true, '落盘 speech 缺省 → true');
+  assert.equal(pol('{"speech":{}}').allowStrangerPrivate, false, '落盘 speech 缺省 → false');
   assert.equal(pol('{"speech":{"strangerPrivate":false}}').allowStrangerPrivate, false, '显式 false → drop');
   assert.equal(pol('{"speech":{"strangerPrivate":true}}').allowStrangerPrivate, true);
-  assert.equal(pol('{}').allowStrangerPrivate, true, 'settings 存在、speech 整个缺省 → schema 默认 true');
+  assert.equal(pol('{}').allowStrangerPrivate, false, 'settings 存在、speech 整个缺省 → schema 默认 false');
   assert.equal(pol('{"speech":null}').allowStrangerPrivate, undefined, 'speech 结构坏 → drop');
   assert.equal(pol('{"speech":').allowStrangerPrivate, undefined, '坏 JSON → drop');
   assert.equal(pol('[]').allowStrangerPrivate, undefined, '非对象配置 → drop');
@@ -48,14 +49,19 @@ test('① G0 裁决：strangerPrivate 按 schema 归一（缺省/undefined/坏�
   assert.equal(qqInboundPolicy({ settingsRoot: root, fsImpl: { readFileSync() { throw new Error('EACCES'); } } }).allowStrangerPrivate, undefined, '读异常 → drop');
   // 入站行为（合成假号）
   const mk = (extra) => { const d = tmp(t); const cfg = { ledgerFile: join(d, 'events.jsonl'), ownerId: OWNER, ...extra }; return { cfg, on: createQqInboundHandler(cfg, { accountId: SELF, client: null }) }; };
-  const yes = mk({ settings: { speech: {} } }); yes.on(rawPrivate('p-open')); assert.equal(readEvents(yes.cfg.ledgerFile).length, 1, '缺省 true 放行陌生私聊');
-  const undef = mk({ settings: { speech: { strangerPrivate: undefined } } }); undef.on(rawPrivate('p-undef')); assert.equal(readEvents(undef.cfg.ledgerFile).length, 1, 'undefined 放行陌生私聊');
+  const yes = mk({ settings: { speech: {} } }); yes.on(rawPrivate('p-open')); assert.equal(existsSync(yes.cfg.ledgerFile), false, '缺省 false：完全不认识的陌生私聊 drop 不落账');
+  const undef = mk({ settings: { speech: { strangerPrivate: undefined } } }); undef.on(rawPrivate('p-undef')); assert.equal(existsSync(undef.cfg.ledgerFile), false, 'undefined 同样 drop');
   const no = mk({ settings: { speech: { strangerPrivate: false } } }); no.on(rawPrivate('p-no')); assert.equal(existsSync(no.cfg.ledgerFile), false, '显式 false drop');
+  const open = mk({ settings: { speech: { strangerPrivate: true } } }); open.on(rawPrivate('p-yes')); assert.equal(readEvents(open.cfg.ledgerFile).length, 1, '显式 true 放行陌生私聊');
   const d2 = tmp(t), r2 = join(d2, 'root'); mkdirSync(r2); const f2 = join(r2, 'config.json');
   writeFileSync(f2, '{"speech":{}}', 'utf8');
   const cf = { ledgerFile: join(d2, 'open.jsonl'), ownerId: OWNER, settingsRoot: r2 };
   createQqInboundHandler(cf, { accountId: SELF, client: null })(rawPrivate('p-file-open'));
-  assert.equal(readEvents(cf.ledgerFile).length, 1, '落盘缺省 true → 放行');
+  assert.equal(existsSync(cf.ledgerFile), false, '落盘缺省 false → drop 不落账');
+  writeFileSync(f2, '{"speech":{"strangerPrivate":true}}', 'utf8');
+  const cfOpen = { ledgerFile: join(d2, 'open2.jsonl'), ownerId: OWNER, settingsRoot: r2 };
+  createQqInboundHandler(cfOpen, { accountId: SELF, client: null })(rawPrivate('p-file-yes'));
+  assert.equal(readEvents(cfOpen.ledgerFile).length, 1, '落盘显式 true → 放行');
   writeFileSync(f2, '{bad', 'utf8');
   const cb = { ledgerFile: join(d2, 'bad.jsonl'), ownerId: OWNER, settingsRoot: r2 };
   createQqInboundHandler(cb, { accountId: SELF, client: null })(rawPrivate('p-file-bad'));

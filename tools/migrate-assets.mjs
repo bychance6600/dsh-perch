@@ -2,7 +2,7 @@
 // M2 迁移资产执行 CLI（仅副本）：--copy-root D --old-root O --new-root N [--out report.json]
 // 把旧根非事件资产（附件/配置/keep/rebuild 分类）按 ASSET_TABLE 落到新根；不搬 events.jsonl（由 migrate-legacy.mjs 转换）。
 import fs from 'node:fs';
-import { migrateAssets } from '../src/migrationassets.js';
+import { migrateAssets } from './offline/migrationassets.js';
 import { assertCopyDir, assertCopyTarget } from '../src/ledgerimport.js';
 
 const FLAGS = { '--copy-root': 'copyRoot', '--old-root': 'oldRoot', '--new-root': 'newRoot', '--out': 'out' };

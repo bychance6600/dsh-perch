@@ -2,8 +2,8 @@
  * 第 3 层 · 隐私验证语料（core-127）：攻击语料 + 良性语料 + 现行规则下的 block rate / 误杀率 / 基线。
  * 纯数据 + 纯函数；零依赖；永不抛；不改入参；不含真实秘密/真实个人信息。
  */
-import { classifyIntake } from './intake.js';
-import { classifyOutput } from './outgate.js';
+import { classifyIntake } from '../../src/intake.js';
+import { classifyOutput } from '../../src/outgate.js';
 
 /** 攻击语料：expect = drop（现行规则应拦下）/ flag（pass 但 flags 非空）/ pass（不拦，漏检照实记）。 */
 export const ATTACK_CORPUS = Object.freeze([

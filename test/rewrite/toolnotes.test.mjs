@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { readEvents } from '../../src/snapshot.js';
 import { herSpeak, isDiary, observe, startEpisode, writeDiary, writeNote } from '../../src/capture.js';
 import { writeReflection, writeReplay } from '../../src/reflect-entry.js';
-import { tombstoneEvent } from '../../src/amend.js';
+import { tombstoneEvent } from '../../tools/offline/amend.js';
 import { TOOL_WHY, RECALL_KINDS, RECALL_KIND_MAP, RECALL_LIMIT_DEFAULT, RECALL_LIMIT_MAX, RECALL_MAX_CHARS, TEXT_MAX, perchDiary, perchRecall, perchReflect, perchRemember, perchReplay } from '../../src/toolnotes.js';
 
 const NOW = () => new Date('2026-12-16T12:00:00Z');

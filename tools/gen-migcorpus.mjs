@@ -3,7 +3,7 @@
 // 用法：node tools/gen-migcorpus.mjs [--seed N] [--scale N] [--variant clean|missing-fields|bad-lines|truncated-line|truncated-text|duplicate-ids|out-of-order|multilingual|timezone] [--legacy-version 6.2.x] [--out corpus.jsonl]
 // 不给 --out 只打印摘要（含 digest）；给 --out 把 rawText 原样写入该文件（副本目录内自选）。
 import fs from 'node:fs';
-import { generateLegacyCorpus, MIGCORPUS_VERSION } from '../src/migcorpus.js';
+import { generateLegacyCorpus, MIGCORPUS_VERSION } from './offline/migcorpus.js';
 
 const FLAGS = { '--seed': 'seed', '--scale': 'scale', '--variant': 'variant', '--legacy-version': 'legacyVersion', '--out': 'out' };
 const opts = {}; const argv = process.argv.slice(2);

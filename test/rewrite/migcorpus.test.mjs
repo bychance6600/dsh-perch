@@ -8,9 +8,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { generateLegacyCorpus, MIGCORPUS_VERSION, MIGCORPUS_SCALES, MIGCORPUS_VARIANTS, LEGACY_62_MINORS, migrationCoverageCases, formatTsInZone, TZ_ZONES } from '../../src/migcorpus.js';
+import { generateLegacyCorpus, MIGCORPUS_VERSION, MIGCORPUS_SCALES, MIGCORPUS_VARIANTS, LEGACY_62_MINORS, migrationCoverageCases, formatTsInZone, TZ_ZONES } from '../../tools/offline/migcorpus.js';
 import { planLegacyImport, applyLegacyImport, convertLegacyEvent, parseLegacyLedger, LEDGER_CONVERTER_VERSION } from '../../src/ledgerimport.js';
-import { legacyVariantSupport, compatibilityCheck } from '../../src/migcompat.js';
+import { legacyVariantSupport, compatibilityCheck } from '../../tools/offline/migcompat.js';
 import { readEvents } from '../../src/snapshot.js';
 import { openLedger } from '../../src/ledger.js';
 
