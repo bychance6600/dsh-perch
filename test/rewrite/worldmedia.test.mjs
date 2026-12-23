@@ -220,7 +220,7 @@ test('plugin 接线：perch_watch 默认 pull 走 B 站字幕真运行时并入�
   assert.equal(saved.ok, true);
   const net = fakeWatchNet('subtitle');
   const reg = [];
-  apply(mkCtx(reg, null), { settingsRoot: d, ledgerFile: file, capabilities: { web: true, files: true }, budgetOk: true, authorized: true, workspaceRoot: d, fetchImpl: net.fetchImpl });
+  apply(mkCtx(reg, null), { settingsRoot: d, ledgerFile: file, capabilities: { web: true, files: true }, budgetOk: true, authorized: true, workspaceRoot: d, env: { DSH_ROOST_FFMPEG: process.execPath }, fetchImpl: net.fetchImpl });
   const watch = reg.find((x) => x.name === 'perch_watch');
   let r = await watch.execute({ url: `https://www.bilibili.com/video/${BV}`, frames: 3, max_minutes: 1 }, { callId: 'wm-w1' });
   assert.equal(r.ok, true); assert.equal(r.partial, true); assert.ok(r.text.includes('第一句字幕'));
