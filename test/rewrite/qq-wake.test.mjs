@@ -784,9 +784,12 @@ test('真实挂载接线：QQ 入站图片经宿主 attachments.saveImage → �
     },
     createUserMessage: (input) => ({ id: 'um-img-qq', ...input }),
   };
+  // 真实 Cordis 配置不带 fetchImpl：验证入站图片下载会回退到全局 fetch（而不是 no-fetch 静默失败）
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.byteLength) });
+  t.after(() => { globalThis.fetch = realFetch; });
   const cfg = {
     ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-img', ownerId: OWNER, qqBubbleMergeMs: 0,
-    fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.byteLength) }),
     qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
   };
   apply(ctx, cfg);

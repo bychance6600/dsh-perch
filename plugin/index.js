@@ -2868,7 +2868,7 @@ function mount(ctx, config = {}) {
           if (!channel || channel.ok !== true) {
             return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: [], imageIssue: (channel && channel.why) || 'no-image-channel' });
           }
-          const img = await prepareQqImageBlocks({ urls, fetchImpl: runtimeConfig.fetchImpl, saveImage: imageSaverOf(ctx, runtimeConfig) });
+          const img = await prepareQqImageBlocks({ urls, fetchImpl: typeof runtimeConfig.fetchImpl === 'function' ? runtimeConfig.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined), saveImage: imageSaverOf(ctx, runtimeConfig) });
           const blocks = img && Array.isArray(img.blocks) ? img.blocks : [];
           const issue = blocks.length === 0 ? ((img && img.why) || 'image-failed') : ((img.failed > 0 || img.skipped > 0) ? 'partial' : null);
           return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: blocks, imageIssue: issue });
