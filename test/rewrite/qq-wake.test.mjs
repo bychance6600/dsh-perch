@@ -588,6 +588,101 @@ test('真实挂载接线（G04）：QQ 群回合里 perch_sticker 经 hostSend �
     for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
   }
 });
+test('createQqWaker（G05）：自动回发失败退回队列并退避重试，成功只发一次', async () => {
+  const now = 1000; let failing = true; const sent = [];
+  const timers = new Map(); let nextId = 1;
+  const setTimer = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+  const clearTimer = (id) => { timers.delete(id); };
+  const fire = (id) => { const rec = timers.get(id); timers.delete(id); rec.fn(); };
+  const agent = { status: 'idle', followup() {} };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => now, timeoutMs: 60000, retryMs: 100,
+    getSessionId: () => 'her-g05', getAgent: () => agent, createUserMessage: (i) => ({ ...i }),
+    send: async (p) => { sent.push(p); return failing ? { ok: false, why: 'bridge-down' } : { status: 'sent' }; },
+    setTimer, clearTimer,
+  });
+  await w.wakeFromInbound({ records: [rec()] });
+  await w.onAssistantMessage({ sessionId: 'her-g05', body: '失败要退回重试' });
+  const r1 = await w.onTurnEnd({ sessionId: 'her-g05' });
+  assert.equal(r1.ok, false); assert.equal(r1.why, 'bridge-down'); assert.equal(r1.requeued, true);
+  assert.equal(w.pendingCount('her-g05'), 1, '失败后回复仍在 pending，没丢');
+  assert.equal(sent.length, 1);
+  const first = [...timers.entries()].find(([, v]) => v.ms === 100);
+  assert.ok(first, '按 retryMs 安排重试');
+  fire(first[0]);
+  await until(() => sent.length === 2);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(w.pendingCount('her-g05'), 1, '第二次失败仍退回 pending');
+  const second = [...timers.entries()].find(([, v]) => v.ms === 200);
+  assert.ok(second, '连续失败按指数退避到 200ms');
+  failing = false;
+  fire(second[0]);
+  await until(() => sent.length === 3);
+  await until(() => w.pendingCount('her-g05') === 0);
+  assert.equal(sent[2].text, '失败要退回重试');
+  assert.equal(timers.size, 0, '成功后不再挂重试定时器');
+});
+
+test('createQqWaker（G05）：requireInput 下等不到 turn/end，静默超时兜底发回；正常 turn/end 取消兜底', async () => {
+  const now = 1000; const timers = new Map(); let nextId = 1;
+  const setTimer = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+  const clearTimer = (id) => { timers.delete(id); };
+  const fire = (id) => { const rec = timers.get(id); timers.delete(id); rec.fn(); };
+  const followups = [], sent = [];
+  const agent = { status: 'idle', followup: (m) => followups.push(m) };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => now, timeoutMs: 60000, fallbackMs: 100, retryMs: 50, requireInput: true,
+    getSessionId: () => 'her-g05f', getAgent: () => agent, createUserMessage: (i) => ({ ...i }),
+    send: async (p) => { sent.push(p); return { status: 'sent' }; }, setTimer, clearTimer,
+  });
+  await w.wakeFromInbound({ records: [rec()] });
+  const f = followups[0];
+  w.onTurnStart({ sessionId: 'her-g05f', event: { seq: 0, data: { turn: 1 } } });
+  w.onUserMessage({ sessionId: 'her-g05f', event: { seq: 1, data: { ...f } } });
+  await w.onAssistantMessage({ sessionId: 'her-g05f', body: '没有结束事件也要发回', event: { seq: 2, data: { turn: 1 } } });
+  assert.equal(sent.length, 0);
+  const fb = [...timers.entries()].find(([, v]) => v.ms === 100);
+  assert.ok(fb, '安排 fallbackMs 静默兜底定时器');
+  fire(fb[0]);
+  await until(() => sent.length === 1);
+  assert.equal(sent[0].text, '没有结束事件也要发回');
+  assert.deepEqual(sent[0].audience, { kind: 'owner', id: null });
+
+  await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:next2' })] });
+  const f2 = followups[1];
+  w.onTurnStart({ sessionId: 'her-g05f', event: { seq: 3, data: { turn: 2 } } });
+  w.onUserMessage({ sessionId: 'her-g05f', event: { seq: 4, data: { ...f2 } } });
+  await w.onAssistantMessage({ sessionId: 'her-g05f', body: '正常结束', event: { seq: 5, data: { turn: 2 } } });
+  assert.ok([...timers.values()].some((v) => v.ms === 100), '正常轮也会先挂兜底');
+  await w.onTurnEnd({ sessionId: 'her-g05f', event: { seq: 6, data: { turn: 2 } } });
+  assert.equal(sent.length, 2); assert.equal(sent[1].text, '正常结束');
+  assert.equal([...timers.values()].some((v) => v.ms === 100), false, 'turn/end 后兜底定时器已清');
+});
+
+test('createQqWaker（G05）：followup 被拒时这条输入退回 queued，稍后重递不丢', async () => {
+  const timers = new Map(); let nextId = 1;
+  const setTimer = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+  const clearTimer = (id) => { timers.delete(id); };
+  const fire = (id) => { const rec = timers.get(id); timers.delete(id); rec.fn(); };
+  const followups = []; let rejectNext = true;
+  const agent = { status: 'idle', followup: (m) => { if (rejectNext) { rejectNext = false; return Promise.reject(new Error('no')); } followups.push(m); } };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => 1000, timeoutMs: 60000, retryMs: 20,
+    getSessionId: () => 'her-g05r', getAgent: () => agent, createUserMessage: (i) => ({ ...i }),
+    send: async () => ({ status: 'sent' }), setTimer, clearTimer,
+  });
+  const r = await w.wakeFromInbound({ records: [rec()] });
+  assert.equal(r.ok, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(w.queueCount('her-g05r'), 1, '被拒后输入退回 queued');
+  const timer = [...timers.entries()].find(([, v]) => v.ms === 20);
+  assert.ok(timer, '安排稍后重递');
+  fire(timer[0]);
+  await until(() => followups.length === 1);
+  assert.equal(w.queueCount('her-g05r'), 0);
+  assert.ok(followups[0].content[0].text.includes('你好'));
+});
+
 test('真实回合关联：A 沉默退出，B 排队换房；无关输出、旧轮和重放都不拿走 B 的回复', async () => {
   let sid = 'old';
   const followups = [], sent = [];
