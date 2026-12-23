@@ -120,7 +120,9 @@ function normSeenKey(entry) {
     const u = canonicalUrl(entry); return typeof u === 'string' ? 'u:' + u : entry;
   } catch { return null; }
 }
-/** 按规范化 url 或 id 去重（见过/本批重复丢）；seenIds 数组/Set → 保序去重新数组。 */
+/** 已看列表上限（look-state.json 持久化只留最近这么多条，防止无限膨胀）。 */
+export const LOOK_SEEN_MAX = 500;
+/** 按规范化 url 或 id 去重（见过/本批重复丢）；seenIds 数组/Set → 保序去重新数组（最多最近 LOOK_SEEN_MAX 条）。 */
 export function dedupeSeen(items, seenIds) {
   try {
     if (!Array.isArray(items)) return { items: [], seenIds: [] };
@@ -134,7 +136,7 @@ export function dedupeSeen(items, seenIds) {
       const k = itemKey(it); if (k !== null) { if (seen.has(k)) continue; add(k); }
       out.push(it);
     }
-    return { items: out, seenIds: keys };
+    return { items: out, seenIds: keys.slice(-LOOK_SEEN_MAX) };
   } catch { return { items: [], seenIds: [] }; }
 }
 /** 素材归一：{id, source, url, title, author, durationSec, desc(截 200), cover, extra?}；坏条目 → null。 */

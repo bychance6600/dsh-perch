@@ -35,7 +35,7 @@ import { buildWakeContextInput, buildSituationText, buildWorldSituation } from '
 import { createWakeRuntime, createFallbackUserMessage, deliverOwnTurnMessage, TICK_INTERVAL_MS } from '../src/wakeruntime.js';
 import { buildOwnTurnContent } from '../src/ownturn.js';
 import { buildLookEvents, ingestLookSeen } from '../src/lookintake.js';
-import { filterRoamItems, normalizeItem, dedupeSeen, windowAllowsAt } from '../src/sourcepolicy.js';
+import { filterRoamItems, normalizeItem, dedupeSeen, windowAllowsAt, LOOK_SEEN_MAX } from '../src/sourcepolicy.js';
 import { speechOutcomeOfDelivery } from '../src/adaptercontract.js';
 import { readerForRequest, toolScopesForConversation } from '../src/hostaccess.js';
 import { getSettingsSchema, readSettings } from '../src/settingsschema.js';
@@ -84,7 +84,7 @@ import { L2_REST_SECTIONS } from '../src/l2restpresent.js';
 import { L2_WIRE_SECTIONS } from '../src/l2wirepresent.js';
 import { filterVisible } from '../src/visibility.js';
 import { queryPeriodFromConfig } from '../src/queryperiod.js';
-import { worldSettingsOf, dayAtOffset } from '../src/worldsettings.js';
+import { worldSettingsOf, dayAtOffset, worldDataRootOf } from '../src/worldsettings.js';
 import { createWorldAutoCollector } from '../src/worldauto.js';
 import { createWorldLook } from '../src/worldlook.js';
 import { createWorldHear, createWorldPull } from '../src/worldmedia.js';
@@ -1260,8 +1260,8 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   const speechPolicy = explicitPolicy !== null ? { ...settingsSpeech, ...explicitPolicy } : (Object.keys(settingsSpeech).length > 0 ? settingsSpeech : undefined);
   const explicitGroupPolicy = plainObj(c.groupPolicy) ? c.groupPolicy : null;
   const groupPolicy = explicitGroupPolicy !== null ? { ...settingsSpeech, ...explicitGroupPolicy } : (Object.keys(settingsSpeech).length > 0 ? settingsSpeech : undefined);
-  // 看世界设置：真实安装读 <settingsRoot>/config.json 的 world 组（每次调用现读 → 保存后下一次调用生效；坏文件 fail-closed）。
-  // 无 settingsRoot / settings.world 时保持旧口径：只有显式 c.worldEnabled === false 才关总闸，配额/时段/黑名单沿用调用方注入。
+  // 看世界设置：真实安装读数据根（settingsRoot → root → ledgerFile 所在目录）config.json 的 world 组（每次调用现读 → 保存后下一次调用生效；坏文件 fail-closed）。
+  // 无 settingsRoot / settings.world 且推断根里没有 config.json 时保持旧口径：只有显式 c.worldEnabled === false 才关总闸，配额/时段/黑名单沿用调用方注入。
   let world;
   try { world = worldSettingsOf(c); } catch { world = { ok: false, source: 'file', worldEnabled: false, lookQuota: 0, lookWindow: undefined, lookBlacklist: { keywords: [], uploaders: [] }, lookDayLocal: false }; }
   const worldFromSettings = world.source === 'file' || world.source === 'memory';
@@ -1447,33 +1447,45 @@ function rememberContextRefs(name, result, exec, refsMemo) {
 /** 看世界配额/已见状态的落盘文件：数据根下的 look-state.json（优先 settingsRoot → root → ledgerFile 所在根）。 */
 function lookRootOf(config) {
   try {
-    const c = config && typeof config === 'object' ? config : {};
-    if (typeof c.settingsRoot === 'string' && c.settingsRoot.trim() !== '') return path.resolve(c.settingsRoot);
-    if (typeof c.root === 'string' && c.root.trim() !== '') return path.resolve(c.root);
-    if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') {
-      const dir = path.dirname(path.resolve(c.ledgerFile));
-      return path.basename(dir) === 'ledger' ? path.dirname(dir) : dir;
-    }
-  } catch { /* 忽略 */ }
-  return null;
+    const root = worldDataRootOf(config);
+    return root === null ? null : path.resolve(root);
+  } catch { return null; }
 }
 function lookStateFileOf(config) {
   const root = lookRootOf(config);
   return root === null ? null : path.join(root, 'look-state.json');
 }
+function normalizeLookSeen(v) {
+  const out = [], seen = new Set();
+  try {
+    if (!Array.isArray(v)) return out;
+    for (const e of v) { if (typeof e === 'string' && e !== '' && !seen.has(e)) { seen.add(e); out.push(e); } }
+  } catch { /* 忽略 */ }
+  return out.slice(-LOOK_SEEN_MAX);
+}
+/** 读 look-state.json：新格式 {state, seen}；旧格式（裸配额状态 {day,used,...}）兼容按 seen=[] 处理；坏文件忽略。 */
 function readLookStateFile(file) {
   try {
     if (typeof file !== 'string' || file === '') return undefined;
     const o = JSON.parse(readFileSync(file, 'utf8'));
-    return o !== null && typeof o === 'object' && !Array.isArray(o) ? o : undefined;
+    if (o === null || typeof o !== 'object' || Array.isArray(o)) return undefined;
+    if (Array.isArray(o.seen) || (o.state !== null && typeof o.state === 'object' && !Array.isArray(o.state))) {
+      return { state: o.state !== null && typeof o.state === 'object' && !Array.isArray(o.state) ? o.state : undefined, seen: normalizeLookSeen(o.seen) };
+    }
+    return { state: o, seen: [] };
   } catch { return undefined; }
 }
-function saveLookStateFile(file, state) {
+/** 写 look-state.json（原子 0600）：state 与 seen 一起落盘；state 缺失时仅保存 seen（自动看世界先推进已见、配额稍后结算）。 */
+function saveLookStateFile(file, state, seen) {
   try {
-    if (typeof file !== 'string' || file === '' || state === null || typeof state !== 'object' || Array.isArray(state)) return;
+    if (typeof file !== 'string' || file === '') return;
+    const stateOk = state !== null && typeof state === 'object' && !Array.isArray(state);
+    const seenList = normalizeLookSeen(seen);
+    if (!stateOk && seenList.length === 0 && !Array.isArray(seen)) return;
+    const payload = stateOk ? { state, seen: seenList } : { seen: seenList };
     mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
     renameSync(tmp, file);
   } catch { try { if (typeof file === 'string' && file !== '') unlinkSync(`${file}.tmp-${process.pid}`); } catch { /* 忽略 */ } }
 }
@@ -1511,8 +1523,10 @@ async function runPerchTool(name, args, exec, config, qqState, lookMemo, refsMem
       case 'perch_look': {
         const r = await perchLook(args, deps);
         if (lookMemo && r && typeof r === 'object') {
-          if (r.state && typeof r.state === 'object') { lookMemo.state = r.state; saveLookStateFile(lookMemo.stateFile, r.state); }
-          if (Array.isArray(r.seenIds)) lookMemo.seen = r.seenIds;
+          let dirty = false;
+          if (r.state && typeof r.state === 'object') { lookMemo.state = r.state; dirty = true; }
+          if (Array.isArray(r.seenIds)) { lookMemo.seen = normalizeLookSeen(r.seenIds); dirty = true; }
+          if (dirty) saveLookStateFile(lookMemo.stateFile, lookMemo.state, lookMemo.seen);
         }
         try {
           const c = config || {};
@@ -2544,8 +2558,10 @@ function mount(ctx, config = {}) {
   // 真机 rc.4 两者都没有时用 hostCreateUserMessageOf 的宿主同形冻结消息兜底。清理并进既有 bootstrap effect 的 disposer（不新增 effect）。
   // 看世界共享内存态（配额/已见）：perch_look 工具与背景自主 collectWorld 共用同一份；配额由 wakeruntime 的 settleWorldScreen 统一 +1 后落回这里。
   const lookStateFile = lookStateFileOf(config);
-  const initialLookState = config?.lookState !== undefined ? config.lookState : readLookStateFile(lookStateFile);
-  const lookMemo = { state: initialLookState, seen: Array.isArray(config?.lookSeen) ? [...config.lookSeen] : [], stateFile: lookStateFile };
+  const persistedLook = readLookStateFile(lookStateFile);
+  const initialLookState = config?.lookState !== undefined ? config.lookState : persistedLook?.state;
+  const initialLookSeen = Array.isArray(config?.lookSeen) ? normalizeLookSeen(config.lookSeen) : (persistedLook?.seen ?? []);
+  const lookMemo = { state: initialLookState, seen: initialLookSeen, stateFile: lookStateFile };
   let worldPushInFlight = false;
   const worldPushMemo = { bilibili: { sig: '', offset: 0 }, douyin: { sig: '', offset: 0 } };
   let wake = null, wakeTimer = null;
@@ -2588,9 +2604,10 @@ function mount(ctx, config = {}) {
         collectWorld: createWorldAutoCollector({
           config: wakeCfg, lookMemo,
           look: capabilitiesOf(wakeCfg).web !== true ? (async () => ({ ok: false, why: 'capability-off' })) : (typeof wakeCfg.look === 'function' ? wakeCfg.look : (() => { try { return defaultWorldLookOf(wakeCfg); } catch { return async () => ({ ok: false, why: 'not-configured' }); } })()),
+          saveSeen: (seen) => { lookMemo.seen = normalizeLookSeen(seen); saveLookStateFile(lookStateFile, lookMemo.state, lookMemo.seen); },
         }),
         worldState: () => lookMemo.state,
-        saveWorldState: (s) => { lookMemo.state = s; saveLookStateFile(lookStateFile, s); },
+        saveWorldState: (s) => { lookMemo.state = s; saveLookStateFile(lookStateFile, s, lookMemo.seen); },
         // 叫醒上下文与处境：从账本现算未结束的意愿/兴趣/计划与还没合上的问题；处境只念选中条目的原文与编号，不造话题。
         context: async ({ events, nowMs }) => buildWakeContextInput({ events, nowMs }),
         situation: async ({ selected, world }) => {

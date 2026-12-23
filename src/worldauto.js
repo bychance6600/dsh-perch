@@ -56,6 +56,7 @@ export function createWorldAutoCollector(opts = {}) {
       });
       if (!ing || ing.ok !== true) return fail; // 入账失败：不当作成功、不扣配额、不推进已见
       lookMemo.seen = Array.isArray(r.seenIds) ? r.seenIds : lookMemo.seen;
+      try { if (typeof o.saveSeen === 'function') o.saveSeen(lookMemo.seen); } catch { /* 已见落盘失败不当作采集失败 */ }
       return { screenOk: true, partial: false, allOk: true, dailyQuota: w.lookQuota, items: r.items.length, source: r.source, what: r.what, eventId: ing.event.id };
     } catch { return { screenOk: false, partial: false, allOk: false, dailyQuota: 0 }; }
   };
