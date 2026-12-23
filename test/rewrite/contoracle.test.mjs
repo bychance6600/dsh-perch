@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { planLegacyImport, parseLegacyLedger, legacyVisibleToOwner } from '../../src/ledgerimport.js';
-import { buildEvaluations, evaluateContinuity, buildMigratedEvents, materializeLedger } from '../../src/migrateeval.js';
-import { pairedContinuity } from '../../src/pairedci.js';
+import { buildEvaluations, evaluateContinuity, buildMigratedEvents, materializeLedger } from '../../tools/offline/migrateeval.js';
+import { pairedContinuity } from '../../tools/offline/pairedci.js';
 import { evaluateMigrationGate } from '../../src/migrationgate.js';
 import { runContinuityOracle, resolveOldRecallFile } from '../../tools/migrate-calibrate-owner231.mjs';
 

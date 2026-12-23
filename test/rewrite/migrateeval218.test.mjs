@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { buildRetrievalSet, evaluateRetrieval, evaluateSelfRelation, evaluateContinuity, buildEvaluations, buildMigratedEvents, materializeLedger, EVAL_VERSION } from '../../src/migrateeval.js';
+import { buildRetrievalSet, evaluateRetrieval, evaluateSelfRelation, evaluateContinuity, buildEvaluations, buildMigratedEvents, materializeLedger, EVAL_VERSION } from '../../tools/offline/migrateeval.js';
 import { evaluateMigrationGate } from '../../src/migrationgate.js';
 const OLDS = [
   { id: 'ev_u1', v: 1, ts: '2026-11-01T01:00:00.000Z', type: 'utterance', source: 'system', text: '今天的风很轻，我想坐在窗边看一会儿云。', refs: [] },

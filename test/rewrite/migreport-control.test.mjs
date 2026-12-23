@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { rolloutBucket } from '../../src/migcontrol.js';
+import { rolloutBucket } from '../../tools/offline/migcontrol.js';
 
 const cli = fileURLToPath(new URL('../../tools/migrate-report.mjs', import.meta.url));
 const report = (over = {}) => ({ pluginVersion: '0.7.0', ledgerFormatVersion: 'v1', converterVersion: 'legacy-6.2-to-v1:1', osFamily: 'win32', osMajor: 11, phase: 'committed', errorCode: 'MIG-OK', eventCount: 120, durationMs: 2100, checks: { data: true }, rollbackOk: true, ...over });

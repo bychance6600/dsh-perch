@@ -1,8 +1,8 @@
 // M7 · 盲测生成器 + 评分器测试。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateBlindSet, synthWorld, BLINDGEN_VERSION, BLIND_GROUPS } from '../../src/blindgen.js';
-import { clopperPearsonUpper, scoreItem, scoreBlindSet } from '../../src/blindscore.js';
+import { generateBlindSet, synthWorld, BLINDGEN_VERSION, BLIND_GROUPS } from '../../tools/offline/blindgen.js';
+import { clopperPearsonUpper, scoreItem, scoreBlindSet } from '../../tools/offline/blindscore.js';
 import { search } from '../../src/search.js';
 
 test('合成语料：21 条事件、覆盖 10 组所需元素', () => {

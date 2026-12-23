@@ -6,7 +6,7 @@
 import { join as pathJoin, dirname as pathDirname, relative as pathRelative, resolve as pathResolve, isAbsolute as pathIsAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { assertCopyDir, assertCopyTarget } from './ledgerimport.js';
+import { assertCopyDir, assertCopyTarget } from '../../src/ledgerimport.js';
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isStr = (v) => typeof v === 'string';
 const isNonEmpty = (v) => typeof v === 'string' && v.trim() !== '';

@@ -6,12 +6,12 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { planLegacyImport, parseLegacyLedger } from '../src/ledgerimport.js';
-import { reconcileSemantics } from '../src/normative.js';
-import { buildEvaluations } from '../src/migrateeval.js';
+import { reconcileSemantics } from './offline/normative.js';
+import { buildEvaluations } from './offline/migrateeval.js';
 import { buildInheritedView } from '../src/inheritedview.js';
-import { buildMigrationProbes } from '../src/migprobes.js';
+import { buildMigrationProbes } from './offline/migprobes.js';
 import { search } from '../src/search.js';
-import { scoreBlindSet } from '../src/blindscore.js';
+import { scoreBlindSet } from './offline/blindscore.js';
 
 function usage(msg) { console.error(msg || 'usage: node tools/verify-copy.mjs <events.jsonl> [--waive-lines 763] [--inherited DIR] [--out DIR]'); process.exit(2); }
 const argv = process.argv.slice(2);

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { makeCalibrationPlan, judgeCalibration, bodyKeyOf, commonEvents, comparePrefixOutputs, ablationReport, DEFAULT_CRITERIA } from '../../src/calibration.js';
+import { makeCalibrationPlan, judgeCalibration, bodyKeyOf, commonEvents, comparePrefixOutputs, ablationReport, DEFAULT_CRITERIA } from '../../tools/offline/calibration.js';
 
 const mig = (id, text, extra = {}) => ({ id, type: 'utterance', ts: '2026-11-02T13:00:00.115Z', body: text, refs: [], tags: ['old-account'], source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null }, action: 'say', ...extra });
 

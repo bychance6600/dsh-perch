@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { historyQueries, diffQueries } from '../../src/migratediff.js';
+import { historyQueries, diffQueries } from '../../tools/offline/migratediff.js';
 import { applyLegacyImport } from '../../src/ledgerimport.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));

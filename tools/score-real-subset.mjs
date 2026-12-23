@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { planLegacyImport } from '../src/ledgerimport.js';
 import { search } from '../src/search.js';
-import { scoreBlindSet } from '../src/blindscore.js';
+import { scoreBlindSet } from './offline/blindscore.js';
 
 for (const [name, ledger, candidates, waive] of [
   ['云雀', 'D:/perch/integration/2026-12-16/yunque-copy/events.jsonl', 'D:/perch/integration/2026-12-16/yunque-blind/real-subset-candidates.json', [763]],
