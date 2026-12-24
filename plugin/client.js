@@ -51,6 +51,7 @@ window.__ModuleLoader__.load({
       '@keyframes perch-float{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-8px) rotate(3deg)}}' +
       '@media (max-width:600px){.perch-app{padding:16px 14px;line-height:1.7;overflow-x:hidden} .perch-app .perch-hero{grid-template-columns:minmax(0,1fr);gap:12px} .perch-app .perch-title{font-size:24px} .perch-app .perch-nav{gap:6px;margin:6px 0} .perch-app .perch-btn{margin-top:4px;padding:7px 16px} .perch-app .perch-art{max-width:100%} .perch-app .perch-art-feather{display:none} .perch-app .perch-art-window{width:22%} .perch-app .perch-btn,.perch-app .perch-entry,.perch-app .perch-cat-item,.perch-app .perch-graph-item{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere} .perch-app .perch-star{height:min(52vh,400px);min-height:220px} .perch-app .perch-rel-side{flex-basis:100%}}' +
       '.perch-app .perch-set-group{margin:14px 0;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-set-h{font-size:18px;margin:0 0 8px;font-weight:500;color:#FFDA9E} .perch-app .perch-set-field{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0} .perch-app .perch-set-label{min-width:150px;color:#C1D6E1;font-size:13px} .perch-app .perch-set-in{font:inherit;flex:1 1 180px;min-width:0;max-width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid rgba(255,218,158,.35);border-radius:8px;background:#081729;color:#FFF3DC} .perch-app .perch-set-ro{margin:4px 0;color:#C1D6E1;font-size:13px;overflow-wrap:anywhere} .perch-app .perch-set-ok{color:#BCE6DD;font-size:13px} .perch-app .perch-set-item{margin:10px 0;padding:10px 12px;border-left:2px solid #FFDA9E;background:rgba(255,218,158,.06);border-radius:8px;overflow-wrap:anywhere} .perch-app .perch-set-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-set-link{color:#FFDA9E} .perch-app .perch-set-qr{display:block;width:220px;height:220px;margin:8px 0;padding:8px;background:#fff;border-radius:8px} .perch-app .perch-set-review{margin:10px 0;padding-top:10px;border-top:1px solid rgba(255,218,158,.2)} .perch-app .perch-set-review-status{color:#BCE6DD}' +
+      ' .perch-app .perch-set-tools{margin:12px 0;padding:10px 12px;border:1px solid rgba(255,218,158,.25);border-radius:10px} .perch-app .perch-set-tools-h{font-size:15px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-set-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0} .perch-app .perch-set-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 10px;border:1px solid rgba(255,218,158,.35);border-radius:14px;background:rgba(255,218,158,.08);color:#FFF3DC;font-size:13px;overflow-wrap:anywhere} .perch-app .perch-set-chip-x{font:inherit;line-height:1;padding:3px 6px;border:0;border-radius:10px;background:rgba(255,218,158,.18);color:#FFDA9E;cursor:pointer} .perch-app .perch-set-tool-list{max-height:220px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:4px 10px;padding:6px 8px;border:1px solid rgba(255,218,158,.18);border-radius:8px;background:#081729} .perch-app .perch-set-tool-row{margin:0;font-size:13px;overflow-wrap:anywhere} .perch-app .perch-set-tool-row label{display:flex;align-items:center;gap:6px;cursor:pointer;padding:4px 2px} .perch-app .perch-set-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0} .perch-app .perch-set-toolbar .perch-set-in{flex:1 1 180px} .perch-app .perch-set-pager{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0;color:#C1D6E1;font-size:13px;flex-wrap:wrap} .perch-app .perch-set-pager .perch-btn{margin-top:0;padding:5px 14px} .perch-app .perch-set-stickers{max-height:360px;overflow:auto;padding-right:2px}' +
       '@media (max-width:600px){.perch-app .perch-set-label{min-width:0;flex-basis:100%} .perch-app .perch-set-in{flex-basis:100%}}' +
       ' .perch-app .perch-notes-sec{margin:14px 0} .perch-app .perch-notes-h{font-size:18px;margin:0 0 6px;font-weight:500;color:#FFDA9E} .perch-app .perch-notes-list{list-style:none;padding:0;margin:8px 0} .perch-app .perch-notes-item{margin:0 0 12px;padding:12px 14px;border:1px solid rgba(255,218,158,.35);border-radius:10px} .perch-app .perch-notes-ts{color:#C1D6E1;font-size:12px;margin:0 0 4px} .perch-app .perch-notes-body{margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-notes-src{color:#C1D6E1;font-size:12px;margin:4px 0;white-space:pre-wrap;word-break:break-word} .perch-app .perch-notes-act{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}' +
       '@media (max-width:600px){.perch-app .perch-notes-item{padding:10px 12px} .perch-app .perch-notes-act .perch-btn{flex:1 1 auto;margin-top:0}}' +
@@ -1622,12 +1623,13 @@ window.__ModuleLoader__.load({
     const SET_FAIL = '没读出来，稍后再试', SET_HL = { ok: '正常', warn: '注意', fail: '异常', unknown: '未知' }, SET_RCH = ['qq', 'bilibili', 'douyin'];
     const SET_WHY = { 'fixed-field': '固定项不能改', 'read-only': '只读项不能改', invalid: '格式或范围不对', 'unknown-field': '不认识的设置项' };
     const SET_QQ = [['connected', '已连接'], ['bridge', '桥'], ['accountOnline', '账号在线'], ['identityMatch', '身份匹配'], ['canSend', '可发送']];
+    const STK_PAGE = 8, TOOL_PAGE = 8;
     function setText(v) {
       if (v === true) return '开'; if (v === false) return '关'; if (Array.isArray(v)) return v.join('，') || '—';
       if (v && typeof v === 'object') { const ks = Object.keys(v); return ks.length ? ks.map((k) => k + ':' + v[k]).join('，') : '—'; }
       return v === null || v === undefined || v === '' ? '—' : String(v);
     }
-    function setInit(v, type) { if (type === 'stringList') return (Array.isArray(v) ? v : []).join('\n'); if (type === 'map') return v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).map((k) => k + ':' + v[k]).join('\n') : ''; return v === null || v === undefined ? '' : String(v); }
+    function setInit(v, type) { if (type === 'stringList' || type === 'toolList') return (Array.isArray(v) ? v : []).join('\n'); if (type === 'map') return v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).map((k) => k + ':' + v[k]).join('\n') : ''; return v === null || v === undefined ? '' : String(v); }
     function setFormOf(schema, settings, only) {
       const out = {};
       for (const g of (schema && Array.isArray(schema.groups) ? schema.groups : [])) for (const f of (g && !(only && g.id !== only) && Array.isArray(g.fields) ? g.fields : [])) {
@@ -1643,7 +1645,7 @@ window.__ModuleLoader__.load({
       if (f.type === 'bool') return v === true;
       const s = v === null || v === undefined ? '' : String(v);
       if (f.type === 'int') { const n = Number(s); return s.trim() !== '' && Number.isFinite(n) ? n : s; }
-      if (f.type === 'stringList') return s.split(/[\n,，]/).map((x) => x.trim()).filter((x) => x !== '');
+      if (f.type === 'stringList' || f.type === 'toolList') return s.split(/[\n,，]/).map((x) => x.trim()).filter((x) => x !== '');
       if (f.type === 'map') { const o = {}; for (const line of s.split('\n')) { const t = line.trim(); if (!t) continue; const i = t.indexOf(':'); const k = (i < 0 ? t : t.slice(0, i)).trim(); if (k !== '') o[k] = (i < 0 ? '' : t.slice(i + 1)).trim(); } return o; }
       return s;
     }
@@ -1709,6 +1711,7 @@ window.__ModuleLoader__.load({
     function SettingsView(props) {
       const alive = useRef(true), seq = useRef(0), assetTimer = useRef(null), assetPolls = useRef(0), lcTimer = useRef(null), lcPolls = useRef(0), reviewTimer = useRef(null), reviewPolls = useRef(0), loginTimer = useRef(null), loginPolls = useRef(0);
       const [st, setSt] = useState({ busy: true }), [form, setForm] = useState({}), [sec, setSec] = useState({}), [imp, setImp] = useState({ scope: 'owner' }), [saving, setSaving] = useState('');
+      const [stkQ, setStkQ] = useState(''), [stkPage, setStkPage] = useState(0), [toolQ, setToolQ] = useState(''), [toolPage, setToolPage] = useState(0), [toolInput, setToolInput] = useState(''), [toolMsg, setToolMsg] = useState('');
       const put = (k, v) => setSec((s) => Object.assign({}, s, { [k]: v }));
       const patch = (k, p) => setSec((s) => Object.assign({}, s, { [k]: Object.assign({}, s[k] && typeof s[k] === 'object' ? s[k] : {}, p) }));
       const note = (t) => h('p', { className: 'perch-note' }, t), fail = () => h('p', { className: 'perch-note perch-error', role: 'alert' }, SET_FAIL);
@@ -2047,7 +2050,7 @@ window.__ModuleLoader__.load({
           if (!alive.current || seq.current !== mine) return;
           if (deniedOf(d)) { denySt(); return; }
           if (!d || d.ok !== true || !d.schema || !Array.isArray(d.schema.groups)) { setSt({ busy: false, fail: true }); return; }
-          setSt({ busy: false, schema: d.schema, settings: d.settings && typeof d.settings === 'object' ? d.settings : {}, hasToken: d.hasAccessToken === true });
+          setSt({ busy: false, schema: d.schema, settings: d.settings && typeof d.settings === 'object' ? d.settings : {}, hasToken: d.hasAccessToken === true, toolCandidates: Array.isArray(d.toolCandidates) ? d.toolCandidates.filter((x) => typeof x === 'string' && x !== '') : [] });
           setForm(setFormOf(d.schema, d.settings || {}));
         });
         loadLogin(); ld('/perch/api/qq-status', 'qq', (d) => d.status && typeof d.status === 'object' ? { status: d.status } : { fail: true });
@@ -2083,12 +2086,25 @@ window.__ModuleLoader__.load({
         if (!sk) body = note('正在读表情库…');
         else if (sk.fail) body = fail();
         else {
-          const rules = sk.rules || {}, rows = [];
+          const rules = sk.rules || {}, raw = [];
           for (const it of (Array.isArray(sk.items) ? sk.items : [])) {
             if (!it || typeof it.id !== 'string' || it.id === '') continue;
-            rows.push(h('li', { key: it.id, className: 'perch-set-item perch-set-sticker' }, h('span', { className: 'perch-set-name' }, typeof it.label === 'string' && it.label !== '' ? it.label : '未命名'), h('p', { className: 'perch-note' }, (typeof it.caption === 'string' ? it.caption : '') + ' ｜ 可见性：' + String(it.visibility || '—') + ' ｜ 用过 ' + String(typeof it.usedCount === 'number' ? it.usedCount : 0) + ' 次'), h('button', { type: 'button', className: 'perch-btn perch-set-del', onClick: () => stickerDel(it.id) }, '删除')));
+            raw.push(it);
           }
-          body = h('div', null, note('规则：上限 ' + String(rules.limit != null ? rules.limit : '—') + ' 个；' + String(rules.idleDays != null ? rules.idleDays : '—') + ' 天未用淘汰'), rows.length > 0 ? h('ul', { className: 'perch-set-list' }, rows) : note('还没有表情'));
+          const q = stkQ.trim().toLowerCase();
+          const matched = q === '' ? raw : raw.filter((it) => [it.label, it.caption, it.visibility, it.id].some((v) => typeof v === 'string' && v.toLowerCase().includes(q)));
+          const pages = Math.max(1, Math.ceil(matched.length / STK_PAGE));
+          const page = Math.min(Math.max(0, stkPage), pages - 1);
+          const rows = matched.slice(page * STK_PAGE, (page + 1) * STK_PAGE).map((it) =>
+            h('li', { key: it.id, className: 'perch-set-item perch-set-sticker' }, h('span', { className: 'perch-set-name' }, typeof it.label === 'string' && it.label !== '' ? it.label : '未命名'), h('p', { className: 'perch-note' }, (typeof it.caption === 'string' ? it.caption : '') + ' ｜ 可见性：' + String(it.visibility || '—') + ' ｜ 用过 ' + String(typeof it.usedCount === 'number' ? it.usedCount : 0) + ' 次'), h('button', { type: 'button', className: 'perch-btn perch-set-del', onClick: () => stickerDel(it.id) }, '删除')));
+          const toolbar = h('div', { className: 'perch-set-toolbar' },
+            h('input', { type: 'search', name: 'stickers.search', className: 'perch-set-in', value: stkQ, placeholder: '搜索标签、说明或可见性', 'aria-label': '搜索表情', onChange: (e) => { setStkQ(e && e.target ? e.target.value : ''); setStkPage(0); } }),
+            h('span', { className: 'perch-set-ro' }, q === '' ? '共 ' + raw.length + ' 个' : '找到 ' + matched.length + ' / ' + raw.length + ' 个'));
+          const pager = pages > 1 ? h('div', { className: 'perch-set-pager' },
+            h('button', { type: 'button', className: 'perch-btn perch-set-stk-prev', disabled: page <= 0, onClick: () => setStkPage(Math.max(0, page - 1)) }, '上一页'),
+            h('span', null, '第 ' + (page + 1) + ' / ' + pages + ' 页'),
+            h('button', { type: 'button', className: 'perch-btn perch-set-stk-next', disabled: page >= pages - 1, onClick: () => setStkPage(Math.min(pages - 1, page + 1)) }, '下一页')) : null;
+          body = h('div', null, note('规则：上限 ' + String(rules.limit != null ? rules.limit : '—') + ' 个；' + String(rules.idleDays != null ? rules.idleDays : '—') + ' 天未用淘汰'), raw.length === 0 ? note('还没有表情') : h('div', null, toolbar, matched.length === 0 ? note('没有匹配的表情') : h('ul', { className: 'perch-set-list perch-set-stickers' }, rows), pager));
         }
         const inp = (k, hint) => h('input', { type: 'text', name: 'stickers.' + k, className: 'perch-set-in', value: typeof imp[k] === 'string' ? imp[k] : '', placeholder: hint, onChange: (e) => setImp((x) => Object.assign({}, x, { [k]: e && e.target ? e.target.value : '' })) });
         const fld = (label, node) => h('label', { className: 'perch-set-field' }, h('span', { className: 'perch-set-label' }, label), node);
@@ -2099,6 +2115,48 @@ window.__ModuleLoader__.load({
             fld('标签', inp('label', '可选')), fld('说明', inp('caption', '可选')),
             h('button', { type: 'button', className: 'perch-btn perch-set-import-btn', disabled: imp.busy === true, onClick: stickerImport }, imp.busy === true ? '正在导入…' : '导入'),
             imp.msg ? h('p', { className: 'perch-note' }, imp.msg) : null));
+      }
+      function extraToolsBlock() {
+        const key = 'other.extraTools';
+        const raw = typeof form[key] === 'string' ? form[key] : '';
+        const sel = raw.split('\n').map((x) => x.trim()).filter((x) => x !== '');
+        const setSel = (list) => { change(key, list.join('\n')); setToolMsg(''); };
+        const cands = [];
+        for (const n of (Array.isArray(st.toolCandidates) ? st.toolCandidates : [])) {
+          if (typeof n === 'string' && n !== '' && !cands.includes(n)) cands.push(n);
+        }
+        const q = toolQ.trim().toLowerCase();
+        const matched = q === '' ? cands : cands.filter((n) => n.toLowerCase().includes(q));
+        const pages = Math.max(1, Math.ceil(matched.length / TOOL_PAGE));
+        const page = Math.min(Math.max(0, toolPage), pages - 1);
+        const slice = matched.slice(page * TOOL_PAGE, (page + 1) * TOOL_PAGE);
+        const toggle = (name) => { const i = sel.indexOf(name); setSel(i >= 0 ? sel.filter((x) => x !== name) : [...sel, name]); };
+        const addManual = () => {
+          const v = toolInput.trim();
+          if (v === '') return;
+          if (!/^[A-Za-z_][A-Za-z0-9_.:-]{0,79}$/.test(v)) { setToolMsg('工具名格式不对：只能用字母、数字、下划线、点、冒号或短横线。'); return; }
+          if (sel.includes(v)) { setToolMsg('这个工具已经在清单里了。'); return; }
+          setSel([...sel, v]);
+          setToolInput('');
+          setToolMsg('已加入，点组里的“保存”后生效。');
+        };
+        return h('div', { className: 'perch-set-tools' },
+          h('h3', { className: 'perch-set-tools-h' }, '允许她使用的额外工具'),
+          note('默认只给她原有的工具。装了插件后，在这里勾选允许她用的工具；没勾的不会放行，命令行、子智能体等危险工具始终不放行。'),
+          h('p', { className: 'perch-set-ro' }, sel.length > 0 ? '已授权 ' + sel.length + ' 个' : '还没有额外授权'),
+          sel.length > 0 ? h('div', { className: 'perch-set-chips' }, sel.map((name) => h('span', { key: name, className: 'perch-set-chip' }, name, h('button', { type: 'button', className: 'perch-set-chip-x', 'aria-label': '移除 ' + name, onClick: () => setSel(sel.filter((x) => x !== name)) }, '移除')))) : null,
+          h('div', { className: 'perch-set-toolbar' },
+            h('input', { type: 'search', name: 'other.extraTools.search', className: 'perch-set-in', value: toolQ, placeholder: '搜索已装工具', 'aria-label': '搜索可加工具', onChange: (e) => { setToolQ(e && e.target ? e.target.value : ''); setToolPage(0); } }),
+            h('span', { className: 'perch-set-ro' }, cands.length === 0 ? '未列出已装工具' : '可加 ' + matched.length + ' 个')),
+          cands.length === 0 ? note('宿主目前没有列出可加的工具；可以在下面手动填工具名。') : matched.length === 0 ? note('没有匹配的工具') : h('ul', { className: 'perch-set-list perch-set-tool-list' }, slice.map((name) => h('li', { key: name, className: 'perch-set-tool-row' }, h('label', null, h('input', { type: 'checkbox', name: 'other.extraTools.' + name, checked: sel.includes(name), onChange: () => toggle(name) }), name)))),
+          pages > 1 ? h('div', { className: 'perch-set-pager' },
+            h('button', { type: 'button', className: 'perch-btn perch-set-tools-prev', disabled: page <= 0, onClick: () => setToolPage(Math.max(0, page - 1)) }, '上一页'),
+            h('span', null, '第 ' + (page + 1) + ' / ' + pages + ' 页'),
+            h('button', { type: 'button', className: 'perch-btn perch-set-tools-next', disabled: page >= pages - 1, onClick: () => setToolPage(Math.min(pages - 1, page + 1)) }, '下一页')) : null,
+          h('div', { className: 'perch-set-toolbar' },
+            h('input', { type: 'text', name: 'other.extraTools.manual', className: 'perch-set-in', value: toolInput, placeholder: '手动输入工具名', 'aria-label': '手动输入工具名', onChange: (e) => setToolInput(e && e.target ? e.target.value : '') }),
+            h('button', { type: 'button', className: 'perch-btn perch-set-tool-add', onClick: addManual }, '加入清单')),
+          toolMsg ? h('p', { className: 'perch-note', role: 'status' }, toolMsg) : null);
       }
       function assetsBlock() {
         const as = sec.assets; if (!as) return note('正在读资产状态…'); if (as.fail) return fail();
@@ -2128,7 +2186,7 @@ window.__ModuleLoader__.load({
           if (typeof links.githubIssue === 'string' && links.githubIssue !== '') ln.push(link('issue', links.githubIssue, '反馈'));
           infoNode = h('div', { className: 'perch-set-about' }, h('p', { className: 'perch-note' }, v), ln.length > 0 ? h('p', { className: 'perch-actions' }, ln) : null);
         }
-        return h('div', { className: 'perch-set-extra' }, infoNode, h('button', { type: 'button', className: 'perch-btn perch-set-about', onClick: props.onAbout }, '关于与反馈'));
+        return h('div', { className: 'perch-set-extra' }, infoNode, extraToolsBlock(), h('button', { type: 'button', className: 'perch-btn perch-set-about', onClick: props.onAbout }, '关于与反馈'));
       }
       function lifecycleBlock() {
         const lc = sec.lc && typeof sec.lc === 'object' ? sec.lc : {};
@@ -2270,7 +2328,7 @@ window.__ModuleLoader__.load({
               const base = f.label.replace(/(开始|起始)$/, '');
               if (base !== f.label && base !== '' && nf.label.indexOf(base) === 0) { fnodes.push(setPairNode(g, f, nf, form, change, base)); fi += 1; continue; }
             }
-            if (f && typeof f.key === 'string') fnodes.push(setFieldNode(g, f, form, change, cur, st.hasToken === true));
+            if (f && typeof f.key === 'string' && f.custom !== true) fnodes.push(setFieldNode(g, f, form, change, cur, st.hasToken === true));
           }
           return h('section', { key: g.id, className: 'perch-set-group perch-set-' + g.id },
             h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-set-h' }, typeof g.label === 'string' && g.label !== '' ? g.label : g.id), meta[1] ? h('p', { className: 'lt-sub' }, meta[1]) : null), h('span', { className: 'lt-group-tag' }, meta[0])),

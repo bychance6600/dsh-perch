@@ -405,7 +405,10 @@ export async function perchSticker(args, deps) {
     if (!aud) return { ok: false, why: 'no-conversation', message: '没有在聊天，发表情要在回复里' };
     let scope = str(deps.stickerScope) ? deps.stickerScope : null;
     if (scope === null) {
-      if (aud.kind === 'owner') scope = 'private:owner';
+      if (aud.kind === 'owner') {
+        const oid = deps.ownerId === null || deps.ownerId === undefined ? '' : String(deps.ownerId).trim();
+        scope = oid !== '' ? 'private:' + oid : 'private:owner';
+      }
       else if ((aud.kind === 'group' || aud.kind === 'person') && aud.id !== null && aud.id !== undefined && String(aud.id) !== '') scope = `${aud.kind === 'group' ? 'group' : 'private'}:${aud.id}`;
     }
     if (scope === null) return { ok: false, why: 'no-conversation', message: '没有在聊天，发表情要在回复里' };

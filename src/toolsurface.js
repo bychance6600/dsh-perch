@@ -82,6 +82,32 @@ export function isDeniedTool(name) {
   try { return isString(name) && (DENIED_SET.has(name) || name.startsWith('job_')); } catch { return false; }
 }
 
+const EXTRA_TOOL_RE = /^[A-Za-z_][A-Za-z0-9_.:-]{0,79}$/;
+/** 额外工具授权只接受插件/宿主工具名：危险工具、job_/schedule_、自有工具与既有能力工具都不走这条旁路。永不抛。 */
+export function extraHostToolAllowed(name) {
+  try {
+    if (!isString(name) || !EXTRA_TOOL_RE.test(name)) return false;
+    if (isDeniedTool(name) || name.startsWith('schedule_')) return false;
+    if (name === 'run_code') return false; // DSH 禁止在 restrict 里点名 PTC 程序入口，不把它做成可勾选工具
+    if (PERCH_SET.has(name)) return false;
+    if (hasOwn(TOOL_CAPABILITY, name)) return false;
+    return true;
+  } catch { return false; }
+}
+/** 清洗额外工具授权：去重、保序、只留合法名字；坏输入当空。永不抛。 */
+export function sanitizeExtraHostTools(value) {
+  try {
+    if (!Array.isArray(value)) return [];
+    const out = [];
+    for (const item of value) {
+      if (!extraHostToolAllowed(item) || out.includes(item)) continue;
+      out.push(item);
+      if (out.length >= 100) break;
+    }
+    return out;
+  } catch { return []; }
+}
+
 /** 在 ALLOWED / SCHEDULE / DENIED 或以 `job_` 开头；非字符串 false；永不抛。 */
 export function isKnownHostTool(name) {
   try { return isString(name) && (KNOWN_SET.has(name) || DENIED_SET.has(name) || name.startsWith('job_')); } catch { return false; }

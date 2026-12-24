@@ -4,7 +4,7 @@ import {
   ALLOWED_HOST_TOOLS, DENIED_HOST_TOOLS, DEFAULT_CAPABILITIES, TOOL_CAPABILITY,
   KNOWN_TOOL_NAMES, PERCH_TOOLS, OWN_TOOLS_ALWAYS_VISIBLE,
   isDeniedTool, isKnownHostTool, visibleHostTools, narrowTools, webGateOpen, promptToolsMatch,
-  visibleOwnTools, ownToolVerdict, promptToolList,
+  visibleOwnTools, ownToolVerdict, promptToolList, extraHostToolAllowed, sanitizeExtraHostTools,
 } from '../../src/toolsurface.js';
 
 const ALLOWED_14 = ['read', 'write', 'edit', 'glob', 'grep', 'web_search', 'web_fetch', 'comfy_draw', 'comfy_edit', 'comfy_refs', 'comfy_status', 'search_meme_wiki', 'present', 'read_image'];
@@ -364,4 +364,14 @@ test('promptToolList：自有 11 项在前 + visibleHostTools 同源；坏输入
   l1.push('pwsh');
   assert.deepEqual(promptToolList(), [...PERCH_11, ...ALLOWED_14]);
   assert.equal(JSON.stringify(promptToolList()).includes('score'), false);
+});
+
+test('额外工具授权：只接插件/宿主工具名；危险工具、内置能力工具、job_/schedule_、自有工具一律不接', () => {
+  for (const ok of ['weather_query', 'mcp__demo__search', 'my-tool.v2', '_x']) assert.equal(extraHostToolAllowed(ok), true, ok);
+  for (const bad of ['', 'bad name', '1tool', 'x'.repeat(81), 'pwsh', 'subagent', 'workflow', 'send_message', 'skill', 'plugin_manager', 'job_x', 'schedule_list', 'read', 'web_search', 'comfy_draw', 'perch_recall', 'run_code', null, 7, {}]) assert.equal(extraHostToolAllowed(bad), false, String(bad));
+  assert.deepEqual(sanitizeExtraHostTools(['weather_query', 'pwsh', 'read', 'weather_query', 'mcp__demo__search', 'job_1', null]), ['weather_query', 'mcp__demo__search']);
+  for (const bad of [null, undefined, 'x', {}, 7, revoked(['weather_query'])]) assert.deepEqual(sanitizeExtraHostTools(bad), []);
+  const many = Array.from({ length: 130 }, (_, i) => 'plugin_tool_' + i);
+  assert.equal(sanitizeExtraHostTools(many).length, 100);
+  assert.deepEqual(visibleHostTools(), ALLOWED_14, '默认可见宿主工具不被额外授权改变');
 });

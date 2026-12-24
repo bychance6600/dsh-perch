@@ -10,7 +10,7 @@ import { readGraphDisplay } from '../src/graphdisplay.js';
 import path from 'node:path';
 import { existsSync, readFileSync, statSync, writeFileSync, mkdirSync, renameSync, unlinkSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { ALLOWED_HOST_TOOLS, PERCH_TOOLS, DEFAULT_CAPABILITIES, visibleHostTools, ownToolVerdict } from '../src/toolsurface.js';
+import { ALLOWED_HOST_TOOLS, PERCH_TOOLS, DEFAULT_CAPABILITIES, visibleHostTools, ownToolVerdict, sanitizeExtraHostTools } from '../src/toolsurface.js';
 import { TOOL_DEFINITIONS } from '../src/tooldefs.js';
 import { perchRemember, perchReflect, perchReplay, perchRecall, perchDiary } from '../src/toolnotes.js';
 import { perchSay, perchSticker, guardOutgoingText, reportOutboundAudit } from '../src/toolsay.js';
@@ -399,22 +399,67 @@ function capabilitiesOf(config) {
     return plainObj(c.capabilities) ? c.capabilities : {};
   } catch { return {}; }
 }
-/** 按能力收窄后的可见宿主工具清单（只减不加）。 */
-function allowedHostToolsOf(config) {
-  try { return visibleHostTools({ capabilities: capabilitiesOf(config) }); } catch { return []; }
+/** 设置里明确授权的额外工具（插件工具）；危险工具/内置能力工具/job_/schedule_ 一律过滤掉。
+ *  每次从当前设置读取，保存后即生效；坏配置/读不到当空。永不抛。 */
+function extraHostToolsOf(config) {
+  try {
+    const cur = currentSettingsOf(config);
+    const raw = cur && cur.ok === true && cur.settings && cur.settings.other ? cur.settings.other.extraTools : [];
+    return sanitizeExtraHostTools(raw);
+  } catch { return []; }
 }
-/** 只对她的 agent：收窄工具面（能力可见宿主工具 ∪ PERCH_TOOLS）+ 在 agent scoped context 注册 harness:identity 空段；不碰全局、不碰别的 agent。
- *  返回 true 仅表示 allow 收窄真的调用成功（宿主没提供 tools.restrict 或调用抛错都算 false）。 */
+/** 按能力收窄后的可见宿主工具清单（只减不加）+ 显式授权的插件工具。 */
+function allowedHostToolsOf(config) {
+  try {
+    const base = visibleHostTools({ capabilities: capabilitiesOf(config) });
+    const extras = extraHostToolsOf(config).filter((name) => !base.includes(name));
+    return [...base, ...extras];
+  } catch { return []; }
+}
+/** 她当前的 allow 收窄 disposer：DSH 的 restrict 多层取交集，保存设置后要重收窄必须先撤旧层，不能直接再叠一层。 */
+const activeHerAllowOff = new WeakMap();
+/** 只对她的 agent：收窄工具面（能力可见宿主工具 ∪ 显式授权插件工具 ∪ PERCH_TOOLS）+ 在 agent scoped context 注册 harness:identity 空段；不碰全局、不碰别的 agent。
+ *  返回 true 仅表示 allow 收窄真的调用成功（宿主没提供 tools.restrict 或调用抛错都算 false）。
+ *  注意：false 只表示 allow 掩码没生效，不代表“不是她的 agent”；调用方不得据此 hide/deny 她的 perch_*。 */
 function restrictAgent(agent, config) {
   if (!agent || !isHerId(agent.id, config)) return false;
   let masked = false;
+  const allowedHost = allowedHostToolsOf(config);
+  let allow = [...allowedHost, ...PERCH_TOOLS];
+  let lastErr = null;
+  let newOff = null;
   try {
     const t = agent.ctx && agent.ctx.tools;
     if (t && typeof t.restrict === 'function') {
-      t.restrict({ allow: [...allowedHostToolsOf(config), ...PERCH_TOOLS] });
-      masked = true;
+      for (let attempt = 0; attempt < 8 && allow.length > 0; attempt += 1) {
+        try {
+          const off = t.restrict({ allow });
+          newOff = typeof off === 'function' ? off : null;
+          masked = true;
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          // 宿主 tools.restrict 的 allow 只接受该 agent 真正继承到的工具名；本机没装的可选宿主工具/插件工具会让整批 allow 抛错。
+          // 只从 allow 里剔除宿主清单内的未知项（线索来自宿主报错），PERCH_TOOLS 绝不在重试中剔除，避免之后继承到也被掩掉。
+          const msg = String(err && err.message || err);
+          const m = msg.match(/unknown inherited tools? ([^;]+);/i);
+          const unknown = m ? [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]).filter((name) => allowedHost.includes(name)) : [];
+          const next = allow.filter((name) => !unknown.includes(name));
+          if (unknown.length === 0 || next.length === allow.length) break;
+          allow = next;
+        }
+      }
     }
-  } catch { masked = false; /* 单个 agent 收窄失败由调用方兜底 */ }
+  } catch (err) { lastErr = err; masked = false; }
+  if (masked && typeof newOff === 'function') {
+    const prev = activeHerAllowOff.get(agent);
+    try { activeHerAllowOff.set(agent, newOff); } catch { /* 记录失败不影响本次掩码 */ }
+    if (typeof prev === 'function') { try { prev(); } catch { /* 旧层撤不掉也不抛 */ } }
+  }
+  if (lastErr) {
+    try { console.warn(`perch: restrictAgent 收窄失败（agent=${String(agent && agent.id || '')}）：${String(lastErr && lastErr.message || lastErr)}`); } catch { /* 无 console 也不抛 */ }
+  }
   try {
     const sp = agent.ctx && agent.ctx.systemPrompt; // 仅 agent scoped context；无则跳过，不改全局
     if (sp && typeof sp.section === 'function') sp.section({ name: 'harness:identity', order: -1000, interpolate: false, text: '' });
@@ -432,6 +477,34 @@ function hidePerchToolsFromAgent(agent) {
   return false;
 }
 
+/** 从宿主工具注册表取当前工具名（getAll 返回定义数组或字符串数组；取不到/抛错当空）。永不抛。 */
+function toolNamesFromRegistry(reg) {
+  const out = [];
+  try {
+    if (!reg || typeof reg.getAll !== 'function') return out;
+    const list = reg.getAll();
+    if (!Array.isArray(list)) return out;
+    for (const item of list) {
+      if (typeof item === 'string') out.push(item);
+      else if (item && typeof item.name === 'string') out.push(item.name);
+    }
+  } catch { /* 取不到当空 */ }
+  return out;
+}
+/** 设置页可勾选的额外工具候选：只列插件/宿主额外工具（内置能力工具和危险工具不列），最多 200 个；永不抛。 */
+function extraToolCandidatesOf(ctx) {
+  try {
+    const names = [];
+    const add = (reg) => { for (const name of toolNamesFromRegistry(reg)) names.push(name); };
+    add(ctx && ctx.tools);
+    try { if (ctx && typeof ctx.get === 'function') add(ctx.get('tools')); } catch { /* 取不到忽略 */ }
+    // 插件 ctx 可能没有选中的 root；在线 agent 的 scoped tools 能给出宿主/插件工具清单（坏一个跳过）。
+    for (const agent of liveAgentsOf(ctx)) {
+      try { if (agent && agent.ctx && agent.ctx.tools) add(agent.ctx.tools); } catch { /* 单个 agent 读不到忽略 */ }
+    }
+    return sanitizeExtraHostTools(names).slice(0, 200);
+  } catch { return []; }
+}
 /** 列出已在线 agent（宿主 ctx.agents.list()；取不到当空），用于给插件挂载前已存在的 agent 补工具面掩码。 */
 function liveAgentsOf(ctx) {
   try {
@@ -483,7 +556,7 @@ function toolGuard(execution, config = {}) {
     try { if (!(execution && execution.agent && execution.agent.id)) console.warn('perch: 自有工具守卫缺少 session id，按非她的会话拒绝'); } catch { /* 无 console 也不抛 */ }
     return { reason: '这个工具现在不能用' };
   }
-  if (HOST_TOOL_SET.has(name) && allowedHostToolsOf(config).includes(name)) return undefined; // 清单内且能力开启
+  if (allowedHostToolsOf(config).includes(name)) return undefined; // 清单内且能力开启，或设置里显式授权的插件工具
   // 宿主/调度工具只对她的会话收紧（fail-closed 拒清单外/能力关闭工具）；其余会话（lead/主人）用宿主自己的工具面（fail-open）。
   if (!isHerToolGuardScope(execution, config)) {
     try { if (!(execution && execution.agent && execution.agent.id)) console.warn('perch: 工具守卫缺少 session id，按非她的会话放行'); } catch { /* 无 console 也不抛 */ }
@@ -1926,7 +1999,10 @@ function settingsHandler(config, hooks = {}) {
         const key = hooks.secretKeyFor ? hooks.secretKeyFor(false) : loadSecretKey({ root: settingsRootOf(config), explicitKey: config.secretKey, fsImpl: config.fsImpl });
         const cur = currentSettingsOf(config, key);
         if (!cur.ok) { sendJson(res, 500, { ok: false, why: cur.why }); return; }
-        sendJson(res, 200, { ok: true, schema: getSettingsSchema(), settings: cur.settings, hasAccessToken: cur.hasAccessToken === true }); return;
+        let toolCandidates = [];
+        try { if (typeof hooks.listToolCandidates === 'function') toolCandidates = hooks.listToolCandidates(); } catch { toolCandidates = []; }
+        if (!Array.isArray(toolCandidates)) toolCandidates = [];
+        sendJson(res, 200, { ok: true, schema: getSettingsSchema(), settings: cur.settings, hasAccessToken: cur.hasAccessToken === true, toolCandidates }); return;
       }
       if (method === 'POST') {
         const b = await readJsonBody(req);
@@ -2758,7 +2834,13 @@ function mount(ctx, config = {}) {
   const affectCacheFile = (() => { try { return config && typeof config.ledgerFile === 'string' && config.ledgerFile !== '' ? config.ledgerFile : null; } catch { return null; } })();
   const settleBootstrap = (out) => {
     bootstrapped = true;
-    const maskOne = (a) => { if (!restrictAgent(a, config)) hidePerchToolsFromAgent(a); };
+    // 身份与“allow 掩码是否成功”必须分开判断：她是她的 agent 时即使 allow 收窄失败，也绝不能反过来 deny 她的 perch_*。
+    const maskOne = (a) => {
+      try {
+        if (a && isHerId(a.id, config)) restrictAgent(a, config);
+        else hidePerchToolsFromAgent(a);
+      } catch { /* 单个 agent 掩码失败不影响 */ }
+    };
     const seen = new Set();
     for (const a of pendingAgents.splice(0)) { seen.add(a); maskOne(a); }
     // G01：挂载前已在线/挂载瞬间已存在的 agent 也补一次掩码（她的 → allow 收窄；别的 → 只 deny perch_*）。
@@ -2802,7 +2884,7 @@ function mount(ctx, config = {}) {
         let agent = await hostAgentOf(ctx, info.sessionId);
         // 宿主还没把新 agent 注册进 agents 表时，用换房期间挂起的那一个，避免静默跳过 allow 收窄。
         if (!agent) agent = rotationPendingAgents.find((a) => a && a.id === info.sessionId) || null;
-        if (agent && restrictAgent(agent, config)) rotationHandledId = agent.id;
+        if (agent && isHerId(agent.id, config) && restrictAgent(agent, config)) rotationHandledId = agent.id;
       } catch { /* 收窄失败不影响换房 */ }
     },
     onRotateEnd: async (info) => {
@@ -2814,7 +2896,10 @@ function mount(ctx, config = {}) {
           try {
             if (!agent || typeof agent !== 'object') continue;
             if (agent.id === rotationHandledId && agent.id === targetId) continue;
-            if (restrictAgent(agent, config)) { if (agent.id === targetId) rotationHandledId = agent.id; continue; }
+            if (isHerId(agent.id, config)) {
+              if (restrictAgent(agent, config) && agent.id === targetId) rotationHandledId = agent.id;
+              continue;
+            }
             hidePerchToolsFromAgent(agent);
           } catch { /* 单个 agent 收窄失败不影响 */ }
         }
@@ -2822,7 +2907,10 @@ function mount(ctx, config = {}) {
         if (targetId !== null && rotationHandledId !== targetId) {
           try {
             const agent = await hostAgentOf(ctx, targetId);
-            if (agent && !restrictAgent(agent, config)) hidePerchToolsFromAgent(agent);
+            if (agent) {
+              if (isHerId(agent.id, config)) restrictAgent(agent, config);
+              else hidePerchToolsFromAgent(agent);
+            }
           } catch { /* 忽略 */ }
         }
       } catch { /* 收尾失败不影响换房 */ }
@@ -3097,7 +3185,18 @@ function mount(ctx, config = {}) {
     effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
     effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqState)) }), 'perch: qq-status route');
     effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
-    effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config, { secretKeyFor, onSaved: () => { applyQqRuntime({ start: !runtimeHeldForLifecycle && lifecycleRecoveryComplete }); } }) }), 'perch: settings route');
+    const reapplyHerToolMask = () => {
+      try {
+        const cur = herActiveBinding(herRootOf(config));
+        const sid = cur && typeof cur.sessionId === 'string' ? cur.sessionId : '';
+        if (sid === '') return;
+        let agent = null;
+        try { const reg = ctx && typeof ctx.get === 'function' ? ctx.get('agents') : null; if (reg && typeof reg.get === 'function') agent = reg.get(sid); } catch { agent = null; }
+        if (!agent) { for (const a of liveAgentsOf(ctx)) { if (a && a.id === sid) { agent = a; break; } } }
+        if (agent) restrictAgent(agent, config);
+      } catch { /* 保存后刷新失败不挡保存响应 */ }
+    };
+    effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config, { secretKeyFor, listToolCandidates: () => extraToolCandidatesOf(ctx), onSaved: () => { applyQqRuntime({ start: !runtimeHeldForLifecycle && lifecycleRecoveryComplete }); reapplyHerToolMask(); } }) }), 'perch: settings route');
     const add = (path, allow, run, emptyBody = false) => effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, emptyBody) }), `perch: ${path.slice(11)} route`);
     add(OWNER_NOTES_PATH, 'GET', notesHandler);
     add(OWNER_NOTES_READ_PATH, 'POST', noteReadHandler);
@@ -3495,7 +3594,8 @@ function mount(ctx, config = {}) {
               if (agent && typeof agent === 'object') rotationPendingAgents.push(agent);
               return;
             }
-            if (restrictAgent(agent, config)) return;
+            // 她是她的 agent 就只尝试 allow 收窄；allow 失败也绝不走 deny（否则她自己的 perch_* 会被永久隐藏）。
+            if (agent && isHerId(agent.id, config)) { restrictAgent(agent, config); return; }
             // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定定夺（她 → allow；别的 → 隐藏 perch_*）
             if (!bootstrapped && agent && agent.id) { pendingAgents.push(agent); return; }
             // G01：已是她的之外的新 agent，只在其 scoped context 隐藏 11 个 perch_* 工具。

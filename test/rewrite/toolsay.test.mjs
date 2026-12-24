@@ -265,6 +265,13 @@ test('sticker 库模式：scope/name 命中、denied 不写不计数、unknown+a
   assert.deepEqual(await M.perchSticker({ name: '私图' }, hp.deps), { ok: true });
   const ho = mk(t, { ...base, activeConversation: { audience: { kind: 'owner', id: null } } });
   assert.deepEqual(await M.perchSticker({ name: '猫' }, ho.deps), { ok: true });
+  // 主人私聊带 ownerId 时按 private:<ownerId> 识别私聊来源表情（主人自己的表情包可用），不再固定成 private:owner
+  const hoo = mk(t, { ...base, ownerId: 'p1', activeConversation: { audience: { kind: 'owner', id: null } } });
+  assert.deepEqual(await M.perchSticker({ name: '私图' }, hoo.deps), { ok: true });
+  assert.equal(hoo.events()[0].body, 'st_cccccccccccccccc');
+  const hooPick = mk(t, { ...base, ownerId: 'p1', stickerLibrary: [lib[2]], activeConversation: { audience: { kind: 'owner', id: null } } });
+  assert.deepEqual(await M.perchSticker({}, hooPick.deps), { ok: true });
+  assert.equal(hooPick.events()[0].body, 'st_cccccccccccccccc');
   const hs = mk(t, { ...base, stickerScope: 'private:p1' });
   assert.deepEqual(await M.perchSticker({ name: '私图' }, hs.deps), { ok: true });
 });
