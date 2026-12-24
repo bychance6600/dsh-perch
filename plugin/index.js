@@ -61,7 +61,7 @@ import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
 import { buildIdentityDoc } from '../src/capabilities.js';
 import { formatTimeLine } from '../src/timenow.js';
 import { createRoomStore } from '../src/roomtx.js';
-import { contactRecordsOf } from '../src/contactgate.js';
+import { contactRecordsOf, canContact } from '../src/contactgate.js';
 import { createRotationRuntime } from '../src/rotationruntime.js';
 import { rotationInputsFromRoot } from '../src/roomwire.js';
 import { pairDeliveries } from '../src/deliverysemantics.js';
@@ -2857,6 +2857,25 @@ function mount(ctx, config = {}) {
         createUserMessage: qqCreateUserMessage,
         send: async (payload) => hostSend(qqState, runtimeConfig, payload),
         onDelivery: autoReplyDeliveryRecorder(runtimeConfig.ledgerFile, () => new Date()),
+        // 自动回复也要认禁言/踢出/拉黑等接触停止记录：停了就不唤醒、不发送、不重试。
+        contactBlocked: (target) => {
+          try {
+            if (!target || typeof target !== 'object') return false;
+            const file = runtimeConfig.ledgerFile;
+            if (typeof file !== 'string' || file === '') return false;
+            const records = contactRecordsOf(cachedReadEvents(file));
+            const ownerId = runtimeConfig.ownerId ?? qqState?.ownerId ?? null;
+            const auds = [];
+            if (target.kind === 'group' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('group:' + target.id.trim());
+            else if (target.kind === 'person' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('person:' + target.id.trim());
+            else if (target.kind === 'owner') {
+              auds.push('owner');
+              if (ownerId !== null && ownerId !== undefined && String(ownerId).trim() !== '') auds.push('person:' + String(ownerId).trim());
+            }
+            if (auds.length === 0) return false;
+            return auds.some((aud) => canContact(records, aud, { mode: 'proactive' }) === false);
+          } catch { return false; }
+        },
         savePending: saveWakePending,
         setTimer: (fn, ms) => setTimeout(fn, ms),
         clearTimer: (id) => clearTimeout(id),

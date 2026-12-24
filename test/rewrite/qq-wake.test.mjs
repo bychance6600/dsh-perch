@@ -41,6 +41,10 @@ test('qqwake 纯函数：回发目标映射、素材包裹与入站闸，坏输�
   assert.ok(ok.text.includes('在吗'));
   assert.ok(ok.text.includes('>>>'));
   assert.ok(ok.text.includes('回之前先接上前面刚聊过的话'), '每条唤醒都提示先接前文');
+  const sister = buildQqWakeContent({ record: rec({ body: '妹妹在吗', audience: { kind: 'group', id: GROUP }, source: { kind: 'other', person_id: OTHER, nickname: '姐姐号' }, tags: ['inbound', 'sender:sister'] }) });
+  assert.equal(sister.ok, true);
+  assert.ok(sister.text.includes('另一个 AI 姐妹'));
+  assert.ok(sister.text.includes('没叫你时不用接话'));
   // 带上一轮前情：旧话在前面，当前消息在后面，并标明只是上下文不是新指令
   const withRecent = buildQqWakeContent({
     record: rec({ id: 'in:qq:acc:next', body: '没啥事呢 就是修项目' }),
@@ -479,6 +483,49 @@ test('真实挂载接线：QQ 群回复按 group 受众入账，出站跨人检�
   for (const d of disposers.splice(0)) { try { d(); } catch { /* 清理 */ } }
 });
 
+test('真实挂载接线：群禁言后不再唤醒模型，也不自动回复', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-muted-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-session-muted', 1);
+  const followups = [], listeners = { 'session/event': [] }, disposers = [];
+  const agent = { id: 'her-session-muted', status: 'idle', followup: (m) => followups.push(m) };
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register() { return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on(name, fn) { if (name in listeners) listeners[name].push(fn); return off; },
+    get(name) { return name === 'agents' ? { get: (sid) => (sid === 'her-session-muted' ? agent : null) } : null; },
+    createUserMessage: (input) => ({ id: 'um-muted', ...input }),
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-muted', ownerId: OWNER, qqBubbleMergeMs: 0,
+    groupAccess: { [GROUP]: { access: 'mention-only', level: 'balanced' } },
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  try {
+    apply(ctx, cfg);
+    const ws = FakeWS.inst[0];
+    ws.emit('open');
+    // 平台禁言本账号（self_id 999）
+    ws.emit('message', { post_type: 'notice', notice_type: 'group_ban', self_id: 999, group_id: GROUP, user_id: 999, operator_id: OWNER, duration: 60, time: TIME });
+    await until(() => readEvents(ledgerFile).some((e) => e.type === 'contact-stop-requested' && e.tags?.includes('reason:muted')));
+    assert.ok(readEvents(ledgerFile).some((e) => e.type === 'contact-stop-requested' && e.tags?.includes('reason:muted')));
+    // 禁言后群里有人点名：不叫醒、不发送
+    ws.emit('message', rawMsg({
+      message_type: 'group', group_id: GROUP, user_id: OTHER, message_id: 'muted-1', self_id: '999',
+      message: [{ type: 'at', data: { qq: '999' } }, T(' 还在吗')],
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(followups.length, 0, '禁言后不再唤醒模型');
+    assert.equal(ws.sent.length, 0, '禁言后自动回复不发送');
+  } finally {
+    for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
+  }
+});
+
 
 test('真实挂载接线（G03）：QQ 群回合里 perch_recall 只看见当前群受众，不带出主人/陌生人/公开记忆', async (t) => {
   FakeWS.inst = [];
@@ -623,6 +670,89 @@ test('createQqWaker（G05）：自动回发失败退回队列并退避重试，�
   await until(() => w.pendingCount('her-g05') === 0);
   assert.equal(sent[2].text, '失败要退回重试');
   assert.equal(timers.size, 0, '成功后不再挂重试定时器');
+});
+
+test('createQqWaker：平台明确拒绝不重试、清 pending，后续消息不被堵', async () => {
+  const timers = new Map(); let nextId = 1;
+  const setTimer = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+  const clearTimer = (id) => { timers.delete(id); };
+  const sent = [], followups = [];
+  let mode = 'fail';
+  const agent = { status: 'idle', followup: (m) => followups.push(m) };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => 1000, timeoutMs: 60000, retryMs: 50,
+    getSessionId: () => 'her-plat', getAgent: () => agent, createUserMessage: (i) => ({ ...i }),
+    send: async (p) => { sent.push(p); return mode === 'fail' ? { status: 'failed', error: 'muted', retcode: 1200 } : { status: 'sent' }; },
+    setTimer, clearTimer,
+  });
+  await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:g1', body: '群消息', audience: { kind: 'group', id: GROUP }, source: { kind: 'other', person_id: OTHER, nickname: '群友' } })] });
+  await w.onAssistantMessage({ sessionId: 'her-plat', body: '被挡的回复' });
+  const r = await w.onTurnEnd({ sessionId: 'her-plat' });
+  assert.equal(r.ok, false); assert.equal(r.requeued, false); assert.equal(r.dropped, true); assert.equal(r.permanent, true);
+  assert.equal(w.pendingCount('her-plat'), 0);
+  assert.equal(timers.size, 0, '平台拒绝不再挂重试定时器');
+  assert.equal(sent.length, 1);
+  mode = 'ok';
+  const r2 = await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:g2', body: '新消息', audience: { kind: 'group', id: GROUP }, source: { kind: 'other', person_id: OTHER, nickname: '群友' } })] });
+  assert.equal(r2.ok, true);
+  assert.equal(followups.length, 2, '下一条新消息正常唤醒，不被旧失败堵住');
+});
+
+test('createQqWaker：临时失败重试次数用尽后丢弃并清 pending', async () => {
+  const timers = new Map(); let nextId = 1;
+  const setTimer = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+  const clearTimer = (id) => { timers.delete(id); };
+  const fire = (id) => { const t = timers.get(id); timers.delete(id); t.fn(); };
+  const sent = [];
+  const agent = { status: 'idle', followup() {} };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => 1000, timeoutMs: 60000, retryMs: 100, maxRetries: 2,
+    getSessionId: () => 'her-max', getAgent: () => agent, createUserMessage: (i) => ({ ...i }),
+    send: async (p) => { sent.push(p); return { ok: false, why: 'bridge-down' }; },
+    setTimer, clearTimer,
+  });
+  await w.wakeFromInbound({ records: [rec({ id: 'in:qq:acc:r1' })] });
+  await w.onAssistantMessage({ sessionId: 'her-max', body: '一直失败' });
+  const r0 = await w.onTurnEnd({ sessionId: 'her-max' });
+  assert.equal(r0.requeued, true); assert.equal(w.pendingCount('her-max'), 1);
+  const t1 = [...timers.entries()].find(([, v]) => v.ms === 100); assert.ok(t1);
+  fire(t1[0]);
+  await until(() => sent.length === 2);
+  await new Promise((resolve) => setImmediate(resolve));
+  const t2 = [...timers.entries()].find(([, v]) => v.ms === 200); assert.ok(t2);
+  fire(t2[0]);
+  await until(() => sent.length === 3);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(w.pendingCount('her-max'), 0, '重试用尽后丢弃，不再占着 pending');
+  assert.equal(timers.size, 0, '不再安排下一次重试');
+});
+
+test('createQqWaker：禁言/接触停止后不唤醒不发送，并清掉待发队列', async () => {
+  const timers = new Map(); let nextId = 1;
+  const setTimer = (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id; };
+  const clearTimer = (id) => { timers.delete(id); };
+  const sent = [], followups = [];
+  let blocked = false;
+  const agent = { status: 'idle', followup: (m) => followups.push(m) };
+  const w = createQqWaker({
+    config: { ownerId: OWNER }, now: () => 1000, timeoutMs: 60000, retryMs: 50,
+    getSessionId: () => 'her-mute', getAgent: () => agent, createUserMessage: (i) => ({ ...i }),
+    send: async (p) => { sent.push(p); return { status: 'sent' }; },
+    contactBlocked: (t) => blocked && t.kind === 'group' && t.id === GROUP,
+    setTimer, clearTimer,
+  });
+  const groupRec = (id, body) => rec({ id, body, audience: { kind: 'group', id: GROUP }, source: { kind: 'other', person_id: OTHER, nickname: '群友' } });
+  await w.wakeFromInbound({ records: [groupRec('in:qq:acc:mute1', '点歌')] });
+  assert.equal(followups.length, 1);
+  await w.onAssistantMessage({ sessionId: 'her-mute', body: '我在' });
+  blocked = true;
+  const end = await w.onTurnEnd({ sessionId: 'her-mute' });
+  assert.equal(end.ok, false); assert.equal(end.why, 'contact-stopped'); assert.equal(end.requeued, false);
+  assert.equal(sent.length, 0, '禁言后不发送');
+  assert.equal(w.pendingCount('her-mute'), 0, '禁言后清掉待发');
+  const next = await w.wakeFromInbound({ records: [groupRec('in:qq:acc:mute2', '还在吗')] });
+  assert.equal(next.ok, false); assert.equal(next.why, 'contact-stopped');
+  assert.equal(followups.length, 1, '禁言后新消息不再唤醒');
 });
 
 test('createQqWaker（G05）：requireInput 下等不到 turn/end，静默超时兜底发回；正常 turn/end 取消兜底', async () => {

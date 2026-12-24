@@ -300,7 +300,7 @@ export function ingestInbound(input) {
     const ownerIds = ownerIdsRaw.length > 0 ? ownerIdsRaw : (ownerId === null ? [] : ownerIdsOf(ownerId));
     const senderId = idText(rd(rd(msg, 'sender'), 'id'));
     const sisterIds = listOf(rd(d, 'sisterIds') ?? rd(d, 'sisters')), ownIds = listOf(rd(d, 'ownAccountIds'));
-    const mkRecord = (sourceKind) => buildUtteranceEvent({ msg, scope, sourceKind, now, channel, accountId });
+    const mkRecord = (sourceKind, extraTags) => buildUtteranceEvent({ msg, scope, sourceKind, now, channel, accountId, tags: extraTags });
     const finish = (action, wake, why, record, extra = {}) => {
       const out = { ok: true, action, wake, why, ...base, ...extra };
       if (record) out.record = record;
@@ -361,11 +361,14 @@ export function ingestInbound(input) {
     const level = pick(rd(per, 'level'), rd(policy, 'level')) ?? 'balanced';
     if (!GROUP_ACCESS.includes(access) || access === 'ignore') return finish('drop', false, 'not-accepted', null);
     const st = groupState(events, gid, { accountId, sisterIds }), okState = st && st.ok === true, accText = idText(accountId);
-    const addressed = (accText !== null && addressedTo(msg).includes(accText)) || rd(msg, 'mentionedSelf') === true;
+    const addresses = addressedTo(msg);
+    const addressed = (accText !== null && addresses.includes(accText)) || rd(msg, 'mentionedSelf') === true;
+    const addressedElsewhere = !addressed && addresses.length > 0;
     const botIds = new Set([accText, ...sisterIds.map(idText), ...ownIds.map(idText)].filter((x) => x !== null));
     const humanAnchor = senderId === null || !botIds.has(senderId);
-    const ev = evaluateGroup({ access, addressed, aiStreak: okState && typeof st.aiStreak === 'number' ? st.aiStreak : 0, sisters: okState && st.sisters === true, humanAnchor, level, roll: rd(d, 'roll') });
-    const rec = mkRecord(sourceKind);
+    const sisterSender = senderId !== null && idsInclude(sisterIds, senderId);
+    const ev = evaluateGroup({ access, addressed, addressedElsewhere, aiStreak: okState && typeof st.aiStreak === 'number' ? st.aiStreak : 0, sisters: okState && st.sisters === true, humanAnchor, sisterSender, level, roll: rd(d, 'roll') });
+    const rec = mkRecord(sourceKind, sisterSender ? ['sender:sister'] : undefined);
     if (ev.allowed === true && (ev.why === 'addressed' || ev.why === 'participation')) return finish('wake', true, ev.why, rec, { gate: ev });
     if (ev.allowed === false && ev.why === 'group-not-allowed') return finish('drop', false, 'not-accepted', null, { gate: ev });
     return finish('record', false, ev.why, rec, { gate: ev });

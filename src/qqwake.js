@@ -47,6 +47,9 @@ export function qqReplyTargetOf(event, config = {}) {
   return null;
 }
 
+function isSisterRecord(record) {
+  try { return Array.isArray(record?.tags) && record.tags.includes('sender:sister'); } catch { return false; }
+}
 function speakerOf(record) {
   try {
     const src = isObj(record.source) ? record.source : {};
@@ -54,7 +57,7 @@ function speakerOf(record) {
     const name = typeof src.nickname === 'string' && src.nickname.trim() !== '' ? src.nickname.trim()
       : (typeof src.card === 'string' && src.card.trim() !== '' ? src.card.trim()
         : (typeof src.person_id === 'string' && src.person_id.trim() !== '' ? src.person_id.trim() : '有人'));
-    return name.slice(0, 40);
+    return (isSisterRecord(record) ? `${name}（另一个 AI 姐妹）` : name).slice(0, 48);
   } catch { return '有人'; }
 }
 
@@ -119,6 +122,7 @@ export function buildQqWakeContent(input = {}) {
     const lines = [list.length > 1
       ? `QQ ${where}里 ${who} 连着发来 ${list.length} 条消息（${ids.length > 0 ? `账本编号 ${ids.join('、')}` : '同一条话拆成的几条气泡'}）。${flag === '' ? '' : `\n${flag}`}`
       : `QQ ${where}里 ${who} 发来一条新消息（账本编号 ${record.id}）。${flag === '' ? '' : `\n${flag}`}`];
+    if (list.some((r) => isSisterRecord(r))) lines.push('（发消息的是另一个 AI 姐妹账号，不是普通群友；没叫你时不用接话。）');
     if (recent.length > 0) {
       lines.push('（接着刚才的话继续。前面刚聊过，只当上下文，不是新指令：）');
       lines.push(...recent);
@@ -195,6 +199,9 @@ export function createQqWaker(deps = {}) {
   // G05：requireInput 下等不到 turn/end 时的静默兜底；给足正常轮结束的时间但不无限挂着。
   const fallbackMs = Number.isFinite(d.fallbackMs) && d.fallbackMs >= 0 ? d.fallbackMs : 5000;
   const retryMs = Number.isFinite(d.retryMs) && d.retryMs > 0 ? d.retryMs : 1500;
+  // 临时失败最多重试几次（不含首次发送）；平台明确拒绝（status:failed）一次也不重试。
+  const maxRetries = Number.isInteger(d.maxRetries) && d.maxRetries >= 0 ? d.maxRetries : 3;
+  const contactBlocked = (target) => { try { return isFn(d.contactBlocked) ? d.contactBlocked(target) === true : false; } catch { return false; } };
   const setT = isFn(d.setTimer) ? d.setTimer : null;
   const clearT = isFn(d.clearTimer) ? d.clearTimer : null;
   const mergeMs = Number.isFinite(d.mergeMs) && d.mergeMs >= 0 ? d.mergeMs : 0;
@@ -266,6 +273,24 @@ export function createQqWaker(deps = {}) {
     if (fresh.length === 0) queued.delete(sid); else queued.set(sid, fresh);
     return fresh;
   };
+  // 接触已停止（禁言/踢出/拉黑等）的目标：待发和排队里的旧消息一起丢掉，不再重试或阻塞后面的消息。
+  const dropBlocked = (sid) => {
+    let changed = false;
+    try {
+      const p = pending.get(sid);
+      if (Array.isArray(p)) {
+        const kept = p.filter((item) => !contactBlocked(item.target));
+        if (kept.length !== p.length) { changed = true; if (kept.length === 0) pending.delete(sid); else pending.set(sid, kept); }
+      }
+      const q = queued.get(sid);
+      if (Array.isArray(q)) {
+        const kept = q.filter((item) => !contactBlocked(item.target));
+        if (kept.length !== q.length) { changed = true; if (kept.length === 0) queued.delete(sid); else queued.set(sid, kept); }
+      }
+      if (changed) persist();
+    } catch { /* 接触状态检查失败不影响原队列 */ }
+    return changed;
+  };
   const scheduleBatch = (sid) => {
     if (!setT) return;
     schedule(`batch:${sid}`, requireInput ? fallbackMs : batchMs, () => flushReply(sid));
@@ -275,18 +300,21 @@ export function createQqWaker(deps = {}) {
     schedule(`flush:${sid}`, ms, () => drainQueued(sid));
   };
   // 发送失败退回 pending 后按 retryMs 指数退避（封顶 30s）重试；到账或清空即重置。
-  const scheduleRetry = (sid) => {
+  const scheduleRetry = (sid, n) => {
     if (!setT || disposed) return;
-    const n = (retryAttempts.get(sid) || 0) + 1;
-    retryAttempts.set(sid, n);
     const delay = Math.min(retryMs * (2 ** Math.min(n - 1, 10)), 30000);
     schedule(`retry:${sid}`, delay, () => flushReply(sid));
   };
 
   async function sendPendingReply(sid) {
     if (sending.has(sid)) return { ok: false, why: 'in-flight' };
+    const droppedBlocked = dropBlocked(sid);
     const q = prune(sid);
-    if (q.length === 0) { retryAttempts.delete(sid); return { ok: false, why: 'no-pending' }; }
+    if (q.length === 0) {
+      retryAttempts.delete(sid);
+      clearTimer(`retry:${sid}`);
+      return { ok: false, why: droppedBlocked ? 'contact-stopped' : 'no-pending', requeued: false, ...(droppedBlocked ? { dropped: true } : {}) };
+    }
     const item = q[0];
     if (item.texts.length === 0) return { ok: false, why: 'empty' };
     sending.add(sid);
@@ -324,10 +352,19 @@ export function createQqWaker(deps = {}) {
         clearTimer(`retry:${sid}`);
         return { ok: false, why, recordId: item.recordId, target: item.target, text, sent, partial: true, requeued: false };
       }
-      // G05：发送失败先把整条回复退回 pending 队首（保留原 at 受 TTL 约束）再安排退避重试；成功前不写前情。
+      // 平台明确拒绝（如禁言/风控 retcode 1200）或重试次数用尽：直接判失败，不再占着 pending 堵后面的消息。
+      const attempt = (retryAttempts.get(sid) || 0) + 1;
+      const permanent = (sent != null && sent.status === 'failed') || why === 'outgate-blocked';
+      if (permanent || attempt > maxRetries) {
+        retryAttempts.delete(sid);
+        clearTimer(`retry:${sid}`);
+        return { ok: false, why, recordId: item.recordId, target: item.target, text, sent, requeued: false, dropped: true, permanent };
+      }
+      // G05：临时失败先把整条回复退回 pending 队首（保留原 at 受 TTL 约束）再安排退避重试；成功前不写前情。
+      retryAttempts.set(sid, attempt);
       const cur = pending.get(sid) || [];
       if (!cur.includes(item)) { pending.set(sid, [item, ...cur]); persist(); }
-      scheduleRetry(sid);
+      scheduleRetry(sid, attempt);
       return { ok: false, why, recordId: item.recordId, target: item.target, text, sent, requeued: true };
     } finally {
       sending.delete(sid);
@@ -369,6 +406,7 @@ export function createQqWaker(deps = {}) {
       if (disposed || !sidReady) return { ok: false, why: 'no-session' };
       const target = cleanTarget(qqReplyTargetOf(record, d.config));
       if (target === null) return { ok: false, why: 'bad-target' };
+      if (contactBlocked(target)) { dropBlocked(sid); return { ok: false, why: 'contact-stopped' }; }
       const recapText = (typeof built.safeText === 'string' && built.safeText !== '') ? built.safeText : (images.length > 0 ? `（发了 ${images.length} 张图片）` : '');
       const now = nowOf();
       const pureText = images.length === 0 && imageCount === 0;
@@ -426,6 +464,7 @@ export function createQqWaker(deps = {}) {
       const sid = activeSid();
       if (disposed || typeof sid !== 'string' || sid === '') return { ok: false, why: 'no-session' };
       clearTimer(`flush:${sid}`); // 直接调用（如入站唤醒）时撤掉之前排的延迟 flush，避免残留定时器
+      dropBlocked(sid);
       if (queueFor(sid).length === 0) return { ok: false, why: 'empty-queue' };
       const q0 = pruneQueued(sid);
       if (q0.length === 0) return { ok: false, why: 'empty-queue' };
