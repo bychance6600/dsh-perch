@@ -162,3 +162,24 @@ test('诊断默认取本地日志尾部：预览和确认导出只带白名单�
   assert.deepEqual(saved.errorCodes, pack.errorCodes);
   assert.doesNotMatch(JSON.stringify(saved), /FIXTURE_/);
 });
+
+test('旧版表情文件 + 空索引：真实挂载启动重建后 perch_sticker 走 image 降级发出', async (t) => {
+  const root = tmp(t);
+  mkdirSync(join(root, 'ledger'), { recursive: true });
+  const d = new Date();
+  const day = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+  mkdirSync(join(root, 'media', 'stickers', day), { recursive: true });
+  writeFileSync(join(root, 'media', 'stickers', 'index.json'), JSON.stringify({ version: 1, stickers: [] }));
+  writeFileSync(join(root, 'media', 'stickers', day, '86bc088c5b44fcb7_qq.gif'), 'GIF89a');
+  const { ctx, seen } = makeCtx(); const sends = [];
+  apply(ctx, {
+    settingsRoot: root, ledgerFile: join(root, 'ledger', 'events.jsonl'), indexFile: join(root, 'idem.jsonl'), workspaceRoot: root,
+    instanceId: 'i-old', activeConversation: { audience: { kind: 'owner', id: null } }, budgetOk: true,
+    send: async (p) => { sends.push(p); return { ok: true, confirmed: true }; },
+  });
+  const tool = seen.registered.find((x) => x.name === 'perch_sticker');
+  const r = await tool.execute({}, { callId: 'old1' });
+  assert.deepEqual(r, { ok: true, degraded: 'image', stickerId: 'st_86bc088c5b44fcb7', outcome: 'delivered' });
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].text, `[图片]media/stickers/${day}/86bc088c5b44fcb7_qq.gif`);
+});

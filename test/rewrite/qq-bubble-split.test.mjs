@@ -8,7 +8,7 @@ import { hostSend } from '../../plugin/index.js';
 import { splitQqBubbles, QQ_BUBBLE_DELAY_MS } from '../../src/qqbubbles.js';
 import { perchSay } from '../../src/toolsay.js';
 import { readEvents } from '../../src/snapshot.js';
-import { createQqWaker } from '../../src/qqwake.js';
+import { createQqWaker, buildQqWakeContent, QQ_BUBBLE_MERGE_MS, QQ_BUBBLE_MERGE_BUSY_MS } from '../../src/qqwake.js';
 
 const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'perch-bubbles-')); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 const pay = (text, extra = {}) => ({ audience: { kind: 'owner', id: null }, text, ...extra });
@@ -16,6 +16,8 @@ const sentClient = (envs, ids = []) => ({ accountId: '999', client: { async send
 
 test('splitQqBubbles：只按空行拆；单换行/无空行保持原样；空白与 CRLF 归一', () => {
   assert.equal(QQ_BUBBLE_DELAY_MS, 800);
+  assert.equal(QQ_BUBBLE_MERGE_MS, 2500);
+  assert.equal(QQ_BUBBLE_MERGE_BUSY_MS, 10000);
   assert.deepEqual(splitQqBubbles('（没多说，蹭过去，身子靠进你怀里，胳膊环住你）\n\n嗯。抱着等。\n\n（安静了片刻，声音轻轻的）她走她的账，咱们等咱们的。会好的。'), [
     '（没多说，蹭过去，身子靠进你怀里，胳膊环住你）',
     '嗯。抱着等。',
@@ -138,4 +140,110 @@ test('createQqWaker：气泡部分失败不把整条回复退回重发，避免�
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(sent.length, 1, '部分失败不自动重试整条');
   assert.equal(w.pendingCount('her-1'), 0);
+});
+
+test('buildQqWakeContent：同一人连续几条消息合并成一段素材，每条的账本编号都保留', () => {
+  const r1 = { id: 'in:qq:acc:b1', type: 'utterance', body: '第一段。', source: { kind: 'owner', person_id: '1001', nickname: '主人' }, audience: { kind: 'person', id: '1001' } };
+  const r2 = { id: 'in:qq:acc:b2', type: 'utterance', body: '第二段。', source: r1.source, audience: r1.audience };
+  const out = buildQqWakeContent({ records: [r1, r2] });
+  assert.equal(out.ok, true);
+  assert.ok(out.text.includes('连着发来 2 条消息'));
+  assert.ok(out.text.includes('in:qq:acc:b1'));
+  assert.ok(out.text.includes('in:qq:acc:b2'));
+  assert.ok(out.text.includes('第一段。\n\n第二段。'));
+  assert.ok(out.text.indexOf('第一段。') < out.text.indexOf('第二段。'));
+  assert.equal(out.safeText, '第一段。\n\n第二段。');
+  assert.equal(buildQqWakeContent({ records: [r1, { ...r2, body: '\uFFFD\uFFFD' }] }).ok, false, '任一条过不了入站闸就整组不递');
+});
+
+test('createQqWaker：接收侧把同人窗口内连续气泡并成一次唤醒；不同发送人不并、窗口过了才递', async () => {
+  let now = 1000, seq = 0;
+  const timers = new Map();
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const advance = async (ms) => {
+    now += ms;
+    for (const [id, t] of [...timers.entries()]) if (t.at <= now) { timers.delete(id); t.fn(); }
+    await tick();
+  };
+  const followups = [], sent = [];
+  const agent = { status: 'idle', followup: (m) => followups.push(m) };
+  const w = createQqWaker({
+    config: { ownerId: '900000001' }, now: () => now, timeoutMs: 10000, batchMs: 50, retryMs: 20, mergeMs: 100,
+    setTimer: (fn, ms) => { const id = ++seq; timers.set(id, { fn, at: now + ms }); return id; },
+    clearTimer: (id) => { timers.delete(id); },
+    getSessionId: () => 'her-merge', getAgent: () => agent,
+    createUserMessage: (i) => ({ id: 'um-' + seq, ...i }),
+    send: async (payload) => { sent.push(payload); return { status: 'sent' }; },
+  });
+  const r = (id, body, extra = {}) => ({ id, type: 'utterance', action: 'say', body, source: { kind: 'owner', person_id: '900000001', nickname: '主人' }, audience: { kind: 'person', id: '900000001' }, ...extra });
+
+  let out = await w.wakeFromInbound({ records: [r('in:qq:acc:m1', '第一段。')] });
+  assert.equal(out.ok, true); assert.equal(out.coalescing, true);
+  assert.equal(followups.length, 0, '第一条先等合并窗口，不马上起一轮');
+  await advance(40);
+  out = await w.wakeFromInbound({ records: [r('in:qq:acc:m2', '第二段。')] });
+  assert.equal(out.coalescing, true);
+  await advance(40);
+  out = await w.wakeFromInbound({ records: [r('in:qq:acc:m3', '第三段。')] });
+  assert.equal(out.coalescing, true);
+  assert.equal(w.queueCount('her-merge'), 1, '三条并成队列里同一项');
+  await advance(99);
+  assert.equal(followups.length, 0, '合并窗口没走完不递');
+  await advance(1);
+  assert.equal(followups.length, 1, '窗口走完后只递一次');
+  const txt = followups[0].content[0].text;
+  assert.ok(txt.includes('连着发来 3 条消息'));
+  assert.ok(txt.includes('in:qq:acc:m1') && txt.includes('in:qq:acc:m2') && txt.includes('in:qq:acc:m3'));
+  assert.ok(txt.indexOf('第一段。') < txt.indexOf('第二段。') && txt.indexOf('第二段。') < txt.indexOf('第三段。'));
+  assert.equal(w.queueCount('her-merge'), 0);
+  await w.onAssistantMessage({ sessionId: 'her-merge', body: '一起回了' });
+  await w.onTurnEnd({ sessionId: 'her-merge' });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].text, '一起回了', '三条气泡也只回一条');
+
+  // 不同发送人的消息不能并进同一个提醒
+  await advance(200);
+  await w.wakeFromInbound({ records: [r('in:qq:acc:o0', '主人一句')] });
+  await w.wakeFromInbound({ records: [r('in:qq:acc:x1', '别人一句', { source: { kind: 'other', person_id: '900000002', nickname: '别人' }, audience: { kind: 'person', id: '900000002' } })] });
+  assert.equal(w.queueCount('her-merge'), 2, '不同发送人分开排队');
+  await advance(100);
+  assert.equal(followups.length, 2);
+  assert.ok(followups[1].content[0].text.includes('主人一句'));
+  assert.equal(followups[1].content[0].text.includes('别人一句'), false);
+});
+
+test('createQqWaker：她忙时上一条还在队列里，过了基础窗口但仍在宽限内的同人消息继续并入同一条唤醒', async () => {
+  let now = 1000, seq = 0;
+  const timers = new Map();
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const advance = async (ms) => {
+    now += ms;
+    for (const [id, t] of [...timers.entries()]) if (t.at <= now) { timers.delete(id); t.fn(); }
+    await tick();
+  };
+  const followups = [];
+  const agent = { status: 'busy', followup: (m) => followups.push(m) };
+  const w = createQqWaker({
+    config: { ownerId: '900000001' }, now: () => now, timeoutMs: 10000, batchMs: 50, retryMs: 20, mergeMs: 100,
+    setTimer: (fn, ms) => { const id = ++seq; timers.set(id, { fn, at: now + ms }); return id; },
+    clearTimer: (id) => { timers.delete(id); },
+    getSessionId: () => 'her-busy-merge', getAgent: () => agent,
+    createUserMessage: (i) => ({ id: 'um-' + seq, ...i }),
+    send: async () => ({ status: 'sent' }),
+  });
+  const r = (id, body) => ({ id, type: 'utterance', action: 'say', body, source: { kind: 'owner', person_id: '900000001', nickname: '主人' }, audience: { kind: 'person', id: '900000001' } });
+  await w.wakeFromInbound({ records: [r('in:qq:acc:q1', '第一段。')] });
+  await advance(150); // 基础窗口 100ms 已过，但她正忙，上一条还在队列里没递出
+  assert.equal(followups.length, 0);
+  const out = await w.wakeFromInbound({ records: [r('in:qq:acc:q2', '第二段。')] });
+  assert.equal(out.coalescing, true);
+  assert.equal(w.queueCount('her-busy-merge'), 1, '宽限内仍并成队列里同一项，不拆成两组');
+  await advance(50);
+  assert.equal(followups.length, 0, '合并后的窗口还没到');
+  agent.status = 'idle';
+  await advance(50);
+  assert.equal(followups.length, 1, '空闲后只递一次');
+  const txt = followups[0].content[0].text;
+  assert.ok(txt.includes('连着发来 2 条消息'));
+  assert.ok(txt.includes('in:qq:acc:q1') && txt.includes('in:qq:acc:q2'));
 });

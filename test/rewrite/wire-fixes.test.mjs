@@ -103,8 +103,8 @@ test('新写入口：印象/关系/承诺问题/里程碑/矛盾都能被对应�
 
   const events = readEvents(file);
   const impEv = events.find((e) => e.id === imp.eventId);
-  assert.equal(impEv.type, 'utterance');
-  assert.equal(impEv.action, 'say');
+  assert.equal(impEv.type, 'think');
+  assert.equal(impEv.action, 'think');
   assert.deepEqual(impEv.source, { kind: 'her', person_id: 'p-xiaoman' });
   assert.ok(impEv.tags.includes('impression') && impEv.tags.includes('impression:p-xiaoman'));
   assert.equal(impressions(events).items.some((x) => x.subject === 'p-xiaoman' && x.body === '我觉得小满很温柔'), true);

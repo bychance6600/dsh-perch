@@ -197,12 +197,18 @@ export function pickSticker(library, opts, now) {
   } catch { return { ...BAD }; }
 }
 /** 渠道降级：sticker → 'sticker'；仅 image → 'image'；都不支持/未声明/坏 → 'unsupported'。
- * 能力兼容 {send:[...]} 与旧 {sticker:boolean,image:boolean}；sticker 参数只校验不参与判定。永不抛。 */
+ * 能力兼容 {send:[...]} 与旧 {sticker:boolean,image:boolean}：给了 send 数组就以数组为准（sticker:boolean 只作“支持表情”开关/旧形态），
+ * 没有 send 数组才回落到旧布尔字段。sticker 参数只校验不参与判定。永不抛。 */
 export function stickerUseVerdict(sticker, capabilities) {
   try {
     if (!isPlain(capabilities)) return 'unsupported';
-    const list = Array.isArray(capabilities.send) ? capabilities.send : [];
-    const has = (name) => { try { return list.includes(name) || capabilities[name] === true; } catch { return false; } };
+    const list = Array.isArray(capabilities.send) ? capabilities.send : null;
+    const has = (name) => {
+      try {
+        if (list !== null) return list.includes(name);
+        return capabilities[name] === true;
+      } catch { return false; }
+    };
     if (has('sticker')) return 'sticker';
     if (has('image')) return 'image';
     return 'unsupported';

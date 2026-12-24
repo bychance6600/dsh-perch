@@ -2,7 +2,7 @@
  * 第 2 层 · 印象：认得的人（从账本认）+ 她对某人的印象（只有她自己的话才算）。
  * - 人从账本认：`source.person_id` 与 `audience.kind === 'person'` 的 `audience.id`（只认非空字符串），
  *   去重；lastSeq/lastTs 取最后出现的那条；按 personId 升序（普通字符串比较）。
- * - 印象只认她自己的话：来源 her、`action === 'say'`（或 `type === 'utterance'`）、tags 含 `impression`；
+ * - 印象只认她自己的话：来源 her、tags 含 `impression`，事件是 `think`（新写法）或 `utterance`/`action === 'say'`（旧写法）；
  *   恰有一个 `impression:<personId>` 主体标签；refs 非空字符串数组。
  *   别人说的话带 `impression` 标签也不进清单；改口靠后面 revise 的 refs 指回 id（多条取 seq 最大，同 seq 取后出现，旧印象留着）。
  * - 不出分、不扫句式；没印象 → 空数组；纯函数不改入参；坏条目 / getter / 撤销 Proxy 永不抛。
@@ -63,6 +63,61 @@ export function personIdsOf(event) {
   return ids;
 }
 
+/**
+ * 人物显示名：personId → 显示名（无原型对象）。扫可见事件里非 her 来源的 source.nickname / source.card；
+ * 同一人各自保留最后见到的昵称与群名片，显示名取最后非空的 card 优先，否则 nickname；坏条目跳过、永不抛。
+ */
+export function personNames(events) {
+  const fail = { ok: false, names: null };
+  try {
+    if (!Array.isArray(events)) return fail;
+    const map = new Map();
+    for (const { event } of plainEvents(events, [])) {
+      try {
+        const src = event.source;
+        if (src === null || typeof src !== 'object' || Array.isArray(src) || src.kind === 'her') continue;
+        const pid = src.person_id;
+        if (!nonEmptyString(pid)) continue;
+        const nickname = src.nickname, card = src.card;
+        const hasNick = nonEmptyString(nickname), hasCard = nonEmptyString(card);
+        if (!hasNick && !hasCard) continue;
+        const cur = map.get(pid) || { nickname: null, card: null };
+        if (hasNick) cur.nickname = nickname;
+        if (hasCard) cur.card = card;
+        map.set(pid, cur);
+      } catch { /* 坏条目跳过 */ }
+    }
+    const names = Object.create(null);
+    for (const [pid, cur] of map) {
+      const name = cur.card !== null ? cur.card : cur.nickname;
+      if (nonEmptyString(name)) names[pid] = name;
+    }
+    return { ok: true, names };
+  } catch { return fail; }
+}
+
+/** 人物出现过的所有称呼：personId → Set(trim 后的 nickname/card)，用来把 about 从名字解析回 personId。永不抛。 */
+export function personLabels(events) {
+  const map = new Map();
+  try {
+    if (!Array.isArray(events)) return map;
+    for (const { event } of plainEvents(events, [])) {
+      try {
+        const src = event.source;
+        if (src === null || typeof src !== 'object' || Array.isArray(src) || src.kind === 'her') continue;
+        const pid = src.person_id;
+        if (!nonEmptyString(pid)) continue;
+        const set = map.get(pid) || new Set();
+        for (const raw of [src.nickname, src.card]) {
+          if (nonEmptyString(raw)) set.add(raw.trim());
+        }
+        if (set.size > 0) map.set(pid, set);
+      } catch { /* 坏条目跳过 */ }
+    }
+  } catch { /* 坏账本当空 */ }
+  return map;
+}
+
 /** 认得的人清单 `{ people: [{ personId, lastSeq, lastTs }], problems }`，永不抛；按 personId 升序；同一人后出现的覆盖前面的（事件流顺序）。 */
 export function peopleKnown(events) {
   const problems = [];
@@ -98,7 +153,9 @@ export function impressions(events) {
         } else revises.push({ id, seq, refs: copyStrings(refs), index });
       }
       const kind = sourceKind(event);
-      if (kind !== 'her' || !(action === 'say' || type === 'utterance') || !hasTag(tags, IMPRESSION_TAG)) continue;
+      if (kind !== 'her' || !hasTag(tags, IMPRESSION_TAG)) continue;
+      // 新写法是 think（只记想法，不算她说过的话）；旧账里的 utterance/say 印象继续认。
+      if (!(type === 'think' || type === 'utterance' || action === 'say')) continue;
       const subjects = [];
       for (let i = 0; i < tags.length; i += 1) {
         const tag = tags[i];

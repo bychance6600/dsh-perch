@@ -124,6 +124,9 @@ test('aiChainAllowed：外人 3、姐妹 10、人类锚点重置；participation
   assert.deepEqual(evaluateGroup({ access: 'active', addressed: false, level: 'balanced', roll: 0.3 }), { allowed: true, why: 'participation' });
   assert.deepEqual(evaluateGroup({ access: 'active', addressed: false, level: 'balanced', roll: 0.6 }), no('participation-declined'));
   assert.deepEqual(evaluateGroup({ access: 'active', addressed: false, aiStreak: 10, sisters: true, level: 'balanced', roll: 0.1 }), no('ai-chain-limit'));
+  assert.deepEqual(evaluateGroup({ access: 'active', addressed: false, sisterSender: true, level: 'lively', roll: 0 }), no('participation-declined'), '姐妹 bot 没点名时不参加随机搭话');
+  assert.deepEqual(evaluateGroup({ access: 'active', addressed: false, addressedElsewhere: true, level: 'lively', roll: 0 }), no('participation-declined'), '点名了别人时不随机搭话');
+  assert.deepEqual(evaluateGroup({ access: 'active', addressed: true, sisterSender: true, level: 'quiet', roll: 0.99 }), { allowed: true, why: 'addressed' }, '姐妹 bot 明确点名仍可唤醒');
   assert.deepEqual(evaluateGroup({ access: 'mention-only' }), no('mention-only'));
   assert.deepEqual(evaluateGroup({ access: 'active', addressed: false }), no('participation-declined'));
   for (const access of ['IGNORE', 'ACTIVE', '', 'mentiononly', null, 1, true, {}]) assert.deepEqual(evaluateGroup({ access }), BAD);

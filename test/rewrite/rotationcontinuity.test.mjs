@@ -30,7 +30,8 @@ const samplePacket = () => ({
     ],
   },
   heat: [
-    { id: 'e1', text: '普通的话', tainted: false, taintNote: null },
+    { id: 'e0', who: 'owner', text: '刚才聊到海边', tainted: false, taintNote: null },
+    { id: 'e1', who: 'her', text: '普通的话', tainted: false, taintNote: null },
     { id: 'e2', text: '受影响的话', tainted: true, taintNote: null },
   ],
   l0: [{ kind: 'promise', text: '答应过要早睡' }, { kind: 'style', text: '说话短一点' }],
@@ -51,8 +52,9 @@ test('携带包读写/消费/渲染：含时间锚、L0、常驻、体温层 tai
   assert.ok(text.includes('时间锚') && text.includes('2026-12-22T10:00:00.000Z'));
   assert.ok(text.includes('[promise] 答应过要早睡') && text.includes('[style] 说话短一点'));
   assert.ok(text.includes('- 常驻正文') && text.includes('（有 2 条更早的内容）'));
-  assert.ok(text.includes(HEAT_PREFIX) && text.includes('「普通的话」'));
-  assert.ok(text.includes('「受影响的话」') && text.includes(HEAT_TAINT_NOTE));
+  assert.ok(text.includes(HEAT_PREFIX) && text.includes('他：「刚才聊到海边」') && text.includes('你：「普通的话」'));
+  assert.ok(text.includes('- 「受影响的话」 ' + HEAT_TAINT_NOTE), '旧包/手工包 taint 仍兼容渲染');
+  assert.equal(text.includes('你：「普通的话」 ' + HEAT_TAINT_NOTE), false);
   assert.equal(text.includes('「普通的话」 ' + HEAT_TAINT_NOTE), false, '未受污染的话不带 taint 标注');
   assert.ok(text.includes('和 p1 的联系暂时停着'));
   assert.ok(text.includes('裂痕（r1）'));
@@ -63,7 +65,7 @@ test('携带包读写/消费/渲染：含时间锚、L0、常驻、体温层 tai
   assert.equal(markContinuityConsumed(root, 'new-1', { now: '2026-12-22T10:01:00.000Z' }), true);
   const consumed = readContinuityPacket(root, 'new-1');
   assert.equal(consumed.consumed, true); assert.equal(consumed.consumedAt, '2026-12-22T10:01:00.000Z');
-  assert.equal(consumed.heat.length, 2);
+  assert.equal(consumed.heat.length, 3);
   assert.equal(renderContinuity(consumed), '');
   assert.equal(markContinuityConsumed(root, 'new-1'), false);
   assert.equal(renderContinuity(null), '');
@@ -97,6 +99,7 @@ test('roomwire 换房成功写 rooms/continuity/<sid>.json（含体温层 taint/
   const events = [
     eventOf(1, { body: '普通的话' }),
     eventOf(2, { body: '受影响的话', taint: 'untrusted', taint_refs: ['x:inbound'] }),
+    eventOf(3, { body: '他问的那句', source: { kind: 'owner', person_id: 'u1' }, taint: 'untrusted', taint_refs: ['e3:inbound'] }),
   ];
   writeFileSync(join(root, 'ledger', 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
   const store = createRoomStore({ root });
@@ -115,7 +118,12 @@ test('roomwire 换房成功写 rooms/continuity/<sid>.json（含体温层 taint/
   assert.equal(packet.version, CONTINUITY_VERSION);
   assert.equal(packet.sessionId, 'new-1'); assert.equal(packet.fromSessionId, 'old-1'); assert.equal(packet.epoch, 2);
   assert.equal(packet.trigger, 'manual-owner'); assert.equal(packet.consumed, false);
-  assert.deepEqual(packet.heat.map((h) => [h.text, h.tainted, h.taintNote !== null]), [['普通的话', false, false], ['受影响的话', true, true]]);
+  assert.deepEqual(packet.heat.map((h) => [h.who, h.text, h.tainted, h.taintNote !== null]), [
+    ['her', '普通的话', false, false], ['her', '受影响的话', false, false], ['owner', '他问的那句', false, false],
+  ]);
+  const rendered = renderContinuity(packet);
+  assert.ok(rendered.includes('你：「普通的话」') && rendered.includes('他：「他问的那句」'));
+  assert.equal(rendered.includes(HEAT_TAINT_NOTE), false, '换会话携带包不逐条附 taint 提示');
   assert.deepEqual(packet.l0, [{ kind: 'promise', text: '答应过要早睡' }, { kind: 'style', text: '说话短一点' }]);
   assert.deepEqual(packet.residents.kept, [{ id: 'a1', layer: 'relationship', text: '常驻正文' }]);
   assert.equal(packet.carryover.version, 'room-carryover:v1');

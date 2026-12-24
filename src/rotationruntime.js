@@ -236,36 +236,44 @@ export function createRotationRuntime(opts = {}) {
     if (suggestion !== undefined) rotation.suggestion = suggestion;
 
     let out;
+    try { if (typeof opts.onRotateStart === 'function') await opts.onRotateStart({ previousSessionId: active.sessionId }); } catch { /* 换房开始钩子失败不挡换房 */ }
+    let rotateInfo = { ok: false, sessionId: null, previousSessionId: active.sessionId };
     try {
-      out = await ensure({ workspaceRegistry: wr, sessionController: sc, root, forceRotate: true, rotation, ...(ledgerFile ? { ledgerFile } : {}) });
-    } catch { out = { ok: false, why: 'rotation-failed' }; }
-    if (!(out && out.ok === true && out.swapped === true)) {
-      if (manual === 'owner' || failure === true) pending = null;
-      last = { ok: false, rotated: false, why: (out && out.why) || 'rotation-failed', ...head };
-      return last;
-    }
-    pending = null;
-
-    let archived = false;
-    let archiveWhy = null;
-    if (shouldArchive) {
       try {
-        if (typeof wr.archiveSession === 'function') {
-          await wr.archiveSession(active.sessionId, { stopActivity: true });
-          archived = true;
-        } else archiveWhy = 'no-archive-api';
-      } catch { archiveWhy = 'archive-failed'; }
-    } else archiveWhy = 'disabled';
+        out = await ensure({ workspaceRegistry: wr, sessionController: sc, root, forceRotate: true, rotation, ...(ledgerFile ? { ledgerFile } : {}) });
+      } catch { out = { ok: false, why: 'rotation-failed' }; }
+      if (!(out && out.ok === true && out.swapped === true)) {
+        if (manual === 'owner' || failure === true) pending = null;
+        rotateInfo = { ...rotateInfo, sessionId: out && typeof out.sessionId === 'string' ? out.sessionId : null };
+        last = { ok: false, rotated: false, why: (out && out.why) || 'rotation-failed', ...head };
+        return last;
+      }
+      pending = null;
+      rotateInfo = { ...rotateInfo, ok: true, sessionId: out.sessionId };
 
-    try {
-      if (typeof opts.onRotated === 'function') await opts.onRotated({ sessionId: out.sessionId, previousSessionId: active.sessionId, reason: plan.action ? plan.action.reason : null });
-    } catch { /* 换房后回调失败不影响换房结果 */ }
-    last = {
-      ok: true, rotated: true, ...head,
-      sessionId: out.sessionId, previousSessionId: active.sessionId, workspaceId: out.workspaceId,
-      archived, ...(archiveWhy !== undefined ? { archiveWhy } : {}),
-    };
-    return last;
+      let archived = false;
+      let archiveWhy = null;
+      if (shouldArchive) {
+        try {
+          if (typeof wr.archiveSession === 'function') {
+            await wr.archiveSession(active.sessionId, { stopActivity: true });
+            archived = true;
+          } else archiveWhy = 'no-archive-api';
+        } catch { archiveWhy = 'archive-failed'; }
+      } else archiveWhy = 'disabled';
+
+      try {
+        if (typeof opts.onRotated === 'function') await opts.onRotated({ sessionId: out.sessionId, previousSessionId: active.sessionId, reason: plan.action ? plan.action.reason : null });
+      } catch { /* 换房后回调失败不影响换房结果 */ }
+      last = {
+        ok: true, rotated: true, ...head,
+        sessionId: out.sessionId, previousSessionId: active.sessionId, workspaceId: out.workspaceId,
+        archived, ...(archiveWhy !== undefined ? { archiveWhy } : {}),
+      };
+      return last;
+    } finally {
+      try { if (typeof opts.onRotateEnd === 'function') await opts.onRotateEnd(rotateInfo); } catch { /* 换房收尾钩子失败不影响换房结果 */ }
+    }
   };
 
   const check = (request = {}) => {

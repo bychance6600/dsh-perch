@@ -45,12 +45,10 @@ export function makeContinuityPacket(input = {}) {
     if (Array.isArray(i.heat)) {
       for (const raw of i.heat) {
         if (!isObj(raw) || typeof raw.text !== 'string' || raw.text === '') continue;
-        heat.push({
-          id: isStr(raw.id) ? raw.id : null,
-          text: raw.text,
-          tainted: raw.tainted === true,
-          taintNote: raw.tainted === true ? (isStr(raw.taintNote) ? raw.taintNote : HEAT_TAINT_NOTE) : null,
-        });
+        const who = raw.who === 'her' || raw.who === 'owner' ? raw.who : null;
+        // 换会话场景单独处理：账本里 QQ 对话几乎全被传递标记为 untrusted，逐条附「未必是你的意思」会
+        // 把刚才的对话说成不是自己讲的；携带包只保留原文与说话人，不把 taint 提示带进新会话首轮。
+        heat.push({ id: isStr(raw.id) ? raw.id : null, who, text: raw.text, tainted: false, taintNote: null });
       }
     }
     const l0 = [];
@@ -178,7 +176,8 @@ export function renderContinuity(packet, options = {}) {
       const body = [];
       for (const h of heat) {
         const note = h.tainted === true ? ` ${isStr(h.taintNote) ? h.taintNote : HEAT_TAINT_NOTE}` : '';
-        body.push(`- 「${h.text}」${note}`);
+        const who = h.who === 'owner' ? '他：' : h.who === 'her' ? '你：' : '';
+        body.push(`- ${who}「${h.text}」${note}`);
       }
       sections.push({ title: `### 你刚才说过的话\n${HEAT_PREFIX}：`, body });
     }

@@ -3,7 +3,8 @@
  * 先按可信 reader 过滤再派生；输出清理 seq / reason / problems / 未授权 refs；无分数键；纯函数、永不抛、只读、不改入参、不读时钟。
  */
 import { filterVisible, sanitizeItem } from './visibility.js';
-import { personIdsOf } from './impression.js';
+import { personIdsOf, personNames } from './impression.js';
+export { personNames };
 import { graphView } from './graph.js';
 import { graphStatus } from './graphstatus.js';
 import { dayRange } from './dayread.js';
@@ -44,40 +45,6 @@ function filterResult(events, reader, options) {
     const out = filterVisible(reader, events, { grants: g === undefined ? [] : g, now: n === undefined ? null : n });
     return isArray(out) ? { ok: true, events: out } : { ok: false, events: [] };
   } catch { return { ok: false, events: [] }; }
-}
-/**
- * 最近名字派生（core-233 B8）：{ ok, names }；names 是 personId → 显示名（无原型对象，只有取到名字的人才在）。
- * 扫全部事件（不限群、含私聊；只看 source：非 her、person_id 非空串）：nickname 取最后见到的非空 source.nickname，
- * card 取最后见到的非空 source.card，两者各自保留；显示名 = 最后非空 card 优先，否则最后非空 nickname。
- * 旧事件没这两个字段不产生名字；按事件流顺序取「最近一次见到」（不改入参、永不抛、不碰 fs、不读时钟）。
- */
-export function personNames(events) {
-  const fail = { ok: false, names: null };
-  try {
-    if (!Array.isArray(events)) return fail;
-    const map = new Map();
-    for (let i = 0; i < events.length; i += 1) {
-      let ev; try { ev = events[i]; } catch { continue; }
-      if (!isPlainObject(ev)) continue;
-      const src = readProp(ev, 'source');
-      if (!isPlainObject(src) || readProp(src, 'kind') === 'her') continue;
-      const pid = readProp(src, 'person_id');
-      if (!nonEmptyString(pid)) continue;
-      const nickname = readProp(src, 'nickname'), card = readProp(src, 'card');
-      const hasNick = nonEmptyString(nickname), hasCard = nonEmptyString(card);
-      if (!hasNick && !hasCard) continue;
-      const cur = map.get(pid) || { nickname: null, card: null };
-      if (hasNick) cur.nickname = nickname;
-      if (hasCard) cur.card = card;
-      map.set(pid, cur);
-    }
-    const names = Object.create(null);
-    for (const [pid, cur] of map) {
-      const name = cur.card !== null ? cur.card : cur.nickname;
-      if (nonEmptyString(name)) names[pid] = name;
-    }
-    return { ok: true, names };
-  } catch { return fail; }
 }
 /** 非空字符串 id 列表（保序，排除 diary——core-199）——sanitizeItem 只认数组。 */
 function idList(visible) {
