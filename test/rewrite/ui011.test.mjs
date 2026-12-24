@@ -87,14 +87,21 @@ test('八组 schema/控件/固定只读无输入/保存点号全键/secret 只�
   assert.ok(cls(el, 'lt-switch').length > 0 && cls(el, 'perch-set-save').every((b) => cls(b, 'lt-primary').length === 1), '紧凑开关与主保存按钮'); assert.equal(named(el, 'day.windowStart').props.placeholder, 'HH:MM'); assert.equal(named(el, 'day.windowStart').props.value, '09:00');
   const wakes = named(el, 'day.wakesPerDay'); assert.equal(wakes.props.type, 'number'); assert.equal(wakes.props.min, 0); assert.equal(wakes.props.max, 4); assert.equal(wakes.props.value, '4');
   const boolDay = ctl(el, 'day.eveningSummary'); assert.equal(boolDay.type, 'button'); assert.equal(boolDay.props.role, 'switch'); assert.equal(boolDay.props['aria-checked'], 'true'); assert.equal(boolDay.props['aria-label'], '晚间总结');
-  assert.equal(named(el, 'speech.groupLevels').type, 'textarea'); assert.equal(named(el, 'speech.groupLevels').props.value, 'g1:quiet'); assert.equal(named(el, 'speech.groupWhitelist').props.value, 'g1');
+  assert.equal(named(el, 'speech.groupWhitelist').props.value, 'g1');
+  const levelSel = named(el, 'speech.groupLevels.g1'); assert.equal(levelSel.type, 'select'); assert.equal(levelSel.props.value, 'quiet');
+  assert.deepEqual(levelSel.props.children.map((o) => o.props.value), ['quiet', 'balanced', 'lively']);
+  assert.equal(ctl(el, 'speech.groupRandom').props.role, 'switch'); assert.equal(ctl(el, 'speech.groupRandom').props['aria-checked'], 'false'); assert.equal(ctl(el, 'speech.groupRandom').props['aria-label'], '群里随机搭话');
   const qt = text(section(el, 'qq')); assert.ok(qt.includes('QQ 桥连接状态') && qt.includes('保存后会自动重连'), 'QQ 组提供桥配置编辑并显示连接状态'); assert.equal(ctl(el, 'qq.enabled').props['aria-checked'], 'true'); assert.equal(named(el, 'qq.ownerId').props.value, ''); assert.ok(!text(el).includes('TOP-SECRET') && !B.css().includes('TOP-SECRET'));
   named(el, 'speech.ownerCooldownMin').props.onChange({ target: { value: '20' } }); ctl(el, 'speech.strangerPrivate').props.onClick(); el = B.render();
-  named(el, 'speech.groupWhitelist').props.onChange({ target: { value: 'g1, g2\n g3' } }); named(el, 'speech.groupLevels').props.onChange({ target: { value: 'g1:quiet\ng2:balanced' } }); named(el, 'speech.quietStart').props.onChange({ target: { value: '24:00' } });
+  ctl(el, 'speech.groupRandom').props.onClick(); el = B.render();
+  named(el, 'speech.groupWhitelist').props.onChange({ target: { value: 'g1, g2\n g3' } }); named(el, 'speech.quietStart').props.onChange({ target: { value: '24:00' } });
+  el = B.render();
+  const sel2 = named(el, 'speech.groupLevels.g2'); assert.equal(sel2.props.value, 'balanced', '未单独设的群显示默认 balanced');
+  sel2.props.onChange({ target: { value: 'balanced' } });
   el = B.render(); btn(section(el, 'speech'), '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   let post = mf.calls.filter((c) => c.url === '/perch/api/settings' && c.method === 'POST').pop();
-  assert.deepEqual(Object.keys(post.body).sort(), ['speech.acquaintanceEnabled', 'speech.groupDailyLimit', 'speech.groupLevels', 'speech.groupWhitelist', 'speech.othersCooldownMin', 'speech.ownerCooldownMin', 'speech.quietEnd', 'speech.quietStart', 'speech.sisterIds', 'speech.strangerPrivate']);
-  assert.equal(post.body['speech.ownerCooldownMin'], 20); assert.equal(post.body['speech.strangerPrivate'], true); assert.equal(post.body['speech.quietStart'], '24:00'); assert.deepEqual(post.body['speech.groupWhitelist'], ['g1', 'g2', 'g3']); assert.deepEqual(post.body['speech.groupLevels'], { g1: 'quiet', g2: 'balanced' }); assert.ok(text(section(el, 'speech')).includes('已保存'));
+  assert.deepEqual(Object.keys(post.body).sort(), ['speech.acquaintanceEnabled', 'speech.groupDailyLimit', 'speech.groupLevels', 'speech.groupRandom', 'speech.groupWhitelist', 'speech.othersCooldownMin', 'speech.ownerCooldownMin', 'speech.quietEnd', 'speech.quietStart', 'speech.sisterIds', 'speech.strangerPrivate']);
+  assert.equal(post.body['speech.ownerCooldownMin'], 20); assert.equal(post.body['speech.strangerPrivate'], true); assert.equal(post.body['speech.groupRandom'], true); assert.equal(post.body['speech.quietStart'], '24:00'); assert.deepEqual(post.body['speech.groupWhitelist'], ['g1', 'g2', 'g3']); assert.deepEqual(post.body['speech.groupLevels'], { g1: 'quiet', g2: 'balanced' }); assert.ok(text(section(el, 'speech')).includes('已保存'));
   // QQ 配置可保存：发 POST（令牌随正文只走请求、不回显），保存后刷新连接状态。
   named(el, 'qq.bridgeUrl').props.onChange({ target: { value: 'wss://bridge2.example/ws' } }); named(el, 'qq.accessToken').props.onChange({ target: { value: 'NEW-TOKEN' } }); el = B.render();
   const qqBtn = btn(section(el, 'qq'), '保存'); assert.ok(qqBtn, 'QQ 组显示保存按钮'); qqBtn.props.onClick(); el = B.render(); await B.settle(); el = B.render();

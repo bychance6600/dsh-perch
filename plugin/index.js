@@ -340,7 +340,7 @@ export function registerAffectPrompt(ctx, config = {}) {
 
 /** core-240 · L2 余下心智模块只读呈现（lead 裁决）：走宿主 dynamic context（ctx.systemPrompt.context），与 perch:time 同形；
  *  一节一模块（见 L2_REST_SECTIONS）——knowledge / claims / material / absorb / narrative / relation；
- *  wire/7a 起并注册 L2_WIRE_SECTIONS（l2wirepresent.js）——perch:will（order 126）、perch:hazards、perch:hot。
+ *  wire/7a 起并注册 L2_WIRE_SECTIONS（l2wirepresent.js）——perch:will（order 126）、perch:hazards、perch:hot、perch:impressions（order 129）。
  *  只在配置了账本时提供；只对她的会话（isPerchSessionContext）；先 readerForRequest 取可信 reader 再 filterVisible（与 perch:affect 同口径）；
  *  账本读法沿用 affectEventsOf 的尾巴判鲜缓存；任何失败回 ''；不改账本、不触模型、不新增路由/工具/事件。 */
 export function presentL2RestPrompt(sectionId, config = {}) {
@@ -403,15 +403,23 @@ function capabilitiesOf(config) {
 function allowedHostToolsOf(config) {
   try { return visibleHostTools({ capabilities: capabilitiesOf(config) }); } catch { return []; }
 }
-/** 只对她的 agent：收窄工具面（能力可见宿主工具 ∪ PERCH_TOOLS）+ 在 agent scoped context 注册 harness:identity 空段；不碰全局、不碰别的 agent。 */
+/** 只对她的 agent：收窄工具面（能力可见宿主工具 ∪ PERCH_TOOLS）+ 在 agent scoped context 注册 harness:identity 空段；不碰全局、不碰别的 agent。
+ *  返回 true 仅表示 allow 收窄真的调用成功（宿主没提供 tools.restrict 或调用抛错都算 false）。 */
 function restrictAgent(agent, config) {
   if (!agent || !isHerId(agent.id, config)) return false;
-  try { const t = agent.ctx && agent.ctx.tools; if (t && typeof t.restrict === 'function') t.restrict({ allow: [...allowedHostToolsOf(config), ...PERCH_TOOLS] }); } catch { /* 单个 agent 收窄失败不影响 */ }
+  let masked = false;
+  try {
+    const t = agent.ctx && agent.ctx.tools;
+    if (t && typeof t.restrict === 'function') {
+      t.restrict({ allow: [...allowedHostToolsOf(config), ...PERCH_TOOLS] });
+      masked = true;
+    }
+  } catch { masked = false; /* 单个 agent 收窄失败由调用方兜底 */ }
   try {
     const sp = agent.ctx && agent.ctx.systemPrompt; // 仅 agent scoped context；无则跳过，不改全局
     if (sp && typeof sp.section === 'function') sp.section({ name: 'harness:identity', order: -1000, interpolate: false, text: '' });
   } catch { /* 无 scoped systemPrompt 跳过 */ }
-  return true;
+  return masked;
 }
 
 /** G01：非她的 agent 只从自己的 scoped context 隐藏 11 个 perch_* 工具（host 文档：agent.ctx.tools.restrict 保持 schema/查找/执行一致）；不碰全局、不碰宿主工具面。 */
@@ -728,7 +736,8 @@ export function speechPolicyFromSettings(settings) {
 }
 /** core-235 G0（A10）：settings.speech → createQqInboundHandler 的 deps 字段（纯读取、每次入站现算，保存设置后即生效）。
  * groupWhitelist 是唯一群准入名单：每个白名单群 → groupAccess[gid]={access,level}（quiet=只应 @ → mention-only；
- * balanced/lively → active；level 缺省/非法回落 balanced）；非白名单群即使 groupLevels 有值也不放行。
+ * balanced/lively → active）。总开关 groupRandom 默认关：所有白名单群只接点名；打开后按每群参与度随机，level 缺省/非法回落 balanced。
+ * 非白名单群即使 groupLevels 有值也不放行。
  * sisterIds → sisterIds；strangerPrivate 经 settingsSpeechOf 按 schema 归一（缺省 false、显式 true 才放行陌生私聊）。
  * config 顶层显式同名字段（allowStrangerPrivate/sisterIds/groupAccess）优先于设置映射；allowedPersons/ownAccountIds/groupPolicy/ownerId
  * 无设置对应项，仍原样取 config 顶层（qq.ownerId 兜底）；占位 ownerId 仍是 other/drop 口径，不做真假 QQ 号校验或改写。 */
@@ -739,11 +748,11 @@ export function qqInboundPolicy(config) {
   let mapped = {};
   if (sp) {
     const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim() !== '') : []);
-    const levels = plainObj(sp.groupLevels) ? sp.groupLevels : {}, groupAccess = {};
+    const levels = plainObj(sp.groupLevels) ? sp.groupLevels : {}, groupAccess = {}, randomOn = sp.groupRandom === true;
     for (const gid of list(sp.groupWhitelist)) {
       if (['__proto__', 'constructor', 'prototype'].includes(gid)) continue;
       const raw = Object.prototype.hasOwnProperty.call(levels, gid) ? levels[gid] : null;
-      const level = PARTICIPATION_LEVELS.includes(raw) ? raw : 'balanced';
+      const level = randomOn ? (PARTICIPATION_LEVELS.includes(raw) ? raw : 'balanced') : 'quiet';
       groupAccess[gid] = { access: level === 'quiet' ? 'mention-only' : 'active', level };
     }
     mapped = { allowStrangerPrivate: sp.strangerPrivate === true, sisterIds: list(sp.sisterIds), groupAccess };
@@ -2738,6 +2747,11 @@ function mount(ctx, config = {}) {
   });
   // core-228 挂载期 bootstrap：自动确保「她的家」工作区 +「跟她说话」会话 + rooms 绑定；失败降级不阻断。agent/created 若在绑定落盘前触发，先存着，收尾后补 restrict。
   const pendingAgents = []; let bootstrapped = false;
+  // 换房期间：新会话的 agent/created 可能早于 rooms CAS swap 触发，此时不能判成「非她」并 deny perch_*；
+  // 先挂起，换房收尾（onRotateEnd）按最新绑定统一收窄。否则 deny 会压过之后的 allow，换房后她掉光 perch_* 工具。
+  let rotationInFlight = false;
+  let rotationHandledId = null;
+  const rotationPendingAgents = [];
   const BOOT_RETRY_DELAYS = [150, 400, 800, 1500, 3000];
   let bootTimer = null; let bootTries = 0; let bootDisposed = false;
   // core-237 加固：本实例账本的证词缓存条目随挂载的清理一起清（复用既有 disposer，不新增 effect/不改清理计数）。
@@ -2778,12 +2792,41 @@ function mount(ctx, config = {}) {
       return { ...rotationInputsFromRoot(root, lf ? { ledgerFile: lf } : {}), ...cfgRot };
     },
     // 换房/rebind 后对新的（或复用的）她的 agent 重新收窄工具面。
+    onRotateStart: () => {
+      rotationInFlight = true;
+      rotationHandledId = null;
+    },
     onRotated: async (info) => {
       try {
         if (!info || typeof info.sessionId !== 'string') return;
-        const agent = await hostAgentOf(ctx, info.sessionId);
-        if (agent) restrictAgent(agent, config);
+        let agent = await hostAgentOf(ctx, info.sessionId);
+        // 宿主还没把新 agent 注册进 agents 表时，用换房期间挂起的那一个，避免静默跳过 allow 收窄。
+        if (!agent) agent = rotationPendingAgents.find((a) => a && a.id === info.sessionId) || null;
+        if (agent && restrictAgent(agent, config)) rotationHandledId = agent.id;
       } catch { /* 收窄失败不影响换房 */ }
+    },
+    onRotateEnd: async (info) => {
+      try {
+        rotationInFlight = false;
+        const targetId = info && typeof info.sessionId === 'string' ? info.sessionId : null;
+        const queued = rotationPendingAgents.splice(0);
+        for (const agent of queued) {
+          try {
+            if (!agent || typeof agent !== 'object') continue;
+            if (agent.id === rotationHandledId && agent.id === targetId) continue;
+            if (restrictAgent(agent, config)) { if (agent.id === targetId) rotationHandledId = agent.id; continue; }
+            hidePerchToolsFromAgent(agent);
+          } catch { /* 单个 agent 收窄失败不影响 */ }
+        }
+        // 新会话的 agent 可能到 onRotated 之后才出现；按绑定再补一次。
+        if (targetId !== null && rotationHandledId !== targetId) {
+          try {
+            const agent = await hostAgentOf(ctx, targetId);
+            if (agent && !restrictAgent(agent, config)) hidePerchToolsFromAgent(agent);
+          } catch { /* 忽略 */ }
+        }
+      } catch { /* 收尾失败不影响换房 */ }
+      finally { rotationHandledId = null; rotationInFlight = false; }
     },
     ready: () => bootstrapped && lifecycleRecoveryComplete && !runtimeHeldForLifecycle && !bootDisposed,
   });
@@ -3447,6 +3490,11 @@ function mount(ctx, config = {}) {
         add(ctx.on('agent/created', (payload) => {
           try {
             const agent = payload && payload.agent;
+            // 换房窗口里 rooms 可能还没 swap 到新会话：先挂起，等 onRotated / onRotateEnd 按最新绑定定夺。
+            if (rotationInFlight) {
+              if (agent && typeof agent === 'object') rotationPendingAgents.push(agent);
+              return;
+            }
             if (restrictAgent(agent, config)) return;
             // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定定夺（她 → allow；别的 → 隐藏 perch_*）
             if (!bootstrapped && agent && agent.id) { pendingAgents.push(agent); return; }

@@ -21,7 +21,9 @@ const OBSERVE_KINDS = ['owner', 'other', 'world', 'system'];
 const FIDELITIES = ['original', 'transcript', 'summary'];
 const CAPTURE_TURN = 'capture';
 const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion', 'impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change'];
-const UTTERANCE_NOTE_KINDS = ['impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change'];
+const UTTERANCE_NOTE_KINDS = ['promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change'];
+// 印象和自述都是她心里的记录，不是她对谁说过的话：写 think/think，不写成 utterance/say。
+const THINK_NOTE_KINDS = ['self', 'impression'];
 const STANCES = ['hold', 'adopt', 'doubt', 'reject', 'withdraw'];
 const VERDICTS = ['refuted', 'refined', 'confirmed'];
 const HAPPENED_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -272,7 +274,7 @@ export function writeNote(args = {}) {
     if (badField !== undefined) fail('E_BAD_ARGUMENT', `writeNote：${kind} 不接受 ${badField}`, { context: { field: badField } });
     const kindTags = []; let evRefs = []; let ceRefs = []; let sourcePersonId = null;
     const needAbout = () => {
-      if (typeof about !== 'string' || about.trim() === '' || about.trim().length > 120) fail('E_BAD_ARGUMENT', `writeNote：${kind} 需要非空 about（人名/人物 id）`, { context: { field: 'about' } });
+      if (typeof about !== 'string' || about.trim() === '' || about.trim().length > 120) fail('E_BAD_ARGUMENT', `writeNote：${kind} 需要非空 about（人名/人物 id）`, { context: { field: 'about' } }); // 工具入口会先把名字解析成 person_id
       return about.trim();
     };
     if (kind === 'judgment') {
@@ -347,7 +349,7 @@ export function writeNote(args = {}) {
     const computed = computeWriteTaint({ events, kind, refs: refsForTaint, recallTaintRefs });
     const asUtterance = UTTERANCE_NOTE_KINDS.includes(kind);
     return openLedger({ file: snap.file }).append({
-      id: finalId, turn_id: CAPTURE_TURN, type: asUtterance ? 'utterance' : (kind === 'self' ? 'think' : kind), action: asUtterance ? 'say' : 'think',
+      id: finalId, turn_id: CAPTURE_TURN, type: asUtterance ? 'utterance' : (THINK_NOTE_KINDS.includes(kind) ? 'think' : kind), action: asUtterance ? 'say' : 'think',
       ts, recorded_at: recorded, body: snap.body, refs: finalRefs, tags: finalTags, fidelity: 'original',
       source: { kind: 'her', person_id: sourcePersonId }, audience: snap.audience, taint: computed.taint,
       taint_refs: unionRefs(computed.taint_refs),

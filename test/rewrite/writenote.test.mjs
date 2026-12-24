@@ -33,6 +33,10 @@ test('writeNote：五种 kind 映射到事件形状与 tags', (t) => {
   assert.equal(rev.type, 'revise'); assert.deepEqual(rev.tags, ['confirmed']);
   assert.equal(writeNote({ file, kind: 'refusal', body: '不', now: NOW }).type, 'refusal');
   assert.equal(writeNote({ file, kind: 'reunion', body: '又见', refs: ['e2'], now: NOW }).type, 'reunion');
+  const imp = writeNote({ file, kind: 'impression', body: '印象', about: 'p1', refs: ['e1'], now: NOW });
+  assert.equal(imp.type, 'think'); assert.equal(imp.action, 'think');
+  assert.deepEqual(imp.source, { kind: 'her', person_id: 'p1' });
+  assert.deepEqual(imp.tags, ['impression', 'impression:p1']);
   assert.equal(ledger.verifyChain().ok, true);
 });
 test('writeNote：非该 kind 字段、缺必填、非法值、上限、diary、id 全拒且不写盘', (t) => {

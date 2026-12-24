@@ -4,6 +4,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readEvents } from '../../src/snapshot.js';
+import { openLedger } from '../../src/ledger.js';
 import { herSpeak, isDiary, observe, startEpisode, writeDiary, writeNote } from '../../src/capture.js';
 import { writeReflection, writeReplay } from '../../src/reflect-entry.js';
 import { tombstoneEvent } from '../../tools/offline/amend.js';
@@ -59,6 +60,46 @@ test('remember：成功/确定性 id/字段组合/引用校验', (t) => {
   why(perchRemember({ text: 'x', kind: 'judgment' }, { file, now: NOW, reader: null }), 'denied');
   why(perchRemember({ text: 'x', kind: 'judgment' }, { now: NOW, reader: READER }), 'internal');
   why(perchRemember({ text: 'x', kind: 'judgment' }, null), 'denied');
+});
+
+test('印象：about 按昵称/群名片/别名/人物 id 解析成 personId，未知或重名拒绝；改口可引用印象；recall(kind=impression) 可查', (t) => {
+  const { file, deps } = fresh(t);
+  const ledger = openLedger({ file });
+  const seed = (id, body, source, extra = {}) => ledger.append({
+    id, turn_id: 'seed', type: 'utterance', action: 'say', ts: '2026-12-16T10:00:00.000Z', body, refs: [], tags: [], fidelity: 'original',
+    source, audience: { kind: 'public', id: null }, ...extra,
+  });
+  const saidA = seed('ev-a', '果子说话了', { kind: 'other', person_id: 'qq:1001', nickname: '果子', card: '果子名片' });
+  seed('ev-b', '另一个人说话', { kind: 'other', person_id: 'qq:1002', nickname: '别人', card: '别人' });
+  seed('ev-alias', JSON.stringify({ alias: '小果', canonical: 'qq:1001' }), { kind: 'system', person_id: null }, { type: 'entity-alias-confirmed', action: null });
+  const first = perchRemember({ text: '果子说话很直接', kind: 'impression', about: '果子', refs: [saidA.id] }, deps({ toolUseId: 'imp-name' }));
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const impEv = evs(file).find((e) => e.id === 'imp-name:result');
+  assert.equal(impEv.type, 'think'); assert.equal(impEv.action, 'think');
+  assert.deepEqual(impEv.source, { kind: 'her', person_id: 'qq:1001' });
+  assert.ok(impEv.tags.includes('impression') && impEv.tags.includes('impression:qq:1001'));
+  assert.equal(perchRemember({ text: '按别名写', kind: 'impression', about: '小果', refs: [saidA.id] }, deps({ toolUseId: 'imp-alias' })).ok, true);
+  assert.equal(evs(file).find((e) => e.id === 'imp-alias:result').source.person_id, 'qq:1001');
+  assert.equal(perchRemember({ text: '按人物 id 写', kind: 'impression', about: 'qq:1001', refs: [saidA.id] }, deps({ toolUseId: 'imp-id' })).ok, true);
+  assert.equal(evs(file).find((e) => e.id === 'imp-id:result').source.person_id, 'qq:1001');
+  assert.equal(perchRemember({ text: '按名片写关系', kind: 'relation', about: '果子名片', scope: '朋友' }, deps({ toolUseId: 'rel-name' })).ok, true);
+  assert.equal(evs(file).find((e) => e.id === 'rel-name:result').source.person_id, 'qq:1001');
+  why(perchRemember({ text: '没这个人', kind: 'impression', about: '陌生人', refs: [saidA.id] }, deps({ toolUseId: 'imp-bad' })), 'bad-args');
+  seed('ev-c', '同名的人', { kind: 'other', person_id: 'qq:1003', nickname: '果子', card: '果子' });
+  why(perchRemember({ text: '重名了', kind: 'impression', about: '果子', refs: [saidA.id] }, deps({ toolUseId: 'imp-amb' })), 'bad-args');
+  // 改口：revise 可指回印象（think + impression），旧印象标已改口。
+  const rev = perchRemember({ text: '相处久了改观', kind: 'revise', verdict: 'refined', refs: [first.eventId] }, deps({ toolUseId: 'imp-rev' }));
+  assert.equal(rev.ok, true, JSON.stringify(rev));
+  const recall = perchRecall({ kind: 'impression', query: '果子' }, deps());
+  assert.equal(recall.ok, true);
+  assert.ok(recall.items.length >= 3);
+  for (const it of recall.items) assert.deepEqual(Object.keys(it).sort(), ['citable', 'id', 'text', 'truncated']);
+  const oldLine = recall.items.find((x) => x.id === first.eventId);
+  assert.ok(oldLine && oldLine.text.includes('对果子') && oldLine.text.includes('已改口') && oldLine.text.includes('果子说话很直接'), oldLine && oldLine.text);
+  assert.ok(recall.items.every((x) => !/qq:1001/.test(x.text)));
+  const onlyB = perchRecall({ kind: 'impression', query: '别人' }, deps());
+  assert.equal(onlyB.ok, true); assert.equal(onlyB.items.length, 0, '没给 qq:1002 写过印象');
+  assert.equal(perchRecall({ kind: 'impression' }, deps()).ok, true, 'query 可省略');
 });
 
 test('reflect：有料写/无料 written:false/refs 限；replay：写/拒 replay/diary/空 refs', (t) => {
@@ -144,7 +185,7 @@ test('diary：日期/未来/非法/随机 id；失败形状/不抛/常量冻结'
   const f2 = fresh(t); writeFileSync(f2.file, '{"seq":1,"broken"\n', 'utf8');
   for (const [fn, a] of [[perchRecall, { query: 'x' }], [perchRemember, { text: 'x', kind: 'judgment' }], [perchReflect, { text: 'x' }], [perchReplay, { text: 'x', refs: ['a'] }], [perchDiary, { text: 'x' }]]) why(fn(a, f2.deps()), 'internal');
   assert.deepEqual([...TOOL_WHY], ['bad-args', 'bad-refs', 'denied', 'internal']);
-  assert.deepEqual([...RECALL_KINDS], ['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy']);
+  assert.deepEqual([...RECALL_KINDS], ['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy', 'impression']);
   assert.ok(Object.isFrozen(TOOL_WHY) && Object.isFrozen(RECALL_KINDS) && Object.isFrozen(RECALL_KIND_MAP));
   assert.deepEqual([RECALL_LIMIT_DEFAULT, RECALL_LIMIT_MAX, RECALL_MAX_CHARS, TEXT_MAX], [10, 50, 4000, 2000]);
   assert.throws(() => TOOL_WHY.push('x'), TypeError);

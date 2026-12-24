@@ -813,6 +813,27 @@ window.__ModuleLoader__.load({
     function entLabel(personId, aliases, people) {
       return displayName(personId, aliases, people);
     }
+    // 印象的 subject 正常是 personId；旧账或手写名字找不到人时原样显示称呼；
+    // 如果它就是账本里认得的 personId（只是没有名字），仍显示「未命名人物」，不把内部 id 漏到页面上。
+    function subjectLabel(subject, aliases, people) {
+      const byId = displayName(subject, aliases, people);
+      if (byId !== '未命名人物') return byId;
+      try {
+        const canon = aliases && typeof aliases === 'object' ? aliases[subject] : undefined;
+        if (typeof canon === 'string' && canon.trim() !== '') {
+          const byCanon = displayName(canon, aliases, people);
+          if (byCanon !== '未命名人物') return byCanon;
+        }
+        if (Array.isArray(people)) {
+          for (const p of people) if (p && p.personId === subject) return '未命名人物';
+        } else if (people && typeof people === 'object' && Object.prototype.hasOwnProperty.call(people, subject)) return '未命名人物';
+      } catch { /* 用 subject 兜底 */ }
+      return typeof subject === 'string' && subject.trim() !== '' ? subject : '未命名人物';
+    }
+    function subjectMatchesPerson(subject, personId, aliases) {
+      if (subject === personId) return true;
+      try { return !!(aliases && typeof aliases === 'object' && aliases[subject] === personId); } catch { return false; }
+    }
     function catRefs(refs, sources) {
       const ids = Array.isArray(refs) ? refs.filter((id) => typeof id === 'string' && id !== '') : [];
       if (ids.length === 0) return '';
@@ -824,7 +845,7 @@ window.__ModuleLoader__.load({
       }
       return parts.length > 0 ? '出处：' + parts.join('；') : '出处：' + ids.length + ' 条记录';
     }
-    const CAT_FIELD = { personId: '人物', lastTs: '最近出现', alias: '别名', canonical: '指向', subject: '关于', body: '内容', ts: '时间' };
+    const CAT_FIELD = { personId: '人物', lastTs: '最近出现', alias: '别名', canonical: '指向', subject: '关于', body: '内容', ts: '时间', revisedBy: '改口记录' };
     const CAT_STATUS = { stated: '原话', revised: '改口' };
     function catField(k, v) {
       if (v === undefined || v === null || (typeof v === 'object' && !Array.isArray(v))) return null;
@@ -842,14 +863,15 @@ window.__ModuleLoader__.load({
         const catPeople = cat && Array.isArray(cat.people) ? cat.people : [];
         const selfRecord = kind === 'boundary' || kind === 'statement' || kind === 'milestone';
         const fields = [];
-        for (const k of ['personId', 'lastTs', 'alias', 'canonical', 'subject', 'body', 'ts']) {
+        for (const k of ['personId', 'lastTs', 'alias', 'canonical', 'subject', 'body', 'ts', 'revisedBy']) {
           let v = entry[k];
           if (selfRecord && k === 'body' && typeof v === 'string') {
             fields.push(h('p', { className: 'rd-cat-prose', key: 'body' }, v));
             continue;
           }
           if ((k === 'lastTs' || k === 'ts') && typeof v === 'string') { const w = rdWhen(v); if (w === '') continue; v = w; }
-          if ((k === 'personId' || k === 'canonical' || k === 'subject') && typeof v === 'string') v = displayName(v, aliases, catPeople, (k === 'personId' && kind === 'person') ? entry.name : undefined);
+          if ((k === 'personId' || k === 'canonical') && typeof v === 'string') v = displayName(v, aliases, catPeople, (k === 'personId' && kind === 'person') ? entry.name : undefined);
+          else if (k === 'subject' && typeof v === 'string') v = subjectLabel(v, aliases, catPeople);
           const f = catField(k, v); if (f) fields.push(f);
         }
         if (typeof entry.status === 'string' && entry.status !== '') fields.push(h('p', { className: 'perch-cat-field', key: 'f-status' }, '状态：' + (CAT_STATUS[entry.status] || entry.status)));
@@ -857,10 +879,10 @@ window.__ModuleLoader__.load({
         if (refLine !== '') fields.push(h('p', { className: 'perch-cat-field perch-cat-refs', key: 'f-refs' }, refLine));
         const related = [];
         if (kind === 'person' && Array.isArray(cat.impressions)) for (const imp of cat.impressions) {
-          if (!imp || imp.subject !== entry.personId || typeof imp.id !== 'string') continue;
+          if (!imp || !subjectMatchesPerson(imp.subject, entry.personId, aliases) || typeof imp.id !== 'string') continue;
           const rl = catRefs(imp.refs, sources);
           const when = rdWhen(imp.ts);
-          related.push(h('li', { className: 'perch-cat-row', key: 'rel-' + imp.id }, h('span', { className: 'perch-cat-name' }, entLabel(imp.subject, aliases, catPeople)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null, h('span', { className: 'perch-cat-body' }, typeof imp.body === 'string' ? imp.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null));
+          related.push(h('li', { className: 'perch-cat-row', key: 'rel-' + imp.id }, h('span', { className: 'perch-cat-name' }, subjectLabel(imp.subject, aliases, catPeople)), when !== '' ? h('span', { className: 'perch-cat-ts' }, when) : null, h('span', { className: 'perch-cat-body' }, typeof imp.body === 'string' ? imp.body : ''), rl ? h('span', { className: 'perch-cat-refs' }, rl) : null));
         }
         const label = KIND_LABEL[kind] || '记录';
         if (selfRecord) return h('section', { className: 'perch-cat-detail', 'aria-label': label + '详情', 'data-prose': true }, fields);
@@ -961,7 +983,7 @@ window.__ModuleLoader__.load({
         }
         const personRows = ordered.slice(offset, end).map((p, i) => row('person', p.personId, entLabel(p.personId, aliases, people), p.lastTs, null, null, offset + i + 1));
         const records = (list, kind) => (Array.isArray(list) ? list : []).filter((it) => it && typeof it.id === 'string' && it.id)
-          .map((it) => row(kind, it.id, kind === 'impression' ? entLabel(it.subject, aliases, people) : '', it.ts, it.body, it.refs));
+          .map((it) => row(kind, it.id, kind === 'impression' ? subjectLabel(it.subject, aliases, people) : '', it.ts, it.body, it.refs));
         const group = (key, title) => section('self-' + key, title, '这一组没有记录', records(self[key], key));
         content = h('div', { className: 'rd-cat' },
           h('div', { className: 'rd-cat-grid' }, section('people', '人物', '还没有人物', personRows, pager), section('impressions', '印象', '还没有印象', records(impressions, 'impression'))),
@@ -1630,6 +1652,35 @@ window.__ModuleLoader__.load({
     const SET_META = { day: ['01 / DAY', '调度时间与频率'], speech: ['02 / TALK', '联系范围与节奏'], world: ['03 / WORLD', 'B 站 · 抖音 · 上网时段与筛选'], qq: ['04 / QQ', '桥接配置与连接状态'], stickers: ['05 / STICKERS', '内容按实际登记显示，不在页面另算淘汰规则'], data: ['06 / DATA', '哪些能看、哪些仍待单独确认'], assets: ['07 / RUNTIME', '可选依赖的安装状态'], other: ['08 / OTHER', '版本、反馈与月活统计'] };
     const SET_MINUTE_LABELS = { '两次最少间隔': true, '主人活动窗': true };
     function setUnitOf(f) { const label = f && typeof f.label === 'string' ? f.label.trim() : ''; return Object.prototype.hasOwnProperty.call(SET_MINUTE_LABELS, label) ? '分钟' : ''; }
+    const SET_LEVEL_TEXT = { quiet: '安静（只接 @）', balanced: '平衡（随机接话）', lively: '活跃（更常接话）' };
+    function setGroupLevelsNode(g, f, form, change) {
+      const k = g.id + '.' + f.key, wkey = g.id + '.groupWhitelist';
+      const label = typeof f.label === 'string' && f.label !== '' ? f.label : String(f.key);
+      const parseList = (s) => (typeof s === 'string' ? s : '').split(/[\n,，]/).map((x) => x.trim()).filter((x) => x !== '');
+      const cur = {};
+      for (const line of (typeof form[k] === 'string' ? form[k] : '').split('\n')) {
+        const t = line.trim(); if (!t) continue;
+        const i = t.indexOf(':'); const id = (i < 0 ? t : t.slice(0, i)).trim();
+        if (id !== '') cur[id] = (i < 0 ? '' : t.slice(i + 1)).trim();
+      }
+      const ids = [];
+      for (const id of [...parseList(form[wkey]), ...Object.keys(cur)]) if (ids.indexOf(id) < 0) ids.push(id);
+      const enums = Array.isArray(f.enum) ? f.enum : [];
+      const head = h('div', { className: 'lt-row perch-set-field', key: k + '.head' },
+        h('span', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, label, h('span', { className: 'lt-perm perm edit' }, '可改')),
+          h('span', { className: 'lt-hint' }, ids.length === 0 ? '先在上面的群白名单里填群号，这里会按群出现下拉选择。' : '按群下拉选择；只有在上面“群里随机搭话”打开时才生效。')));
+      if (ids.length === 0) return h('div', { className: 'perch-set-grouplevels', key: k }, head);
+      const setOne = (gid, val) => { const next = Object.assign({}, cur); next[gid] = val; change(k, Object.keys(next).map((id) => id + ':' + next[id]).join('\n')); };
+      const rows = ids.map((gid) => {
+        const raw = Object.prototype.hasOwnProperty.call(cur, gid) ? cur[gid] : 'balanced';
+        const val = enums.indexOf(raw) >= 0 ? raw : (enums.indexOf('balanced') >= 0 ? 'balanced' : enums[0]);
+        return h('label', { className: 'lt-row perch-set-field', key: k + '.' + gid },
+          h('span', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, '群 ' + gid)),
+          h('span', { className: 'lt-control' }, h('select', { name: k + '.' + gid, className: 'lt-in lt-select lt-any perch-set-in', value: val, 'aria-label': label + '：群 ' + gid, onChange: (e) => setOne(gid, e && e.target ? e.target.value : val) },
+            enums.map((x) => h('option', { key: String(x), value: String(x) }, SET_LEVEL_TEXT[x] || String(x))))));
+      });
+      return h('div', { className: 'perch-set-grouplevels', key: k }, head, ...rows);
+    }
     function setFieldNode(g, f, form, change, cur, hasToken) {
       const k = g.id + '.' + f.key, label = typeof f.label === 'string' && f.label !== '' ? f.label : String(f.key);
       const perm = f.fixed === true ? ['固定', 'fixed'] : f.readOnly === true ? ['只读', 'read'] : ['可改', 'edit'];
@@ -1637,6 +1688,7 @@ window.__ModuleLoader__.load({
       const unit = setUnitOf(f), unitNode = unit ? h('span', { className: 'lt-unit perch-set-unit' }, unit) : null;
       if (f.fixed === true || f.readOnly === true) return h('div', { className: 'lt-row perch-set-ro', key: k },
         h('div', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, label, badge), help), h('div', { className: 'lt-control' }, h('span', { className: 'lt-ro-val' }, setText(cur[f.key])), unitNode));
+      if (f.type === 'map' && g.id === 'speech' && f.key === 'groupLevels') return setGroupLevelsNode(g, f, form, change);
       const v = form[k], sv = v === undefined || v === null ? '' : String(v), on = (e) => change(k, e && e.target ? e.target.value : '');
       let input;
       if (f.type === 'bool') { const checked = v === true; input = h('button', { type: 'button', role: 'switch', name: k, className: 'lt-switch perch-set-in', 'aria-checked': checked ? 'true' : 'false', 'aria-label': label, onClick: () => change(k, !checked) }); }

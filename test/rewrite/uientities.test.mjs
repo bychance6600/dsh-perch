@@ -167,7 +167,7 @@ test('client: 图谱入口含实体；加载一次；别名显示名不为 perso
   btn(el, '返回图谱入口').props.onClick(); el = r.render({ api: r.api });
   assert.deepEqual(all(el, (e) => e.type === 'button').map((b) => text(b.props.children)), MAP_LABELS);
 });
-test('client: 点人物/印象/她自己 → fetchCatalogRef 一次并显示 kind/entry；人物列关联印象；别名与失败形状透传', async () => {
+test('client: 点人物/印象/她自己 → fetchCatalogRef 一次；人物列关联印象；别名与失败形状透传', async () => {
   const L = loadClient(); const r = renderer(L.captured, L.sandbox); const urls = [];
   L.sandbox.fetch = fakeFetch(urls);
   let el = await enterEntities(r.api, r.render);
@@ -201,6 +201,18 @@ test('client: 点人物/印象/她自己 → fetchCatalogRef 一次并显示 kin
   assert.equal(JSON.stringify(await r.api.fetchCatalogRef('gone')), JSON.stringify({ ok: false, kind: null, id: null, entry: null }));
   L.sandbox.fetch = async () => resJ({ ok: false, reason: 'read-failed' });
   assert.equal(JSON.stringify(await r.api.fetchCatalogRef('x')), JSON.stringify({ ok: false })); assert.equal(JSON.stringify(await r.api.fetchCatalog()), JSON.stringify({ ok: false }));
+});
+test('client: 旧印象 subject 既不是人物 id 也没有对应人物 → 原样显示称呼，不显示未命名人物', async () => {
+  const L = loadClient(); const r = renderer(L.captured, L.sandbox); const urls = [];
+  const legacyImp = { id: 'im3', ts: '2026-12-17T00:00:00.000Z', subject: '果子', body: '手写印象', refs: [], status: 'stated' };
+  L.sandbox.fetch = fakeFetch(urls, { catalog: { ...CAT, impressions: [...CAT.impressions, legacyImp] }, ref: { ok: true, kind: 'impression', id: 'im3', entry: legacyImp } });
+  let el = await enterEntities(r.api, r.render);
+  const impBtns = all(el, (e) => e.type === 'button' && e.props.className === 'perch-cat-item perch-cat-impression');
+  assert.equal(impBtns.length, 3);
+  assert.ok(text(impBtns[2]).includes('果子') && !text(impBtns[2]).includes('未命名人物'));
+  impBtns[2].props.onClick(); el = r.render({ api: r.api }); await tick(); await tick(); await tick(); el = r.render({ api: r.api });
+  const d = text(find(el, (e) => e.props && e.props.className === 'perch-cat-detail'));
+  assert.ok(d.includes('类型：印象') && d.includes('关于：果子') && d.includes('手写印象'), d);
 });
 test('client: 空目录三区提示；失败态与空分开；ref 打不开且不动列表；重试与序号守卫（目录与详情）', async () => {
   const EMPTY = { ok: true, people: [], aliases: {}, impressions: [], self: { statements: [], boundaries: [], milestones: [] } };
