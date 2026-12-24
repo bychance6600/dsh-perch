@@ -64,6 +64,22 @@ test('hostSend：带图片的消息保持单条，不拆气泡', async (t) => {
   assert.equal(slept, 0);
 });
 
+test('hostSend：[表情]media/stickers/... 标记行变成图片段，路径不再当正文发出', async (t) => {
+  const dir = tmp(t);
+  fs.mkdirSync(path.join(dir, 'media', 'stickers', '20261224'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'media', 'stickers', '20261224', 'st_735cfd256e7c6e50_inbound.gif'), 'GIF89a');
+  const envs = [];
+  const r = await hostSend(sentClient(envs), { ownerId: '1001', root: dir, settingsRoot: dir }, pay('行，挑一张给你。\n[表情]media/stickers/20261224/st_735cfd256e7c6e50_inbound.gif\n发出去啦，看看能不能收着。'));
+  assert.equal(r.status, 'sent');
+  assert.equal(envs.length, 1);
+  assert.equal(envs[0].segments.length, 2);
+  assert.equal(envs[0].segments[0].type, 'text');
+  assert.equal(envs[0].segments[0].data.text, '行，挑一张给你。\n发出去啦，看看能不能收着。');
+  assert.equal(envs[0].segments.some((x) => x.type === 'text' && x.data.text.includes('media/stickers')), false);
+  assert.equal(envs[0].segments[1].type, 'image');
+  assert.equal(envs[0].segments[1].data.file, `base64://${Buffer.from('GIF89a').toString('base64')}`);
+});
+
 test('hostSend：中途失败停住后面的气泡；首条失败保持旧返回，部分失败带 partial 信息', async () => {
   const firstFail = [];
   const r0 = await hostSend({ accountId: '999', client: { async sendEnvelope(env) { firstFail.push(env); return { ok: false, why: 'not-connected' }; } } }, { ownerId: '1001', qqBubbleSleep: async () => {} }, pay('a\n\nb\n\nc'));

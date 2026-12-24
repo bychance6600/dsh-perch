@@ -2,11 +2,11 @@
 
 给要动这份代码的人（或 AI）看。**这个文件只讲「不能做什么」与当前事实口径**，不是安装手册，也不是产品介绍——装法看 `README.md`，改了什么看 `CHANGELOG.md`，文档地图看 `docs/INDEX.md`。
 
-> **2026-12-24 对齐 rewrite 分支 / 1.2.6 现状。**
+> **2026-12-24 对齐 rewrite 分支 / 1.2.7 现状。**
 > - 当前实现是 `src/`（九层重写）+ `plugin/index.js` / `plugin/client.js`；旧 0.6.x 的 `lib/` 口径已作废，不要照旧文档或旧代码写。
 > - 渠道是 **QQ（OneBot 11）+ DSH 会话**；B 站/抖音是看世界与材料层，不是私信渠道。
 > - 数据目录默认 `~/.dsh-perch`；账本在 `<数据根>/ledger/events.jsonl`；包名 `dsh-perch`。
-> - 测试基线以实测为准（**2026-12-24 实测**）：全量 `node --test` **2307 条 / 2306 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2306 条 / 2305 过 / 0 红 / 1 skip**；`node tools/release-check.mjs --strict --run-tests` PASS 17 / FAIL 0 / INFO 2。
+> - 测试基线以实测为准（**2026-12-24 实测**）：全量 `node --test` **2316 条 / 2315 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2315 条 / 2314 过 / 0 红 / 1 skip**；`node tools/release-check.mjs --strict --run-tests` PASS 27 / FAIL 0 / INFO 1。
 > - 公开仓只留使用与改代码需要的文档；内部图纸、决定、交接与历史归档在私有库 `bychance6600/dsh-perch-plan`。
 
 违背下面任何一条，即使测试全绿也算改坏了：这几条守的不是代码正确性，是**这个插件还是不是它自己**。
@@ -43,9 +43,9 @@
 
 真相在 `src/toolsurface.js`、`src/intake.js`、`src/outgate.js`、`src/writeguard.js`。
 
-- 她看得见的工具只有 `ALLOWED_HOST_TOOLS` ∪ `PERCH_TOOLS`，由 `plugin/index.js` 用 `restrict({ allow: [...] })` 收窄。
-- 能力开关（`web` / `files` / `draw` / `meme` / `present` / `stickers`）只减不加；`visibleHostTools` / `narrowTools` 按 `TOOL_CAPABILITY` 过滤，未知/denied 报错不静默。
-- `DENIED_HOST_TOOLS` 与 `job_*` 永不放行；不要加回 `pwsh` / `subagent` / `workflow` / `send_message` / `skill` / `plugin_manager` 等宿主危险工具。
+- 她看得见的工具是 `ALLOWED_HOST_TOOLS` ∪ 设置 `other.extraTools` 显式授权的插件工具 ∪ `PERCH_TOOLS`，由 `plugin/index.js` 用 `restrict({ allow: [...] })` 收窄；额外工具只来自主人勾选，缺省为空，不安装插件时与旧口径一致。
+- 能力开关（`web` / `files` / `draw` / `meme` / `present` / `stickers`）只减不加；`visibleHostTools` / `narrowTools` 按 `TOOL_CAPABILITY` 过滤，未知/denied 报错不静默。额外授权不能绕过能力开关（内置能力工具不在可授权范围）。
+- `DENIED_HOST_TOOLS` 与 `job_*` 永不放行；`schedule_*`、`run_code`、内置能力工具与 `perch_*` 不接额外授权；不要加回 `pwsh` / `subagent` / `workflow` / `send_message` / `skill` / `plugin_manager` 等宿主危险工具。
 - `schedule_*` 已从允许名单与工具面移除（没有设置入口、没有内部依赖），不要再加回。
 - 新输入口必须过 `intake`（归一化、剥伪造模板、注入信号打标、失败关闭）；新输出口必须过 `outgate`（秘密硬禁、脱敏、降级替换、永不回显原文）；写入判断与自我陈述走 `writeguard`。
 - `perch_*` 只在她绑定的会话可见/可调用（其他会话隐藏并拒绝）；不要开绕过收窄的旁路。
@@ -111,7 +111,7 @@ node tools/test-rewrite.mjs
 node tools/release-check.mjs --strict --run-tests
 ```
 
-当前基线（**2026-12-24 实测**，Windows 11 / Node 24）：全量 `node --test` **2307 条 / 2306 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2306 条 / 2305 过 / 0 红 / 1 skip**；发布检查 `release-check --strict --run-tests` PASS 27 / FAIL 0 / INFO 1（带 pack dry-run）。
+当前基线（**2026-12-24 实测**，Windows 11 / Node 24）：全量 `node --test` **2316 条 / 2315 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2315 条 / 2314 过 / 0 红 / 1 skip**；发布检查 `release-check --strict --run-tests` PASS 27 / FAIL 0 / INFO 1（带 pack dry-run）。
 
 - 测试都在 `test/rewrite/`，新增回归测试尽量放进对应 `test/rewrite/*.test.mjs`；不要新增红，不要靠删断言变绿。
 - 跑完若总数变化，同步 `README.md` / `README.en.md` 的测试基线数字。

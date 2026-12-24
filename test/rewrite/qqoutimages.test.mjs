@@ -18,6 +18,14 @@ test('extractImageMarkerLines：只拆像路径的独占行；非路径 [图片]
   const c = extractImageMarkerLines(raw);
   assert.equal(c.text, raw); assert.deepEqual(c.markers, []);
   assert.deepEqual(extractImageMarkerLines(null), { text: '', markers: [] });
+  // 旧版就支持的 [表情]<路径> 标记同样拆成图片段，非路径的留在正文
+  const s1 = extractImageMarkerLines('挑一张给你。\n[表情]media/stickers/20261224/st_aaaaaaaaaaaaaaaa_inbound.gif\n发出去啦');
+  assert.equal(s1.text, '挑一张给你。\n发出去啦');
+  assert.deepEqual(s1.markers, ['media/stickers/20261224/st_aaaaaaaaaaaaaaaa_inbound.gif']);
+  const s2 = extractImageMarkerLines('[表情]media/stickers/a.gif\n[图片]media/qq/b.png');
+  assert.equal(s2.text, ''); assert.deepEqual(s2.markers, ['media/stickers/a.gif', 'media/qq/b.png']);
+  const s3 = extractImageMarkerLines('[表情]sk-secret-token');
+  assert.equal(s3.text, '[表情]sk-secret-token'); assert.deepEqual(s3.markers, []);
 });
 
 test('readOutboundImage：root/media 内文件读成 base64://；越界/不存在/太大/目录拒绝', (t) => {
@@ -69,5 +77,18 @@ test('prepareOutboundImages：图片在工作台根也能找到；越界仍拒�
   assert.equal(r.text, '给你看'); assert.equal(r.images.length, 1); assert.equal(r.images[0].name, 'w.png');
   assert.equal(Buffer.from(r.images[0].file.slice(9), 'base64').equals(png), true);
   const bad = prepareOutboundImages('[图片]media/../outside.png', { roots: [root, work] });
+  assert.equal(bad.images.length, 0); assert.deepEqual(bad.issues.map((x) => x.why), ['image-block']);
+});
+
+test('prepareOutboundImages：[表情] 指的是库内路径也能读出图片；越界仍拒绝', (t) => {
+  const root = TMP(t);
+  mkdirSync(join(root, 'media', 'stickers', '20261224'), { recursive: true });
+  const gif = Buffer.from('GIF89a-ok');
+  writeFileSync(join(root, 'media', 'stickers', '20261224', 'st_aaaaaaaaaaaaaaaa_inbound.gif'), gif);
+  const r = prepareOutboundImages('挑一张给你。\n[表情]media/stickers/20261224/st_aaaaaaaaaaaaaaaa_inbound.gif\n发出去啦', { root });
+  assert.equal(r.text, '挑一张给你。\n发出去啦');
+  assert.equal(r.images.length, 1); assert.equal(r.images[0].name, 'st_aaaaaaaaaaaaaaaa_inbound.gif');
+  assert.equal(Buffer.from(r.images[0].file.slice(9), 'base64').equals(gif), true);
+  const bad = prepareOutboundImages('[表情]media/../outside.gif', { root });
   assert.equal(bad.images.length, 0); assert.deepEqual(bad.issues.map((x) => x.why), ['image-block']);
 });

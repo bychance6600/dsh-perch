@@ -1,15 +1,16 @@
-/** QQ 出站图片解析：她回复里独占一行的 `[图片]media/...` → 读字节成 OneBot image 段（base64://，桥在容器里也读得到）。
+/** QQ 出站图片解析：她回复里独占一行的 `[图片]media/...` 或 `[表情]media/...` → 读字节成 OneBot image 段（base64://，桥在容器里也读得到）。
+ * `[表情]` 是旧版就支持的库内/媒体表情路径写法，QQ 无 sticker 段时与 `[图片]` 一样走 image 出站。
  * 路径只允许 <root>/media 之内（realpath 前缀校验，软链接逃逸/越界拒绝）；文件不存在、过大只丢那一行，其余文字照发。
  * 像路径的标记行在隐私闸之前拆出，避免长随机文件名被误判；`[图片]token` 这种非路径的仍留在正文过闸。永不抛。 */
 import fs from 'node:fs';
 import path from 'node:path';
 
 export const QQ_OUT_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
-const MARKER_RE = /^[ \t]*\[图片\][ \t]*(.+?)[ \t]*$/;
+const MARKER_RE = /^[ \t]*\[(?:图片|表情)\][ \t]*(.+?)[ \t]*$/;
 const looksLikePath = (p) => /[\\/]/.test(p);
 const realPath = (p) => { try { return typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native(p) : fs.realpathSync(p); } catch { return null; } };
 
-/** 拆出独占一行的图片标记行：只认像路径的（含 / 或 \\）；非路径留在正文。返回 {text, markers:[相对路径]}；无标记时 text 原样。 */
+/** 拆出独占一行的图片/表情标记行：只认像路径的（含 / 或 \\）；非路径留在正文。返回 {text, markers:[相对路径]}；无标记时 text 原样。 */
 export function extractImageMarkerLines(text) {
   try {
     if (typeof text !== 'string') return { text: '', markers: [] };
