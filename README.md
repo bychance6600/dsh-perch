@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.5-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.2.6-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
@@ -68,7 +68,7 @@ npm install dsh-perch
 
 ## 现在还不能做什么
 
-- `1.2.5` 汇总 QQ 私聊放宽（主人与姐妹 1v1 不拦、群聊和熟人陌生人照旧）、入站气泡合并放宽与忙时并入、QQ 表情包发送修复（含旧表情库重建），以及换会话时把主人的话和刚才在聊的话题一起带过去。`1.2.4` 新增 QQ 气泡拆分：纯文字回复按空行拆成多条消息依次发送，每条间隔约 0.8 秒；段落内单换行不拆，带图片的消息保持单条；账本仍按一次表达记。`1.2.3` 修复真实 DSH 只配 `root` 时的路径推导：设置 → 数据页的迁移状态、旧判断复核按钮和 `perch_recall` 恢复正常，生命周期入口也能从 `root` 回退定位数据根；同时更新插件市场图集与宣传头图。`1.2.2` 的集中修复、`1.2.1` 的 QQ 唤醒前情与 `1.2.0` 的看视频/看图/抖音/QQ 发图继续保留。
+- `1.2.6` 汇总群聊防互相搭话、禁言后停止自动回复与平台拦截不再无限重试；设置页新增“群里随机搭话”开关（默认关，只接点名），每群参与度改为按群白名单逐个下拉选择；修复对人的印象的写入、改口与展示，并让印象进入提示词和 `perch_recall`；修复换房后新会话丢失全部 `perch_*` 工具。`1.2.5` 汇总 QQ 私聊放宽（主人与姐妹 1v1 不拦、群聊和熟人陌生人照旧）、入站气泡合并放宽与忙时并入、QQ 表情包发送修复（含旧表情库重建），以及换会话时把主人的话和刚才在聊的话题一起带过去。`1.2.4` 新增 QQ 气泡拆分：纯文字回复按空行拆成多条消息依次发送，每条间隔约 0.8 秒；段落内单换行不拆，带图片的消息保持单条；账本仍按一次表达记。`1.2.3` 修复真实 DSH 只配 `root` 时的路径推导：设置 → 数据页的迁移状态、旧判断复核按钮和 `perch_recall` 恢复正常，生命周期入口也能从 `root` 回退定位数据根；同时更新插件市场图集与宣传头图。`1.2.2` 的集中修复、`1.2.1` 的 QQ 唤醒前情与 `1.2.0` 的看视频/看图/抖音/QQ 发图继续保留。
 - `1.2.2` 集中修复：`perch_*` 只允许她的绑定会话调用；QQ 群参与度、主人活动窗、私聊分流、身份校验、失败重试与自动回复投递账；看世界已看列表持久化与 B 站登录 cookie；作息跨夜/全天立即生效；设置默认一致且固定项真正生效、保存接口兼容宿主预解析请求体；账本按事件 id 去重（QQ 入站与 DSH 捕获）；反馈链接与接口清理、开发代码隔离和文档对齐。`1.2.1` 的 QQ 唤醒前情与 `1.2.0` 的看视频/看图/抖音/QQ 发图继续保留。
 - 设置 → 数据已开放「重置她」与「完全删除」：先看范围预览、重置需填原因、删除需输入「完全删除」，均需二次点击，执行后轮询状态；重置后旧 epoch 默认不可见（owner 接口可显式 `includeHistory`），完全删除后数据根只保留根级 `deletion-audit.json`，中断会留恢复标记并在重启后续删，期间不启动叫醒与 QQ。
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。

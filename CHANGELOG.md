@@ -1,11 +1,11 @@
-## 未发布
+## 1.2.6（2026-12-24）
 
 - **群聊防互相搭话**：设置页“说话·群”新增“群里随机搭话”开关（默认关：只接点名）；打开后才按每群参与度随机搭话（没单独设的群默认 `balanced`）；“每群参与度”改为按群白名单逐个下拉选择（安静/平衡/活跃），不用再手写 `gid:quiet`；点名的是别人时不随机跟风；@ 之后同一个人 30 秒内紧跟的一句话仍算对她说（`addressed:self` 标签）；姐妹 bot 的消息不再以普通群友身份随机参与，只有明确点名才唤醒；入站事件带 `sender:sister` 标签，唤醒文案标明对方是另一个 AI 姐妹。
 - **禁言后停止自动回复**：自动回复/唤醒链路也检查接触停止记录，被禁言、踢出、拉黑等停止后不再唤醒模型、不发送，并清掉待发队列。
 - **平台拦截不再无限重试**：`blocked_by_platform`（如 `retcode:1200`）直接判失败不再重试；临时失败最多重试 3 次后丢弃并释放 pending，后续消息不再被卡住。
 - **对人的印象**：印象改记成 `think/think`，不再冒充“她说过的话”混进对话记忆与冷板凳；`perch_remember` 的 `about` 支持填看到的昵称、群名片、别名或人物 id，自动归到对应人物，未知或重名拒绝落账；`revise` 可指回印象完成改口；新增 `perch:impressions` 提示词节与 `perch_recall(kind=impression)`；实体页对旧手写称呼原样显示，不再显示成“未命名人物”。
 - **换房后 perch 工具丢失**：换房期间新会话的 `agent/created` 可能早于 `rooms.json` 绑定切换触发，原先会被判成“非她”并 `deny` 全部 `perch_*`，之后 `allow` 也压不过 deny；现在换房窗口内先挂起新 agent 的判定，换房收尾按最新绑定统一收窄，`onRotated` 在宿主还没登记新 agent 时也能从挂起列表拿到它。
-- **测试基线**：全量 `node --test` 2307 条（2306 过 / 0 红 / 1 skip）；`node tools/test-rewrite.mjs` 2306 条（2305 过 / 0 红 / 1 skip）。
+- **测试基线**：全量 `node --test` 2307 条（2306 过 / 0 红 / 1 skip）；`node tools/test-rewrite.mjs` 2306 条（2305 过 / 0 红 / 1 skip）；`release-check --strict --run-tests`（带 pack dry-run）PASS 27 / FAIL 0 / INFO 1。
 
 ## 1.2.5（2026-12-23）
 

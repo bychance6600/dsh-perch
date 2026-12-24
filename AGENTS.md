@@ -2,7 +2,7 @@
 
 给要动这份代码的人（或 AI）看。**这个文件只讲「不能做什么」与当前事实口径**，不是安装手册，也不是产品介绍——装法看 `README.md`，改了什么看 `CHANGELOG.md`，文档地图看 `docs/INDEX.md`。
 
-> **2026-12-23 对齐 rewrite 分支 / 1.2.5 现状。**
+> **2026-12-24 对齐 rewrite 分支 / 1.2.6 现状。**
 > - 当前实现是 `src/`（九层重写）+ `plugin/index.js` / `plugin/client.js`；旧 0.6.x 的 `lib/` 口径已作废，不要照旧文档或旧代码写。
 > - 渠道是 **QQ（OneBot 11）+ DSH 会话**；B 站/抖音是看世界与材料层，不是私信渠道。
 > - 数据目录默认 `~/.dsh-perch`；账本在 `<数据根>/ledger/events.jsonl`；包名 `dsh-perch`。
