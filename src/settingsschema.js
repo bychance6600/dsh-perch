@@ -1,4 +1,5 @@
 /** 集成层 · 设置 schema（core-201）：八组冻结定义、读取归一、全量校验更新；纯函数、永不抛、不吐 secret 明文。 */
+import { extraHostToolAllowed } from './toolsurface.js';
 const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/; const WS_URL = /^wss?:\/\/\S+$/; const LEVELS = Object.freeze(['quiet', 'balanced', 'lively']);
 const clone = (v) => (Array.isArray(v) ? v.map(clone) : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clone(x)])) : v);
@@ -24,7 +25,10 @@ export const SETTINGS_GROUPS = Object.freeze([
   G('stickers', '表情库', [F('libraryLimit', '库上限', 'int', 300, { min: 300, max: 300, fixed: true }), F('idleDays', '闲置淘汰天数', 'int', 30, { min: 30, max: 30, fixed: true })]),
   G('data', '数据', []),
   G('assets', '运行资产', []),
-  G('other', '其它', [F('updateMode', '更新方式', 'string', 'link-only', { fixed: true }), F('version', '版本', 'string', '', { readOnly: true })]),
+  G('other', '其它', [
+    F('extraTools', '额外工具授权', 'toolList', [], { custom: true, help: '装了插件后勾选允许她使用的工具；危险工具不会放行。' }),
+    F('updateMode', '更新方式', 'string', 'link-only', { fixed: true }), F('version', '版本', 'string', '', { readOnly: true }),
+  ]),
 ]);
 const BY_GROUP = new Map(SETTINGS_GROUPS.map((g) => [g.id, g])); const BY_FULL = new Map(); const BY_BARE = new Map();
 for (const g of SETTINGS_GROUPS) for (const f of g.fields) { BY_FULL.set(`${g.id}.${f.key}`, { gid: g.id, field: f }); BY_BARE.set(f.key, [...(BY_BARE.get(f.key) || []), { gid: g.id, field: f }]); }
@@ -37,6 +41,12 @@ function validate(f, v) {
     if (!Array.isArray(v) || v.length > 100) return { ok: false };
     const out = [];
     for (const x of v) { if (typeof x !== 'string' || x.length === 0 || x.length > 200 || x.trim() === '') return { ok: false }; if (!out.includes(x)) out.push(x); }
+    return { ok: true, value: out };
+  }
+  if (f.type === 'toolList') {
+    if (!Array.isArray(v) || v.length > 100) return { ok: false };
+    const out = [];
+    for (const x of v) { if (!extraHostToolAllowed(x)) return { ok: false }; if (!out.includes(x)) out.push(x); }
     return { ok: true, value: out };
   }
   if (f.type === 'map') {
@@ -86,7 +96,7 @@ export function getSettingsSchema() {
         if (f.min !== undefined) o.min = f.min;
         if (f.max !== undefined) o.max = f.max;
         if (f.enum) o.enum = Object.freeze([...f.enum]);
-        for (const k of ['fixed', 'readOnly', 'secret', 'help']) if (f[k] !== undefined) o[k] = f[k];
+        for (const k of ['fixed', 'readOnly', 'secret', 'help', 'custom']) if (f[k] !== undefined) o[k] = f[k];
         return Object.freeze(o);
       })),
     }));

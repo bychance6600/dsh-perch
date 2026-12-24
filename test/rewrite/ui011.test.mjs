@@ -143,7 +143,7 @@ test('登录/QQ/表情/资产/数据/其它 + 设置页不再含自检区', asyn
   assert.equal(btn(section(el, 'assets'), '保存'), null, '运行资产全是只读状态，不显示保存按钮');
   const ot = text(section(el, 'other')); assert.ok(ot.includes('版本 0.2.0') && !ot.includes('匿名月活心跳'));
   assert.equal(find(section(el, 'other'), (e) => e.type === 'a' && text(e.props.children) === '查看更新').props.href, ABOUT.links.repo); assert.equal(find(section(el, 'other'), (e) => e.type === 'a' && text(e.props.children) === '反馈').props.href, ABOUT.links.githubIssue);
-  assert.deepEqual(all(section(el, 'other'), (e) => e.type === 'button' && e.props.role !== 'switch').map((e) => text(e.props.children)), ['关于与反馈']);
+  assert.deepEqual(all(section(el, 'other'), (e) => e.type === 'button' && e.props.role !== 'switch').map((e) => text(e.props.children)), ['保存', '加入清单', '关于与反馈']);
   assert.equal(named(el, 'other.heartbeatEnabled'), null, '心跳开关已移除');
   assert.equal(healthSec(el), null, '设置页底部自检区已拆出'); assert.equal(GROUPS(el).length, 8);
   const innerText = text(find(el, (e) => e.props && e.props.className === 'perch-inner'));
@@ -360,4 +360,39 @@ test('设置页世界区：手动 B 站/抖音推流按钮立刻发 POST，不�
   reply = { ok: false, reason: 'collect-failed' };
   btn(w(), 'B 站推流').props.onClick(); el = B.render(); await B.settle(); el = B.render();
   assert.ok(text(w()).includes('这次没取到内容'));
+});
+
+test('表情库长列表：搜索 + 每页 8 个 + 翻页，不把全部条目一次铺开', async () => {
+  const items = Array.from({ length: 20 }, (_, i) => ({ id: 's' + i, label: '表情' + i, caption: '说明' + i, visibility: 'owner', usedCount: i }));
+  const mf = mkFetch({ '/perch/api/stickers': () => J({ ok: true, items, rules: { limit: 300, idleDays: 30 } }) });
+  const B = boot(mf.fetchImpl); let el = await B.enterSettings(); let sec = section(el, 'stickers');
+  assert.equal(cls(sec, 'perch-set-sticker').length, 8, '第一页只渲染 8 条');
+  assert.ok(text(sec).includes('第 1 / 3 页') && text(sec).includes('表情0') && !text(sec).includes('表情8'));
+  btn(sec, '下一页').props.onClick(); el = B.render(); sec = section(el, 'stickers');
+  assert.equal(cls(sec, 'perch-set-sticker').length, 8);
+  assert.ok(text(sec).includes('第 2 / 3 页') && text(sec).includes('表情8') && !text(sec).includes('表情0'));
+  named(el, 'stickers.search').props.onChange({ target: { value: '19' } }); el = B.render(); sec = section(el, 'stickers');
+  assert.equal(cls(sec, 'perch-set-sticker').length, 1);
+  assert.ok(text(sec).includes('表情19') && text(sec).includes('找到 1 / 20 个'));
+});
+
+test('工具授权清单：候选分页搜索 + 手动加入 + 保存只提交授权清单', async () => {
+  const cands = Array.from({ length: 12 }, (_, i) => 'plugin_tool_' + i);
+  const mf = mkFetch({ '/perch/api/settings': (c) => c.method === 'POST' ? J({ ok: true, settings: SETTINGS, hasAccessToken: true }) : J({ ok: true, schema: SCHEMA, settings: SETTINGS, hasAccessToken: true, toolCandidates: cands }) });
+  const B = boot(mf.fetchImpl); let el = await B.enterSettings(); let ot = section(el, 'other');
+  assert.ok(text(ot).includes('允许她使用的额外工具'));
+  assert.equal(cls(ot, 'perch-set-tool-row').length, 8, '候选第一页只渲染 8 个');
+  assert.ok(text(ot).includes('第 1 / 2 页') && text(ot).includes('plugin_tool_0'));
+  btn(ot, '下一页').props.onClick(); el = B.render(); ot = section(el, 'other');
+  assert.ok(text(ot).includes('plugin_tool_8') && !text(ot).includes('plugin_tool_0'));
+  named(el, 'other.extraTools.search').props.onChange({ target: { value: '11' } }); el = B.render(); ot = section(el, 'other');
+  assert.equal(cls(ot, 'perch-set-tool-row').length, 1);
+  named(el, 'other.extraTools.plugin_tool_11').props.onChange(); el = B.render(); ot = section(el, 'other');
+  assert.ok(text(ot).includes('已授权 1 个'));
+  named(el, 'other.extraTools.manual').props.onChange({ target: { value: 'my_manual_tool' } }); el = B.render();
+  btn(section(el, 'other'), '加入清单').props.onClick(); el = B.render(); ot = section(el, 'other');
+  assert.ok(text(ot).includes('已授权 2 个') && text(ot).includes('my_manual_tool'));
+  btn(ot, '保存').props.onClick(); el = B.render(); await B.settle(); el = B.render();
+  const post = mf.calls.filter((c) => c.url === '/perch/api/settings' && c.method === 'POST').pop();
+  assert.deepEqual(post.body, { 'other.extraTools': ['plugin_tool_11', 'my_manual_tool'] });
 });

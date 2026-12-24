@@ -43,7 +43,7 @@ const SPEC = {
   perch_watch: ['看一段视频：抽画面拼成带格号/时间码的故事板，同时读公开字幕或语音转写（url/frames/max_minutes/transcript_only）。支持 B 站视频、抖音视频和公网视频直链；frames 控制故事板最多格数（1–12）；transcript_only=true 时只听不看画面。', {
     url: STR, frames: INT, max_minutes: INT, transcript_only: BOOL,
   }],
-  perch_sticker: ['在聊天回复里发一个表情（name）。', { name: STR }],
+  perch_sticker: ['在聊天回复里发一个表情（name 可填表情名或 id；不传就从当前能用的里挑一张）；不要手写文件路径。', { name: STR }],
   perch_hear: ['听一段声音，转成文字（path/url/max_minutes）。', { path: STR, url: STR, max_minutes: INT }],
   perch_look: ['看看网上有什么：逛一圈列表、搜一下，或点开某条看详情和评论（source/what/query/id/limit）。', {
     source: ENUM('bilibili', 'douyin'), what: ENUM('home', 'rank', 'search', 'video', 'comments', 'hot'),

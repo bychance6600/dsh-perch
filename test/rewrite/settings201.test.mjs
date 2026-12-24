@@ -29,6 +29,7 @@ test('schema：八组顺序/深冻结/secret 无默认值；readSettings 默认�
   const s0 = readSettings({}).settings;
   assert.equal(s0.day.windowStart, '08:00'); assert.equal(s0.speech.othersCooldownMin, 60); assert.equal(s0.speech.groupDailyLimit, 5);
   assert.equal(s0.world.shortVideoSeconds, 60); assert.equal(s0.other.updateMode, 'link-only');
+  assert.deepEqual(s0.other.extraTools, []);
   assert.deepEqual([s0.qq.enabled, s0.qq.bridgeUrl, s0.qq.ownerId, s0.qq.accountId], [false, '', '', '']);
   assert.equal(s0.qq.hasAccessToken, false); assert.ok(!('accessToken' in s0.qq));
   const s1 = readSettings({ day: { wakesPerDay: 9, minGapMin: 0 }, speech: { quietStart: '8:00' }, qq: { accessToken: 'READ-SECRET-TOK', bridgeUrl: 'ws://bridge' } }).settings;
@@ -60,6 +61,12 @@ test('updateSettings：合法 patch/changedKeys、固定项整拒、只读、未
   const fixed = updateSettings({ current: {}, patch: { perRoundMax: 2, 'speech.neverProactiveStrangers': false, 'world.shortVideoSeconds': 30, 'stickers.libraryLimit': 400, 'other.updateMode': 'auto' } });
   assert.equal(fixed.ok, false); assert.equal(fixed.why, 'fixed-field'); assert.deepEqual(fixed.errors.map((e) => e.why), Array(5).fill('fixed-field'));
   assert.equal(updateSettings({ current: {}, patch: { 'speech.perRoundMax': 1 } }).why, 'fixed-field', '同值也拒');
+  const extras = updateSettings({ current: {}, patch: { 'other.extraTools': ['weather_query', 'weather_query', 'mcp__demo__search'] } });
+  assert.equal(extras.ok, true); assert.deepEqual(extras.settings.other.extraTools, ['weather_query', 'mcp__demo__search']);
+  for (const bad of [['pwsh'], ['subagent'], ['job_x'], ['schedule_list'], ['read'], ['perch_recall'], ['bad name'], ['x'.repeat(81)], 'weather_query']) {
+    const r = updateSettings({ current: {}, patch: { 'other.extraTools': bad } });
+    assert.equal(r.ok, false, JSON.stringify(bad)); assert.equal(r.why, 'invalid', JSON.stringify(bad));
+  }
   assert.equal(updateSettings({ current: {}, patch: { 'other.version': 'x' } }).why, 'read-only');
   assert.equal(updateSettings({ current: {}, patch: { 'day.nope': 1, bogus: 2 } }).why, 'unknown-field');
   for (const p of [{ 'day.wakesPerDay': 5 }, { 'day.wakesPerDay': -1 }, { 'day.minGapMin': 0 }, { 'world.dailyQuota': 7 }, { 'speech.ownerCooldownMin': 10 }, { 'speech.ownerCooldownMin': 31 }, { 'speech.groupDailyLimit': 6 }, { 'day.windowStart': '8:00' }, { 'day.windowStart': '24:00' }, { 'world.blacklistKeywords': ['a', ''] }, { 'world.blacklistKeywords': ['a', 1] }, { 'speech.groupLevels': { g1: 'loud' } }]) {
