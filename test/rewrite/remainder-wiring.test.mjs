@@ -81,6 +81,8 @@ test('rotationInputsFromRoot：读上次常驻层/派生笔记/成本/账本承�
     ev(1, { body: '答应过周末去海边', tags: ['promise'] }),
     ev(2, { body: '今天天气不错' }),
     ev(3, { body: '我一般说话短一点' }),
+    ev(4, { body: '今晚吃什么', source: { kind: 'owner', person_id: 'u1' } }),
+    ev(5, { body: '想吃面' }),
   ];
   const ledgerFile = join(root, 'ledger', 'events.jsonl');
   const led = openLedger({ file: ledgerFile });
@@ -98,6 +100,10 @@ test('rotationInputsFromRoot：读上次常驻层/派生笔记/成本/账本承�
   assert.ok(inp.l0Items.some((x) => x.kind === 'promise' && x.text === '答应过周末去海边'));
   assert.ok(inp.l0Items.some((x) => x.kind === 'relationship' && x.text === '和主人关系亲近'));
   assert.ok(inp.l0Items.some((x) => x.kind === 'style'));
+  const dlg = inp.l0Items.find((x) => x.kind === 'dialogue');
+  assert.ok(dlg, '生成 dialogue 对话锚点');
+  assert.ok(dlg.text.includes('他：今晚吃什么') && dlg.text.includes('你：想吃面'));
+  assert.ok(dlg.id && dlg.id.startsWith('dialogue:'));
   assert.ok(inp.residentPool.some((x) => x.id === 'a1' && x.layer === 'anchor'));
   assert.equal(inp.derivedNotes.length, 1); assert.equal(inp.costs.length, 1);
 

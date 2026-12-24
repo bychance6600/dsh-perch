@@ -2,11 +2,11 @@
 
 给要动这份代码的人（或 AI）看。**这个文件只讲「不能做什么」与当前事实口径**，不是安装手册，也不是产品介绍——装法看 `README.md`，改了什么看 `CHANGELOG.md`，文档地图看 `docs/INDEX.md`。
 
-> **2026-12-23 对齐 rewrite 分支 / 1.2.4 现状。**
+> **2026-12-24 对齐 rewrite 分支 / 1.2.6 现状。**
 > - 当前实现是 `src/`（九层重写）+ `plugin/index.js` / `plugin/client.js`；旧 0.6.x 的 `lib/` 口径已作废，不要照旧文档或旧代码写。
 > - 渠道是 **QQ（OneBot 11）+ DSH 会话**；B 站/抖音是看世界与材料层，不是私信渠道。
 > - 数据目录默认 `~/.dsh-perch`；账本在 `<数据根>/ledger/events.jsonl`；包名 `dsh-perch`。
-> - 测试基线以实测为准（**2026-12-23 实测**）：全量 `node --test` **2288 条 / 2287 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2287 条 / 2286 过 / 0 红 / 1 skip**；`node tools/release-check.mjs --strict --run-tests` PASS 17 / FAIL 0 / INFO 2。
+> - 测试基线以实测为准（**2026-12-24 实测**）：全量 `node --test` **2307 条 / 2306 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2306 条 / 2305 过 / 0 红 / 1 skip**；`node tools/release-check.mjs --strict --run-tests` PASS 17 / FAIL 0 / INFO 2。
 > - 公开仓只留使用与改代码需要的文档；内部图纸、决定、交接与历史归档在私有库 `bychance6600/dsh-perch-plan`。
 
 违背下面任何一条，即使测试全绿也算改坏了：这几条守的不是代码正确性，是**这个插件还是不是它自己**。
@@ -73,7 +73,7 @@
 - 桥（SnowLuma 首选，NapCat / LLOneBot 可换）是独立进程，暴露 OneBot v11 正向 WebSocket；本插件只做 OneBot 客户端：连 WS、发 `send_*`、收 `message`/`notice`。
 - 只用 OneBot 11 标准子集，不用任何桥的扩展动作。
 - QQ 配置从「设置 → QQ 渠道」可编辑（启用、桥 WS 地址、令牌、主人 QQ 号、机器人 QQ 号）；令牌加密落盘、不回显、不进日志/状态；显式 `config.qq` 嵌入配置优先，旧 `channels.qq` 只作兼容初值。
-- 适配器只管送到与收进：入站过 `intake`/策略闸，出站过 `outgate` + `crossAudience`；可见性按受众判；私聊事件只对对应人可见。自动回复也写投递账（speech-intent / delivery-attempt / delivery-result）。
+- 适配器只管送到与收进：入站过 `intake`/策略闸，出站过 `outgate` + `crossAudience`（跨人检测只豁免主人私聊与 speech.sisterIds 里的姐妹私聊；熟人/陌生人私聊和群聊仍检测；outgate 秘密硬禁/脱敏/回声打码对所有渠道保留）；可见性按受众判；私聊事件只对对应人可见。自动回复也写投递账（speech-intent / delivery-attempt / delivery-result）。
 - 配置了 `expectedAccountId` / 机器人 QQ 号时，错账号入站丢弃、身份未确认/不符时自动发送拒绝。
 - 群聊默认只接点名；白名单、冷却、每日上限、静默时段、每群参与度都在 `settings.speech` 里生效；非白名单群即使 @ 也不回。
 - 待回发目标只在本次进程内保留（`WAKE_TIMEOUT_MS`）；`derived/qq-wake-pending.json` 是诊断快照，重启前未结束的回复不自动重发。
@@ -111,7 +111,7 @@ node tools/test-rewrite.mjs
 node tools/release-check.mjs --strict --run-tests
 ```
 
-当前基线（**2026-12-23 实测**，Windows 11 / Node 24）：全量 `node --test` **2288 条 / 2287 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2287 条 / 2286 过 / 0 红 / 1 skip**；发布检查 `release-check --strict --run-tests` PASS 27 / FAIL 0 / INFO 1（带 pack dry-run）。
+当前基线（**2026-12-24 实测**，Windows 11 / Node 24）：全量 `node --test` **2307 条 / 2306 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2306 条 / 2305 过 / 0 红 / 1 skip**；发布检查 `release-check --strict --run-tests` PASS 27 / FAIL 0 / INFO 1（带 pack dry-run）。
 
 - 测试都在 `test/rewrite/`，新增回归测试尽量放进对应 `test/rewrite/*.test.mjs`；不要新增红，不要靠删断言变绿。
 - 跑完若总数变化，同步 `README.md` / `README.en.md` 的测试基线数字。

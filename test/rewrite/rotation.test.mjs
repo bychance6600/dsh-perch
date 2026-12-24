@@ -31,7 +31,7 @@ test('常量：取值正确、冻结', () => {
   });
   assert.equal(HEAT_TAINT_NOTE, '（受外部内容影响时说的话，未必是你的意思）');
   assert.equal(HEAT_PREFIX, '这是你刚才说的话');
-  assert.deepEqual(L0_PRIORITY, ['promise', 'relationship', 'time-anchor', 'style']);
+  assert.deepEqual(L0_PRIORITY, ['promise', 'relationship', 'time-anchor', 'dialogue', 'style']);
   for (const c of [WATERMARKS, HYSTERESIS, BUDGET, L0_PRIORITY]) assert.ok(Object.isFrozen(c));
   assert.throws(() => { WATERMARKS.silent = 0.1; }, TypeError);
   assert.throws(() => { L0_PRIORITY.push('x'); }, TypeError);
@@ -129,29 +129,52 @@ test('selectHeat：取末尾窗口、时间升序、空洞与 taint', () => {
   const before = clone(six);
   // 默认 maxTurns=4：只取末尾 4 条（c,d,e,f）→ 空洞 c,d，late e，入选 f。
   assert.deepEqual(selectHeat({ turns: six }), {
-    ok: true, lines: [{ id: 'f', text: '最后一句', tainted: false, taintNote: null }], holes: 2, skippedLate: 1,
+    ok: true, lines: [{ id: 'f', who: null, text: '最后一句', tainted: false, taintNote: null }], holes: 2, skippedLate: 1,
   });
   // 同一批条目取 maxTurns=6 不合法（[2,4]）→ 仍为 4；前四个条目单独喂可验证 a,b 逐字与 taint。
   const four = six.slice(0, 4);
   assert.deepEqual(selectHeat({ turns: four }), {
     ok: true,
     lines: [
-      { id: 'a', text: '第一句', tainted: false, taintNote: null },
-      { id: 'b', text: '第二句', tainted: true, taintNote: HEAT_TAINT_NOTE },
+      { id: 'a', who: null, text: '第一句', tainted: false, taintNote: null },
+      { id: 'b', who: null, text: '第二句', tainted: true, taintNote: HEAT_TAINT_NOTE },
     ],
     holes: 2, skippedLate: 0,
   });
   assert.deepEqual(selectHeat({ turns: six, maxTurns: 2 }), {
-    ok: true, lines: [{ id: 'f', text: '最后一句', tainted: false, taintNote: null }], holes: 0, skippedLate: 1,
+    ok: true, lines: [{ id: 'f', who: null, text: '最后一句', tainted: false, taintNote: null }], holes: 0, skippedLate: 1,
   });
   assert.equal(JSON.stringify(six), JSON.stringify(before));
   assert.deepEqual(selectHeat({ turns: six, maxTurns: 1 }).holes, 2);
   assert.deepEqual(selectHeat({ turns: six, maxTurns: 5 }).holes, 2);
   assert.deepEqual(selectHeat({ turns: [...six.slice(0, 2), { id: 'x', text: 'c', fidelity: 'full', late: true, tainted: true }], maxTurns: 3 }).skippedLate, 1);
   const sparse = selectHeat({ turns: [, { id: 7, text: '原文', tainted: 1 }], maxTurns: 2 });
-  assert.deepEqual(sparse, { ok: true, lines: [{ id: null, text: '原文', tainted: false, taintNote: null }], holes: 1, skippedLate: 0 });
+  assert.deepEqual(sparse, { ok: true, lines: [{ id: null, who: null, text: '原文', tainted: false, taintNote: null }], holes: 1, skippedLate: 0 });
   for (const input of [null, undefined, 1, 'x', [], {}, { turns: 'x' }, { turns: null }, throwGet('turns'), revoked(), badProxy()])
     assert.deepEqual(selectHeat(input), { ok: false, lines: null, holes: null, skippedLate: null });
+});
+test('selectHeat：保留 who，并成对带不切断窗口起点处的两人对话', () => {
+  const turns = [
+    { id: 'p0', who: 'owner', text: '上一句' },
+    { id: 'p1', who: 'her', text: '她问' },
+    { id: 'p2', who: 'owner', text: '他答' },
+    { id: 'p3', who: 'her', text: '她又说' },
+    { id: 'p4', who: 'owner', text: '他又答' },
+  ];
+  // 默认 maxTurns=4：末尾 4 条从 her 开始，前一条 owner 也一起带上 → 5 条完整对话。
+  const r = selectHeat({ turns });
+  assert.deepEqual(r.lines.map((l) => [l.who, l.text]), [
+    ['owner', '上一句'], ['her', '她问'], ['owner', '他答'], ['her', '她又说'], ['owner', '他又答'],
+  ]);
+  const r2 = selectHeat({ turns: turns.slice(1, 4), maxTurns: 2 });
+  assert.deepEqual(r2.lines.map((l) => l.who), ['her', 'owner', 'her']);
+  // L0 优先级：dialogue 排在 style 前。
+  const l0 = selectL0({ items: [
+    { id: 's', kind: 'style', text: '短句', tokens: 10 },
+    { id: 'd', kind: 'dialogue', text: '刚才在聊：他：问／你：答', tokens: 10 },
+  ], limit: 10 });
+  assert.deepEqual(l0.kept.map((x) => x.id), ['d']);
+  assert.deepEqual(l0.dropped.map((x) => x.id), ['s']);
 });
 test('rebuildVerdict：≤6k 总量、>60% 减体温、l2 计入', () => {
   assert.deepEqual(rebuildVerdict({ l0Tokens: 1500, l1Tokens: 3900 }),
@@ -223,7 +246,7 @@ test('永不抛：坏输入 / getter 抛错 / 撤销 Proxy / 稀疏 / 深冻结�
   }
   assert.deepEqual(selectHeat(frozen.selectHeat), {
     ok: true,
-    lines: [{ id: 'a', text: '第一句', tainted: true, taintNote: HEAT_TAINT_NOTE }, { id: 'b', text: '第二句', tainted: false, taintNote: null }],
+    lines: [{ id: 'a', who: null, text: '第一句', tainted: true, taintNote: HEAT_TAINT_NOTE }, { id: 'b', who: null, text: '第二句', tainted: false, taintNote: null }],
     holes: 0, skippedLate: 0,
   });
 });

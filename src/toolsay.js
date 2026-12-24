@@ -12,7 +12,7 @@ import { scopeOf } from './acl.js';
 import { pickSticker, stickerUsable, stickerUseVerdict } from './stickers.js';
 import { roundVerdict, stickerHourlySent } from './deliverysemantics.js';
 import { classifyOutput, scrubEcho, outboundAudit } from './outgate.js';
-import { advanceOutgoing, audienceKeyOf, outboundPoolOf, targetOfAudience } from './outboundwire.js';
+import { advanceOutgoing, audienceKeyOf, isCrossAudienceExempt, outboundPoolOf, targetOfAudience } from './outboundwire.js';
 import { planDelivery } from './deliveryflow.js';
 import { scrubScaffold } from './scaffold.js';
 import { KNOWN_UNCERTAIN_PREFIX } from './outputcheck.js';
@@ -243,8 +243,11 @@ export async function perchSay(args, deps) {
       }
       // core-235 G1：A1 之后的出站链增量（跨人检测默认生效；调用方给了 refs 时走 outboundflow 全链）。失败关闭不发不落原文。
       let poolNowL = NaN; try { poolNowL = timeMs(deps); } catch { /* 池留空，后面原口径仍会报错 */ }
+      const exemptL = isCrossAudienceExempt(aud, deps.sisterIds, ownerId);
       const advL = advanceOutgoing({
-        text: guarded.text, audienceKey: audienceKeyOf(aud, ownerId), pool: outboundPoolOf(leaveEvs, { now: poolNowL, ownerId }),
+        text: guarded.text,
+        audienceKey: exemptL ? null : audienceKeyOf(aud, ownerId),
+        pool: exemptL ? [] : outboundPoolOf(leaveEvs, { now: poolNowL, ownerId }),
         events: leaveEvs, refs, target: targetOfAudience(aud, ownerId),
       });
       if (advL.ok !== true) { reportOutboundAudit(deps.onOutboundAudit, guarded.audit); return INT(); }
@@ -278,7 +281,12 @@ export async function perchSay(args, deps) {
         }
         // core-235 G1：A1 之后的出站链增量（跨人检测默认生效；调用方给了 refs 时走 outboundflow 全链）。失败关闭不发送不占 token。
         let poolNow = NaN; try { poolNow = timeMs(deps); } catch { /* 池留空，后面原口径仍会报错 */ }
-        const wire = { key: audienceKeyOf(aud, ownerId), target: targetOfAudience(aud, ownerId), pool: outboundPoolOf(evs, { now: poolNow, ownerId }) };
+        const exempt = isCrossAudienceExempt(aud, deps.sisterIds, ownerId);
+        const wire = {
+          key: exempt ? null : audienceKeyOf(aud, ownerId),
+          target: targetOfAudience(aud, ownerId),
+          pool: exempt ? [] : outboundPoolOf(evs, { now: poolNow, ownerId }),
+        };
         const adv = advanceOutgoing({ text: guarded.text, audienceKey: wire.key, pool: wire.pool, events: evs, refs, target: wire.target });
         if (adv.ok !== true) { reportOutboundAudit(deps.onOutboundAudit, guarded.audit); return INT(); }
         const outgoing = adv.text;

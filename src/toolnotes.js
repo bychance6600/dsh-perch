@@ -19,11 +19,13 @@ import { willState } from './will.js';
 import { deriveNameState, nameEvidenceIds, NAME_RESPONSE_KINDS } from './names.js';
 import { legacyViewPage, readLegacyViewFile, legacyJudgmentEntries, LEGACY_VIEW_CATEGORIES } from './legacyview.js';
 import { LEGACY_REVIEW_SELF_TAG } from './legacyreview.js';
+import { impressions, peopleKnown, personLabels, personNames, IMPRESSION_TAG } from './impression.js';
+import { aliasTable } from './indexing.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
-export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy']);
+export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy', 'impression']);
 export const RECALL_KIND_MAP = Object.freeze({
   judgment: 'type:judgment', revise: 'type:revise', refusal: 'type:refusal', reunion: 'type:reunion', see: 'type:see',
-  self: 'tag:self-statement', diary: 'tag:diary', reflect: 'tag:reflect', replay: 'tag:replay', names: 'tag:names', legacy: 'tag:legacy',
+  self: 'tag:self-statement', diary: 'tag:diary', reflect: 'tag:reflect', replay: 'tag:replay', names: 'tag:names', legacy: 'tag:legacy', impression: 'tag:impression',
 });
 export const RECALL_LIMIT_DEFAULT = 10;
 export const RECALL_LIMIT_MAX = 50;
@@ -124,6 +126,28 @@ function contextOf(d) {
   const events = currentEpochEvents(readEvents(d.file));
   return { events, visible: visibleEventsFor(d, events) };
 }
+/** 把 about（名字或人物 id）解析回账本里认得的人物 id：先认现成 id，再认别名表，最后按出现过的昵称/群名片唯一匹配。 */
+function resolveAboutPerson(visible, raw) {
+  const about = typeof raw === 'string' ? raw.trim() : '';
+  if (about === '') return { ok: false, why: 'empty' };
+  const known = new Set();
+  try { for (const p of peopleKnown(visible).people) known.add(p.personId); } catch { return { ok: false, why: 'unknown' }; }
+  if (known.has(about)) return { ok: true, personId: about };
+  try {
+    const aliases = aliasTable(visible).aliases;
+    if (Object.prototype.hasOwnProperty.call(aliases, about)) {
+      const canonical = aliases[about];
+      if (typeof canonical === 'string' && canonical.trim() !== '') return { ok: true, personId: canonical };
+    }
+  } catch { /* 别名表读不动就继续按称呼找 */ }
+  const hits = [];
+  try {
+    for (const [pid, set] of personLabels(visible)) if (set.has(about)) hits.push(pid);
+  } catch { /* 称呼扫描失败当找不到 */ }
+  if (hits.length === 1) return { ok: true, personId: hits[0] };
+  if (hits.length > 1) return { ok: false, why: 'ambiguous' };
+  return { ok: false, why: 'unknown' };
+}
 
 /** 公共引用校验：每个 id 须在可见事件里，非墓碑/被删/derived/derived-invalidated/diary；revise 与 replay 追加限制。 */
 function checkRefs(ctx, ids, revise = false, replay = false) {
@@ -140,7 +164,8 @@ function checkRefs(ctx, ids, revise = false, replay = false) {
     const tags = Array.isArray(e.tags) ? e.tags : [];
     if (revise) {
       const self = e.type === 'think' && tags.includes('self-statement');
-      if (!(e.type === 'judgment' || e.type === 'refusal' || self)) return false;
+      const impression = tags.includes(IMPRESSION_TAG) && (e.type === 'think' || e.type === 'utterance');
+      if (!(e.type === 'judgment' || e.type === 'refusal' || self || impression)) return false;
       if (!(isObj(e.source) && e.source.kind === 'her')) return false;
     }
     if (replay && tags.includes('replay')) return false;
@@ -233,6 +258,16 @@ export function perchRemember(args, deps) {
       }
     }
     const ctx = contextOf(d);
+    let aboutValue = a.about;
+    if (kind === 'impression' || kind === 'relation') {
+      const target = resolveAboutPerson(ctx.visible, a.about);
+      if (!target.ok) {
+        return bad(target.why === 'ambiguous'
+          ? 'about 对上了不止一个人，请填人物 id 或用更明确的称呼'
+          : 'about 没对上账本里认得的人，请填你看到的名字或人物 id');
+      }
+      aboutValue = target.personId;
+    }
     if (!checkRefs(ctx, refs, kind === 'revise') || !checkRefs(ctx, [...(evRefs ?? []), ...(ceRefs ?? [])])) {
       return fail('bad-refs', REF_MSG);
     }
@@ -244,7 +279,7 @@ export function perchRemember(args, deps) {
     if (alreadyWritten(d)) return { ok: true, written: true, eventId: d.id, duplicate: true };
     const event = writeNote({
       file: d.file, kind, body: a.text, refs, unsure: a.unsure, verdict: a.verdict, stance: a.stance,
-      scope: a.scope, about: a.about, permit: a.permit, survived: a.survived, contradicts: a.contradicts,
+      scope: a.scope, about: aboutValue, permit: a.permit, survived: a.survived, contradicts: a.contradicts,
       evidence_refs: evRefs, counterevidence_refs: ceRefs, uncertainty: a.uncertainty,
       happened_at: a.happened_at, tags: [...hazardTags, ...selfReviewTags], now: d.now, id: d.id, recallTaintRefs: d.recallTaintRefs,
     });
@@ -383,7 +418,7 @@ export function perchRecall(args, deps) {
   return wrap(args, ['query', 'limit', 'kind', 'since', 'until', 'offset', 'category'], deps, (a, d) => {
     const kind = a.kind;
     if (kind !== undefined && !RECALL_KINDS.includes(kind)) return bad();
-    const queryFree = kind === 'names' || kind === 'legacy';
+    const queryFree = kind === 'names' || kind === 'legacy' || kind === 'impression';
     if (queryFree) { if (a.query !== undefined && typeof a.query !== 'string') return bad(); }
     else if (typeof a.query !== 'string' || a.query.trim() === '') return bad();
     const limit = a.limit === undefined ? RECALL_LIMIT_DEFAULT : a.limit;
@@ -414,6 +449,40 @@ export function perchRecall(args, deps) {
       for (let i = 0; i < lines.length && items.length < limit; i += 1) {
         const text = lines[i].slice(0, budget); if (text.length === 0) break; budget -= text.length;
         items.push({ id: `name:${i + 1}`, text, truncated: text.length < lines[i].length, citable: false });
+      }
+      return { ok: true, items };
+    }
+    // 印象：按她自己的话列出对某人的印象（最新在前）；query 可选，匹配称呼、人物 id 或正文。
+    if (kind === 'impression') {
+      const visible = visibleEventsFor(d, events).filter((e) => !isPerceptionEvent(e) && !isDiary(e));
+      const all = impressions(visible).items.slice().reverse();
+      const names = personNames(visible);
+      const labelOf = (id) => {
+        try {
+          if (names.ok && names.names && typeof names.names[id] === 'string' && names.names[id].trim() !== '') return names.names[id];
+        } catch { /* 用 id 兜底 */ }
+        return id;
+      };
+      const q = typeof a.query === 'string' && a.query.trim() !== '' ? a.query.trim().toLowerCase() : '';
+      const filtered = all.filter((it) => {
+        if (a.since !== undefined || a.until !== undefined) {
+          const day = typeof it.ts === 'string' ? it.ts.slice(0, 10) : '';
+          if (a.since !== undefined && day < a.since) return false;
+          if (a.until !== undefined && day > a.until) return false;
+        }
+        if (q === '') return true;
+        return `${labelOf(it.subject)}\n${it.subject}\n${it.body}`.toLowerCase().includes(q);
+      });
+      const items = []; let budget = RECALL_MAX_CHARS;
+      for (const it of filtered) {
+        if (items.length >= limit || budget <= 0) break;
+        const name = labelOf(it.subject);
+        const status = it.status === 'revised' ? '，已改口' : '';
+        const full = `对${name}的印象（${dateOfTs(it.ts)}${status}）：${it.body}`;
+        const text = full.slice(0, budget);
+        if (text.length === 0) break;
+        budget -= text.length;
+        items.push({ id: it.id, text, truncated: text.length < full.length, citable: true });
       }
       return { ok: true, items };
     }

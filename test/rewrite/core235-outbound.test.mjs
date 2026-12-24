@@ -128,8 +128,8 @@ test('crossAudience 真实生效（hostSend）：从账本投影私聊对照池�
   assert.deepEqual(targetOfAudience({ kind: 'group', id: 'g0' }, OWNER), { scene: 'group', peerId: 'g0' });
 
   const h = host({ ledgerFile });
-  // 跨人：给 B 说 A 私聊里的 6+ 字片段 → 换软拒绝；原文不进发送/审计
-  assert.deepEqual(await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: OTHER_B } })), { status: 'sent', messageId: 'm1' });
+  // 跨人：群里说 A 私聊里的 6+ 字片段 → 换软拒绝；原文不进发送/审计（私聊本身已豁免）
+  assert.deepEqual(await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'group', id: 'g-other' } })), { status: 'sent', messageId: 'm1' });
   assert.equal(h.envs.length, 1); assert.equal(envText(h.envs[0]), CROSS_REFUSAL);
   assert.ok(!JSON.stringify(h.envs).includes('咖啡店') && !JSON.stringify(h.audits).includes('咖啡店'));
   assert.equal(h.audits[0].sample, CROSS_REFUSAL);
@@ -143,9 +143,9 @@ test('crossAudience 真实生效（hostSend）：从账本投影私聊对照池�
   await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'group', id: 'g0' } }));
   assert.equal(envText(h.envs[3]), CROSS_REFUSAL);
   // 短文本（<6 字）与过期文本不检
-  await hostSend(h.qqState, h.cfg, pay('咖啡店', { audience: { kind: 'person', id: OTHER_B } }));
+  await hostSend(h.qqState, h.cfg, pay('咖啡店', { audience: { kind: 'group', id: 'g0' } }));
   assert.equal(envText(h.envs[4]), '咖啡店');
-  await hostSend(h.qqState, h.cfg, pay('很久以前在另一个私聊里说过的独特长句子', { audience: { kind: 'person', id: OTHER_B } }));
+  await hostSend(h.qqState, h.cfg, pay('很久以前在另一个私聊里说过的独特长句子', { audience: { kind: 'group', id: 'g0' } }));
   assert.equal(envText(h.envs[5]), '很久以前在另一个私聊里说过的独特长句子');
   assert.equal(h.envs.length, 6, '每条一次 envelope，不重复发');
 });
@@ -166,7 +166,7 @@ test('crossAudience 真实语料回归：她自己私聊里的自我介绍/常�
   assert.equal(envText(h.envs[2]), CROSS_REFUSAL, '别人私聊原文跨人仍被拦');
 });
 
-test('crossAudience 真实生效（perchSay 主路径 + 留话路径）：命中换文本后照常入账/发送一次；留话也先替换', async (t) => {
+test('crossAudience 真实生效（perchSay 主路径）：命中换文本后照常入账/发送一次；主人私聊留话豁免', async (t) => {
   const { ledgerFile, indexFile } = tmp(t);
   seed(ledgerFile, 'seed-a', SECRET_TEXT, { kind: 'person', id: OTHER_A }, { source: { kind: 'other', person_id: OTHER_A } });
   seed(ledgerFile, 'seed-owner', '主人私聊里的独特暗号甲乙丙丁', { kind: 'person', id: OWNER }, { source: { kind: 'owner', person_id: OWNER } });
@@ -176,8 +176,9 @@ test('crossAudience 真实生效（perchSay 主路径 + 留话路径）：命中
     return { deps, calls, audits };
   };
   {
-    const h = mk();
-    assert.deepEqual(await perchSay({ text: LEAK_TEXT, to: 'person', target: OTHER_B }, h.deps), { ok: true, outcome: 'delivered' });
+    // 群聊不豁免：把 A 私聊内容发到群里 → 换 CROSS_REFUSAL
+    const h = mk({ activeConversation: { audience: { kind: 'group', id: 'focus' } }, groupInput: { ...GIN } });
+    assert.deepEqual(await perchSay({ text: LEAK_TEXT, to: 'group', target: 'g-other' }, h.deps), { ok: true, outcome: 'delivered' });
     assert.equal(h.calls.length, 1); assert.equal(h.calls[0].text, CROSS_REFUSAL);
     const evs = readEvents(ledgerFile).filter((e) => !String(e.id).startsWith('seed-'));
     assert.deepEqual(evs.map((e) => e.type), ['speech-intent', 'delivery-attempt', 'delivery-result']);
@@ -191,13 +192,12 @@ test('crossAudience 真实生效（perchSay 主路径 + 留话路径）：命中
     assert.equal(h.calls[0].text, LEAK_TEXT);
   }
   {
-    // 留话（无 activeConversation）：给主人留的话如果命中别人私聊 → 入账前换 CROSS_REFUSAL
+    // 留话（无 activeConversation）：给主人留的话属于主人私聊，豁免跨人检测 → 原样入账
     const h = mk();
     assert.deepEqual(await perchSay({ text: LEAK_TEXT, to: 'owner' }, h.deps), { ok: true, queued: true, intentId: h.deps.toolUseId + ':intent' });
     assert.equal(h.calls.length, 0);
     const ev = readEvents(ledgerFile).find((e) => e.id === h.deps.toolUseId + ':intent');
-    assert.equal(ev.body, CROSS_REFUSAL);
-    assert.ok(!JSON.stringify(ev).includes('咖啡店'));
+    assert.equal(ev.body, LEAK_TEXT);
   }
   {
     // 留话给主人：主人私聊里的话（owner/person 归一）不误伤
@@ -205,6 +205,73 @@ test('crossAudience 真实生效（perchSay 主路径 + 留话路径）：命中
     assert.deepEqual(await perchSay({ text: '主人私聊里的独特暗号甲乙丙丁', to: 'owner' }, h.deps), { ok: true, queued: true, intentId: h.deps.toolUseId + ':intent' });
     const ev = readEvents(ledgerFile).find((e) => e.id === h.deps.toolUseId + ':intent');
     assert.equal(ev.body, '主人私聊里的独特暗号甲乙丙丁');
+  }
+});
+
+test('跨人隐私只豁免主人与姐妹私聊：熟人和陌生人私聊/群聊仍拦；outgate 硬禁仍生效', async (t) => {
+  const { dir, ledgerFile, indexFile } = tmp(t, 'exempt');
+  const SISTER = '900000004';
+  seed(ledgerFile, 'seed-a', SECRET_TEXT, { kind: 'person', id: OTHER_A }, { source: { kind: 'other', person_id: OTHER_A } });
+  const mk = (over = {}) => {
+    const calls = [], audits = [];
+    const deps = { file: ledgerFile, indexFile, toolUseId: 'tu-' + Math.random().toString(16).slice(2), now: () => new Date(), ownerId: OWNER, send: async (p) => { calls.push(p); return { ok: true, confirmed: true }; }, speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 10 }, policy: { acquaintanceEnabled: true }, onOutboundAudit: (a) => audits.push(a), ...over };
+    return { deps, calls, audits };
+  };
+  {
+    // perch_say 给姐妹私聊：豁免跨人检测，原文发送并原样入账
+    const h = mk({ sisterIds: [SISTER] });
+    assert.deepEqual(await perchSay({ text: LEAK_TEXT, to: 'person', target: SISTER }, h.deps), { ok: true, outcome: 'delivered' });
+    assert.equal(h.calls[0].text, LEAK_TEXT);
+    assert.equal(readEvents(ledgerFile).find((e) => e.id === h.deps.toolUseId + ':intent').body, LEAK_TEXT);
+  }
+  {
+    // 熟人/普通私聊（不在姐妹名单）：仍换 CROSS_REFUSAL
+    const h = mk({ sisterIds: [SISTER] });
+    assert.deepEqual(await perchSay({ text: LEAK_TEXT, to: 'person', target: OTHER_B }, h.deps), { ok: true, outcome: 'delivered' });
+    assert.equal(h.calls[0].text, CROSS_REFUSAL);
+    assert.equal(readEvents(ledgerFile).find((e) => e.id === h.deps.toolUseId + ':intent').body, CROSS_REFUSAL);
+  }
+  {
+    const h = host({ ledgerFile, sisterIds: [SISTER] });
+    // hostSend 主人私聊（真实聊天回复路径）：豁免（owner 与 person:ownerId 两种写法都认）
+    await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT));
+    assert.equal(envText(h.envs[0]), LEAK_TEXT);
+    await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: OWNER } }));
+    assert.equal(envText(h.envs[1]), LEAK_TEXT);
+    // 姐妹私聊：豁免；带空 refs 时仍走 outputCheck 前缀，但不再被 crossAudience 替换
+    await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: SISTER }, refs: [] }));
+    assert.equal(envText(h.envs[2]), KNOWN_UNCERTAIN_PREFIX + LEAK_TEXT);
+    // 熟人与陌生人私聊：仍拦
+    await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: OTHER_B } }));
+    assert.equal(envText(h.envs[3]), CROSS_REFUSAL);
+    await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'person', id: '900000099' } }));
+    assert.equal(envText(h.envs[4]), CROSS_REFUSAL);
+    // 群聊：不豁免，仍拦
+    await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { audience: { kind: 'group', id: 'g0' } }));
+    assert.equal(envText(h.envs[5]), CROSS_REFUSAL);
+    // outgate 秘密硬禁不随私聊豁免：发给主人/姐妹照样拦，不发送、不回显
+    for (const audience of [{ kind: 'owner', id: null }, { kind: 'person', id: SISTER }]) {
+      const before = h.envs.length;
+      const blocked = await hostSend(h.qqState, h.cfg, pay('令牌 ' + SK, { audience }));
+      assert.equal(blocked.ok, false); assert.equal(blocked.why, 'outgate-blocked');
+      assert.equal(h.envs.length, before);
+      assert.ok(!JSON.stringify(blocked).includes(SK) && !JSON.stringify(h.audits).includes(SK));
+    }
+  }
+  {
+    // 插件真实接线：settings.speech.sisterIds 经 toolDeps 贯通到 perch_say；非姐妹私聊仍拦
+    const calls = [];
+    const { say } = mount({
+      ledgerFile, indexFile: join(dir, 'm.idem.jsonl'), workspaceRoot: dir, ownerId: OWNER,
+      settings: { speech: { acquaintanceEnabled: true, sisterIds: [SISTER] } },
+      speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 10 },
+      send: async (p) => { calls.push(p); return { ok: true, confirmed: true }; },
+    });
+    assert.deepEqual(await say.execute({ to: 'person', target: SISTER, text: LEAK_TEXT + '！' }, { callId: 's1' }), { ok: true, outcome: 'delivered' });
+    assert.equal(calls[0].text, LEAK_TEXT + '！');
+    const r2 = await say.execute({ to: 'person', target: '900000088', text: LEAK_TEXT + '？' }, { callId: 's2' });
+    assert.equal(r2.outcome, 'delivered');
+    assert.equal(calls[1].text, CROSS_REFUSAL);
   }
 });
 
@@ -248,8 +315,8 @@ test('hostSend 带 payload.refs：outboundflow 全链（有效 refs 原样 / 空
   await hostSend(h.qqState, h.cfg, pay('没有证据的话', { refs: [] }));
   assert.equal(envText(h.envs[1]), KNOWN_UNCERTAIN_PREFIX + '没有证据的话');
   assert.equal(h.audits[1].sample, KNOWN_UNCERTAIN_PREFIX + '没有证据的话');
-  // 有效 refs + 跨人命中：crossAudience 命中 → CROSS_REFUSAL（outputCheck 跳过）
-  await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { refs: ['ev-ref'], audience: { kind: 'person', id: OTHER_B } }));
+  // 有效 refs + 跨人命中（群聊）：crossAudience 命中 → CROSS_REFUSAL（outputCheck 跳过）
+  await hostSend(h.qqState, h.cfg, pay(LEAK_TEXT, { refs: ['ev-ref'], audience: { kind: 'group', id: 'g0' } }));
   assert.equal(envText(h.envs[2]), CROSS_REFUSAL);
   assert.ok(!JSON.stringify(h.envs).includes('咖啡店') && !JSON.stringify(h.audits).includes('咖啡店'));
   // 有效 refs + 硬禁：outgate 先拦，绝不发送、不回显

@@ -12,7 +12,7 @@ const INT = { type: 'integer' };
 const ENUM = (...v) => ({ type: 'string', enum: v });
 
 const SPEC = {
-  perch_remember: ['记下此刻的想法：判断（可带 stance/refs/contradicts）、自述、改口、拒绝或重逢；对某人的印象（kind=impression 带 about 和非空 refs）；承诺/问题（kind=promise/question）及了结（promise-fulfilled/promise-dropped/question-answered/question-dropped，带 refs）；和某人的关系线索（kind=relation 带 about 与 scope/permit/survived 至少一项）；里程碑（kind=milestone）；回应主人给的名字/爱称（kind=name-accept/name-reject/name-change，refs 指回主人命名或叫法那条）；也记下自己的意愿、兴趣或计划（review_after 仅 plan-proposed）。', {
+  perch_remember: ['记下此刻的想法：判断（可带 stance/refs/contradicts）、自述、改口、拒绝或重逢；对某人的印象（kind=impression 带 about（填你看到的称呼或人物 id）和非空 refs，改印象用 kind=revise 指回旧印象）；承诺/问题（kind=promise/question）及了结（promise-fulfilled/promise-dropped/question-answered/question-dropped，带 refs）；和某人的关系线索（kind=relation 带 about（称呼或人物 id）与 scope/permit/survived 至少一项）；里程碑（kind=milestone）；回应主人给的名字/爱称（kind=name-accept/name-reject/name-change，refs 指回主人命名或叫法那条）；也记下自己的意愿、兴趣或计划（review_after 仅 plan-proposed）。', {
     text: STR, kind: ENUM(
       'judgment', 'self', 'revise', 'refusal', 'reunion',
       'impression', 'promise', 'question', 'relation', 'milestone',
@@ -29,8 +29,8 @@ const SPEC = {
   }],
   perch_reflect: ['回头想一想最近的事，想明白了就写下来（text/refs）。', { text: STR, refs: ARR }],
   perch_replay: ['用现在的话重新讲以前的一件事（text/refs）。', { text: STR, refs: ARR }],
-  perch_recall: ['翻翻以前的事，找原话和细节（query/limit/kind/since/until）；kind=names 看自己现在的名字/爱称和主人叫过的证据；查旧版整理的旧看法必须用 kind=legacy（不是 kind=judgment；kind=judgment 只查新账里的判断且要 query）；kind=legacy 可加 category（如 category=judgment）并用 offset 分页（从 0 起，返回 total/nextOffset，nextOffset 为 null 表示翻完），每条带出处编号；旧判断按原时间从早到晚排，条目带旧版判断时间和旧版曾取代的原话；认不认、怎么改由你自己用 perch_remember 写 judgment，refs 填该条出处编号。只有主人会话能看，只读。', {
-    query: STR, limit: INT, kind: ENUM('judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy'),
+  perch_recall: ['翻翻以前的事，找原话和细节（query/limit/kind/since/until）；kind=impression 看你对某人的印象（query 可留空，也可填称呼或关键词）；kind=names 看自己现在的名字/爱称和主人叫过的证据；查旧版整理的旧看法必须用 kind=legacy（不是 kind=judgment；kind=judgment 只查新账里的判断且要 query）；kind=legacy 可加 category（如 category=judgment）并用 offset 分页（从 0 起，返回 total/nextOffset，nextOffset 为 null 表示翻完），每条带出处编号；旧判断按原时间从早到晚排，条目带旧版判断时间和旧版曾取代的原话；认不认、怎么改由你自己用 perch_remember 写 judgment，refs 填该条出处编号。只有主人会话能看，只读。', {
+    query: STR, limit: INT, kind: ENUM('judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy', 'impression'),
     since: STR, until: STR, offset: INT, category: ENUM('judgment', 'impression', 'note', 'boundary', 'self', 'initial', 'identity', 'name'),
   }],
   perch_diary: ['写想写的日记（text/date）。', { text: STR, date: STR }],

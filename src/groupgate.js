@@ -157,6 +157,8 @@ const GROUP_RULE_FNS = Object.freeze({
   addressed: (input) => (input.addressed === true ? { allowed: true, why: 'addressed' } : null),
   participation: (input) => {
     if (input.access === 'mention-only') return { allowed: false, why: 'mention-only' };
+    // 点名了别人（没点自己）时不随机搭话；姐妹 bot 的消息没明确叫她时也不随机参与。
+    if (input.addressedElsewhere === true || input.sisterSender === true) return { allowed: false, why: 'participation-declined' };
     if (participationGate({ level: input.level, addressed: false, roll: input.roll })) {
       return { allowed: true, why: 'participation' };
     }

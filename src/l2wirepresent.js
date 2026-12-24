@@ -1,5 +1,5 @@
 /**
- * 第 2 层 · 挂账模块接线（wire/7a）的只读呈现适配：will / hazards / hot。
+ * 第 2 层 · 挂账模块接线（wire/7a）的只读呈现适配：will / hazards / hot / impressions。
  * - 只读派生：不改入参、不写账本、不触模型、不出分；坏输入一律 ''。
  * - 每个 present* 只吃已经按可信 reader 过滤过的 visible 事件；没有数据就回 ''，不造数据。
  * - 与 l2restpresent.L2_REST_SECTIONS 分开列（不改那 6 节的既有清单、名字、order）；
@@ -7,6 +7,8 @@
  */
 import { willState, openWills } from './will.js';
 import { hazardsOf, provenanceChain } from './hazards.js';
+import { impressions, personNames } from './impression.js';
+import { aliasTable } from './indexing.js';
 
 const LINE_MAX = 100;
 const dateOf = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
@@ -135,9 +137,45 @@ export function presentHot(visible) {
   } catch { return ''; }
 }
 
+const IMPRESSION_MAX_ITEMS = 12;
+/**
+ * impressions.impressions → 「我对人的印象」：只列还没改口的当前印象（最新在前，有上限），
+ * 称呼用 visible 里最近见到的群名片/昵称，其次别名表，再不行用人物 id 兜底；正文单行化截断。
+ */
+export function presentImpressions(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const active = impressions(visible).items.filter((it) => it.status === 'stated');
+    if (active.length === 0) return '';
+    const named = personNames(visible);
+    const names = named.ok ? named.names : null;
+    let aliases = {};
+    try { aliases = aliasTable(visible).aliases; } catch { aliases = {}; }
+    const aliasOf = (subject) => {
+      try {
+        for (const key of Object.keys(aliases)) if (aliases[key] === subject && key.trim() !== '') return key;
+      } catch { /* 用 id 兜底 */ }
+      return subject;
+    };
+    const labelOf = (subject) => {
+      try {
+        if (names !== null && typeof names[subject] === 'string' && names[subject].trim() !== '') return names[subject];
+      } catch { /* 用别名兜底 */ }
+      return aliasOf(subject);
+    };
+    const lines = [];
+    for (const it of active.slice(-IMPRESSION_MAX_ITEMS).reverse()) {
+      lines.push(`- 对「${clip(labelOf(it.subject), 32)}」：${clip(it.body)}（${dateOf(it.ts)}，${clip(it.id, HOP_ID_MAX)}）`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 我对人的印象', ...lines].join('\n');
+  } catch { return ''; }
+}
+
 /** 真正接进运行时（plugin/index.js registerL2RestPrompt）的挂账接线 dynamic context：一节一模块，只读派生。 */
 export const L2_WIRE_SECTIONS = Object.freeze([
   Object.freeze({ id: 'will', name: 'perch:will', order: 126, present: presentWill }),
   Object.freeze({ id: 'hazards', name: 'perch:hazards', order: 127, present: presentHazards }),
   Object.freeze({ id: 'hot', name: 'perch:hot', order: 128, present: presentHot }),
+  Object.freeze({ id: 'impressions', name: 'perch:impressions', order: 129, present: presentImpressions }),
 ]);

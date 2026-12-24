@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   IMPRESSION_TAG, IMPRESSION_SUBJECT_PREFIX, peopleKnown, impressions, impressionsAbout,
 } from '../../src/impression.js';
+import { presentImpressions, L2_WIRE_SECTIONS } from '../../src/l2wirepresent.js';
 
 const TS = '2026-12-14T10:00:00+08:00';
 const TS2 = '2026-12-14T11:00:00+08:00';
@@ -89,22 +90,23 @@ test('peopleKnown：坏条目 / 稀疏 / 非数组 / getter 抛错 / 撤销 Prox
   assert.deepEqual(peopleKnown(revoked.proxy), { people: [], problems: [] });
 });
 
-test('impressions：her + utterance/say + impression + impression:p1 + refs 非空 → stated，subject p1，按 seq 升序', () => {
+test('impressions：her + think/utterance/say + impression + impression:p1 + refs 非空 → stated，subject p1，按 seq 升序', () => {
   const out = impressions([
     imp(3, 'i3'),
     imp(1, 'i1'),
     imp(2, 'i2', { tags: ['diary', IMPRESSION_TAG, `${IMPRESSION_SUBJECT_PREFIX}p1`], type: 'utterance', action: null }),
     imp(4, 'i4', { type: 'think', action: 'say' }),
+    imp(5, 'i5', { type: 'think', action: 'think' }),
   ]);
   assert.deepEqual(out, {
-    items: ['i1', 'i2', 'i3', 'i4'].map((id, i) => ({ id, seq: i + 1, ts: TS, subject: 'p1', body: `印象 ${id}`, refs: ['ev-old'], status: 'stated' })),
+    items: ['i1', 'i2', 'i3', 'i4', 'i5'].map((id, i) => ({ id, seq: i + 1, ts: TS, subject: 'p1', body: `印象 ${id}`, refs: ['ev-old'], status: 'stated' })),
     problems: [],
   });
   assert.deepEqual(Object.keys(out.items[0]).sort(), ['body', 'id', 'refs', 'seq', 'status', 'subject', 'ts']);
   assert.ok(!('revisedBy' in out.items[0]));
 });
 
-test('别人的话（owner/system/other/world）带 impression 标签 → 不进清单也不报 problem；非 utterance/say、没标签、非普通对象也不进', () => {
+test('别人的话（owner/system/other/world）带 impression 标签 → 不进清单也不报 problem；非 think/utterance/say、没标签、非普通对象也不进', () => {
   const events = [
     imp(1, 'owner', { source: { kind: 'owner', person_id: 'p1' } }),
     imp(2, 'system', { source: { kind: 'system', person_id: null } }),
@@ -112,7 +114,7 @@ test('别人的话（owner/system/other/world）带 impression 标签 → 不进
     imp(4, 'world', { source: { kind: 'world', person_id: null } }),
     imp(5, 'nosrc', { source: null }),
     imp(6, 'typeless', { source: undefined }),
-    imp(7, 'think', { type: 'think', action: 'think' }),
+    imp(7, 'see', { type: 'see', action: 'see' }),
     imp(8, 'do', { type: 'do', action: 'do' }),
     imp(9, 'notag', { tags: [`${IMPRESSION_SUBJECT_PREFIX}p1`] }),
     imp(10, 'diarytag', { tags: ['diary'] }),
@@ -249,4 +251,21 @@ test('纯函数：深冻结入参不被改；连调两次结果相同；返回�
   direct.items[0].body = '改了';
   assert.deepEqual(events[1].refs, ['ev-old']);
   assert.equal(events[1].body, '印象 i1');
+});
+
+test('presentImpressions：只列当前未改口印象，称呼用最近名字/群名片，空数据回空串；注册为 perch:impressions order 129', () => {
+  const person = ledger(1, { source: { kind: 'other', person_id: 'p1', nickname: '果子', card: '果子名片' } });
+  const a = imp(2, 'i1', { type: 'think', action: 'think', body: '说话很直接' });
+  const b = imp(3, 'i2', { type: 'think', action: 'think', body: '旧看法' });
+  const rev = revise(4, 'r1', ['i2']);
+  const out = presentImpressions([person, a, b, rev]);
+  assert.match(out, /^## 我对人的印象/);
+  assert.ok(out.includes('对「果子名片」：说话很直接'));
+  assert.ok(!out.includes('旧看法'), '已改口的旧印象不列');
+  assert.equal(presentImpressions([]), '');
+  assert.equal(presentImpressions(null), '');
+  const wrapped = presentImpressions([person, imp(2, 'i1', { type: 'think', action: 'think', body: '第一行\n第二行' })]);
+  assert.ok(wrapped.includes('第一行 第二行') && !wrapped.includes('\n第二行'), '正文换行不破坏列表');
+  const sec = L2_WIRE_SECTIONS.find((s) => s.id === 'impressions');
+  assert.deepEqual([sec && sec.name, sec && sec.order], ['perch:impressions', 129]);
 });

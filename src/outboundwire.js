@@ -1,5 +1,5 @@
 /**
- * 出站接线适配（core-235 G1）：A1 outgate 已判过的文本 → crossAudience（默认常开）/ 完整 outboundflow（调用方给了 refs 时）。
+ * 出站接线适配（core-235 G1）：A1 outgate 已判过的文本 → crossAudience（默认常开；仅主人私聊与姐妹私聊豁免）/ 完整 outboundflow（调用方给了 refs 时）。
  * 只做「目标 key / 近期私聊对照池投影 / 按语义调既有纯函数」，不改 outgate、不发送、不写盘。
  * 纯函数：不改入参、永不抛；失败关闭（ok:false 时调用方不得发送）。
  */
@@ -35,6 +35,29 @@ export function targetOfAudience(aud, ownerId) {
     if (aud.kind === 'person' || aud.kind === 'private') return isStr(aud.id) || (typeof aud.id === 'number' && Number.isFinite(aud.id)) ? { scene: 'private', peerId: String(aud.id) } : null;
     return null;
   } catch { return null; }
+}
+
+/**
+ * 受众是否豁免 crossAudience 跨人隐私检测：只认主人私聊（audience kind=owner 或 person/private 指向 ownerId）
+ * 与设置页 speech.sisterIds 命中的姐妹私聊（person/private 且 id 在名单内）。
+ * 熟人和陌生人私聊、群聊照常检测；outgate 秘密硬禁/脱敏/回声打码不随此豁免。
+ */
+export function isCrossAudienceExempt(aud, sisterIds, ownerId) {
+  try {
+    if (!aud || typeof aud !== 'object') return false;
+    if (aud.kind === 'owner') return true;
+    if (aud.kind !== 'person' && aud.kind !== 'private') return false;
+    const id = typeof aud.id === 'number' && Number.isFinite(aud.id) ? String(aud.id) : (isStr(aud.id) ? aud.id.trim() : '');
+    if (id === '') return false;
+    const owner = typeof ownerId === 'number' && Number.isFinite(ownerId) ? String(ownerId) : (isStr(ownerId) ? ownerId.trim() : '');
+    if (owner !== '' && id === owner) return true;
+    const list = Array.isArray(sisterIds) ? sisterIds : [];
+    for (const item of list) {
+      const s = typeof item === 'number' && Number.isFinite(item) ? String(item) : (isStr(item) ? item.trim() : '');
+      if (s !== '' && s === id) return true;
+    }
+    return false;
+  } catch { return false; }
 }
 
 /**

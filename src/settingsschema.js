@@ -13,7 +13,7 @@ export const SETTINGS_GROUPS = Object.freeze([
   G('speech', '说话·群', [
     F('ownerCooldownMin', '主人冷却', 'int', 30, { min: 15, max: 30 }), F('othersCooldownMin', '他人冷却', 'int', 60, { min: 30, max: 120 }), F('groupDailyLimit', '群每天最多几条', 'int', 5, { min: 1, max: 5 }),
     F('quietStart', '静默时段开始', 'hhmm', '23:00'), F('quietEnd', '静默时段结束', 'hhmm', '08:00'), F('strangerPrivate', '陌生人私聊', 'bool', false), F('acquaintanceEnabled', '主动联系熟人', 'bool', false),
-    F('groupWhitelist', '群白名单', 'stringList', []), F('groupLevels', '每群参与度', 'map', {}, { enum: LEVELS }), F('sisterIds', '姐妹 QQ 号', 'stringList', []),
+    F('groupWhitelist', '群白名单', 'stringList', []), F('groupRandom', '群里随机搭话', 'bool', false, { help: '关：只接点名；开：按每群参与度随机搭话（没单独设置的群默认 balanced）' }), F('groupLevels', '每群参与度', 'map', {}, { enum: LEVELS }), F('sisterIds', '姐妹 QQ 号', 'stringList', []),
     F('perRoundMax', '每轮最多一条', 'int', 1, { min: 1, max: 1, fixed: true }), F('neverProactiveStrangers', '永不主动陌生人', 'bool', true, { fixed: true }),
   ]),
   G('world', '看世界', [

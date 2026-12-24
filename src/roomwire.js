@@ -94,17 +94,21 @@ function writerOf(rotation) {
   return writeAtomic;
 }
 
-/** 体温层数据源：账本里她说过的话（source.kind==='her' 的 utterance 原文），只映射字段，不改写、不摘要。
+/** 体温层数据源：账本里她说过的话 + 主人说过的话（source.kind==='her'|'owner' 的 utterance 原文），只映射字段，不改写、不摘要。
+ *  who 区分说话人（'her' → 你，'owner' → 他），让换会话后能成对接上刚才的对话。
  *  已删除（deleted.refs 墓碑）的自述原文不进体温层、不进预算与 bodyTurns（core-238）。 */
 function heatTurnsOf(events) {
   const deleted = deletedIdsOf(events);
   const out = [];
   for (const e of events) {
     try {
-      if (!isObj(e) || !isObj(e.source) || e.source.kind !== 'her' || e.type !== 'utterance') continue;
+      if (!isObj(e) || !isObj(e.source) || e.type !== 'utterance') continue;
+      const who = e.source.kind;
+      if (who !== 'her' && who !== 'owner') continue;
       if (typeof e.id === 'string' && deleted.has(e.id)) continue;
       out.push({
         id: typeof e.id === 'string' ? e.id : null,
+        who,
         text: typeof e.body === 'string' ? e.body : '',
         tainted: e.taint === 'untrusted',
         fidelity: typeof e.fidelity === 'string' ? e.fidelity : 'original',
@@ -121,8 +125,10 @@ function carryRefs(events) {
   return { ids: new Set(events.map((e) => e.id)), closed };
 }
 function permitsCarry(id, { allowed, revision, deleted }) {
-  const ref = typeof id === 'string' ? id.replace(/^style:/, '') : id;
-  return !deleted.has(ref) && !allowed.closed.has(ref) && (revision === null || allowed.ids.has(ref));
+  const raw = typeof id === 'string' ? id : '';
+  const ref = typeof id === 'string' ? id.replace(/^(?:style|dialogue):/, '') : id;
+  const isDialogue = raw.startsWith('dialogue:');
+  return !deleted.has(ref) && (isDialogue || !allowed.closed.has(ref)) && (revision === null || allowed.ids.has(ref));
 }
 
 /** 真实换房运行时默认输入：读取上一次常驻层/派生笔记/成本与账本里的承诺、风格样本；显式 config.rotation 可覆盖。永不抛。 */
@@ -135,7 +141,7 @@ export function rotationInputsFromRoot(root, opts = {}) {
     const permits = (id) => permitsCarry(id, { allowed, revision, deleted });
     const kept = (() => { const j = readJsonSafe(path.join(root, 'rooms', 'residents.json')); return isObj(j) && Array.isArray(j.kept) ? j.kept : []; })();
     const pool = [], l0 = [], seenText = new Set();
-    const l0Kinds = new Set(['promise', 'relationship', 'time-anchor', 'style']);
+    const l0Kinds = new Set(['promise', 'relationship', 'time-anchor', 'dialogue', 'style']);
     for (const it of kept) {
       try {
         if (!isObj(it) || !isStr(it.text)) continue;
@@ -155,17 +161,22 @@ export function rotationInputsFromRoot(root, opts = {}) {
     if (notes.length > 0) out.derivedNotes = notes;
     const costs = readLines(path.join(root, 'derived', 'room-split', 'costs.jsonl'));
     if (costs.length > 0) out.costs = costs;
-    // 账本里的承诺与风格样本（只读；最近几条，不推断）
+    // 账本里的承诺、刚才的对话与风格样本（只读；最近几条，不推断）
     if (Array.isArray(events)) {
-      const promises = [], styles = [];
+      const promises = [], styles = [], dialogueTurns = [];
       for (const e of events) {
         try {
-          if (!isObj(e) || e.type !== 'utterance' || !isObj(e.source) || e.source.kind !== 'her') continue;
+          if (!isObj(e) || e.type !== 'utterance' || !isObj(e.source)) continue;
+          const kind = e.source.kind;
+          if (kind !== 'her' && kind !== 'owner') continue;
           if (typeof e.id === 'string' && deleted.has(e.id)) continue;
           if (typeof e.body !== 'string' || e.body.trim() === '') continue;
           if (e.fidelity === 'summary') continue;
           const tags = Array.isArray(e.tags) ? e.tags : [];
           if (tags.includes('late') || tags.includes('sticker')) continue;
+          if (kind === 'her' && allowed.closed.has(e.id)) continue;
+          dialogueTurns.push({ id: isStr(e.id) ? e.id : null, who: kind, text: e.body.slice(0, 80) });
+          if (kind !== 'her') continue;
           if ((tags.includes('promise') || tags.includes('agreement')) && !allowed.closed.has(e.id) && !seenText.has(e.body)) {
             promises.push({ id: isStr(e.id) ? e.id : null, kind: 'promise', text: e.body.slice(0, 300) });
             seenText.add(e.body);
@@ -173,9 +184,16 @@ export function rotationInputsFromRoot(root, opts = {}) {
           if (!allowed.closed.has(e.id)) styles.push({ id: isStr(e.id) ? 'style:' + e.id : null, kind: 'style', text: e.body.slice(0, 200) });
         } catch { /* 坏项跳过 */ }
       }
+      const recentDialogue = dialogueTurns.slice(-4);
       const recentPromises = promises.slice(-3);
       const recentStyles = styles.slice(-3);
-      for (const it of [...recentPromises, ...recentStyles]) {
+      const dialogueItems = [];
+      if (recentDialogue.length > 0) {
+        const lastId = recentDialogue[recentDialogue.length - 1].id;
+        const text = '刚才在聊：' + recentDialogue.map((t) => `${t.who === 'owner' ? '他' : '你'}：${t.text}`).join('／');
+        dialogueItems.push({ id: lastId ? 'dialogue:' + lastId : null, kind: 'dialogue', text });
+      }
+      for (const it of [...recentPromises, ...dialogueItems, ...recentStyles]) {
         if (!seenText.has(it.text) || !l0.some((x) => x.text === it.text)) { l0.push(it); seenText.add(it.text); }
       }
       if (pool.length === 0) {

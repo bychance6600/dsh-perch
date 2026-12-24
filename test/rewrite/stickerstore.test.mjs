@@ -95,3 +95,25 @@ test('越界写盘拒：media realpath 指外 / media 或 stickers 为 junction 
     assert.equal(S.loadStickerLibrary({ root: r }).length, 0); assert.deepEqual(fs.readdirSync(ext), []);
   }
 });
+
+test('rebuildStickerLibrary：空索引不再自锁；旧版无 st_ 前缀文件也能重建并可用，未知文件忽略', (t) => {
+  const root = mk(t);
+  const day = join(root, 'media', 'stickers', '20261216');
+  fs.mkdirSync(day, { recursive: true });
+  fs.writeFileSync(join(day, '86bc088c5b44fcb7_qq.gif'), 'GIF89a');
+  fs.writeFileSync(join(day, 'unknown.txt'), 'u');
+  fs.writeFileSync(S.stickerLibPath(root), JSON.stringify({ version: 1, stickers: [] }));
+  const rb = S.rebuildStickerLibrary({ root });
+  assert.equal(rb.ok, true);
+  assert.equal(rb.library.length, 1);
+  const s = rb.library[0];
+  assert.equal(s.id, 'st_86bc088c5b44fcb7');
+  assert.equal(s.fingerprint, '86bc088c5b44fcb7');
+  assert.equal(s.channel, 'qq');
+  assert.equal(s.mime, 'image/gif');
+  assert.equal(s.scope, 'public');
+  assert.equal(s.visibility, 'public');
+  assert.equal(s.relPath, 'media/stickers/20261216/86bc088c5b44fcb7_qq.gif');
+  assert.equal(S.loadStickerLibrary({ root }).length, 1, '空索引已被重建写回');
+  assert.equal(S.isInsideMedia(root, join(root, s.relPath)), true);
+});

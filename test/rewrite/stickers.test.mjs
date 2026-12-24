@@ -177,7 +177,7 @@ test('stickerUseVerdict：新旧能力形态、三态、sticker 缺失不影响�
   assert.equal(S.stickerUseVerdict(null, { sticker: true }), 'sticker');
   assert.equal(S.stickerUseVerdict(null, { sticker: false, image: true }), 'image');
   assert.equal(S.stickerUseVerdict(mk('v'), { send: ['image'] }), 'image');
-  assert.equal(S.stickerUseVerdict(null, { send: ['image'], sticker: true }), 'sticker');
+  assert.equal(S.stickerUseVerdict(null, { send: ['image'], sticker: true }), 'image', '给了 send 数组就以数组为准，sticker:true 不把 image-only 渠道当成原生表情');
 });
 test('永不抛、不改入参、坏 library/坏条目跳过', () => {
   const frozen = deepF([mk('x'), null, 7, { id: 'bad' }]);

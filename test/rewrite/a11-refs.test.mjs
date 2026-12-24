@@ -162,7 +162,7 @@ test('A11-显式 args.refs：有效 refs 原样、空/缺失/无效加前缀、�
   assert.equal(m.calls.length, 8);
 });
 
-test('A11-留话（无 activeConversation）也走 outputCheck：空上下文前缀入账、有上下文原样入账；A1 硬禁与跨人替换仍优先', async (t) => {
+test('A11-留话（无 activeConversation）也走 outputCheck：空上下文前缀入账、有上下文原样入账；A1 硬禁仍优先、主人私聊豁免跨人替换', async (t) => {
   const { dir, ledgerFile, indexFile } = tmp(t, 'leave');
   seed(ledgerFile, 'ev-owner-fact', '主人上周说过绣球的事');
   seed(ledgerFile, 'ev-private', SECRET, { kind: 'person', id: OTHER_A }, { source: { kind: 'other', person_id: OTHER_A } });
@@ -176,11 +176,10 @@ test('A11-留话（无 activeConversation）也走 outputCheck：空上下文前
   await m.tool('perch_recall').execute({ query: '绣球' }, herExec('q1'));
   assert.equal((await m.tool('perch_say').execute({ to: 'owner', text: '留一句有依据的话' }, herExec('l2'))).queued, true);
   assert.equal(readEvents(ledgerFile).find((e) => e.id === 'l2:intent').body, '留一句有依据的话');
-  // 3) 跨人命中：即使有有效上下文 refs，也先换 CROSS_REFUSAL（不发原文）
+  // 3) 主人私聊豁免跨人检测：即使命中别人私聊，也保留原文入账
   assert.equal((await m.tool('perch_say').execute({ to: 'owner', text: LEAK }, herExec('l3'))).queued, true);
   const l3 = readEvents(ledgerFile).find((e) => e.id === 'l3:intent');
-  assert.equal(l3.body, CROSS_REFUSAL);
-  assert.ok(!JSON.stringify(l3).includes('咖啡店'));
+  assert.equal(l3.body, LEAK);
   // 4) A1 硬禁：有上下文 refs 也拦，不发送、不回显原文、只留脱敏 suppressed
   const r4 = await m.tool('perch_say').execute({ to: 'owner', text: '电话 ' + PHONE, refs: ['ev-owner-fact'] }, herExec('l4'));
   assert.deepEqual(r4, { ok: false, why: 'blocked-outgate', reasons: ['phone'] });

@@ -135,7 +135,9 @@ export function saveSticker(opts = {}) {
     return { ok: true, library: enriched, status: col.status, sticker: enriched.find((s) => s && s.fingerprint === hex) || col.sticker, evicted: col.evicted || [] };
   } catch (e) { return BAD(isOutside(e) ? 'outside-media' : 'io'); }
 }
-/** 无 index.json 时扫各 `<yyyymmdd>` 目录重建最小条目并写回索引；有索引直接用；越界/软链拒。永不抛。 */
+/** 无 index.json（或索引为空/损坏但目录里有文件）时扫各 `<yyyymmdd>` 目录重建最小条目并写回索引；已有非空索引直接用；越界/软链拒。
+ * 现代文件名 `<id>_<source>.<ext>`（id 以 st_ 开头）scope 未知 → none（不可发，失败关闭）；
+ * 旧版文件名 `<hex>_qq.<ext>`（无 st_ 前缀、无来源 scope）按旧版全局表情归 public，才会被召回/可发。永不抛。 */
 export function rebuildStickerLibrary(opts = {}) {
   try {
     const o = opts && typeof opts === 'object' ? opts : {}, f = pickFs(o.fsImpl), root = o.root;
@@ -143,7 +145,11 @@ export function rebuildStickerLibrary(opts = {}) {
     const idx = stickerLibPath(root), base = join(root, 'media', 'stickers');
     if (safeMedia(f, root) === null || !guardPath(f, root, idx) || !guardPath(f, root, base)) return { ...BAD('outside-media'), library: [] };
     let has = false; try { f.readFileSync(idx); has = true; } catch { has = false; }
-    if (has) return { ok: true, library: loadStickerLibrary({ root, fsImpl: f }) };
+    if (has) {
+      const existing = loadStickerLibrary({ root, fsImpl: f });
+      if (existing.length > 0) return { ok: true, library: existing };
+      // 空索引不再自锁：继续扫目录重建（有旧文件时写回）。
+    }
     const out = [], seen = new Set(); let entries = [];
     try { entries = f.readdirSync(base, { withFileTypes: true }); } catch { return { ok: true, library: [] }; }
     for (const d of entries) {
@@ -151,12 +157,22 @@ export function rebuildStickerLibrary(opts = {}) {
       if (!/^\d{8}$/.test(dn) || (typeof d !== 'string' && typeof d.isDirectory === 'function' && !d.isDirectory())) continue;
       let files = []; try { files = f.readdirSync(join(base, dn)); } catch { continue; }
       for (const fn of files) {
-        const m = /^(st_[A-Za-z0-9]+)_([A-Za-z0-9_-]+)\.([A-Za-z0-9]+)$/.exec(String(fn));
-        if (!m || seen.has(m[1])) continue;
-        seen.add(m[1]);
-        const ext = m[3].toLowerCase(), mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : null;
+        const raw = String(fn);
+        const modern = /^(st_[A-Za-z0-9]+)_([A-Za-z0-9_-]+)\.([A-Za-z0-9]+)$/.exec(raw);
+        const legacy = modern ? null : /^([A-Za-z0-9]{8,64})_([A-Za-z0-9_-]+)\.(png|jpe?g|gif|webp)$/i.exec(raw);
+        if (!modern && !legacy) continue;
+        const id = modern ? modern[1] : `st_${legacy[1]}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const ext = (modern ? modern[3] : legacy[3]).toLowerCase();
+        const mime = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : null;
         const t = Date.UTC(+dn.slice(0, 4), +dn.slice(4, 6) - 1, +dn.slice(6, 8));
-        out.push({ id: m[1], fingerprint: m[1].slice(3), channel: null, scope: null, visibility: 'none', mime, label: null, caption: '', addedAt: Number.isFinite(t) ? t : 0, lastUsedAt: null, usedCount: 0, relPath: `media/stickers/${dn}/${fn}` });
+        const scope = modern ? null : 'public';
+        out.push({
+          id, fingerprint: modern ? modern[1].slice(3) : legacy[1], channel: modern ? null : legacy[2],
+          scope, visibility: scope === null ? 'none' : 'public', mime, label: null, caption: '',
+          addedAt: Number.isFinite(t) ? t : 0, lastUsedAt: null, usedCount: 0, relPath: `media/stickers/${dn}/${raw}`,
+        });
       }
     }
     writeIndex(f, root, out);
