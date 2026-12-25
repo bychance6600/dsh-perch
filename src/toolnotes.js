@@ -31,7 +31,8 @@ export const RECALL_LIMIT_DEFAULT = 10;
 export const RECALL_LIMIT_MAX = 50;
 export const RECALL_MAX_CHARS = 4000;
 export const TEXT_MAX = 2000;
-const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion', 'impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change'];
+const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion', 'impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change', 'action-observed', 'outcome-observed', 'revision', 'judgment-revised'];
+const GROWTH_KINDS = ['action-observed', 'outcome-observed', 'revision', 'judgment-revised'];
 const STANCES = ['hold', 'adopt', 'doubt', 'reject', 'withdraw'];
 const VERDICTS = ['refuted', 'refined', 'confirmed'];
 const KIND_FIELDS = {
@@ -39,6 +40,7 @@ const KIND_FIELDS = {
   impression: ['about'], promise: [], question: [], relation: ['about', 'scope', 'permit', 'survived'], milestone: [],
   'promise-fulfilled': [], 'promise-dropped': [], 'question-answered': [], 'question-dropped': [],
   'name-accept': [], 'name-reject': [], 'name-change': [],
+  'action-observed': [], 'outcome-observed': [], revision: [], 'judgment-revised': [],
 };
 const NOTE_FIELDS = ['unsure', 'verdict', 'stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty', 'about', 'permit', 'survived', 'contradicts'];
 const CLOSE_KINDS = ['promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped'];
@@ -246,7 +248,7 @@ export function perchRemember(args, deps) {
       if (!aboutOk(a.about)) return bad();
       for (const v of [a.scope, a.permit, a.survived]) if (v !== undefined && (typeof v !== 'string' || v.trim() === '')) return bad();
       if (a.scope === undefined && a.permit === undefined && a.survived === undefined) return bad();
-    } else if (CLOSE_KINDS.includes(kind) || NAME_RESPONSE_KINDS.includes(kind)) {
+    } else if (CLOSE_KINDS.includes(kind) || NAME_RESPONSE_KINDS.includes(kind) || GROWTH_KINDS.includes(kind)) {
       if (refs.length === 0) return bad();
     }
     let selfReviewTags = [];

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gridForCells, findStoryboardFont, buildStoryboard, probeVideoDuration, STORYBOARD_CELL_WIDTH, STORYBOARD_CELL_HEIGHT } from '../../src/storyboard.js';
+import { gridForCells, findStoryboardFont, buildStoryboard, probeVideoDuration, coarseFrameCount, STORYBOARD_CELL_WIDTH, STORYBOARD_CELL_HEIGHT } from '../../src/storyboard.js';
 
 const TMP = (t) => { const d = mkdtempSync(join(tmpdir(), 'perch-storyboard-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
@@ -152,4 +152,23 @@ test('buildStoryboard：短频自适应格数（默认间隔不会把 6 秒视�
   assert.equal(r.ok, true);
   assert.equal(r.cells.length, 4);
   assert.ok(r.cells.every((c) => c.t > 0 && c.t < 6));
+});
+
+test('粗看按时长分档；细看 startSec/endSec 只抽那一段，时间码仍标整条视频的时间', async (t) => {
+  assert.deepEqual([5, 20, 21, 90, 91, 300, 301, 3600].map(coarseFrameCount), [4, 4, 5, 5, 6, 6, 8, 8]);
+  const d = TMP(t);
+  const runImpl = async (_bin, args) => { fs.writeFileSync(args.at(-1), JPEG); };
+  // 默认不传 frames：10 秒视频自动 4 格
+  let r = await buildStoryboard({ input: 'in.mp4', durationSec: 10, ffmpegPath: 'ffmpeg-x', tmpDir: d, fontFile: 'f', runImpl });
+  assert.equal(r.ok, true);
+  assert.equal(r.cells.length, 4);
+  // 只看 20–40 秒，时间码仍是整条视频里的 00:22 / 00:27 / 00:32 / 00:37
+  r = await buildStoryboard({ input: 'in.mp4', durationSec: 60, frames: 4, startSec: 20, endSec: 40, ffmpegPath: 'ffmpeg-x', tmpDir: d, fontFile: 'f', runImpl });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.cells.map((c) => c.t), [22.5, 27.5, 32.5, 37.5]);
+  assert.deepEqual(r.cells.map((c) => c.timecode), ['00:22', '00:27', '00:32', '00:37']);
+  // 范围越过片尾会被夹到时长内；非法范围退回整条
+  r = await buildStoryboard({ input: 'in.mp4', durationSec: 30, frames: 2, startSec: 25, endSec: 999, ffmpegPath: 'ffmpeg-x', tmpDir: d, fontFile: 'f', runImpl });
+  assert.equal(r.ok, true);
+  assert.ok(r.cells.every((c) => c.t >= 25 && c.t < 30));
 });

@@ -9,15 +9,30 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { randomUUID, createHash } from 'node:crypto';
 import { mixinKey, signQuery, BILI_API, BILI_UA, cookieHeaderValue } from './worldlook.js';
-import { buildStoryboard, probeVideoDuration } from './storyboard.js';
+import { buildStoryboard, probeVideoDuration, coarseFrameCount } from './storyboard.js';
 
 export const HEAR_MAX_BYTES = 25 * 1024 * 1024;
 export const HEAR_DOWNLOAD_TIMEOUT_MS = 20000;
 export const DECODE_TIMEOUT_MS = 60000;
 export const TRANSCRIBE_TIMEOUT_MS = 60000;
 export const HEAR_MINUTES_DEFAULT = 10;
+/** 细看时间段：仅认 fromSec/toSec 合法有限数（0 ≤ from < to）；否则 null。 */
+function readRange(pullOpts) {
+  try {
+    const s = pullOpts && typeof pullOpts === 'object' ? pullOpts.fromSec : undefined;
+    const e = pullOpts && typeof pullOpts === 'object' ? pullOpts.toSec : undefined;
+    if (typeof s !== 'number' || !Number.isFinite(s) || s < 0) return null;
+    if (typeof e !== 'number' || !Number.isFinite(e) || e <= s) return null;
+    return { fromSec: s, toSec: e };
+  } catch { return null; }
+}
+function rangeLabel(r) {
+  const t = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
+  return `${t(r.fromSec)}–${t(r.toSec)}`;
+}
 
 /** 把 WAV 规整成「44 字节头 + fmt + data」最简形态（宿主转写只认最朴素 WAV；去掉 LIST 等块）。 */
 export function canonicalWav(buf) {
@@ -359,11 +374,12 @@ export function createWorldPull(opts = {}) {
       return r && r.ok === true ? { ok: true } : { ok: false, why: (r && r.why) || 'no-image-channel' };
     } catch { return { ok: false, why: 'no-image-channel' }; }
   }
-  async function runVision({ input, durationSec, inputHeaders, maxFrames, ffmpegPath }) {
+  async function runVision({ input, durationSec, inputHeaders, maxFrames, ffmpegPath, startSec, endSec }) {
     try {
       const sb = await extractStoryboard({
         input, durationSec, frames: maxFrames, ffmpegPath: typeof ffmpegPath === 'string' ? ffmpegPath : '',
         inputHeaders, fontFile: o.fontFile, runImpl: typeof o.runFfmpegImpl === 'function' ? o.runFfmpegImpl : undefined,
+        ...(Number.isFinite(startSec) && Number.isFinite(endSec) ? { startSec, endSec } : {}),
       });
       if (!(sb && sb.ok === true && sb.image && Buffer.isBuffer(sb.image.bytes))) return { ok: false, why: (sb && sb.why) || 'extract-failed' };
       let saved = null;
@@ -382,9 +398,11 @@ export function createWorldPull(opts = {}) {
   }
   async function pullBilibili(url, pullOpts) {
     const bvid = bvOfUrl(url);
+    const range = readRange(pullOpts);
     const maxMinutes = Number.isInteger(pullOpts?.maxMinutes) && pullOpts.maxMinutes > 0 ? Math.min(pullOpts.maxMinutes, 10) : 10;
-    const transcriptOnly = pullOpts?.transcriptOnly === true;
-    const maxFrames = Number.isInteger(pullOpts?.frames) && pullOpts.frames >= 1 ? Math.min(pullOpts.frames, 12) : 12;
+    const transcriptOnly = pullOpts?.transcriptOnly === true && range === null;
+    const maxFrames = Number.isInteger(pullOpts?.frames) && pullOpts.frames >= 1 ? Math.min(pullOpts.frames, 12)
+      : (range !== null ? 8 : null);
     const view = await api('/x/web-interface/view', { bvid });
     if (!view.ok) return { ok: false, why: view.why, message: '没拉到' };
     const d = view.data && typeof view.data === 'object' ? view.data : null;
@@ -394,9 +412,10 @@ export function createWorldPull(opts = {}) {
     const title = String(d.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
     const up = String(d.owner?.name ?? d.author ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
     const head = `【B站视频】${title}${up ? ` — ${up}` : ''}（${bvid}）`;
-    // 1) 公开字幕轨（多数情况需登录；拿不到不报错，继续试音轨转写/画面）
+    // 1) 公开字幕轨（多数情况需登录；拿不到不报错，继续试音轨转写/画面）；细看某段时不重复拉整条字幕。
     let subtitleText = '';
     try {
+      if (range !== null) throw new Error('range-mode');
       const pl = await api('/x/player/wbi/v2', { bvid, cid }, true);
       const subs = Array.isArray(pl?.data?.subtitle?.subtitles) ? pl.data.subtitle.subtitles : [];
       const pick = subs.find((s) => s && typeof s.subtitle_url === 'string' && /zh|中文|AI/i.test(String(s.lan ?? '') + String(s.lan_doc ?? ''))) || subs.find((s) => s && typeof s.subtitle_url === 'string');
@@ -425,20 +444,22 @@ export function createWorldPull(opts = {}) {
     // 2a) 画面故事板
     let visual = null;
     let visualError = null;
+    const framesWanted = maxFrames !== null ? maxFrames : coarseFrameCount(durationSec > 0 ? durationSec : 300);
     const canVisual = !transcriptOnly && imageCheck.ok === true && saveImage !== null && (typeof o.extractStoryboardImpl === 'function' || (typeof ffmpegPath === 'string' && ffmpegPath !== ''));
     if (canVisual) {
       if (streamUrl === '') visualError = 'no-stream';
       else if (!(durationSec > 0)) visualError = 'no-frames';
       else {
-        const vr = await runVision({ input: streamUrl, durationSec, inputHeaders, maxFrames, ffmpegPath });
+        const vr = await runVision({ input: streamUrl, durationSec, inputHeaders, maxFrames: framesWanted, ffmpegPath, startSec: range?.fromSec, endSec: range?.toSec });
         if (vr.ok) visual = vr; else visualError = vr.why;
       }
     }
-    // 2b) 字幕优先；没有字幕才走 ASR
+    // 2b) 字幕优先；没有字幕才走 ASR；细看某段只看这段画面，不重复转写整条声音
     let transcriptText = subtitleText;
     let transcriptSource = subtitleText !== '' ? 'subtitle' : null;
     let transcriptFailure = null;
-    if (transcriptText === '') {
+    if (range !== null) transcriptText = '';
+    if (transcriptText === '' && range === null) {
       if (streamUrl === '') transcriptFailure = 'no-transcript';
       else if (typeof ffmpegPath !== 'string' || ffmpegPath === '') transcriptFailure = 'no-ffmpeg';
       else if (!hasAsr()) transcriptFailure = 'no-asr';
@@ -459,25 +480,28 @@ export function createWorldPull(opts = {}) {
       return { ok: false, why, message: failMessage(why) };
     }
     const parts = [head];
+    if (range !== null) parts.push(`（这次只细看 ${rangeLabel(range)} 这一段，不重复转写声音；时间码是整条视频里的时间）`);
     if (hasVisual) parts.push(buildVisionLine(visual));
     else if (!transcriptOnly && (visualError || imageCheck.ok !== true)) parts.push(`（画面没抽到：${visualFailText(visualError || imageCheck.why)}）`);
     if (hasTranscript) {
       const note = transcriptSource === 'subtitle' ? `（视频字幕轨${hasVisual ? '' : '，不是画面'}）` : `（只转写了音轨里的语音${hasVisual ? '' : '，不是画面'}）`;
       parts.push(note, transcriptText);
-    } else parts.push('（音轨这次没转写出来，只看画面）');
-    const partial = transcriptOnly ? false : !(hasTranscript && hasVisual);
+    } else if (range === null) parts.push('（音轨这次没转写出来，只看画面）');
+    const partial = range !== null ? !hasVisual : (transcriptOnly ? false : !(hasTranscript && hasVisual));
     const out = {
       ok: true, text: parts.join('\n'), partial, transcriptSource, hasVisual,
       images: hasVisual ? [visual.ref] : [], durationSec,
-      coverage: { minutes: maxMinutes, cells: hasVisual ? visual.cells.length : 0 },
+      coverage: { minutes: maxMinutes, cells: hasVisual ? visual.cells.length : 0, ...(range !== null ? { fromSec: range.fromSec, toSec: range.toSec } : {}) },
     };
     if (hasVisual) out.storyboard = { cells: visual.cells, grid: visual.grid, width: visual.width, height: visual.height, missingCells: visual.missingCells };
     return out;
   }
   async function pullStream({ streamUrl, inputHeaders, durationSec, head, pullOpts }) {
+    const range = readRange(pullOpts);
     const maxMinutes = Number.isInteger(pullOpts?.maxMinutes) && pullOpts.maxMinutes > 0 ? Math.min(pullOpts.maxMinutes, 10) : 10;
-    const transcriptOnly = pullOpts?.transcriptOnly === true;
-    const maxFrames = Number.isInteger(pullOpts?.frames) && pullOpts.frames >= 1 ? Math.min(pullOpts.frames, 12) : 12;
+    const transcriptOnly = pullOpts?.transcriptOnly === true && range === null;
+    if (pullOpts?.transcriptOnly === true && range !== null) return { ok: false, why: 'bad-args', message: '只转写不能指定时间段' };
+    const framesOpt = Number.isInteger(pullOpts?.frames) && pullOpts.frames >= 1 ? Math.min(pullOpts.frames, 12) : null;
     const ffmpegPath = getFfmpegPath();
     if (typeof ffmpegPath !== 'string' || ffmpegPath === '') return { ok: false, why: 'no-ffmpeg', message: '看视频用不了（缺 ffmpeg）' };
     const asrReady = hasAsr();
@@ -492,11 +516,13 @@ export function createWorldPull(opts = {}) {
         if (!pr || pr.ok !== true) return { ok: false, why: (pr && pr.why) || 'no-duration' };
         durSec = pr.durationSec;
       }
-      const vr = await runVision({ input: streamUrl, durationSec: durSec, inputHeaders, maxFrames, ffmpegPath });
+      const framesWanted = framesOpt !== null ? framesOpt : (range !== null ? 8 : coarseFrameCount(durSec));
+      const vr = await runVision({ input: streamUrl, durationSec: durSec, inputHeaders, maxFrames: framesWanted, ffmpegPath, startSec: range?.fromSec, endSec: range?.toSec });
       if (vr.ok) vr.durationSec = durSec;
       return vr;
     })();
     const audioP = (async () => {
+      if (range !== null) return { ok: false, why: 'range-visual-only' };
       if (!asrReady) return { ok: false, why: 'no-asr' };
       const dec = await decode(streamUrl, { ffmpegPath, inputHeaders, maxSeconds: maxMinutes * 60, timeoutMs: DECODE_TIMEOUT_MS });
       if (!dec || dec.ok !== true || !dec.wav) return { ok: false, why: (dec && dec.why) || 'decode-failed' };
@@ -513,15 +539,16 @@ export function createWorldPull(opts = {}) {
       return { ok: false, why, message: failMessage(why) };
     }
     const parts = [head];
+    if (range !== null) parts.push(`（这次只细看 ${rangeLabel(range)} 这一段，不重复转写声音；时间码是整条视频里的时间）`);
     if (hasVisual) parts.push(buildVisionLine(vr));
     else if (!transcriptOnly) parts.push(`（画面没抽到：${visualFailText((imageCheck.ok !== true && imageCheck.why) || (vr && vr.why) || 'extract-failed')}）`);
     if (hasTranscript) parts.push(`（只转写了音轨里的语音${hasVisual ? '' : '，不是画面'}）`, ar.text);
-    else if (hasVisual) parts.push('（音轨这次没转写出来，只看画面）');
-    const partial = transcriptOnly ? false : !(hasVisual && hasTranscript);
+    else if (hasVisual && range === null) parts.push('（音轨这次没转写出来，只看画面）');
+    const partial = range !== null ? !hasVisual : (transcriptOnly ? false : !(hasVisual && hasTranscript));
     const out = {
       ok: true, text: parts.join('\n'), partial, transcriptSource: hasTranscript ? 'asr' : null, hasVisual,
       images: hasVisual ? [vr.ref] : [], durationSec: durSec,
-      coverage: { minutes: maxMinutes, cells: hasVisual ? vr.cells.length : 0 },
+      coverage: { minutes: maxMinutes, cells: hasVisual ? vr.cells.length : 0, ...(range !== null ? { fromSec: range.fromSec, toSec: range.toSec } : {}) },
     };
     if (hasVisual) out.storyboard = { cells: vr.cells, grid: vr.grid, width: vr.width, height: vr.height, missingCells: vr.missingCells };
     return out;
@@ -549,6 +576,19 @@ export function createWorldPull(opts = {}) {
   }
   return async function pull(url, pullOpts = {}) {
     try {
+      // 本地视频文件（绝对路径 / file:// 已由工具层转成路径）：直接交给 ffmpeg 抽帧与解码，不走联网拉流。
+      if (typeof url === 'string' && url !== '' && !/^https?:\/\//i.test(url)) {
+        let p = url;
+        if (/^file:\/\//i.test(p)) { try { p = fileURLToPath(p); } catch { p = null; } }
+        if (typeof p === 'string' && p !== '') {
+          let isFile = false;
+          try { isFile = fs.statSync(p).isFile(); } catch { isFile = false; }
+          if (isFile) {
+            const head = `【本地视频】${path.basename(p)}`.slice(0, 180);
+            return await pullStream({ streamUrl: p, inputHeaders: '', durationSec: null, head, pullOpts });
+          }
+        }
+      }
       if (bvOfUrl(url) !== null) return await pullBilibili(url, pullOpts);
       let u = null; try { u = new URL(String(url)); } catch { u = null; }
       if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return { ok: false, why: 'unsupported', message: '这个地址还看不了' };

@@ -128,7 +128,7 @@ test('登录/QQ/表情/资产/数据/其它 + 设置页不再含自检区', asyn
   btn(world(), '取消').props.onClick(); await B.settle(); el = B.render(); assert.ok(mf.calls.some((c) => c.url === '/perch/api/login/bilibili/cancel' && c.method === 'POST')); assert.equal(find(world(), (e) => e.type === 'a' && text(e.props.children) === '打开二维码'), null); assert.equal(find(world(), (e) => e.type === 'img' && e.props.className === 'perch-set-qr'), null, '取消后清掉二维码');
   btn(world(), '抖音用默认浏览器登录').props.onClick(); await B.settle(); el = B.render(); assert.ok(mf.calls.some((c) => c.url === '/perch/api/login/douyin/open' && c.method === 'POST'));
   const qt = text(section(el, 'qq')); for (const s of ['已连接：是', '桥：否', '账号在线：是', '身份匹配：否', '可发送：是']) assert.ok(qt.includes(s), s);
-  const st = text(section(el, 'stickers')); for (const s of ['上限 300 个', '30 天未用淘汰', '笑脸', '开心', '可见性：private', '用过 3 次']) assert.ok(st.includes(s), s);
+  const st = text(section(el, 'stickers')); for (const s of ['上限 300 个', '30 天未用淘汰', '笑脸', '开心', '来源：owner', '用过 3 次']) assert.ok(st.includes(s), s);
   btn(section(el, 'stickers'), '删除').props.onClick(); await B.settle(); el = B.render(); assert.ok(mf.calls.some((c) => c.url === '/perch/api/stickers/delete' && c.method === 'POST' && c.body.id === 's1'));
   named(el, 'stickers.file').props.onChange({ target: { files: [{ name: 'a.png', type: 'image/png' }] } }); el = B.render(); named(el, 'stickers.scope').props.onChange({ target: { value: 'public' } }); el = B.render(); named(el, 'stickers.label').props.onChange({ target: { value: '新表情' } }); el = B.render();
   btn(section(el, 'stickers'), '导入').props.onClick(); el = B.render(); await B.settle(); el = B.render();

@@ -26,24 +26,21 @@ test('H17 normalizeSticker / collectSticker：scope 必填合法，缺/坏 bad-i
   assert.equal(added.ok, true); assert.equal(lib.length, 0); assert.equal(added.library[0].visibility, 'public');
   assert.deepEqual(S.collectSticker([], { fingerprint: 'abc' }, T), { ok: false, why: 'bad-input' });
 });
-test('H17 stickerUsable / pickSticker：public|owner 全场合法目标、person/group 精确、none 不可用', () => {
+test('H17 stickerUsable / pickSticker：表情不按来源/群限制，任意合法目标都可发；坏条目/坏目标仍不可用', () => {
   const pub = mk('p', 'public'), own = mk('o', 'owner'), per = mk('u', 'private:p1'), grp = mk('g', 'group:g1'), none = { ...mk('n', 'public'), scope: null, visibility: 'none' };
-  for (const t of ['owner', 'private:owner', 'private:p1', 'group:g1']) { assert.equal(S.stickerUsable(pub, t), true); assert.equal(S.stickerUsable(own, t), true); assert.equal(S.stickerUsable(none, t), false); }
-  assert.equal(S.stickerUsable(per, 'private:p1'), true); for (const t of ['owner', 'private:owner', 'group:g1']) assert.equal(S.stickerUsable(per, t), false);
-  assert.equal(S.stickerUsable(grp, 'group:g1'), true); for (const t of ['owner', 'private:g1', 'group:g2']) assert.equal(S.stickerUsable(grp, t), false);
+  for (const s of [pub, own, per, grp, none]) for (const t of ['owner', 'private:owner', 'private:p1', 'group:g1', 'group:g2']) assert.equal(S.stickerUsable(s, t), true);
   for (const t of ['', null, undefined, 'public', 'g:1', 'private:', 'private:  ', 7]) assert.equal(S.stickerUsable(pub, t), false);
   for (const v of ['weird', 'none', 'person:', undefined]) assert.equal(S.stickerUsable({ visibility: v }, 'group:g1'), false);
   assert.equal(S.stickerUsable({ scope: null, visibility: 'owner' }, 'group:g1'), false);
-  assert.equal(S.stickerUsable({ scope: 'public', visibility: 'none' }, 'group:g1'), true);
-  assert.equal(S.stickerUsable({ scope: 'private:p1', visibility: 'owner' }, 'group:g1'), false);
-  assert.equal(S.stickerUsable({ scope: 'private:p1', visibility: 'owner' }, 'private:p1'), true);
-  assert.equal(S.pickSticker([{ id: 'st_forged', scope: null, visibility: 'owner', caption: '' }], { targetScope: 'group:g1' }).sticker, null);
+  assert.equal(S.stickerUsable({ scope: 'public', visibility: 'none' }, 'group:g1'), false);
+  assert.equal(S.stickerUsable({ id: 'st_forged', scope: null, visibility: 'owner' }, 'group:g1'), true);
+  assert.equal(S.pickSticker([{ scope: null, visibility: 'owner', caption: '' }], { targetScope: 'group:g1' }).sticker, null);
   assert.deepEqual(S.pickSticker([{ id: 'st_forged2', scope: 'public', visibility: 'none', caption: '' }], { targetScope: 'group:g1' }), { ok: true, sticker: { id: 'st_forged2', caption: '', visibility: 'public' } });
-  const lib = [none, per, grp, pub, own].map((s, i) => ({ ...s, lastUsedAt: i }));
-  assert.equal(S.pickSticker(lib, { targetScope: 'group:g1' }).sticker.id, grp.id);
-  assert.equal(S.pickSticker(lib, { targetScope: 'private:p1' }).sticker.id, per.id);
-  assert.equal(S.pickSticker(lib, { targetScope: 'owner' }).sticker.id, pub.id);
-  assert.deepEqual(S.pickSticker([none], { targetScope: 'group:g1' }), { ok: true, sticker: null });
+  const lib = [none, per, grp, pub, own].map((s, i) => ({ ...s, lastUsedAt: 10 - i }));
+  assert.equal(S.pickSticker(lib, { targetScope: 'group:g1' }).sticker.id, own.id);
+  assert.equal(S.pickSticker(lib, { targetScope: 'private:p1' }).sticker.id, own.id);
+  assert.equal(S.pickSticker(lib, { targetScope: 'owner' }).sticker.id, own.id);
+  assert.deepEqual(S.pickSticker([], { targetScope: 'group:g1' }), { ok: true, sticker: null });
 });
 test('H17 stickerstore：缺/坏 scope bad-input 不写文件不建索引；合法 scope 正常；rebuild 未知 scope → none', (t) => {
   const root = tmp(t), bytes = Buffer.from('img-h17');
@@ -59,28 +56,30 @@ test('H17 stickerstore：缺/坏 scope bad-input 不写文件不建索引；合�
   fs.unlinkSync(ST.stickerLibPath(root));
   const rb = ST.rebuildStickerLibrary({ root });
   assert.equal(rb.ok, true); assert.equal(rb.library.length, 2);
-  for (const s of rb.library) { assert.equal(s.visibility, 'none'); for (const tg of ['owner', 'private:owner', 'group:g1']) assert.equal(S.stickerUsable(s, tg), false); }
+  for (const s of rb.library) { assert.equal(s.visibility, 'none'); for (const tg of ['owner', 'private:owner', 'group:g1']) assert.equal(S.stickerUsable(s, tg), true); }
 });
 function tsay(t, over = {}) {
   const dir = tmp(t), file = join(dir, 'ev.jsonl'), indexFile = join(dir, 'idem.jsonl');
   const deps = { file, indexFile, toolUseId: 'tu1', now: () => new Date(NOW), send: async () => ({ ok: true, confirmed: true }), speech: { sentThisRound: 0, sinceLastContactMin: 999, hour: 10 }, channelCaps: { sticker: true }, activeConversation: { audience: { kind: 'group', id: 'g0' } }, ...over };
   return { file, deps, events: () => readEvents(file), idx: () => M.readIdemIndex(indexFile) };
 }
-test('H17 toolsay 库模式：none/无 visibility 表情 denied、available/pick 跳过', async (t) => {
+test('H17 toolsay 库模式：无来源/旧表情照常可发，缺 id 坏条目仍拒；available/pick 按合法条目', async (t) => {
   const lib = [
     { id: 'st_a0000000000000aa', fingerprint: 'a', label: '无源', visibility: 'none' },
     { id: 'st_b0000000000000bb', fingerprint: 'b', label: '公共', scope: 'public', visibility: 'public' },
     { id: 'st_c0000000000000cc', fingerprint: 'c', label: '老图' },
     { id: 'st_d0000000000000dd', fingerprint: 'd', label: '群图', scope: 'group:g0', visibility: 'group:g0' },
+    { fingerprint: 'e', label: '坏图' },
   ];
   const h = tsay(t, { stickerLibrary: lib });
-  assert.deepEqual(await M.perchSticker({ name: '无源' }, h.deps), { ok: false, why: 'denied', message: '这张表情现在用不了' });
-  assert.deepEqual(await M.perchSticker({ name: '老图' }, h.deps), { ok: false, why: 'denied', message: '这张表情现在用不了' });
-  assert.equal(h.events().length, 0); assert.equal(h.idx().length, 0);
+  assert.deepEqual(await M.perchSticker({ name: '无源' }, h.deps), { ok: true });
+  assert.equal(h.events()[0].body, 'st_a0000000000000aa');
+  const hb = tsay(t, { stickerLibrary: lib });
+  assert.deepEqual(await M.perchSticker({ name: '坏图' }, hb.deps), { ok: false, why: 'denied', message: '这张表情现在用不了' });
   const u = await M.perchSticker({ name: '没有' }, h.deps);
-  assert.equal(u.why, 'unknown-sticker'); assert.deepEqual([...u.available].sort(), ['公共', '群图'].sort());
+  assert.equal(u.why, 'unknown-sticker'); assert.deepEqual([...u.available].sort(), ['无源', '公共', '老图', '群图'].sort());
   const ok = tsay(t, { stickerLibrary: lib });
-  assert.deepEqual(await M.perchSticker({}, ok.deps), { ok: true }); assert.equal(ok.events()[0].body, 'st_b0000000000000bb');
-  const gap = tsay(t, { stickerLibrary: lib.map((s) => (s.visibility === 'public' || s.visibility === 'group:g0' ? { ...s, scope: null, visibility: 'none' } : s)) });
+  assert.deepEqual(await M.perchSticker({}, ok.deps), { ok: true }); assert.equal(ok.events()[0].body, 'st_a0000000000000aa');
+  const gap = tsay(t, { stickerLibrary: [{ fingerprint: 'e', label: '坏图' }] });
   assert.deepEqual(await M.perchSticker({}, gap.deps), { ok: false, why: 'no-sticker', message: '现在没有能发的表情' }); assert.equal(gap.events().length, 0);
 });

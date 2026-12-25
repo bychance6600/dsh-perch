@@ -85,3 +85,10 @@ test('内容干净：无分数/计数键，无禁止内容', () => {
     assert.equal(CAPABILITIES.join('\n').includes(word), false, `含禁止词：${word}`);
   }
 });
+
+test('主动落账：身份提示与工具说明都点明别只口头应一声', () => {
+  const text = buildIdentityDoc({ facts: ['住在一个安静的房间里'] });
+  assert.ok(text.includes('写进账里才算记住'), '身份文档缺主动落账引导');
+  assert.ok(text.includes('只在嘴上应一声不算'), '身份文档缺口头不算数提醒');
+  assert.ok(text.includes('处事时也拿出来照着用'), '身份文档缺把认下的东西拿来用');
+});

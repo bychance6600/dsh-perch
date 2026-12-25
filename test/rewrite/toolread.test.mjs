@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as M from '../../src/toolread.js';
 import { readEvents } from '../../src/snapshot.js';
 import { VOICEPRINT_STATES } from '../../src/audioperceive.js';
@@ -264,4 +265,48 @@ test('G15：see 事件受众跟随依赖注入的当前受众，坏受众回落 
   r = await H({ path: 'notes/a.mp3' }, { ...h.deps, audience: { kind: 'group', id: 'g2' }, resolvePath: inWs(h) });
   assert.equal(r.ok, true);
   assert.deepEqual(h.sees().at(-1).audience, { kind: 'group', id: 'g2' });
+});
+
+test('perchWatch：本地 path / file:// 可看视频（不占上网总闸、不标 untrusted），不存在/关 files/同时给两个都拒', async (t) => {
+  const h = mk(t);
+  const vid = join(h.dir, 'demo.mp4');
+  writeFileSync(vid, 'fake-video');
+  let r = await W({ path: vid, frames: 2, max_minutes: 3 }, { ...h.deps, worldEnabled: false });
+  assert.equal(r.ok, true);
+  assert.deepEqual(h.calls.at(-1), { url: vid, opts: { operation: 'video', frames: 2, maxMinutes: 3, transcriptOnly: false } });
+  assert.equal(h.sees().at(-1).taint, null);
+  assert.deepEqual(h.sees().at(-1).taint_refs, []);
+  const fileUrl = pathToFileURL(vid).href;
+  r = await W({ url: fileUrl }, h.deps);
+  assert.equal(r.ok, true);
+  assert.equal(h.calls.at(-1).url, vid);
+  r = await W({ url: vid }, h.deps); // 本机路径直接塞 url 也认
+  assert.equal(r.ok, true);
+  assert.equal(h.calls.at(-1).url, vid);
+  assert.equal((await W({ path: join(h.dir, 'missing.mp4') }, h.deps)).why, 'unreadable');
+  assert.equal((await W({ path: vid }, { ...h.deps, capabilities: { web: true, files: false } })).why, 'capability-off');
+  assert.equal((await W({ path: vid, url: URLV }, h.deps)).why, 'bad-args');
+  assert.equal((await W({ path: 123 }, h.deps)).why, 'bad-args');
+});
+
+test('perchWatch：粗看默认不固定 12 格（不传 frames）；from/to 细看某段默认 8 格、只带范围', async (t) => {
+  const h = mk(t);
+  let r = await W({ url: URLV }, h.deps);
+  assert.equal(r.ok, true);
+  assert.equal('frames' in h.calls.at(-1).opts, false, '粗看不传固定 frames，由运行时按时长挑');
+  r = await W({ url: URLV, from: 30, to: 45 }, h.deps);
+  assert.equal(r.ok, true);
+  assert.deepEqual(h.calls.at(-1).opts, { operation: 'video', maxMinutes: 10, transcriptOnly: false, frames: 8, fromSec: 30, toSec: 45 });
+  r = await W({ url: URLV, from: '00:30', to: '01:15', frames: 4 }, h.deps);
+  assert.equal(r.ok, true);
+  assert.deepEqual(h.calls.at(-1).opts, { operation: 'video', maxMinutes: 10, transcriptOnly: false, frames: 4, fromSec: 30, toSec: 75 });
+  r = await W({ url: URLV, from: '1:02:03', to: '1:02:10' }, h.deps);
+  assert.equal(r.ok, true);
+  assert.equal(h.calls.at(-1).opts.fromSec, 3723);
+  assert.equal(h.calls.at(-1).opts.toSec, 3730);
+  assert.equal((await W({ url: URLV, from: 10 }, h.deps)).why, 'bad-args');
+  assert.equal((await W({ url: URLV, from: 20, to: 10 }, h.deps)).why, 'bad-args');
+  assert.equal((await W({ url: URLV, from: 'xx', to: 10 }, h.deps)).why, 'bad-args');
+  assert.equal((await W({ url: URLV, from: 0, to: 10, transcript_only: true }, h.deps)).why, 'bad-args');
+  assert.equal((await W({ url: URLV, from: 0, to: 10, frames: 13 }, h.deps)).why, 'bad-args');
 });

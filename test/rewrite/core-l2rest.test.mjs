@@ -633,3 +633,117 @@ test('absorb 候选不被未采纳噪声饿死：更早已被采纳的材料前�
   assert.ok(text.includes(`采纳的记录：${adopted.id}`));
   assert.equal(text.includes('尾部噪声观测'), false, '未采纳的噪声自身不呈现');
 });
+
+test('material：缺 refs 的 her 立场判断也呈现（不再静默丢弃）；缺 stance / 模型判断缺版本仍跳过', (t) => {
+  const h = mount(t);
+  const own = note(h, 'judgment', '不为了迎合别人把自己丢掉', { stance: 'adopt', day: '11' });
+  const bare = note(h, 'judgment', '只是记一笔没有表态', { day: '11' });
+  const src = obs(h, world, '书上说潮汐和月亮有关', { day: '10' });
+  const badModel = note(h, 'judgment', '模型判断缺版本不算合规', { refs: [src.id], stance: 'adopt', tags: ['model-judgment'], day: '12' });
+  const text = h.textOf('material');
+  assert.match(text, /不为了迎合别人把自己丢掉（?/);
+  assert.ok(text.includes('不为了迎合别人把自己丢掉'), '缺 refs 的 her 判断要进提示');
+  assert.match(text, /不为了迎合别人把自己丢掉.*采纳了/);
+  assert.equal(text.includes('只是记一笔没有表态'), false, '缺 stance 不列');
+  assert.equal(text.includes('模型判断缺版本'), false, '其余不合规仍不列');
+  assert.ok(own.id && bare.id && badModel.id);
+});
+
+test('knowledge：感知事件不进「我知道的事」；账本里有 knowledge 标签时优先于聊天与刷视频', (t) => {
+  const h = mount(t);
+  obs(h, world, '主人是煎饼，住在 dsh-perch 里', { tags: ['knowledge'], day: '10' });
+  obs(h, world, '[grep] 搜一下代码', { tags: ['host-see'], day: '11' });
+  obs(h, owner, '笨蛋', { day: '12' });
+  obs(h, world, '【抖音视频】某个视频', { day: '13' });
+  const text = h.textOf('knowledge');
+  assert.ok(text.includes('主人是煎饼'));
+  assert.equal(text.includes('[grep]'), false, '感知事件不进');
+  assert.equal(text.includes('笨蛋'), false, '普通聊天不占用知识名额');
+  assert.equal(text.includes('抖音视频'), false, '刷到的视频不占用知识名额');
+});
+
+test('claims：感知事件（host-see 等）不当成别人话里的说法', (t) => {
+  const h = mount(t);
+  obs(h, world, '你跟我总是这么小心翼翼的干啥', { tags: ['host-see'], day: '10' });
+  obs(h, owner, '我最近一直在硬撑', { day: '11' });
+  const text = h.textOf('claims');
+  assert.ok(text.includes('我最近一直在硬撑'));
+  assert.equal(text.includes('小心翼翼的干啥'), false);
+});
+
+test('self：注册 perch:self order 130，呈现未改口自述与不接的事，改口后的旧自述下架', (t) => {
+  const h = mount(t);
+  const seed = obs(h, owner, '那天在窗边坐了很久', { day: '09' });
+  const keep = note(h, 'self', '我偏爱安静', { refs: [seed.id], day: '10' });
+  const oldOne = note(h, 'self', '我总是很怕生', { refs: [seed.id], day: '10' });
+  note(h, 'revise', '其实熟了话不少', { refs: [oldOne.id], verdict: 'refined', day: '11' });
+  const edge = note(h, 'refusal', '每天整理清单发给他这件事我不接', { day: '11' });
+  const def = h.seen.contexts.find((c) => c.name === 'perch:self');
+  assert.ok(def && def.order === 130);
+  const text = def.text(HER);
+  assert.ok(text.startsWith('## 我说过的自己\n'));
+  assert.ok(text.includes('我偏爱安静'));
+  assert.equal(text.includes('我总是很怕生'), false, '已改口的旧自述不列');
+  assert.ok(text.includes('我不接的：每天整理清单发给他这件事我不接'));
+  assert.equal(def.text(OTHER), '', '别的会话不回');
+  assert.ok(keep.id && edge.id);
+});
+
+test('growth：判断→行动→后果→修订能写入，并作为「我的成长轨迹」进提示；关系栏给出收尾提示', (t) => {
+  const h = mount(t);
+  const j = note(h, 'judgment', '不为了迎合别人把自己丢掉', { stance: 'adopt', day: '11' });
+  const a = note(h, 'action-observed', '有人劝我顺着说，我照自己的想法回了', { refs: [j.id], day: '12' });
+  const o = note(h, 'outcome-observed', '聊完没翻车，他听进去了', { refs: [j.id], day: '12' });
+  const rv = note(h, 'revision', '下次遇到同样情况也先问自己愿不愿意', { refs: [j.id], day: '13' });
+  const def = h.seen.contexts.find((c) => c.name === 'perch:growth');
+  assert.ok(def && def.order === 131, '应注册 perch:growth order 131');
+  const text = def.text(HER);
+  assert.ok(text.startsWith('## 我的成长轨迹\n'));
+  for (const part of ['不为了迎合别人把自己丢掉', '有人劝我顺着说，我照自己的想法回了', '聊完没翻车，他听进去了', '下次遇到同样情况也先问自己愿不愿意']) {
+    assert.ok(text.includes(part), `成长轨迹缺：${part}`);
+  }
+  assert.match(text, /做过：「有人劝我顺着说/);
+  assert.match(text, /后来：「聊完没翻车/);
+  assert.match(text, /改过：「下次遇到同样情况/);
+  assert.equal(def.text(OTHER), '');
+  // 只有判断、没有行动后果的，不重复占成长轨迹的位置。
+  const alone = note(h, 'judgment', '另一条只在想的判断', { stance: 'adopt', day: '14' });
+  assert.equal(def.text(HER).includes('另一条只在想的判断'), false);
+  // 关系栏有未收尾承诺/问题时给收尾提示。
+  const promise = speak(h, '说好周五一起整理书架', { tags: ['promise'], day: '15' });
+  assert.match(h.textOf('relation'), /promise-fulfilled.*question-answered/);
+  assert.ok(a.id && o.id && rv.id && alone.id && promise.id);
+});
+
+test('material 优先保认下的判断：后面一串不认的碎话不会把更早的采纳判断挤出提示', (t) => {
+  const h = mount(t);
+  const src = obs(h, world, '某本书里的一句话', { day: '09' });
+  note(h, 'judgment', '我认下的核心立场', { refs: [src.id], stance: 'adopt', day: '10' });
+  for (let i = 1; i <= 8; i += 1) note(h, 'judgment', `否掉的碎话${i}`, { refs: [src.id], stance: 'reject', day: `1${i <= 9 ? i : 0}` });
+  const text = h.textOf('material');
+  assert.ok(text.includes('我认下的核心立场'), '采纳的判断必须还在');
+  assert.ok(text.includes('采纳了'));
+  assert.ok(bullets(text).length <= 8, '总上限 8 条');
+});
+
+test('growth-nudge 节注册：order 132，非她会话不回；待补记教导可在提示里出现并补写后消失', (t) => {
+  const h = mount(t);
+  const def = h.seen.contexts.find((c) => c.name === 'perch:growth-nudge');
+  assert.ok(def && def.order === 132);
+  assert.equal(def.text(OTHER), '');
+  const relDef = h.seen.contexts.find((c) => c.name === 'perch:growth-relevant');
+  assert.ok(relDef && relDef.order === 133);
+  assert.equal(relDef.text(OTHER), '');
+  // 直接测呈现内容用当前时间戳，避免固定测试时钟与真实 now 错位。
+  const iso = new Date().toISOString();
+  const o = obs(h, owner, '以后不要一味迎合别人，要有自己的想法', { now: () => new Date(Date.parse(iso) - 60000), day: undefined, tags: [] });
+  // 她口头应写成 utterance（via herSpeak），不写任何成长记录
+  herSpeak({ file: h.file, body: '记住了，我会按自己的想法来', audience: PUBLIC, now: () => new Date(Date.parse(iso) - 25000) });
+  let text = def.text(HER);
+  assert.ok(text.includes('成长待办'));
+  assert.ok(text.includes(o.id), '列出主人原话的事件编号');
+  // 她用判断补记（refs 指回主人原话）→ 待办消失
+  note(h, 'judgment', '不为了迎合别人把自己丢掉', { refs: [o.id], stance: 'adopt', now: () => new Date(Date.parse(iso) - 10000) });
+  text = def.text(HER);
+  assert.equal(text.includes(o.id), false, '补记后不再提醒');
+});

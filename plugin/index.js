@@ -22,7 +22,7 @@ import { dshMessageOf, recordDshMessage } from '../src/dshcapture.js';
 import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
 import { createQqWaker, QQ_BUBBLE_MERGE_MS } from '../src/qqwake.js';
-import { qqImageUrlsOf, prepareQqImageBlocks } from '../src/qqimages.js';
+import { qqImageUrlsOf, prepareQqImageBlocks, sniffImageMediaType } from '../src/qqimages.js';
 import { prepareOutboundImages } from '../src/qqoutimages.js';
 import { splitQqBubbles, QQ_BUBBLE_DELAY_MS } from '../src/qqbubbles.js';
 import { QQ_CAPABILITIES } from '../src/qqadapter.js';
@@ -56,7 +56,7 @@ import { redactUrl } from '../src/sourcecollect.js';
 import { createBiliRequest, createDouyinRequest } from '../src/logintransport.js';
 import { renderSVG as renderQrSvg } from '../src/vendor/uqr.mjs';
 import { assetsStatus, speechAssetAction, listStickers, importSticker, deleteSticker, STICKER_RULES } from '../src/settingsapi.js';
-import { loadStickerLibrary, markStickerUsed, saveSticker, pruneStickerLibrary, rebuildStickerLibrary, STICKER_BYTES_MAX } from '../src/stickerstore.js';
+import { loadStickerLibrary, markStickerUsed, removeSticker, saveSticker, pruneStickerLibrary, rebuildStickerLibrary, STICKER_BYTES_MAX } from '../src/stickerstore.js';
 import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
 import { buildIdentityDoc } from '../src/capabilities.js';
 import { formatTimeLine } from '../src/timenow.js';
@@ -638,40 +638,41 @@ function stickerRulesOf(config) {
     return { limit, idleDays };
   } catch { return { limit: STICKER_RULES.limit, idleDays: STICKER_RULES.idleDays }; }
 }
-/** 入站图片（QQ image 段）异步收进表情库：只按来源 scope 可见，≤5MB；失败静默，不阻断入站落账。永不抛。 */
-function collectInboundSticker(config, event) {
+/** 下载她指定的 QQ 图片并收进表情库（只有她调用 perch_sticker collect=true 时才收，不再自动收所有入站图）；
+ * ≤5MB，按内容嗅探格式，scope 统一记 owner（库是她的，发送不按来源限制）；失败静默返回原因，永不抛。 */
+async function collectImageUrlsAsStickers(config, urls, opts = {}) {
   try {
     const c = plainObj(config) ? config : {};
     const root = stickerRootOf(c);
-    if (!root || !event || event.kind !== 'message' || !Array.isArray(event.segments)) return;
-    const scope = typeof event.scope === 'string' ? event.scope : '';
-    if (!/^(group|private):.+/.test(scope)) return;
-    const segs = event.segments.filter((sg) => sg && sg.type === 'image' && sg.data && typeof sg.data === 'object');
-    if (segs.length === 0) return;
+    if (!root) return { ok: false, why: 'no-root', message: '现在收不了表情' };
+    const list = Array.isArray(urls) ? urls.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u)) : [];
+    if (list.length === 0) return { ok: false, why: 'no-image', message: '这条消息里没有能收的图片' };
     const fetchImpl = typeof c.fetchImpl === 'function' ? c.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : null);
-    if (!fetchImpl) return;
-    for (const sg of segs) {
-      const url = typeof sg.data.url === 'string' && /^https?:\/\//i.test(sg.data.url) ? sg.data.url : null;
-      const file = typeof sg.data.file === 'string' && /^https?:\/\//i.test(sg.data.file) ? sg.data.file : null;
-      const src = url || file;
-      if (src === null) continue;
-      const task = (async () => {
-        try {
-          const inp = AbortSignal && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(8000) } : {};
-          const res = await fetchImpl(src, inp);
-          if (!res || res.ok === false || typeof res.arrayBuffer !== 'function') return;
-          const buf = Buffer.from(await res.arrayBuffer());
-          if (buf.length === 0 || buf.length > STICKER_BYTES_MAX) return;
-          const ct = res.headers && typeof res.headers.get === 'function' ? String(res.headers.get('content-type') || '') : '';
-          const mime = /^image\/(png|jpeg|jpg|gif|webp)/i.test(ct) ? ct.split(';')[0].trim().toLowerCase().replace('image/jpg', 'image/jpeg') : null;
-          if (!mime) return;
-          const rules = stickerRulesOf(c);
-          saveSticker({ root, input: { scope, mime, channel: 'qq', source: 'inbound', label: null, caption: '' }, bytes: buf, now: Date.now(), fsImpl: c.fsImpl, limit: rules.limit, idleDays: rules.idleDays });
-        } catch { /* 单张失败忽略 */ }
-      })();
-      try { task.catch(() => {}); } catch { /* 忽略 */ }
+    if (!fetchImpl) return { ok: false, why: 'no-fetch', message: '现在收不了表情' };
+    const rawLabel = opts && typeof opts.label === 'string' && opts.label.trim() !== '' ? opts.label.trim().slice(0, 80) : null;
+    const rules = stickerRulesOf(c);
+    const ids = []; let missed = 0;
+    for (const src of list.slice(0, 4)) {
+      try {
+        const inp = AbortSignal && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(8000) } : {};
+        const res = await fetchImpl(src, inp);
+        if (!res || res.ok === false || (typeof res.status === 'number' && res.status >= 400) || typeof res.arrayBuffer !== 'function') { missed += 1; continue; }
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length === 0 || buf.length > STICKER_BYTES_MAX) { missed += 1; continue; }
+        const sniffed = sniffImageMediaType(buf);
+        const ct = res.headers && typeof res.headers.get === 'function' ? String(res.headers.get('content-type') || '') : '';
+        const ctMime = /^image\/(png|jpeg|jpg|gif|webp)/i.test(ct) ? ct.split(';')[0].trim().toLowerCase().replace('image/jpg', 'image/jpeg') : null;
+        const mime = sniffed || ctMime;
+        if (!mime) { missed += 1; continue; }
+        const saved = saveSticker({ root, input: { scope: 'owner', mime, channel: 'qq', source: 'inbound', label: rawLabel, caption: '' }, bytes: buf, now: Date.now(), fsImpl: c.fsImpl, limit: rules.limit, idleDays: rules.idleDays });
+        if (saved && saved.ok === true && saved.sticker && typeof saved.sticker.id === 'string' && saved.sticker.id !== '') ids.push(saved.sticker.id);
+        else missed += 1;
+      } catch { missed += 1; }
     }
-  } catch { /* 忽略 */ }
+    if (ids.length === 0) return { ok: false, why: 'no-image', message: '图片没读下来，没收成' };
+    const uniq = [...new Set(ids)];
+    return { ok: true, collected: uniq.length, stickerIds: uniq, ...(missed > 0 ? { missed } : {}), message: `收进表情库 ${uniq.length} 张${rawLabel ? `（${rawLabel}）` : ''}` };
+  } catch { return { ok: false, why: 'internal', message: '现在收不了表情' }; }
 }
 function settingsRootOf(config) {
   try {
@@ -1055,7 +1056,6 @@ export function createQqInboundHandler(config, qqState = null) {
       if (writtenNow.length > 0) {
         // 只对这次真的落进账本的入站消息扫热实体；重复投递（没写新东西）不重复扫。
         try { appendHotRecords(ledger, before, writtenNow); } catch { /* hot 失败不影响入站落账 */ }
-        try { collectInboundSticker(c, event); } catch { /* 表情入库失败不影响入站 */ }
         const after = ledger.tail();
         cache = { bytes: after.bytes, hash: after.self_hash, ids: before.ids, events: before.events };
         // QQ 唤醒：只在这次真落了入站话音（wake:true）且宿主注入了 onWake 时叫醒她；不 await、失败不影响落账。
@@ -1420,6 +1420,15 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
   } catch { stickerLibrary = undefined; }
   const onStickerUsed = typeof c.onStickerUsed === 'function' ? c.onStickerUsed
     : (typeof stickerRoot === 'string' && stickerRoot !== '' ? (id) => markStickerUsed({ root: stickerRoot, id, now: Date.now(), fsImpl: c.fsImpl }) : undefined);
+  const removeStickerById = typeof c.removeSticker === 'function' ? c.removeSticker
+    : (typeof stickerRoot === 'string' && stickerRoot !== '' ? (id) => removeSticker({ root: stickerRoot, id, fsImpl: c.fsImpl }) : undefined);
+  const collectStickerFromLast = typeof c.collectSticker === 'function' ? c.collectSticker : async ({ label } = {}) => {
+    try {
+      const sid = execSessionKey(exec);
+      const urls = sid !== null && qqState && qqState.inboundImageUrls && typeof qqState.inboundImageUrls.get === 'function' ? (qqState.inboundImageUrls.get(sid) || []) : [];
+      return await collectImageUrlsAsStickers(c, urls, { label });
+    } catch { return { ok: false, why: 'internal', message: '现在收不了表情' }; }
+  };
   const realQq = !!(qqState && qqState.waker && typeof qqState.waker.currentTarget === 'function');
   const hasAgentExec = !!(exec && exec.agent && typeof exec.agent.id === 'string' && exec.agent.id !== '');
   const liveQq = realQq && hasAgentExec;
@@ -1502,6 +1511,8 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     stickerLibrary,
     stickerScope: typeof c.stickerScope === 'string' ? c.stickerScope : undefined,
     onStickerUsed,
+    removeSticker: removeStickerById,
+    collectSticker: collectStickerFromLast,
     // G04：按真实渠道能力声明（QQ 出站无 sticker 段，走 image 降级）；stickers 能力关则什么都发不了。
     channelCaps: stickerCap ? { sticker: true, send: [...QQ_CAPABILITIES.send] } : { send: [] },
     recallTaintRefs: [],
@@ -2967,7 +2978,7 @@ function mount(ctx, config = {}) {
       const baseOwnerIds = ownerIdsOf(baseCfg.ownerId);
       const ownerList = baseOwnerIds.length > 0 ? baseOwnerIds : ownerIdsOf(qq.ownerIds !== undefined ? qq.ownerIds : qq.ownerId);
       const runtimeConfig = { ...baseCfg, qq, ownerId: ownerList[0] ?? null, ownerIds: ownerList };
-      const state = { client: null, accountId: qq.accountId ?? null, ownerId: runtimeConfig.ownerId ?? null, ownerTurnActive: (sid) => typeof sid === 'string' && sid !== '' && liveOwnerTurns.has(sid) };
+      const state = { client: null, accountId: qq.accountId ?? null, ownerId: runtimeConfig.ownerId ?? null, inboundImageUrls: new Map(), ownerTurnActive: (sid) => typeof sid === 'string' && sid !== '' && liveOwnerTurns.has(sid) };
       // QQ 入站唤醒 + 自动回发：入站落账后把消息作为不可信素材递给她当前会话；
       // 她这轮可见回复（session/event assistant 消息）由 waker 按 pending 对回同一 QQ 目标，经 hostSend（outgate + 出站链）发送。
       const qqCreateUserMessage = hostCreateUserMessageOf(runtimeConfig, ctx);
@@ -3019,6 +3030,10 @@ function mount(ctx, config = {}) {
         let urls = [];
         try { urls = qqImageUrlsOf(info && info.event); } catch { urls = []; }
         const base = info && typeof info === 'object' ? info : {};
+        try {
+          const sidForImgs = qqSessionId();
+          if (urls.length > 0 && typeof sidForImgs === 'string' && sidForImgs !== '') state.inboundImageUrls.set(sidForImgs, urls.slice(0, 4));
+        } catch { /* 记下入站图片地址失败不影响唤醒 */ }
         if (urls.length === 0) return await qqWaker.wakeFromInbound(base);
         try {
           const sidNow = qqSessionId();

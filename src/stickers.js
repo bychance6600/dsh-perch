@@ -156,15 +156,12 @@ function legalTarget(s) {
   const m = /^(private|group):(.+)$/.exec(s);
   return m !== null && m[2].trim() !== '';
 }
-/** 当前 targetScope 能不能发/挑：一律按 sticker.scope 现推可见性（不信任存储的 visibility 字段）：public/owner 任意合法 targetScope；person:<id> 仅 private:<id>；group:<id> 仅 group:<id>；无/未知 scope → false。永不抛。 */
+/** 表情发送不做来源/可见范围限制（core 口径：表情库归她自己管，留哪张、删哪张、发给谁由她决定）：
+ * 只要是带 id 的合法条目、目标 conversation 合法就能发/挑（旧重建条目无 scope 也可发）；坏输入 false。永不抛。 */
 export function stickerUsable(sticker, targetScope) {
   try {
     if (!isPlain(sticker) || !legalTarget(targetScope)) return false;
-    const v = visibilityForScope(typeof sticker.scope === 'string' ? sticker.scope : null);
-    if (v === 'public' || v === 'owner') return true;
-    const m = /^(person|group):(.+)$/.exec(v);
-    if (m === null) return false;
-    return m[1] === 'person' ? targetScope === `private:${m[2]}` : targetScope === `group:${m[2]}`;
+    return typeof sticker.id === 'string' && sticker.id.trim() !== '';
   } catch { return false; }
 }
 /** 挑一张：只在 usable 里；query 按 caption/label 包含（忽略大小写）；lastUsedAt 最旧（null 视 0）优先、并列保序靠前。

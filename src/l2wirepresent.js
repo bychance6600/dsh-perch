@@ -9,6 +9,9 @@ import { willState, openWills } from './will.js';
 import { hazardsOf, provenanceChain } from './hazards.js';
 import { impressions, personNames } from './impression.js';
 import { aliasTable } from './indexing.js';
+import { selfStatements, boundaries } from './selfpage.js';
+import { growthTrajectories } from './growth.js';
+import { presentGrowthNudge, presentRelevantGrowth } from './growthloop.js';
 
 const LINE_MAX = 100;
 const dateOf = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
@@ -172,10 +175,82 @@ export function presentImpressions(visible) {
   } catch { return ''; }
 }
 
+const SELF_MAX_ITEMS = 6;
+const BOUNDARY_MAX_ITEMS = 4;
+/**
+ * selfpage.selfStatements / boundaries → 「我说过的自己」：只列还没被改口的自述（最新在前，有上限），
+ * 以及她明确说不接的事（refusal）；正文单行化截断。没有数据回 ''。
+ */
+export function presentSelf(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const { statements } = selfStatements(visible);
+    const active = statements.filter((s) => s.status !== 'revised');
+    const edge = boundaries(visible).items;
+    const lines = [];
+    for (const s of active.slice(-SELF_MAX_ITEMS).reverse()) {
+      if (typeof s.body !== 'string' || s.body.trim() === '') continue;
+      lines.push(`- 我说过：${clip(s.body)}（${dateOf(s.ts)}，${clip(s.id, HOP_ID_MAX)}）`);
+    }
+    for (const b of edge.slice(-BOUNDARY_MAX_ITEMS).reverse()) {
+      if (typeof b.body !== 'string' || b.body.trim() === '') continue;
+      lines.push(`- 我不接的：${clip(b.body)}（${dateOf(b.ts)}，${clip(b.id, HOP_ID_MAX)}）`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 我说过的自己', ...lines].join('\n');
+  } catch { return ''; }
+}
+
+const GROWTH_MAX_ITEMS = 4;
+/**
+ * growth.growthTrajectories → 「我的成长轨迹」：只列已经连上行动/后果/修订的判断（最新在前，有上限），
+ * 每条带判断原文与它连上的行动、后果、修订原文（单行截断）。只有判断没连线的留给「我对别人话的判断」，不在这重复占位。
+ */
+export function presentGrowth(visible) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const { items } = growthTrajectories(visible);
+    if (!Array.isArray(items) || items.length === 0) return '';
+    const byId = new Map();
+    for (const event of visible) {
+      if (isPlainObject(event) && typeof event.id === 'string' && !byId.has(event.id)) byId.set(event.id, event);
+    }
+    const bodyOf = (id) => {
+      const e = byId.get(id);
+      return e && typeof e.body === 'string' && e.body.trim() !== '' ? clip(e.body) : '';
+    };
+    const lines = [];
+    for (const t of items.slice().reverse()) {
+      if (lines.length >= GROWTH_MAX_ITEMS) break;
+      const linked = t.actions.length + t.outcomes.length + t.revisions.length;
+      if (linked === 0) continue;
+      const j = byId.get(t.judgment.id);
+      const jBody = bodyOf(t.judgment.id);
+      if (jBody === '') continue;
+      const parts = [`判断：「${jBody}」（${dateOf(j && j.ts)}，${clip(t.judgment.id, HOP_ID_MAX)}）`];
+      const label = (list, name) => {
+        const texts = list.map((x) => bodyOf(x.id)).filter((x) => x !== '');
+        if (texts.length > 0) parts.push(`${name}：${texts.map((x) => `「${x}」`).join('；')}`);
+      };
+      label(t.actions, '做过');
+      label(t.outcomes, '后来');
+      label(t.revisions, '改过');
+      if (parts.length === 1) continue;
+      lines.push(`- ${parts.join('；')}`);
+    }
+    if (lines.length === 0) return '';
+    return ['## 我的成长轨迹', ...lines].join('\n');
+  } catch { return ''; }
+}
+
 /** 真正接进运行时（plugin/index.js registerL2RestPrompt）的挂账接线 dynamic context：一节一模块，只读派生。 */
 export const L2_WIRE_SECTIONS = Object.freeze([
   Object.freeze({ id: 'will', name: 'perch:will', order: 126, present: presentWill }),
   Object.freeze({ id: 'hazards', name: 'perch:hazards', order: 127, present: presentHazards }),
   Object.freeze({ id: 'hot', name: 'perch:hot', order: 128, present: presentHot }),
   Object.freeze({ id: 'impressions', name: 'perch:impressions', order: 129, present: presentImpressions }),
+  Object.freeze({ id: 'self', name: 'perch:self', order: 130, present: presentSelf }),
+  Object.freeze({ id: 'growth', name: 'perch:growth', order: 131, present: presentGrowth }),
+  Object.freeze({ id: 'growth-nudge', name: 'perch:growth-nudge', order: 132, present: presentGrowthNudge }),
+  Object.freeze({ id: 'growth-relevant', name: 'perch:growth-relevant', order: 133, present: presentRelevantGrowth }),
 ]);

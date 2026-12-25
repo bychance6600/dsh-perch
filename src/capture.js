@@ -20,7 +20,7 @@ const AUDIENCE_KINDS = ['owner', 'person', 'group', 'public'];
 const OBSERVE_KINDS = ['owner', 'other', 'world', 'system'];
 const FIDELITIES = ['original', 'transcript', 'summary'];
 const CAPTURE_TURN = 'capture';
-const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion', 'impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change'];
+const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion', 'impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change', 'action-observed', 'outcome-observed', 'revision', 'judgment-revised'];
 const UTTERANCE_NOTE_KINDS = ['promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change'];
 // 印象和自述都是她心里的记录，不是她对谁说过的话：写 think/think，不写成 utterance/say。
 const THINK_NOTE_KINDS = ['self', 'impression'];
@@ -35,6 +35,7 @@ const KIND_FIELDS = {
   impression: ['about'], promise: [], question: [], relation: ['about', 'scope', 'permit', 'survived'], milestone: [],
   'promise-fulfilled': [], 'promise-dropped': [], 'question-answered': [], 'question-dropped': [],
   'name-accept': [], 'name-reject': [], 'name-change': [],
+  'action-observed': [], 'outcome-observed': [], revision: [], 'judgment-revised': [],
 };
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isStringArray = (value) => {
@@ -328,6 +329,8 @@ export function writeNote(args = {}) {
     } else if (kind === 'name-accept' || kind === 'name-reject' || kind === 'name-change') {
       if (finalRefs.length === 0) fail('E_BAD_ARGUMENT', `writeNote：${kind} 的 refs 必填非空（指回主人的命名/叫法）`, { context: { field: 'refs' } });
       kindTags.push(kind);
+    } else if (kind === 'action-observed' || kind === 'outcome-observed' || kind === 'revision' || kind === 'judgment-revised') {
+      if (finalRefs.length === 0) fail('E_BAD_ARGUMENT', `writeNote：${kind} 的 refs 必填非空（指回判断或它的行动）`, { context: { field: 'refs' } });
     }
     const orderedTags = unionRefs(snap.tags, kindTags);
     if (orderedTags.includes(DIARY_TAG)) fail('E_BAD_ARGUMENT', 'writeNote：tags 不能含 diary（日记只能走 writeDiary）', { context: { field: 'tags' } });
