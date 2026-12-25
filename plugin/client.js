@@ -2096,9 +2096,9 @@ window.__ModuleLoader__.load({
           const pages = Math.max(1, Math.ceil(matched.length / STK_PAGE));
           const page = Math.min(Math.max(0, stkPage), pages - 1);
           const rows = matched.slice(page * STK_PAGE, (page + 1) * STK_PAGE).map((it) =>
-            h('li', { key: it.id, className: 'perch-set-item perch-set-sticker' }, h('span', { className: 'perch-set-name' }, typeof it.label === 'string' && it.label !== '' ? it.label : '未命名'), h('p', { className: 'perch-note' }, (typeof it.caption === 'string' ? it.caption : '') + ' ｜ 可见性：' + String(it.visibility || '—') + ' ｜ 用过 ' + String(typeof it.usedCount === 'number' ? it.usedCount : 0) + ' 次'), h('button', { type: 'button', className: 'perch-btn perch-set-del', onClick: () => stickerDel(it.id) }, '删除')));
+            h('li', { key: it.id, className: 'perch-set-item perch-set-sticker' }, h('span', { className: 'perch-set-name' }, typeof it.label === 'string' && it.label !== '' ? it.label : '未命名'), h('p', { className: 'perch-note' }, (typeof it.caption === 'string' ? it.caption : '') + ' ｜ 来源：' + String(it.scope || it.visibility || '—') + ' ｜ 用过 ' + String(typeof it.usedCount === 'number' ? it.usedCount : 0) + ' 次'), h('button', { type: 'button', className: 'perch-btn perch-set-del', onClick: () => stickerDel(it.id) }, '删除')));
           const toolbar = h('div', { className: 'perch-set-toolbar' },
-            h('input', { type: 'search', name: 'stickers.search', className: 'perch-set-in', value: stkQ, placeholder: '搜索标签、说明或可见性', 'aria-label': '搜索表情', onChange: (e) => { setStkQ(e && e.target ? e.target.value : ''); setStkPage(0); } }),
+            h('input', { type: 'search', name: 'stickers.search', className: 'perch-set-in', value: stkQ, placeholder: '搜索标签、说明或来源', 'aria-label': '搜索表情', onChange: (e) => { setStkQ(e && e.target ? e.target.value : ''); setStkPage(0); } }),
             h('span', { className: 'perch-set-ro' }, q === '' ? '共 ' + raw.length + ' 个' : '找到 ' + matched.length + ' / ' + raw.length + ' 个'));
           const pager = pages > 1 ? h('div', { className: 'perch-set-pager' },
             h('button', { type: 'button', className: 'perch-btn perch-set-stk-prev', disabled: page <= 0, onClick: () => setStkPage(Math.max(0, page - 1)) }, '上一页'),

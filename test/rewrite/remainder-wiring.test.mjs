@@ -141,21 +141,15 @@ test('waitHostReviewIdle：会话不在线时经 sessionController.resolveAgent 
   assert.equal(resolved, 1); assert.equal(idle, 1);
 });
 
-test('入站图片收进表情库（按来源 scope 可见）；已有表情目录挂载时 prune/rebuild 生效', async (t) => {
+test('入站图片不再自动塞进表情库（等她用 perch_sticker collect 自己收）；已有表情目录挂载时 prune/rebuild 生效', async (t) => {
   const root = tmp(t);
   const ledgerFile = join(root, 'ledger.jsonl');
   const onEvent = createQqInboundHandler({ ledgerFile, settingsRoot: root, ownerId: '1001', fetchImpl: async () => ({ ok: true, arrayBuffer: async () => Buffer.from('synthetic-inbound-image'), headers: { get: () => 'image/png' } }) }, { accountId: '999', client: null });
   const raw = { post_type: 'message', message_type: 'private', self_id: 999, user_id: 1001, message_id: 'img-1', time: 1790000000, message: [{ type: 'image', data: { file: 'a.png', url: 'https://example.invalid/a.png' } }] };
   const ev = inbound(raw); assert.equal(ev.ok, true);
   onEvent(ev.event);
-  let lib = [];
-  for (let i = 0; i < 100 && lib.length === 0; i += 1) { await new Promise((r) => setImmediate(r)); lib = loadStickerLibrary({ root }); }
-  assert.equal(lib.length, 1);
-  assert.equal(lib[0].scope, 'private:1001'); assert.equal(lib[0].visibility, 'person:1001'); assert.equal(lib[0].channel, 'qq');
-  // 再入站一次同图（同 scope）→ 指纹去重不增条目
-  onEvent(ev.event);
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(loadStickerLibrary({ root }).length, 1);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(loadStickerLibrary({ root }).length, 0, '自动收集已关闭，由她自己决定收哪张');
 
   // 旧表情（40 天未动）在挂载时被 prune
   const root2 = tmp(t);

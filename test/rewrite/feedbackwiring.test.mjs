@@ -64,6 +64,22 @@ test('表情库接线：真实导入的表情经 perch_sticker 可用（默认 s
   assert.equal(off.ok, false); assert.equal(off.why, 'sticker-unsupported');
 });
 
+test('perch_sticker remove=true：真删索引条目与图片文件，不发送也不写账', async (t) => {
+  const root = tmp(t); mkdirSync(join(root, 'ledger'), { recursive: true });
+  const saved = saveSticker({ root, input: { scope: 'public', mime: 'image/png', label: 'wave' }, bytes: Buffer.from('sticker-to-remove'), now: Date.now() });
+  assert.equal(saved.ok, true);
+  const abs = join(root, saved.sticker.relPath); assert.equal(existsSync(abs), true);
+  const { ctx, seen } = makeCtx(); const sends = [];
+  apply(ctx, { settingsRoot: root, ledgerFile: join(root, 'ledger', 'events.jsonl'), workspaceRoot: root, instanceId: 'i-rm', send: async (p) => { sends.push(p); return { ok: true, confirmed: true }; } });
+  const tool = seen.registered.find((x) => x.name === 'perch_sticker');
+  assert.ok(tool);
+  assert.deepEqual(await tool.execute({ name: 'wave', remove: true }, { callId: 'rm1' }), { ok: true, removed: true, stickerId: saved.sticker.id });
+  assert.equal(loadStickerLibrary({ root }).length, 0);
+  assert.equal(existsSync(abs), false);
+  assert.equal(sends.length, 0);
+  assert.deepEqual(await tool.execute({ name: 'wave', remove: true }, { callId: 'rm2' }), { ok: false, why: 'unknown-sticker', message: '没有这个表情' });
+});
+
 test('表情导入路由：>64KB 的 base64 JSON 可导入（单路由放宽），非法仍按原规则拒', async (t) => {
   const root = tmp(t);
   const { ctx, seen } = makeCtx();

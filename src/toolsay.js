@@ -359,12 +359,37 @@ export async function perchSay(args, deps) {
 }
 export async function perchSticker(args, deps) {
   try {
-    let name;
+    let name, remove, collect, label;
     try {
       if (!args || typeof args !== 'object') return BAD();
       name = args.name;
+      remove = args.remove === true;
+      collect = args.collect === true;
+      label = args.label;
     } catch { return BAD(); }
     if (!deps || typeof deps !== 'object') return str(name) ? INT() : BAD();
+    if (collect && remove) return BAD();
+    if (collect) {
+      if (label !== undefined && label !== null && typeof label !== 'string') return BAD();
+      const lb = typeof label === 'string' ? label.trim() : '';
+      if (lb.length > 80) return BAD();
+      if (typeof deps.collectSticker !== 'function') return { ok: false, why: 'sticker-unsupported', message: '现在收不了表情' };
+      let r;
+      try { r = await deps.collectSticker({ label: lb === '' ? null : lb }); } catch { return INT(); }
+      if (r && r.ok === true) return r;
+      return { ok: false, why: r && typeof r.why === 'string' ? r.why : 'internal', message: r && typeof r.message === 'string' ? r.message : '没收到表情' };
+    }
+    if (remove) {
+      if (!str(name)) return BAD();
+      if (!Array.isArray(deps.stickerLibrary)) return { ok: false, why: 'sticker-unsupported', message: '现在删不了表情' };
+      const found = deps.stickerLibrary.find((s) => s && typeof s === 'object' && (s.id === name || s.label === name));
+      if (!found) return { ok: false, why: 'unknown-sticker', message: '没有这个表情' };
+      if (typeof deps.removeSticker !== 'function') return { ok: false, why: 'sticker-unsupported', message: '现在删不了表情' };
+      let r;
+      try { r = await deps.removeSticker(found.id); } catch { return INT(); }
+      if (r && r.ok === true) return { ok: true, removed: true, stickerId: found.id };
+      return { ok: false, why: r && typeof r.why === 'string' ? r.why : 'internal', message: '没删成' };
+    }
     if (!Array.isArray(deps.stickerLibrary)) {
       if (!str(name)) return BAD();
       const { file, indexFile, toolUseId } = deps;
@@ -403,15 +428,14 @@ export async function perchSticker(args, deps) {
     const ac = deps.activeConversation;
     const aud = ac && typeof ac === 'object' && ac.audience && typeof ac.audience === 'object' ? ac.audience : null;
     if (!aud) return { ok: false, why: 'no-conversation', message: '没有在聊天，发表情要在回复里' };
+    const ownerIdStr = deps.ownerId === null || deps.ownerId === undefined ? '' : String(deps.ownerId).trim();
     let scope = str(deps.stickerScope) ? deps.stickerScope : null;
     if (scope === null) {
-      if (aud.kind === 'owner') {
-        const oid = deps.ownerId === null || deps.ownerId === undefined ? '' : String(deps.ownerId).trim();
-        scope = oid !== '' ? 'private:' + oid : 'private:owner';
-      }
+      if (aud.kind === 'owner') scope = ownerIdStr !== '' ? 'private:' + ownerIdStr : 'private:owner';
       else if ((aud.kind === 'group' || aud.kind === 'person') && aud.id !== null && aud.id !== undefined && String(aud.id) !== '') scope = `${aud.kind === 'group' ? 'group' : 'private'}:${aud.id}`;
     }
     if (scope === null) return { ok: false, why: 'no-conversation', message: '没有在聊天，发表情要在回复里' };
+    // 表情发送不按来源/群限制：库里的任何一张都可以在当前对话发。
     const library = deps.stickerLibrary;
     const usable = (s) => stickerUsable(s, scope);
     let sticker;

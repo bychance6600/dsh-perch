@@ -3,7 +3,7 @@
 // watch：B 站公开字幕轨 → 字幕文本；无字幕 → 公开音轨 ASR（仅当有 ffmpeg+ASR）；没有字幕/转写 → 明确失败不写 see；非 B 站 URL → 明确失败；不拿 HTML/简介冒充。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply } from '../../plugin/index.js';
@@ -581,4 +581,61 @@ test('G08：plugin 默认 perch_watch 使用加密保存的 B 站 cookie，账�
   const evs = readEvents(file);
   assert.equal(evs.length, 1);
   assert.ok(!JSON.stringify(evs).includes('PLUGIN_WATCH_SECRET'));
+});
+
+test('createWorldPull：本地视频文件直接交给 ffmpeg 抽帧/转写，不走联网拉取', async (t) => {
+  const dir = TMP(t);
+  const vid = join(dir, '演示.mp4');
+  writeFileSync(vid, 'fake-mp4');
+  let inputSeen = null;
+  let netCalled = 0;
+  const pull = createWorldPull({
+    fetchImpl: async () => { netCalled += 1; return { ok: false, status: 500, text: async () => '' }; },
+    getFfmpegPath: () => 'ffmpeg-fake',
+    probeImpl: async (input, opts) => { inputSeen = { input, headers: opts && opts.inputHeaders }; return { ok: true, durationSec: 5 }; },
+    extractStoryboardImpl: async (o) => ({ ok: true, image: { bytes: Buffer.from([1, 2]), mediaType: 'image/jpeg', name: 'sb.jpg' }, cells: [{ cell: 1, timecode: '00:00' }], grid: { cols: 1, rows: 1 } }),
+    saveImage: async () => ({ ok: true, attachment: { attachmentId: 'att-local', mediaType: 'image/jpeg' } }),
+    decodeImpl: async () => ({ ok: true, wav: WAV1 }),
+    transcribeImpl: async () => ({ ok: true, text: '本地语音转写' }),
+  });
+  const r = await pull(vid, { operation: 'video', frames: 1, maxMinutes: 1 });
+  assert.equal(r.ok, true);
+  assert.ok(r.text.includes('【本地视频】演示.mp4'));
+  assert.ok(r.text.includes('本地语音转写'));
+  assert.equal(r.hasVisual, true);
+  assert.equal(inputSeen.input, vid);
+  assert.equal(netCalled, 0, '本地视频不联网');
+  // 细看某段：只抽这一段画面，不重复转写声音
+  let rangeSeen = null;
+  let decCalled = 0;
+  const pull2 = createWorldPull({
+    getFfmpegPath: () => 'ffmpeg-fake',
+    probeImpl: async () => ({ ok: true, durationSec: 60 }),
+    extractStoryboardImpl: async (o) => { rangeSeen = o; return { ok: true, image: { bytes: Buffer.from([1]), mediaType: 'image/jpeg', name: 'sb.jpg' }, cells: [{ cell: 1, timecode: '00:25' }, { cell: 2, timecode: '00:35' }], grid: { cols: 2, rows: 1 } }; },
+    saveImage: async () => ({ ok: true, attachment: { attachmentId: 'att-range', mediaType: 'image/jpeg' } }),
+    decodeImpl: async () => { decCalled += 1; return { ok: true, wav: WAV1 }; },
+    transcribeImpl: async () => ({ ok: true, text: '不应该再转写' }),
+  });
+  const rr = await pull2(vid, { operation: 'video', fromSec: 20, toSec: 40 });
+  assert.equal(rr.ok, true);
+  assert.equal(rangeSeen.startSec, 20);
+  assert.equal(rangeSeen.endSec, 40);
+  assert.equal(rangeSeen.frames, 8, '细看默认 8 格');
+  assert.equal(decCalled, 0, '细看不重复转写声音');
+  assert.ok(rr.text.includes('细看 00:20–00:40'));
+  assert.equal(rr.transcriptSource, null);
+  assert.deepEqual([rr.coverage.fromSec, rr.coverage.toSec], [20, 40]);
+  // 粗看没传 frames：按时长自动挑（60 秒 → 5 格）
+  let coarseFrames = null;
+  const pull3 = createWorldPull({
+    getFfmpegPath: () => 'ffmpeg-fake',
+    probeImpl: async () => ({ ok: true, durationSec: 60 }),
+    extractStoryboardImpl: async (o) => { coarseFrames = o.frames; return { ok: true, image: { bytes: Buffer.from([1]), mediaType: 'image/jpeg', name: 'sb.jpg' }, cells: [{ cell: 1, timecode: '00:06' }], grid: { cols: 1, rows: 1 } }; },
+    saveImage: async () => ({ ok: true, attachment: { attachmentId: 'att-coarse', mediaType: 'image/jpeg' } }),
+    decodeImpl: async () => ({ ok: true, wav: WAV1 }),
+    transcribeImpl: async () => ({ ok: true, text: '转写' }),
+  });
+  const rc = await pull3(vid, { operation: 'video' });
+  assert.equal(rc.ok, true);
+  assert.equal(coarseFrames, 5);
 });

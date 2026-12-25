@@ -61,11 +61,22 @@ test('注册 11 个 perch_* 工具：名字、描述、schema、render', (t) => 
   const def = Object.fromEntries(TOOL_DEFINITIONS.map((d) => [d.name, d.parameters.properties]));
   for (const [tool, keys] of [
     ['perch_remember', ['text', 'kind', 'refs', 'verdict', 'stance']], ['perch_recall', ['query', 'limit', 'kind', 'since', 'until', 'offset', 'category']],
-    ['perch_diary', ['text', 'date']], ['perch_say', ['text', 'to', 'target']], ['perch_sticker', ['name']],
+    ['perch_diary', ['text', 'date']], ['perch_say', ['text', 'to', 'target']], ['perch_sticker', ['name', 'remove', 'collect', 'label']],
     ['perch_reflect', ['text', 'refs']], ['perch_replay', ['text', 'refs']], ['perch_read', ['source_type', 'url', 'path', 'text', 'limit']],
     ['perch_watch', ['url', 'frames', 'max_minutes', 'transcript_only']], ['perch_hear', ['path', 'url', 'max_minutes']],
     ['perch_look', ['source', 'what', 'query', 'id', 'limit']],
   ]) for (const k of keys) assert.ok(def[tool][k] !== undefined, `${tool}.${k}`);
+});
+
+test('perch_remember 说明引导她主动落账，不只在嘴上说记住了', () => {
+  const def = TOOL_DEFINITIONS.find((d) => d.name === 'perch_remember');
+  assert.ok(def.description.includes('当场用这个写下来'));
+  assert.ok(def.description.includes('别只回一句记住了就过去'));
+  assert.ok(def.description.includes('也主动记下来别等被问'));
+  assert.ok(def.description.includes('action-observed'));
+  assert.ok(def.description.includes('promise-fulfilled'));
+  const kinds = def.parameters.properties.kind.enum;
+  for (const k of ['action-observed', 'outcome-observed', 'revision', 'judgment-revised']) assert.ok(kinds.includes(k), `缺少 kind：${k}`);
 });
 
 test('guard 兜底（2026-12-18 真机 bug 后不再调 restrict）：白名单放行、其余拒、perch_* 只认她、disposer 清理', (t) => {
