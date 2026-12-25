@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as M from '../../src/toolread.js';
 import { readEvents } from '../../src/snapshot.js';
 import { VOICEPRINT_STATES } from '../../src/audioperceive.js';
@@ -275,7 +276,7 @@ test('perchWatch：本地 path / file:// 可看视频（不占上网总闸、不
   assert.deepEqual(h.calls.at(-1), { url: vid, opts: { operation: 'video', frames: 2, maxMinutes: 3, transcriptOnly: false } });
   assert.equal(h.sees().at(-1).taint, null);
   assert.deepEqual(h.sees().at(-1).taint_refs, []);
-  const fileUrl = `file:///${vid.replace(/\\/g, '/')}`;
+  const fileUrl = pathToFileURL(vid).href;
   r = await W({ url: fileUrl }, h.deps);
   assert.equal(r.ok, true);
   assert.equal(h.calls.at(-1).url, vid);
