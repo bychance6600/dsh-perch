@@ -10,8 +10,9 @@ import { hazardsOf, provenanceChain } from './hazards.js';
 import { impressions, personNames } from './impression.js';
 import { aliasTable } from './indexing.js';
 import { selfStatements, boundaries } from './selfpage.js';
-import { growthTrajectories } from './growth.js';
-import { presentGrowthNudge, presentRelevantGrowth } from './growthloop.js';
+import { growthTrajectories, inUnresolvedContradiction, latestReviewOf, isFaded, reviewSettingsOf } from './growth.js';
+import { presentRelevantGrowth } from './growthloop.js';
+import { presentGrowthReview, scheduleReview, isOfferEvent, localDayOf } from './growthreview.js';
 
 const LINE_MAX = 100;
 const dateOf = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
@@ -202,11 +203,13 @@ export function presentSelf(visible) {
 }
 
 const GROWTH_MAX_ITEMS = 4;
+const VERDICT_LABEL = Object.freeze({ confirmed: '确认', refined: '修正', refuted: '推翻' });
 /**
  * growth.growthTrajectories → 「我的成长轨迹」：只列已经连上行动/后果/修订的判断（最新在前，有上限），
- * 每条带判断原文与它连上的行动、后果、修订原文（单行截断）。只有判断没连线的留给「我对别人话的判断」，不在这重复占位。
+ * 每条带判断原文、它连上的行动/后果/修订原文（单行截断），以及判断落盘的依据/反证/不确定（evidence_refs /
+ * counterevidence_refs / uncertainty 的真实读取路径）。修订带 verdict（确认/修正/推翻）；旧式修订如实标旧式，不编结论。
  */
-export function presentGrowth(visible) {
+export function presentGrowth(visible, opts = {}) {
   try {
     if (!Array.isArray(visible)) return '';
     const { items } = growthTrajectories(visible);
@@ -217,24 +220,89 @@ export function presentGrowth(visible) {
     }
     const bodyOf = (id) => {
       const e = byId.get(id);
+      // B3/F2：旧/坏数据里 evidence_refs / counterevidence_refs 指向 offer 时，读侧必须忽略（不把 offer 正文当依据）。
+      if (e && isOfferEvent(e)) return '';
       return e && typeof e.body === 'string' && e.body.trim() !== '' ? clip(e.body) : '';
     };
+    const o = isPlainObject(opts) ? opts : {};
+    const nowMs = Number.isFinite(o.now) ? o.now : Date.now();
+    const rs = reviewSettingsOf(o.settings);
+    // B6 排序：冲突 → 待补后果 → 到期回看 → 最近活跃；faded 不进自动提示；同档按已提醒次数少者优先（轮转），再按新者优先。
+    const offerCountOf = (judgmentId) => {
+      let n = 0;
+      for (const e of visible) {
+        if (!isPlainObject(e) || e.type !== 'growth-review-offer') continue;
+        const refs = Array.isArray(e.refs) ? e.refs : [];
+        if (refs.includes(judgmentId)) n += 1;
+      }
+      return n;
+    };
+    // B4 跨节协调：同一轮若复盘卡会展示某些 judgment（优先级更高的入口），成长轨迹让位，避免同一 judgment 两节重复占位。
+    // 与 growth-nudge 用同一 scheduleReview 口径（same events / settings / now / timeZone），预算放不下的仍留在轨迹里（B6 不被挤出）。
+    // 另外：当日已经写过 offer 的 judgment 也算「已上卡」——这样不管两节谁先被求值（先 growth 还是先 growth-nudge）都不重复。
+    const onReviewCard = new Set();
+    try {
+      const card = scheduleReview(visible, o.settings, { nowMs, timeZone: o.timeZone });
+      for (const offer of Array.isArray(card.offers) ? card.offers : []) {
+        for (const ref of Array.isArray(offer.refs) ? offer.refs : []) if (typeof ref === 'string') onReviewCard.add(ref);
+      }
+      const tz = typeof o.timeZone === 'string' && o.timeZone !== '' ? o.timeZone : 'Asia/Shanghai';
+      const today = localDayOf(nowMs, tz);
+      for (const e of visible) {
+        if (!isOfferEvent(e)) continue;
+        const t = Date.parse(typeof e.ts === 'string' ? e.ts : '');
+        if (!Number.isFinite(t) || localDayOf(t, tz) !== today) continue;
+        for (const ref of Array.isArray(e.refs) ? e.refs : []) if (typeof ref === 'string') onReviewCard.add(ref);
+      }
+    } catch { /* 协调失败不阻断成长轨迹 */ }
     const lines = [];
-    for (const t of items.slice().reverse()) {
-      if (lines.length >= GROWTH_MAX_ITEMS) break;
+    const ordered = [];
+    for (const t of items) {
       const linked = t.actions.length + t.outcomes.length + t.revisions.length;
       if (linked === 0) continue;
+      if (onReviewCard.has(t.judgment.id)) continue; // 当轮已由复盘卡占位 → 轨迹让位（不重复）
       const j = byId.get(t.judgment.id);
       const jBody = bodyOf(t.judgment.id);
       if (jBody === '') continue;
+      if (isFaded(visible, t.judgment.id, { nowMs, fadeDays: rs.fadeDays })) continue; // B6：淡出的不进成长轨迹自动提示
+      let priority = 3; // 最近活跃
+      if (inUnresolvedContradiction(visible, t.judgment.id)) priority = 0; // 冲突
+      else if (t.pending === true && t.actions.length > 0) priority = 1; // 待补后果
+      else {
+        const review = latestReviewOf(visible, t.judgment.id);
+        const jTs = j && typeof j.ts === 'string' ? Date.parse(j.ts) : NaN;
+        const anchor = review !== null && typeof review.ts === 'string' ? Date.parse(review.ts) : jTs;
+        if (Number.isFinite(anchor) && nowMs - anchor >= rs.afterDays * 86400000) priority = 2; // 到期回看
+      }
+      ordered.push({ t, j, jBody, priority, offers: offerCountOf(t.judgment.id), seq: Number.isFinite(t.judgment.seq) ? t.judgment.seq : 0 });
+    }
+    ordered.sort((a, b) => (a.priority - b.priority) || (a.offers - b.offers) || (b.seq - a.seq));
+    for (const entry of ordered) {
+      if (lines.length >= GROWTH_MAX_ITEMS) break;
+      const t = entry.t;
+      const j = entry.j;
+      const jBody = entry.jBody;
       const parts = [`判断：「${jBody}」（${dateOf(j && j.ts)}，${clip(t.judgment.id, HOP_ID_MAX)}）`];
+      // A1：证据/反证/不确定由 perch:growth 条目消费（真实读取路径），直接读判断事件自己的落盘字段与 tag。
+      const evidence = (Array.isArray(j && j.evidence_refs) ? j.evidence_refs : []).map(bodyOf).filter((x) => x !== '');
+      const counter = (Array.isArray(j && j.counterevidence_refs) ? j.counterevidence_refs : []).map(bodyOf).filter((x) => x !== '');
+      if (evidence.length > 0) parts.push(`依据：${evidence.map((x) => `「${x}」`).join('、')}`);
+      if (counter.length > 0) parts.push(`反证：${counter.map((x) => `「${x}」`).join('、')}`);
+      const tags = Array.isArray(j && j.tags) ? j.tags : [];
+      const uncertaintyTag = tags.find((t) => typeof t === 'string' && t.startsWith('uncertainty:'));
+      if (uncertaintyTag) { const u = uncertaintyTag.slice('uncertainty:'.length); if (u.trim() !== '') parts.push(`不确定：${u}`); }
       const label = (list, name) => {
         const texts = list.map((x) => bodyOf(x.id)).filter((x) => x !== '');
         if (texts.length > 0) parts.push(`${name}：${texts.map((x) => `「${x}」`).join('；')}`);
       };
       label(t.actions, '做过');
       label(t.outcomes, '后来');
-      label(t.revisions, '改过');
+      const revTexts = t.revisions.map((r) => {
+        const b = bodyOf(r.id);
+        if (b === '') return null;
+        return typeof r.verdict === 'string' && VERDICT_LABEL[r.verdict] ? `「${b}」（${VERDICT_LABEL[r.verdict]}）` : `「${b}」（旧式修订）`;
+      }).filter((x) => x !== null);
+      if (revTexts.length > 0) parts.push(`改过：${revTexts.join('；')}`);
       if (parts.length === 1) continue;
       lines.push(`- ${parts.join('；')}`);
     }
@@ -251,6 +319,6 @@ export const L2_WIRE_SECTIONS = Object.freeze([
   Object.freeze({ id: 'impressions', name: 'perch:impressions', order: 129, present: presentImpressions }),
   Object.freeze({ id: 'self', name: 'perch:self', order: 130, present: presentSelf }),
   Object.freeze({ id: 'growth', name: 'perch:growth', order: 131, present: presentGrowth }),
-  Object.freeze({ id: 'growth-nudge', name: 'perch:growth-nudge', order: 132, present: presentGrowthNudge }),
+  Object.freeze({ id: 'growth-nudge', name: 'perch:growth-nudge', order: 132, present: presentGrowthReview }),
   Object.freeze({ id: 'growth-relevant', name: 'perch:growth-relevant', order: 133, present: presentRelevantGrowth }),
 ]);

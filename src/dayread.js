@@ -145,13 +145,21 @@ const failGrowth = () => ({ ok: false, events: null, firstTs: null, lastTs: null
 export function readGrowth(events, reader, options = {}) {
   try {
     if (!isArray(events)) return failGrowth();
+    // B3 offer 隔离：growth-review-offer 只是系统提醒状态，不得进入任何判断计数/统计（events / byAction 等）。
+    // 元素读取抛错不外吞，交给外层 catch 走 read-failed（与旧语义一致）。
+    const scoped = [];
+    for (let i = 0; i < events.length; i += 1) {
+      const event = events[i];
+      if (isPlainObject(event) && event.type === 'growth-review-offer') continue;
+      scoped.push(event);
+    }
     const grantsRaw = readOption(options, 'grants'); const grants = grantsRaw === undefined ? [] : grantsRaw;
     const nowRaw = readOption(options, 'now'); const now = nowRaw === undefined ? null : nowRaw;
     const sub = { grants, now };
-    const ov = readOverview(events, reader, sub);
+    const ov = readOverview(scoped, reader, sub);
     if (!isPlainObject(ov) || ov.ok !== true || !isPlainObject(ov.overview)) return failGrowth();
     const overview = ov.overview;
-    const visible = visibleEvents(events, reader, sub);
+    const visible = visibleEvents(scoped, reader, sub);
     if (!isArray(visible)) return failGrowth();
     let view;
     try { view = graphView(visible); } catch { return failGrowth(); }

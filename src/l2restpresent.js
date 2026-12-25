@@ -8,6 +8,7 @@
  * - 每个 present* 只吃已经按可信 reader 过滤过的 visible 事件；没有真实数据就回 ''，不造数据。
  */
 import { classifyClaim, narrativeDiversity } from './claims.js';
+import { effectiveJudgmentOf, isFaded, reviewSettingsOf } from './growth.js';
 import { absorptionState, canBeAbsorbed, ADOPT_TAG } from './absorb.js';
 import { materialStatus, judgmentProblems, MATERIAL_STATUSES } from './material.js';
 import { activeKnowledge } from './knowledge.js';
@@ -197,9 +198,12 @@ const CORE_MATERIAL_STATUS = new Set(['adopted', 'held-with-doubt']);
  * material（词表适配后）→ 「我对别人话的判断」：只列合规的 her judgment（带 refs + 恰一个合法 stance）。
  * 先保认下/存疑的立场（最多 6 条最新），再补没接受/收回（最多 2 条），避免日常否掉的碎话把核心价值挤掉。
  */
-export function presentMaterial(visible) {
+export function presentMaterial(visible, opts = {}) {
   try {
     if (!Array.isArray(visible)) return '';
+    const o = isPlainObject(opts) ? opts : {};
+    const nowMs = Number.isFinite(o.now) ? o.now : Date.now();
+    const fadeDays = reviewSettingsOf(o.settings).fadeDays;
     const coreNew = [];
     const coreLegacy = [];
     const other = [];
@@ -208,6 +212,11 @@ export function presentMaterial(visible) {
       const event = visible[i];
       if (!isPlainObject(event) || event.type !== 'judgment') continue;
       if (!(event.source && typeof event.source === 'object' && event.source.kind === 'her')) continue;
+      // B2：refuted 不再作为现行判断进入默认提示；refined 用修订后的现行表述。
+      const eff = effectiveJudgmentOf(visible, event.id);
+      if (eff !== null && eff.current === false) continue;
+      // B6：淡出的旧判断不进「我对别人话的判断」自动提示（账本不删、perch_recall 仍可查）。
+      if (isFaded(visible, event.id, { nowMs, fadeDays })) continue;
       const adapted = adaptStanceEvent(event);
       const status = materialStatus(adapted);
       if (status === null) continue;
@@ -219,7 +228,8 @@ export function presentMaterial(visible) {
       if (isCore) {
         if (coreNew.length + coreLegacy.length >= MATERIAL_MAX_CORE) continue;
       } else if (other.length >= MATERIAL_MAX_OTHER) continue;
-      const text = quoteOf(visible, event);
+      const refinedText = eff !== null && eff.verdict === 'refined' && typeof eff.effectiveBody === 'string' ? clip(eff.effectiveBody) : '';
+      const text = refinedText !== '' ? refinedText : quoteOf(visible, event);
       if (text === '') continue;
       const line = `- 「${clip(text)}」（${dateOf(event.ts)}；${MATERIAL_STATUS_LABEL[status]}）`;
       if (!isCore) other.push(line);

@@ -19,7 +19,7 @@ const NULLABLE_BUT_PRESENT = ['seq', 'recorded_at', 'body_hash', 'prev_hash', 's
 const V1_SKELETON = Object.freeze({
   seq: null, id: 'ev-synthetic-1', turn_id: 'turn-1', type: 'utterance', ts: AT, recorded_at: AT, body: 'x',
   body_hash: null, refs: [], tags: [], fidelity: 'original', source: { kind: 'her', person_id: null },
-  audience: { kind: 'owner', id: null }, inferred: false, taint: null, taint_refs: [], prev_hash: null,
+  audience: { kind: 'owner', id: null }, inferred: false, taint: null, taint_refs: [], evidence_refs: [], counterevidence_refs: [], prev_hash: null,
   self_hash: null, action: 'say',
 });
 

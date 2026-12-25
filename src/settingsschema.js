@@ -10,6 +10,15 @@ export const SETTINGS_GROUPS = Object.freeze([
   G('day', '她的一天', [
     F('windowStart', '醒来时段开始', 'hhmm', '08:00'), F('windowEnd', '醒来时段结束', 'hhmm', '23:00'), F('wakesPerDay', '每天最多醒几次', 'int', 4, { min: 0, max: 4 }),
     F('minGapMin', '两次最少间隔', 'int', 45, { min: 1, max: 720 }), F('ownerActiveWindowMin', '主人活动窗', 'int', 30, { min: 1, max: 240 }), F('eveningSummary', '晚间总结', 'bool', true),
+    F('growthReviewMode', '成长复盘节奏', 'string', 'day', { enum: ['off', 'day', 'turn'], help: 'off 关闭复盘卡；day 每天最多出一次；turn 每隔若干条新消息再出' }),
+    F('growthReviewEveryTurns', 'turn 模式间隔（条）', 'int', 8, { min: 1, max: 50 }),
+    F('growthReviewDailyLimit', '每天最多几张复盘卡', 'int', 1, { min: 1, max: 5 }),
+    F('growthReviewMaxChars', '每张卡字数上限', 'int', 600, { min: 200, max: 2000 }),
+    F('growthReviewAfterDays', '多久复审一次（天）', 'int', 7, { min: 3, max: 30 }),
+    F('growthReviewFadeDays', '旧判断淡出天数', 'int', 90, { min: 30, max: 365 }),
+    F('growthReviewCooldownDays', '同一条至少隔几天', 'int', 3, { min: 1, max: 30 }),
+    F('growthReviewMaxItems', '每张卡最多几条候选', 'int', 2, { min: 1, max: 3 }),
+    F('growthReviewMaxOffers', '同一条最多提醒几次', 'int', 2, { min: 1, max: 5 }),
   ]),
   G('speech', '说话·群', [
     F('ownerCooldownMin', '主人冷却', 'int', 30, { min: 15, max: 30 }), F('othersCooldownMin', '他人冷却', 'int', 60, { min: 30, max: 120 }), F('groupDailyLimit', '群每天最多几条', 'int', 5, { min: 1, max: 5 }),
@@ -36,7 +45,12 @@ function validate(f, v) {
   if (f.type === 'int') return Number.isInteger(v) && v >= f.min && v <= f.max ? { ok: true, value: v } : { ok: false };
   if (f.type === 'bool') return typeof v === 'boolean' ? { ok: true, value: v } : { ok: false };
   if (f.type === 'hhmm') return typeof v === 'string' && HHMM.test(v) ? { ok: true, value: v } : { ok: false };
-  if (f.type === 'string') return typeof v === 'string' && v.length <= 256 && !(f.key === 'bridgeUrl' && v !== '' && !WS_URL.test(v)) ? { ok: true, value: v } : { ok: false };
+  if (f.type === 'string') {
+    if (typeof v !== 'string' || v.length > 256) return { ok: false };
+    if (f.key === 'bridgeUrl' && v !== '' && !WS_URL.test(v)) return { ok: false };
+    if (Array.isArray(f.enum) && f.enum.length > 0 && !f.enum.includes(v)) return { ok: false };
+    return { ok: true, value: v };
+  }
   if (f.type === 'stringList') {
     if (!Array.isArray(v) || v.length > 100) return { ok: false };
     const out = [];

@@ -24,6 +24,20 @@ function withoutDiary(events) {
   } catch { return events; }
 }
 
+/** B3 offer 隔离：growth-review-offer 只是系统提醒状态，不是她的话/判断/证据；图谱总览与计数不得含它。永不抛。 */
+function withoutOfferEvents(events) {
+  try {
+    if (!Array.isArray(events)) return [];
+    const out = [];
+    for (let i = 0; i < events.length; i += 1) {
+      const e = events[i];
+      if (e !== null && typeof e === 'object' && e.type === 'growth-review-offer') continue;
+      out.push(e);
+    }
+    return out;
+  } catch { return []; }
+}
+
 const ACTIONS = ['say', 'see', 'think', 'do'];
 
 function isPlainObject(value) {
@@ -173,7 +187,8 @@ export function graphView(events) {
     };
   }
   const problems = [];
-  const scoped = withoutDiary(events);
+  // B3：growth-review-offer 只是系统提醒状态，不是她的话/判断/证据；图谱总览与计数不得含它。
+  const scoped = withoutOfferEvents(withoutDiary(events));
   const { overview, revises } = scan(scoped, problems);
   const revisionLinks = linksOf(revises, problems);
   const self = safeCall('self', { statements: [], boundaries: [], milestones: [] }, problems, () => selfPage(scoped));

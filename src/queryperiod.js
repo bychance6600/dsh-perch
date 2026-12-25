@@ -48,15 +48,29 @@ const clip = (text, max = LINE_MAX) => {
 };
 
 /** 与 toolnotes.visibleEventsFor 同口径：allowedScopes 是数组 → 受众白名单（guest 剔 owner）；否则 filterVisible(reader, grants/now)。 */
+/** B3：growth-review-offer 只是系统提醒状态，不进查询期内容读取（filterAccessible 分支也不漏）。 */
+function withoutOfferEvents(events) {
+  try {
+    if (!Array.isArray(events)) return [];
+    const out = [];
+    for (let i = 0; i < events.length; i += 1) {
+      const e = events[i];
+      if (e !== null && typeof e === 'object' && e.type === 'growth-review-offer') continue;
+      out.push(e);
+    }
+    return out;
+  } catch { return []; }
+}
 function visibleEventsOf(events, reader, options) {
   try {
     const scopes = opt(options, 'allowedScopes', null);
     if (Array.isArray(scopes)) {
       const narrowed = reader.viewer === 'owner' ? scopes : scopes.filter((scope) => scope !== 'owner');
-      return filterAccessible(events, narrowed);
+      // filterAccessible 是 hostaccess 的 scope 白名单过滤；B3 offer 隔离在这里再剥一层。
+      return withoutOfferEvents(filterAccessible(events, narrowed));
     }
     const grants = opt(options, 'grants', []);
-    return filterVisible(reader, events, { grants: Array.isArray(grants) ? grants : [], now: opt(options, 'now', null) });
+    return withoutOfferEvents(filterVisible(reader, events, { grants: Array.isArray(grants) ? grants : [], now: opt(options, 'now', null) }));
   } catch { return []; }
 }
 

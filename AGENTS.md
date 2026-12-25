@@ -6,7 +6,7 @@
 > - 当前实现是 `src/`（九层重写）+ `plugin/index.js` / `plugin/client.js`；旧 0.6.x 的 `lib/` 口径已作废，不要照旧文档或旧代码写。
 > - 渠道是 **QQ（OneBot 11）+ DSH 会话**；B 站/抖音是看世界与材料层，不是私信渠道。
 > - 数据目录默认 `~/.dsh-perch`；账本在 `<数据根>/ledger/events.jsonl`；包名 `dsh-perch`。
-> - 测试基线以实测为准（**2026-12-24 实测**）：全量 `node --test` **2338 条 / 2337 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2337 条 / 2336 过 / 0 红 / 1 skip**；`node tools/release-check.mjs --strict --run-tests` PASS 27 / FAIL 0 / INFO 1。
+> - 测试基线以实测为准（**2026-12-26 实测**）：全量 `node --test` **2380 条 / 2379 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2379 条 / 2378 过 / 0 红 / 1 skip**；`node tools/release-check.mjs --strict --run-tests` PASS 17 / FAIL 0 / INFO 2。
 > - 公开仓只留使用与改代码需要的文档；内部图纸、决定、交接与历史归档在私有库 `bychance6600/dsh-perch-plan`。
 
 违背下面任何一条，即使测试全绿也算改坏了：这几条守的不是代码正确性，是**这个插件还是不是它自己**。
@@ -62,7 +62,7 @@
 `<数据根>/ledger/events.jsonl` 不能删除记录，是唯一可信源，一行一条。**任何改写/删除/重排都是篡改她的记忆。**
 
 - 追加只走 `openLedger()`（`src/ledger.js`）：`append` 是普通追加；可能重复投递的入站路径（QQ 入站、DSH 捕获）走 `appendUnique`（同一把跨进程锁内按事件 id 只写一次，已存在返回 `null`）。
-- 账本格式版本在 `src/event.js` 的 `LEDGER_FORMAT_VERSION`（当前 1）；改字段语义、把可选字段变必填、删字段必须升版本并写迁移。
+- 账本格式版本在 `src/event.js` 的 `LEDGER_FORMAT_VERSION`（当前 2）；改字段语义、把可选字段变必填、删字段必须升版本并写迁移。新增 `evidence_refs` / `counterevidence_refs` 两个可选（可缺席）字段，旧 v1 账本照常读，缺字段按空处理。
 - 状态/派生/快照是派生物，必须能从账本重算；新机制（索引、链接、指针、缓存）必须能从账本重建，不许成为第二份真相。
 - 「让她忘」不是删行，是降低召回或写入新判断；事件原文始终在账本里。
 - 重置与完全删除走专门的 `src/lifecyclemanager.js` / 生命周期路由（封存改名、审计、恢复标记），不是普通写路径；改造前先看设计文档与主人裁决。
@@ -111,7 +111,7 @@ node tools/test-rewrite.mjs
 node tools/release-check.mjs --strict --run-tests
 ```
 
-当前基线（**2026-12-24 实测**，Windows 11 / Node 24）：全量 `node --test` **2338 条 / 2337 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2337 条 / 2336 过 / 0 红 / 1 skip**；发布检查 `release-check --strict --run-tests` PASS 27 / FAIL 0 / INFO 1（带 pack dry-run）。
+当前基线（**2026-12-26 实测**，Windows 11 / Node 24）：全量 `node --test` **2380 条 / 2379 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2379 条 / 2378 过 / 0 红 / 1 skip**；发布检查 `release-check --strict --run-tests` PASS 17 / FAIL 0 / INFO 2（未带 pack dry-run）。
 
 - 测试都在 `test/rewrite/`，新增回归测试尽量放进对应 `test/rewrite/*.test.mjs`；不要新增红，不要靠删断言变绿。
 - 跑完若总数变化，同步 `README.md` / `README.en.md` 的测试基线数字。

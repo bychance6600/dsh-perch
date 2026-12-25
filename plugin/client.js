@@ -2050,7 +2050,7 @@ window.__ModuleLoader__.load({
           if (!alive.current || seq.current !== mine) return;
           if (deniedOf(d)) { denySt(); return; }
           if (!d || d.ok !== true || !d.schema || !Array.isArray(d.schema.groups)) { setSt({ busy: false, fail: true }); return; }
-          setSt({ busy: false, schema: d.schema, settings: d.settings && typeof d.settings === 'object' ? d.settings : {}, hasToken: d.hasAccessToken === true, toolCandidates: Array.isArray(d.toolCandidates) ? d.toolCandidates.filter((x) => typeof x === 'string' && x !== '') : [] });
+          setSt({ busy: false, schema: d.schema, settings: d.settings && typeof d.settings === 'object' ? d.settings : {}, hasToken: d.hasAccessToken === true, toolCandidates: Array.isArray(d.toolCandidates) ? d.toolCandidates.filter((x) => typeof x === 'string' && x !== '') : [], reviewCost: d.reviewCost && typeof d.reviewCost === 'object' ? d.reviewCost : null });
           setForm(setFormOf(d.schema, d.settings || {}));
         });
         loadLogin(); ld('/perch/api/qq-status', 'qq', (d) => d.status && typeof d.status === 'object' ? { status: d.status } : { fail: true });
@@ -2330,9 +2330,14 @@ window.__ModuleLoader__.load({
             }
             if (f && typeof f.key === 'string' && f.custom !== true) fnodes.push(setFieldNode(g, f, form, change, cur, st.hasToken === true));
           }
+          const rc = st.reviewCost && typeof st.reviewCost === 'object' ? st.reviewCost : null;
+          const rcLine = g.id === 'day' && rc !== null ? h('div', { className: 'lt-row perch-set-ro', key: 'growth-review-cost' },
+            h('div', { className: 'lt-rowtext' }, h('span', { className: 'lt-label' }, '今日复盘成本', h('span', { className: 'lt-perm perm read' }, '只读'))),
+            h('div', { className: 'lt-control' }, h('span', { className: 'lt-ro-val' }, rc.mode === 'off' ? '已关闭 · 已用 0' : '已用 ' + rc.chars + ' 字（估算 ' + rc.tokens + ' token）· ' + rc.cards + ' 张卡 / ' + rc.candidates + ' 条候选 · 预算 ' + rc.maxChars + ' 字 · 今日剩余 ' + (Number.isFinite(rc.remainingCards) ? rc.remainingCards : 0) + ' 张卡 / ' + (Number.isFinite(rc.remainingChars) ? rc.remainingChars : 0) + ' 字（单卡还可写 ' + (Number.isFinite(rc.remainingCardChars) ? rc.remainingCardChars : 0) + ' 字）'))) : null;
           return h('section', { key: g.id, className: 'perch-set-group perch-set-' + g.id },
             h('div', { className: 'lt-card-top' }, h('div', null, h('h2', { className: 'perch-set-h' }, typeof g.label === 'string' && g.label !== '' ? g.label : g.id), meta[1] ? h('p', { className: 'lt-sub' }, meta[1]) : null), h('span', { className: 'lt-group-tag' }, meta[0])),
             fnodes,
+            rcLine,
             fs.some((f) => open(f)) ? h('div', { className: 'lt-save-row' }, h('button', { type: 'button', className: 'perch-btn perch-set-save lt-primary', disabled: saving === g.id, onClick: () => saveGroup(g) }, saving === g.id ? '正在保存…' : '保存'), sec.saved === g.id ? h('span', { className: 'perch-set-ok lt-saved' }, '已保存') : null) : null,
             err ? h('p', { className: 'perch-note perch-error lt-err', role: 'alert' }, err) : null, extraOf(g));
         });

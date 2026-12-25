@@ -78,6 +78,7 @@ function scopeEvents(events, includeDiary) {
     try {
       const event = events[i];
       if (includeDiary !== true && isDiary(event)) continue;
+      if (event !== null && typeof event === 'object' && event.type === 'growth-review-offer') continue; // B3：系统提醒状态不进检索
       if (!isPerceptionEvent(event)) out.push(event);
     } catch { /* 坏条目不进检索 */ }
   }

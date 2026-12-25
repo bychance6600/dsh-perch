@@ -18,6 +18,13 @@ const hasOwn = (object, key) => {
   try { return Object.prototype.hasOwnProperty.call(object, key); } catch { return false; }
 };
 
+/** B3 offer 隔离：growth-review-offer 只是系统提醒状态，不是她的话/判断/证据，
+ *  除 review scheduler 与成本统计显式要求外，任何 owner 可读的内容面都不得看到它。 */
+const OFFER_TYPE = 'growth-review-offer';
+function isOfferLike(event) {
+  try { return isPlainObject(event) && event.type === OFFER_TYPE; } catch { return false; }
+}
+
 /** 从未授权字段清理名单：原始序号 / 内部原因码 / 异常细节 / 别名。 */
 const STRIP_KEYS = ['seq', 'reason', 'why', 'problems', 'code', 'stack', 'cause', 'details', 'aliases', 'alias'];
 
@@ -49,15 +56,19 @@ export function eventVisible(reader, event, options = {}) {
   } catch { return false; }
 }
 
-/** 按阅读者过滤事件：新数组、保序、只留可见事件；坏 events → []；不改入参。永不抛。 */
+/** 按阅读者过滤事件：新数组、保序、只留可见事件；坏 events → []；不改入参。
+ *  B3：默认剔除 growth-review-offer（仅 review scheduler 以 options.includeOffers === true 读取 offer 状态）；永不抛。 */
 export function filterVisible(reader, events, options = {}) {
   try {
     if (!Array.isArray(events)) return [];
+    let includeOffers = false;
+    try { includeOffers = options !== null && typeof options === 'object' && options.includeOffers === true; } catch { includeOffers = false; }
     const out = [];
     const length = events.length;
     for (let i = 0; i < length; i += 1) {
       let event;
       try { event = events[i]; } catch { continue; }
+      if (includeOffers !== true && isOfferLike(event)) continue;
       if (eventVisible(reader, event, options)) out.push(event);
     }
     return out;

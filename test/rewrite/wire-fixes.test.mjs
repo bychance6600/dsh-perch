@@ -98,7 +98,10 @@ test('新写入口：印象/关系/承诺问题/里程碑/矛盾都能被对应�
   assert.equal(ques.ok, true);
   const mile = await call({ kind: 'milestone', text: '今天我第一次写下里程碑' }, 'k-mile');
   assert.equal(mile.ok, true);
-  const contra = await call({ kind: 'judgment', text: '其实她后来不喜欢咖啡了', contradicts: true, refs: ['ev-base'] }, 'k-contra');
+  // A4：contradicts=true 至少一条 refs 指向 judgment（旧行为允许指 utterance，已按规格收紧）。
+  const jCoffee = await call({ kind: 'judgment', text: '我喜欢咖啡', stance: 'hold' }, 'k-jcoffee');
+  assert.equal(jCoffee.ok, true, JSON.stringify(jCoffee));
+  const contra = await call({ kind: 'judgment', text: '其实她后来不喜欢咖啡了', contradicts: true, refs: [jCoffee.eventId] }, 'k-contra');
   assert.equal(contra.ok, true, JSON.stringify(contra));
 
   const events = readEvents(file);
@@ -116,7 +119,7 @@ test('新写入口：印象/关系/承诺问题/里程碑/矛盾都能被对应�
   assert.equal(open.promises.some((x) => x.id === prom.eventId), true);
   assert.equal(open.questions.some((x) => x.id === ques.eventId), true);
   assert.equal(selfPage(events).milestones.some((x) => x.id === mile.eventId), true);
-  assert.equal(graphStatus(events).contradictions.some((x) => x.a === 'ev-base' && x.b === contra.eventId), true);
+  assert.equal(graphStatus(events).contradictions.some((x) => x.a === jCoffee.eventId && x.b === contra.eventId), true);
 
   const closedP = await call({ kind: 'promise-fulfilled', text: '兑现了', refs: [prom.eventId] }, 'k-prom-close');
   const closedQ = await call({ kind: 'question-dropped', text: '不再追问', refs: [ques.eventId] }, 'k-ques-close');

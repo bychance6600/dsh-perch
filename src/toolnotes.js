@@ -115,13 +115,27 @@ function wrap(args, keys, deps, body) {
   }
 }
 
+/** B3：growth-review-offer 只是系统提醒状态，不得进入她的召回/引用/记忆面（含 allowedScopes 分支）。 */
+function withoutOfferEvents(events) {
+  try {
+    if (!Array.isArray(events)) return [];
+    const out = [];
+    for (let i = 0; i < events.length; i += 1) {
+      const e = events[i];
+      if (e !== null && typeof e === 'object' && e.type === 'growth-review-offer') continue;
+      out.push(e);
+    }
+    return out;
+  } catch { return []; }
+}
 /** 可见事件：deps.allowedScopes 是数组 → 按对话受众 scope 白名单（core-194），并叠加 reader 身份：
  * 'owner' scope 只属于 owner reader（authority.defaultScopesFor：guest 默认只见 public），非 owner 一律剔掉 owner scope；
  * 否则旧 reader+grants 规则（now 传 null，与 visibility 口径一致）。 */
 function visibleEventsFor(d, events) {
-  if (!Array.isArray(d.allowedScopes)) return filterVisible(d.reader, events, { grants: d.grants, now: null });
+  // B3：growth-review-offer 只是系统提醒状态，不得进入她的召回/引用/记忆面（含 allowedScopes 分支）。
+  if (!Array.isArray(d.allowedScopes)) return withoutOfferEvents(filterVisible(d.reader, events, { grants: d.grants, now: null }));
   const scopes = d.reader.viewer === 'owner' ? d.allowedScopes : d.allowedScopes.filter((s) => s !== 'owner');
-  return filterAccessible(events, scopes);
+  return withoutOfferEvents(filterAccessible(events, scopes));
 }
 /** 读账本并计算可见事件。 */
 function contextOf(d) {
@@ -162,7 +176,7 @@ function checkRefs(ctx, ids, revise = false, replay = false) {
   for (const id of ids) {
     const e = byId.get(id);
     if (e === undefined || gone.has(id) || e.type === 'deleted' || e.type === 'derived'
-      || e.type === 'derived-invalidated' || isDiary(e)) return false;
+      || e.type === 'derived-invalidated' || e.type === 'growth-review-offer' || isDiary(e)) return false;
     const tags = Array.isArray(e.tags) ? e.tags : [];
     if (revise) {
       const self = e.type === 'think' && tags.includes('self-statement');
@@ -236,6 +250,7 @@ export function perchRemember(args, deps) {
       if (a.evidence_refs !== undefined && !isStrArr(a.evidence_refs)) return bad();
       if (a.counterevidence_refs !== undefined && !isStrArr(a.counterevidence_refs)) return bad();
       evRefs = uniq(a.evidence_refs ?? []); ceRefs = uniq(a.counterevidence_refs ?? []);
+      if (evRefs.length > 20 || ceRefs.length > 20) return bad();
       if (evRefs.some((x) => ceRefs.includes(x))) return bad();
     } else if (kind === 'self') {
       if (a.unsure !== undefined && typeof a.unsure !== 'boolean') return bad();
@@ -272,6 +287,17 @@ export function perchRemember(args, deps) {
     }
     if (!checkRefs(ctx, refs, kind === 'revise') || !checkRefs(ctx, [...(evRefs ?? []), ...(ceRefs ?? [])])) {
       return fail('bad-refs', REF_MSG);
+    }
+    // A4：成长 kind 的 refs 目标类型校验；contradicts=true 至少一条指向 judgment。其它合法 refs 仍可作上下文，不参与轨迹连线。
+    if (GROWTH_KINDS.includes(kind) || (kind === 'judgment' && a.contradicts === true)) {
+      const typeById = new Map();
+      for (const e of ctx.visible) if (isObj(e) && typeof e.id === 'string' && !typeById.has(e.id)) typeById.set(e.id, e.type);
+      const typeOf = (id) => typeById.get(id) ?? null;
+      const hasJudgment = refs.some((id) => typeOf(id) === 'judgment');
+      const okType = kind === 'outcome-observed'
+        ? (hasJudgment || refs.some((id) => typeOf(id) === 'action-observed'))
+        : hasJudgment;
+      if (!okType) return fail('bad-refs', REF_MSG);
     }
     if (NAME_RESPONSE_KINDS.includes(kind)) {
       const evidence = nameEvidenceIds(ctx.visible);

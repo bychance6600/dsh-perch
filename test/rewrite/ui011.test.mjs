@@ -396,3 +396,19 @@ test('工具授权清单：候选分页搜索 + 手动加入 + 保存只提交�
   const post = mf.calls.filter((c) => c.url === '/perch/api/settings' && c.method === 'POST').pop();
   assert.deepEqual(post.body, { 'other.extraTools': ['plugin_tool_11', 'my_manual_tool'] });
 });
+
+test('B5 今日复盘成本只读行：显示今日已用与预算余额，并与 offer 对账字段一致；关闭时显示已关闭', async () => {
+  const rc = { ok: true, today: '2026-12-26', cards: 1, candidates: 2, chars: 329, tokens: 210, lastOfferTs: '2026-12-26T09:00:00Z', mode: 'day', maxChars: 600, dailyLimit: 2, budgetChars: 1200, remainingCards: 1, remainingChars: 871, remainingCardChars: 271 };
+  const mf = mkFetch({ '/perch/api/settings': () => J({ ok: true, schema: SCHEMA, settings: SETTINGS, hasAccessToken: true, reviewCost: rc }) });
+  const B = boot(mf.fetchImpl); const el = await B.enterSettings();
+  const row = find(el, (e) => e.props && e.props.className === 'lt-row perch-set-ro' && text(e).includes('今日复盘成本'));
+  assert.ok(row, 'day 组有今日复盘成本只读行');
+  const t = text(row);
+  for (const part of ['已用 329 字', '估算 210 token', '1 张卡 / 2 条候选', '预算 600 字', '今日剩余 1 张卡 / 871 字', '单卡还可写 271 字']) assert.ok(t.includes(part), '成本行缺：' + part + ' :: ' + t);
+  assert.equal(cls(row, 'perch-set-ro').length, 1, '只读样式');
+  // 关闭态：显示已关闭 · 已用 0。
+  const mf2 = mkFetch({ '/perch/api/settings': () => J({ ok: true, schema: SCHEMA, settings: SETTINGS, hasAccessToken: true, reviewCost: { ...rc, mode: 'off', cards: 0, candidates: 0, chars: 0, tokens: 0 } }) });
+  const el2 = await boot(mf2.fetchImpl).enterSettings();
+  const row2 = find(el2, (e) => e.props && e.props.className === 'lt-row perch-set-ro' && text(e).includes('今日复盘成本'));
+  assert.ok(row2 && text(row2).includes('已关闭 · 已用 0'), '关闭时显示关闭 / 已用 0');
+});

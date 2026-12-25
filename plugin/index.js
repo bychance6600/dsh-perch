@@ -18,6 +18,8 @@ import { advanceOutgoing, audienceKeyOf, isCrossAudienceExempt, outboundPoolOf, 
 import { perchRead, perchWatch, perchHear } from '../src/toolread.js';
 import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
+import { writeGrowthReviewOffer } from '../src/capture.js';
+import { growthReviewStats } from '../src/growthreview.js';
 import { dshMessageOf, recordDshMessage } from '../src/dshcapture.js';
 import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
@@ -343,7 +345,12 @@ export function registerAffectPrompt(ctx, config = {}) {
  *  wire/7a 起并注册 L2_WIRE_SECTIONS（l2wirepresent.js）——perch:will（order 126）、perch:hazards、perch:hot、perch:impressions（order 129）。
  *  只在配置了账本时提供；只对她的会话（isPerchSessionContext）；先 readerForRequest 取可信 reader 再 filterVisible（与 perch:affect 同口径）；
  *  账本读法沿用 affectEventsOf 的尾巴判鲜缓存；任何失败回 ''；不改账本、不触模型、不新增路由/工具/事件。 */
-export function presentL2RestPrompt(sectionId, config = {}) {
+/** B-AC8：DSH 一步里动态 context text 会求值两次——assemble 阶段 context 带 toolStep，refresh/准入阶段不带。
+ *  以 context 是否自有 toolStep 区分这两个阶段（坏 context → 非 assemble，保持旧语义）。永不抛。 */
+function contextIsAssemble(context) {
+  try { return context !== null && typeof context === 'object' && Object.prototype.hasOwnProperty.call(context, 'toolStep'); } catch { return false; }
+}
+export function presentL2RestPrompt(sectionId, config = {}, context = undefined) {
   try {
     const c = plainObj(config) ? config : {};
     if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return '';
@@ -353,10 +360,35 @@ export function presentL2RestPrompt(sectionId, config = {}) {
     if (!acc || !acc.reader) return '';
     const events = l2EventsOf(c.ledgerFile);
     if (!Array.isArray(events)) return '';
-    const visible = filterVisible(acc.reader, events, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now() });
+    // B3 offer 隔离：只有 review scheduler（growth-nudge）与要看 offer 轮转/协调的 growth 轨迹读 offer 状态；
+    // 其它只读内容节一律拿不到 growth-review-offer（filterVisible 默认剔除）。
+    const includeOffers = spec.id === 'growth' || spec.id === 'growth-nudge';
+    const visible = filterVisible(acc.reader, events, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now(), includeOffers });
     if (!Array.isArray(visible)) return '';
-    const text = spec.present(visible, { now: Date.now() });
-    return typeof text === 'string' ? text : '';
+    const cur = currentSettingsOf(c);
+    const settings = cur && cur.ok === true ? cur.settings : undefined;
+    const timeZone = typeof c.timeZone === 'string' && c.timeZone !== '' ? c.timeZone : undefined;
+    const result = spec.present(visible, { now: Date.now(), settings, timeZone });
+    if (typeof result === 'string') return result;
+    // B3：growth-nudge 复盘卡返回 { text, offers }；offer 只由 review scheduler 经这里写（幂等 appendUnique）。
+    // B-AC8：assemble（context 带 toolStep）只算文本、不写 offer；refresh/准入（不带 toolStep）用同一 scheduleReview
+    // 结果再算一次（此时 ledger 仍无本步 offer → 同一张卡），文本定稿后再写 offer。无 context 的直接调用保持旧语义（写）。
+    if (result && typeof result === 'object' && Array.isArray(result.offers)) {
+      const text = typeof result.text === 'string' ? result.text : '';
+      const assemblePhase = spec.id === 'growth-nudge' && contextIsAssemble(context);
+      if (assemblePhase) return text;
+      for (const offer of result.offers) {
+        if (!offer || typeof offer.key !== 'string' || offer.key === '') continue;
+        try {
+          writeGrowthReviewOffer({
+            file: c.ledgerFile, key: offer.key, refs: Array.isArray(offer.refs) ? offer.refs : [],
+            body: typeof offer.body === 'string' ? offer.body : '', cardId: offer.cardId, day: offer.day,
+          });
+        } catch { /* 写 offer 失败不影响返回文本 */ }
+      }
+      return text;
+    }
+    return '';
   } catch { return ''; }
 }
 /** 无账本配置 → 不注册（既有 context 数量/断言不变）；宿主无 systemPrompt.context → 返回 null。返回合并 disposer。 */
@@ -372,7 +404,7 @@ export function registerL2RestPrompt(ctx, config = {}) {
       try {
         const off = sp.context({
           name: spec.name, order: spec.order, interpolate: false,
-          text: (context) => (isPerchSessionContext(context, config) ? presentL2RestPrompt(spec.id, config) : ''),
+          text: (context) => (isPerchSessionContext(context, config) ? presentL2RestPrompt(spec.id, config, context) : ''),
         });
         if (typeof off === 'function') offs.push(off);
       } catch { /* 单节注册失败不挡其它节与挂载 */ }
@@ -2002,6 +2034,7 @@ function currentSettingsOf(config, secretKey) {
 function settingsHandler(config, hooks = {}) {
   return async function handler(req, res, peer) {
     try {
+      const c = plainObj(config) ? config : {};
       const acc = readerForRequest(peer, config);
       if (!acc) { sendJson(res, 401, { ok: false, reason: 'unauthenticated' }); return; }
       if (!acc.reader || acc.reader.viewer !== 'owner') { sendJson(res, 403, { ok: false, reason: 'forbidden' }); return; }
@@ -2013,7 +2046,14 @@ function settingsHandler(config, hooks = {}) {
         let toolCandidates = [];
         try { if (typeof hooks.listToolCandidates === 'function') toolCandidates = hooks.listToolCandidates(); } catch { toolCandidates = []; }
         if (!Array.isArray(toolCandidates)) toolCandidates = [];
-        sendJson(res, 200, { ok: true, schema: getSettingsSchema(), settings: cur.settings, hasAccessToken: cur.hasAccessToken === true, toolCandidates }); return;
+        // B5：今日复盘成本（只读对账，来自 offer 事件；不回显用户内容）。
+        let reviewCost = null;
+        try {
+          reviewCost = growthReviewStats(ledgerEvents(c, false), {
+            nowMs: Date.now(), timeZone: typeof config.timeZone === 'string' && config.timeZone !== '' ? config.timeZone : undefined, settings: cur.settings,
+          });
+        } catch { reviewCost = null; }
+        sendJson(res, 200, { ok: true, schema: getSettingsSchema(), settings: cur.settings, hasAccessToken: cur.hasAccessToken === true, toolCandidates, reviewCost }); return;
       }
       if (method === 'POST') {
         const b = await readJsonBody(req);

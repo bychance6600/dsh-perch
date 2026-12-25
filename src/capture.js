@@ -293,8 +293,14 @@ export function writeNote(args = {}) {
           kindTags.push('contradicts');
         }
       }
-      if (evidence_refs !== undefined) evRefs = dedupeStrings('writeNote', 'evidence_refs', evidence_refs);
-      if (counterevidence_refs !== undefined) ceRefs = dedupeStrings('writeNote', 'counterevidence_refs', counterevidence_refs);
+      if (evidence_refs !== undefined) {
+        evRefs = dedupeStrings('writeNote', 'evidence_refs', evidence_refs);
+        if (evRefs.length > MAX_REFS) fail('E_BAD_ARGUMENT', `writeNote：evidence_refs 去重后不能超过 ${MAX_REFS} 个`, { context: { field: 'evidence_refs' } });
+      }
+      if (counterevidence_refs !== undefined) {
+        ceRefs = dedupeStrings('writeNote', 'counterevidence_refs', counterevidence_refs);
+        if (ceRefs.length > MAX_REFS) fail('E_BAD_ARGUMENT', `writeNote：counterevidence_refs 去重后不能超过 ${MAX_REFS} 个`, { context: { field: 'counterevidence_refs' } });
+      }
       if (evRefs.some((item) => ceRefs.includes(item))) fail('E_BAD_ARGUMENT', 'writeNote：同一个 id 不能同时放进 evidence_refs 和 counterevidence_refs', { context: { field: 'evidence_refs' } });
     } else if (kind === 'self' || kind === 'revise') {
       if (finalRefs.length === 0) fail('E_BAD_ARGUMENT', `writeNote：${kind} 的 refs 必填非空`, { context: { field: 'refs' } });
@@ -356,6 +362,7 @@ export function writeNote(args = {}) {
       ts, recorded_at: recorded, body: snap.body, refs: finalRefs, tags: finalTags, fidelity: 'original',
       source: { kind: 'her', person_id: sourcePersonId }, audience: snap.audience, taint: computed.taint,
       taint_refs: unionRefs(computed.taint_refs),
+      evidence_refs: evRefs, counterevidence_refs: ceRefs,
     });
   });
 }
@@ -395,6 +402,34 @@ export function writeWill(args = {}) {
       ts: time, recorded_at: time, body: made.event.text, refs: finalRefs, tags, fidelity: 'original',
       source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
       taint: computed.taint, taint_refs: computed.taint_refs,
+    });
+  });
+}
+
+/** 追加一条成长复盘提醒状态（B3）：growth-review-offer / think / 来源 system / audience owner。
+ *  只由 review scheduler 写，不是她的话、不是判断、不是证据；body 记渲染文本，refs 记候选目标。
+ *  id 确定性 `offer:<key>:<day>`（同一候选同一天只写一条，appendUnique 幂等）。 */
+export function writeGrowthReviewOffer(args = {}) {
+  return guarded('writeGrowthReviewOffer', () => {
+    const { file, key, refs = [], body, cardId, day, now = () => new Date(), ...extra } = args ?? {};
+    if (extra.source !== undefined) {
+      fail('E_BAD_ARGUMENT', 'writeGrowthReviewOffer：不接受调用方传 source（来源写死 system）', { context: { field: 'source' } });
+    }
+    if (typeof file !== 'string' || file === '') fail('E_BAD_ARGUMENT', 'writeGrowthReviewOffer：file 必须是账本文件的路径', { context: { field: 'file' } });
+    if (typeof key !== 'string' || key.trim() === '') fail('E_BAD_ARGUMENT', 'writeGrowthReviewOffer：key 必须是非空字符串', { context: { field: 'key' } });
+    if (typeof body !== 'string' || body.trim() === '') fail('E_BAD_ARGUMENT', 'writeGrowthReviewOffer：body 必须是非空字符串', { context: { field: 'body' } });
+    if (!isStringArray(refs)) fail('E_BAD_ARGUMENT', 'writeGrowthReviewOffer：refs 必须是字符串数组', { context: { field: 'refs' } });
+    const finalRefs = dedupeStrings('writeGrowthReviewOffer', 'refs', refs);
+    if (finalRefs.length > MAX_REFS) fail('E_BAD_ARGUMENT', `writeGrowthReviewOffer：refs 去重后不能超过 ${MAX_REFS} 个`, { context: { field: 'refs' } });
+    const time = nowIso('writeGrowthReviewOffer', now);
+    const dayStr = typeof day === 'string' && day.trim() !== '' ? day.trim() : time.slice(0, 10);
+    const tags = ['growth-review-offer', `growth-review-offer:${key.trim()}`];
+    if (typeof cardId === 'string' && cardId.trim() !== '') tags.push(`growth-review-card:${cardId.trim()}`);
+    checkTagVocab('writeGrowthReviewOffer', tags);
+    return openLedger({ file }).appendUnique({
+      id: `offer:${key.trim()}:${dayStr}`, turn_id: 'growth-review', type: 'growth-review-offer', action: 'think',
+      ts: time, recorded_at: time, body, refs: finalRefs, tags, fidelity: 'original',
+      source: { kind: 'system', person_id: null }, audience: { kind: 'owner', id: null },
     });
   });
 }
