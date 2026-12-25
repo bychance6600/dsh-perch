@@ -83,6 +83,18 @@ const clip = (text, max = LINE_MAX) => {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 
+/** 感知事件（host-see/look/notice/notice:*）：她读文件、搜网页、看视频的感知记录，不是「我知道的事」或别人说的话。 */
+const isPerceptionEvent = (event) => {
+  try {
+    const tags = event && event.tags;
+    if (!Array.isArray(tags)) return false;
+    return tags.some((t) => t === 'host-see' || t === 'look' || t === 'notice' || (typeof t === 'string' && t.startsWith('notice:')));
+  } catch { return false; }
+};
+const tagsOf = (event) => {
+  try { return event && Array.isArray(event.tags) ? event.tags : []; } catch { return []; }
+};
+
 /**
  * 引用一条事件的正文：一律经既有注入信封（他人/世界的指令降级为历史摘录、被取代加「已更正」）。
  * core-243 加固：不再回落 event.body。信封抛错 / 非成功 / 空正文 / 事件没有可用的数字 seq → 一律 ''（坏输入一律 ''），
@@ -115,7 +127,16 @@ const KNOWLEDGE_MAX_ITEMS = 5;
 export function presentKnowledge(visible) {
   try {
     if (!Array.isArray(visible)) return '';
-    const facts = activeKnowledge(visible);
+    const clean = visible.filter((event) => !isPerceptionEvent(event));
+    const hasTaggedKnowledge = clean.some((event) => tagsOf(event).includes('knowledge'));
+    // 账本里有明确登记的知识（如世界书条目）时，只从这些知识条目里挑，不让日常聊天、刷到的视频和工具输出把名额挤满。
+    const pool = hasTaggedKnowledge
+      ? clean.filter((event) => {
+        const tags = tagsOf(event);
+        return tags.includes('knowledge') || tags.includes('superseded');
+      })
+      : clean;
+    const facts = activeKnowledge(pool);
     if (!Array.isArray(facts) || facts.length === 0) return '';
     const byId = firstBySeq(visible);
     const lines = [];
@@ -147,6 +168,7 @@ export function presentClaims(visible) {
     for (let i = visible.length - 1; i >= 0 && lines.length < CLAIMS_MAX_ITEMS; i -= 1) {
       const event = visible[i];
       if (!isPlainObject(event) || typeof event.body !== 'string' || event.body.trim() === '') continue;
+      if (isPerceptionEvent(event)) continue;
       const kindOfSource = event.source && typeof event.source === 'object' ? event.source.kind : undefined;
       if (!['owner', 'other', 'world', 'system'].includes(kindOfSource)) continue;
       const { kind } = classifyClaim(event.body);
@@ -160,7 +182,8 @@ export function presentClaims(visible) {
   } catch { return ''; }
 }
 
-const MATERIAL_MAX_ITEMS = 6;
+const MATERIAL_MAX_CORE = 6;
+const MATERIAL_MAX_OTHER = 2;
 const MATERIAL_STATUS_LABEL = Object.freeze({
   pending: '还没定',
   adopted: '采纳了',
@@ -168,24 +191,43 @@ const MATERIAL_STATUS_LABEL = Object.freeze({
   rejected: '没接受',
   withdrawn: '收回了',
 });
+const CORE_MATERIAL_STATUS = new Set(['adopted', 'held-with-doubt']);
 
-/** material（词表适配后）→ 「我对别人话的判断」：只列合规的 her judgment（带 refs + 恰一个合法 stance）。 */
+/**
+ * material（词表适配后）→ 「我对别人话的判断」：只列合规的 her judgment（带 refs + 恰一个合法 stance）。
+ * 先保认下/存疑的立场（最多 6 条最新），再补没接受/收回（最多 2 条），避免日常否掉的碎话把核心价值挤掉。
+ */
 export function presentMaterial(visible) {
   try {
     if (!Array.isArray(visible)) return '';
-    const lines = [];
-    for (let i = visible.length - 1; i >= 0 && lines.length < MATERIAL_MAX_ITEMS; i -= 1) {
+    const coreNew = [];
+    const coreLegacy = [];
+    const other = [];
+    for (let i = visible.length - 1; i >= 0; i -= 1) {
+      if (coreNew.length >= MATERIAL_MAX_CORE && other.length >= MATERIAL_MAX_OTHER) break;
       const event = visible[i];
       if (!isPlainObject(event) || event.type !== 'judgment') continue;
       if (!(event.source && typeof event.source === 'object' && event.source.kind === 'her')) continue;
       const adapted = adaptStanceEvent(event);
       const status = materialStatus(adapted);
       if (status === null) continue;
-      if (judgmentProblems(adapted).length > 0) continue;
+      // 她自己认下的价值判断常常不引用某条来源（refs 为空）；这类也是她的立场，不能因缺 refs 就静默丢掉。
+      // 其余不合规（model-judgment 缺版本等）仍按 judgmentProblems 跳过。
+      if (judgmentProblems(adapted).some((why) => why !== 'judgment 缺输入 refs')) continue;
+      const isCore = CORE_MATERIAL_STATUS.has(status);
+      const isLegacyReview = Array.isArray(event.tags) && event.tags.some((t) => typeof t === 'string' && t.startsWith('legacy-review'));
+      if (isCore) {
+        if (coreNew.length + coreLegacy.length >= MATERIAL_MAX_CORE) continue;
+      } else if (other.length >= MATERIAL_MAX_OTHER) continue;
       const text = quoteOf(visible, event);
       if (text === '') continue;
-      lines.push(`- 「${clip(text)}」（${dateOf(event.ts)}；${MATERIAL_STATUS_LABEL[status]}）`);
+      const line = `- 「${clip(text)}」（${dateOf(event.ts)}；${MATERIAL_STATUS_LABEL[status]}）`;
+      if (!isCore) other.push(line);
+      else if (isLegacyReview) coreLegacy.push(line);
+      else coreNew.push(line);
     }
+    const core = [...coreNew, ...coreLegacy].slice(0, MATERIAL_MAX_CORE);
+    const lines = [...core, ...other];
     if (lines.length === 0) return '';
     return ['## 我对别人话的判断', ...lines].join('\n');
   } catch { return ''; }
@@ -299,6 +341,8 @@ export function presentRelation(visible) {
       }
     }
     if (lines.length === 0) return '';
+    const openItemsCount = ['promises', 'questions'].reduce((sum, key) => sum + (Array.isArray(audit[key]) ? audit[key].length : 0), 0);
+    if (openItemsCount > 0) lines.push('- 还挂着的事想收尾，用 perch_remember 的 promise-fulfilled / promise-dropped / question-answered / question-dropped，refs 填上面的编号。');
     return ['## 关系里的三样和手上的东西', ...lines].join('\n');
   } catch { return ''; }
 }

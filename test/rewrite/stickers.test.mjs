@@ -130,17 +130,15 @@ test('captionSticker：≤200 码点、超长 too-long、空串清除、not-foun
   assert.deepEqual(S.captionSticker(lib, s.id, 7), { ok: false, why: 'bad-input' });
   assert.deepEqual(S.captionSticker(null, s.id, 'x'), { ok: false, why: 'bad-input' });
 });
-test('可见范围：private→person 仅同私聊、group 仅同群、owner 全场；坏输入 false', () => {
+test('发送不按可见范围限制：任意合法目标都可发；坏目标/坏条目仍 false', () => {
   const priv = mk('p', T, { scope: 'private:10001' });
   const grp = mk('g', T, { scope: 'group:42' });
   const own = mk('o', T);
   assert.equal(priv.visibility, 'person:10001'); assert.equal(grp.visibility, 'group:42'); assert.equal(own.visibility, 'owner');
-  assert.equal(S.stickerUsable(priv, 'private:10001'), true);
-  for (const t of ['group:42', 'private:10002', 'owner', '', null]) assert.equal(S.stickerUsable(priv, t), false);
-  assert.equal(S.stickerUsable(grp, 'group:42'), true);
-  for (const t of ['group:43', 'private:42', 'owner']) assert.equal(S.stickerUsable(grp, t), false);
-  for (const t of ['group:42', 'private:10001', 'private:2', 'group:9']) assert.equal(S.stickerUsable(own, t), true);
+  for (const s of [priv, grp, own]) for (const t of ['group:42', 'group:9', 'private:10001', 'private:10002', 'owner']) assert.equal(S.stickerUsable(s, t), true);
+  for (const t of ['', null, undefined, 'public', 'g:1', 'private:', 'private:  ', 7]) assert.equal(S.stickerUsable(priv, t), false);
   for (const bad of [null, {}, { visibility: 'person:' }, { visibility: 'nope' }, rev()]) assert.equal(S.stickerUsable(bad, 'group:1'), false);
+  assert.equal(S.stickerUsable({ ...own, id: '' }, 'group:42'), false);
   assert.equal(S.stickerUsable(own, null), false);
   assert.deepEqual(S.stickerSource(priv), { scope: 'private:10001', channel: null, visibility: 'person:10001' });
   assert.equal(S.stickerSource(null), null);
@@ -151,10 +149,11 @@ test('pickSticker：只挑 usable、挑不到 null、query 不分大小写、最
   const c = { ...mk('c', T, { scope: 'group:43' }), caption: 'happy' };
   const d = { ...mk('d', T), caption: 'HI', label: 'dog' };
   const lib = [a, b, c, d];
-  assert.deepEqual(S.pickSticker(lib, { targetScope: 'group:42' }), { ok: true, sticker: { id: b.id, caption: '睡觉', visibility: 'group:42' } });
-  const used = S.useSticker(lib, b.id, T + 5).library;
-  assert.equal(S.pickSticker(used, { targetScope: 'group:42' }).sticker.id, d.id);
-  assert.deepEqual(S.pickSticker([a], { targetScope: 'group:42' }), { ok: true, sticker: null });
+  assert.deepEqual(S.pickSticker(lib, { targetScope: 'group:42' }), { ok: true, sticker: { id: a.id, caption: '猫猫', visibility: 'person:1' } });
+  const used = S.useSticker(lib, a.id, T + 5).library;
+  assert.equal(S.pickSticker(used, { targetScope: 'group:42' }).sticker.id, b.id);
+  assert.equal(S.pickSticker([b], { targetScope: 'private:10001' }).sticker.id, b.id);
+  assert.deepEqual(S.pickSticker([], { targetScope: 'group:42' }), { ok: true, sticker: null });
   const lib2 = [{ ...a, lastUsedAt: T - 3 }, { ...d, caption: 'Happy', label: 'x', lastUsedAt: T - 2 }];
   assert.equal(S.pickSticker(lib2, { targetScope: 'private:1' }).sticker.id, a.id);
   assert.equal(S.pickSticker(lib2, { targetScope: 'private:1', query: 'CAT' }).sticker.id, a.id);

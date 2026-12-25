@@ -22,6 +22,15 @@ export const STORYBOARD_MAX_CELLS = FRAME_BUDGET.storyboardCells;
 export const STORYBOARD_MIN_GAP_SEC = 5;
 export const STORYBOARD_CONCURRENCY = 3;
 
+/** 粗看默认格数：按时长分档，不再固定抽满 12 格（短视频 4 格，长视频最多 8 格；细看由她指定 from/to 再看）。 */
+export function coarseFrameCount(durationSec) {
+  if (typeof durationSec !== 'number' || !Number.isFinite(durationSec) || durationSec <= 0) return 1;
+  if (durationSec <= 20) return 4;
+  if (durationSec <= 90) return 5;
+  if (durationSec <= 300) return 6;
+  return 8;
+}
+
 const fail = (why, message) => ({ ok: false, why, message });
 
 /** 格数 → 网格（行优先）：1→1x1，2→2x1，3–4→2x2，5–6→3x2，7–9→3x3，10–12→4x3。坏入参 null。永不抛。 */
@@ -142,7 +151,8 @@ function removeDir(dir) { try { fs.rmSync(dir, { recursive: true, force: true })
 
 /**
  * 通用「看画面」：视频输入 → 故事板 JPG（每格烧格号+时间码）。
- * opts: {input, durationSec, frames?, minGapSec?, ffmpegPath, inputHeaders?, tmpDir?, fontFile?, runImpl?, perFrameTimeoutMs?}
+ * opts: {input, durationSec, frames?, minGapSec?, ffmpegPath, inputHeaders?, tmpDir?, fontFile?, runImpl?, perFrameTimeoutMs?, startSec?, endSec?}
+ * 可选 startSec/endSec（秒）：只抽这一段（细看回看用），时间码仍标整条视频里的真实时间；帧数缺省按粗看分档。
  * 返回 {ok:true, image:{bytes,mediaType:'image/jpeg',width,height,name}, cells:[{cell,frameNo,t,timecode,missing?}], grid:{cols,rows}, durationSec, missingCells}
  * 或 {ok:false, why:'bad-args'|'no-ffmpeg'|'no-frames'|'extract-failed'|'tile-failed', message}。永不抛。
  */
@@ -156,15 +166,24 @@ export async function buildStoryboard(opts = {}) {
     if (ffmpegPath === '') return fail('no-ffmpeg', '缺 ffmpeg，抽不了画面');
     const durationSec = typeof o.durationSec === 'number' && Number.isFinite(o.durationSec) && o.durationSec > 0 ? o.durationSec : 0;
     if (!(durationSec > 0)) return fail('no-frames', '不知道视频时长，抽不了画面');
-    const rawFrames = Number.isInteger(o.frames) && o.frames >= 1 ? Math.min(o.frames, STORYBOARD_MAX_CELLS) : STORYBOARD_MAX_CELLS;
-    const gap = typeof o.minGapSec === 'number' && Number.isFinite(o.minGapSec) && o.minGapSec >= 0
+    const rawFrames = Number.isInteger(o.frames) && o.frames >= 1 ? Math.min(o.frames, STORYBOARD_MAX_CELLS) : coarseFrameCount(durationSec);
+    // 可选时间段 [startSec, endSec]：只抽这段，时间点仍按整条视频算，方便她拿时间码再回看。
+    let startSec = 0;
+    let endSec = durationSec;
+    if (typeof o.startSec === 'number' && Number.isFinite(o.startSec) && typeof o.endSec === 'number' && Number.isFinite(o.endSec)) {
+      const s0 = Math.max(0, Math.min(durationSec, o.startSec));
+      const e0 = Math.max(0, Math.min(durationSec, o.endSec));
+      if (e0 > s0) { startSec = s0; endSec = e0; }
+    }
+    const spanSec = endSec - startSec;
+    const gapSec = typeof o.minGapSec === 'number' && Number.isFinite(o.minGapSec) && o.minGapSec >= 0
       ? o.minGapSec
-      : Math.min(STORYBOARD_MIN_GAP_SEC, Math.max(1, durationSec / rawFrames));
-    const slots = framesFor({ durationSec, maxFrames: rawFrames, minGapSec: gap });
+      : Math.min(STORYBOARD_MIN_GAP_SEC, Math.max(1, spanSec / rawFrames));
+    const slots = framesFor({ durationSec: spanSec, maxFrames: rawFrames, minGapSec: gapSec });
     if (!slots.length) return fail('no-frames', '时长太短，抽不了画面');
     // 每段取中点：短片也不会正好落在 0 秒黑场或片尾；时间码按实际采样秒向下取整。
     const n = slots.length;
-    const times = Array.from({ length: n }, (_, i) => Math.round(Math.min(durationSec - 0.01, ((i + 0.5) * durationSec) / n) * 1000) / 1000);
+    const times = Array.from({ length: n }, (_, i) => Math.round(Math.min(endSec - 0.01, startSec + ((i + 0.5) * spanSec) / n) * 1000) / 1000);
     const sb = storyboardPlan(times.map((t, i) => ({ frameNo: i + 1, t })), { cellsMax: rawFrames });
     if (!sb || sb.ok !== true || !Array.isArray(sb.cells) || sb.cells.length === 0) return fail('no-frames', '抽帧计划是空的');
     const planned = sb.cells;

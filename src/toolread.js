@@ -3,6 +3,8 @@
  * pullguard 前置、workspace 边界与 see 入账；拉取/解码/ASR/读盘走 deps 注入；永不抛，失败 { ok:false, why, message }。
  */
 import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { isPerchError } from './errors.js';
 import { checkPullUrl, pullVerdict } from './pullguard.js';
 import { textReading, TEXT_LIMIT_CHARS } from './textperceive.js';
@@ -21,6 +23,7 @@ export const WATCH_FRAMES_MAX = FRAME_BUDGET.storyboardCells;
 export const WATCH_MINUTES_DEFAULT = 10;
 export const WATCH_MINUTES_MAX = 30;
 export const WATCH_ASR_CUT_MIN = 10;
+export const WATCH_SEGMENT_FRAMES_DEFAULT = 8;
 export const HEAR_MINUTES_MAX = 10;
 export const HEAR_BYTES_MAX = 25 * 1024 * 1024;
 export const HEAR_VOICEPRINT_STATES = VOICEPRINT_STATES;
@@ -37,6 +40,20 @@ const denied = (message = '现在不能这么做') => err('denied', message);
 const capOff = () => err('capability-off', '这个能力现在关着');
 const isStr = (v) => typeof v === 'string' && v !== '';
 const intIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+/** 时间参数：秒数（数字或数字字符串）或 mm:ss / hh:mm:ss；坏值 → null。 */
+const timeSecOf = (v) => {
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? v : null;
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  if (s === '') return null;
+  if (/^\d+(?:\.\d+)?$/.test(s)) { const n = Number(s); return Number.isFinite(n) && n >= 0 ? n : null; }
+  const parts = s.split(':');
+  if (parts.length < 2 || parts.length > 3) return null;
+  const nums = parts.map((x) => (/^\d+(?:\.\d+)?$/.test(x) ? Number(x) : NaN));
+  if (nums.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  if (nums.slice(1).some((n) => n >= 60)) return null;
+  return parts.length === 2 ? nums[0] * 60 + nums[1] : nums[0] * 3600 + nums[1] * 60 + nums[2];
+};
 const errOf = (e) => { try { return isPerchError(e) && e.code === 'E_BAD_ARGUMENT' ? bad(e.message) : internal(); } catch { return internal(); } };
 const cleanAudience = (a) => {
   try {
@@ -153,33 +170,80 @@ export async function perchRead(args, deps) {
   } catch (e) { return errOf(e); }
 }
 
-/** perch_watch：url 必填；frames 1..12（故事板最多格数）、max_minutes 1..30；ASR 字幕截 10 分钟；透传图片附件引用；写 see（untrusted）。 */
+/** perch_watch：url 或 path 给一个（本地视频/本机文件 file:// 也认）；frames 1..12（故事板最多格数）、max_minutes 1..30；ASR 字幕截 10 分钟；透传图片附件引用；写 see（url untrusted / path 干净）。 */
 export async function perchWatch(args, deps) {
   try {
-    const a = readArgs(args, ['url', 'frames', 'max_minutes', 'transcript_only']);
+    const a = readArgs(args, ['url', 'path', 'from', 'to', 'frames', 'max_minutes', 'transcript_only']);
     if (!a) return bad();
     const d = readDeps(deps);
     if (!d) return internal();
-    // 世界总闸关闭（world settings）：看视频一律拒绝，不拉流、不抽帧、不写 see。
-    if (d.worldEnabled === false) return denied('现在不上网');
-    if (!isStr(a.url)) return bad('watch 要给 url');
-    const frames = a.frames === undefined ? WATCH_FRAMES_MAX : a.frames;
-    if (!intIn(frames, 1, WATCH_FRAMES_MAX)) return bad('frames 必须是 1–12 的整数');
+    const hasUrl = a.url !== undefined && a.url !== null;
+    const hasPath = a.path !== undefined && a.path !== null;
+    if (hasUrl === hasPath) return bad('watch 要给 url 或 path（二选一）');
+    let localPath = null;
+    let urlToPull = null;
+    if (hasUrl) {
+      if (!isStr(a.url)) return bad('url 必须是非空字符串');
+      // file:// 地址按本地视频处理（她试过 file:// 被当坏 URL 拒掉）。
+      let fileUrlPath = null;
+      if (/^file:\/\//i.test(a.url)) { try { fileUrlPath = fileURLToPath(a.url); } catch { return err('bad-url', '这个地址看不了'); } }
+      if (fileUrlPath !== null) localPath = fileUrlPath;
+      else if (/^[a-zA-Z]:[\\/]/.test(a.url) || /^\\\\/.test(a.url)) localPath = a.url; // 直接把本机路径塞进 url 也认
+      else urlToPull = a.url;
+    } else {
+      if (!isStr(a.path)) return bad('path 必须是非空字符串');
+      localPath = absOf(d, a.path);
+    }
+    const hasFrom = a.from !== undefined && a.from !== null;
+    const hasTo = a.to !== undefined && a.to !== null;
+    if (hasFrom !== hasTo) return bad('from 和 to 要一起给');
+    let range = null;
+    if (hasFrom) {
+      const fromSec = timeSecOf(a.from), toSec = timeSecOf(a.to);
+      if (fromSec === null || toSec === null) return bad('from / to 要填秒数或 mm:ss');
+      if (!(toSec > fromSec)) return bad('to 要晚于 from');
+      range = { fromSec, toSec };
+    }
+    let frames;
+    if (a.frames !== undefined) {
+      if (!intIn(a.frames, 1, WATCH_FRAMES_MAX)) return bad('frames 必须是 1–12 的整数');
+      frames = a.frames;
+    } else if (range !== null) {
+      frames = WATCH_SEGMENT_FRAMES_DEFAULT;
+    }
     const minutes = a.max_minutes === undefined ? WATCH_MINUTES_DEFAULT : a.max_minutes;
     if (!intIn(minutes, 1, WATCH_MINUTES_MAX)) return bad('max_minutes 必须是 1–30 的整数');
     const transcriptOnly = a.transcript_only === undefined ? false : a.transcript_only;
     if (typeof transcriptOnly !== 'boolean') return bad('transcript_only 必须是布尔值');
-    if (!capOn(d, 'web')) return capOff();
-    if (!checkPullUrl(a.url).ok) return err('bad-url', '这个地址看不了');
-    const v = pullVerdict({ url: a.url, redirects: d.redirects ?? [], operation: 'video', budgetOk: d.budgetOk === true, authorized: d.authorized !== false });
-    if (!v.ok) return v.reason === 'not-authorized' || v.reason === 'no-budget' ? denied('现在不能看这个视频') : err('bad-url', '这个地址看不了');
+    if (transcriptOnly && range !== null) return bad('transcript_only 不能和 from / to 一起用');
+    let target;
+    if (localPath !== null) {
+      // 本地视频不算联网：受 files 能力管，不看“上网”总闸；桌面等绝对路径也允许读（和宿主 read_image/glob 同口径）。
+      if (!capOn(d, 'files')) return capOff();
+      if (!isStr(localPath)) return bad('path 必须是非空字符串');
+      let st;
+      try { st = fs.statSync(localPath); } catch { return err('unreadable', '这个视频文件读不出来'); }
+      if (!st || typeof st.isFile !== 'function' || !st.isFile()) return err('unreadable', '这个视频文件读不出来');
+      target = localPath;
+    } else {
+      // 世界总闸关闭（world settings）：看网上视频一律拒绝，不拉流、不抽帧、不写 see。
+      if (d.worldEnabled === false) return denied('现在不上网');
+      if (!capOn(d, 'web')) return capOff();
+      if (!checkPullUrl(urlToPull).ok) return err('bad-url', '这个地址看不了');
+      const v = pullVerdict({ url: urlToPull, redirects: d.redirects ?? [], operation: 'video', budgetOk: d.budgetOk === true, authorized: d.authorized !== false });
+      if (!v.ok) return v.reason === 'not-authorized' || v.reason === 'no-budget' ? denied('现在不能看这个视频') : err('bad-url', '这个地址看不了');
+      target = urlToPull;
+    }
     let res;
-    try { res = await d.pull(a.url, { operation: 'video', frames, maxMinutes: Math.min(minutes, WATCH_ASR_CUT_MIN), transcriptOnly }); } catch { return err('pull-failed', '没拉到'); }
+    const pullOpts = { operation: 'video', maxMinutes: Math.min(minutes, WATCH_ASR_CUT_MIN), transcriptOnly };
+    if (frames !== undefined) pullOpts.frames = frames;
+    if (range !== null) { pullOpts.fromSec = range.fromSec; pullOpts.toSec = range.toSec; }
+    try { res = await d.pull(target, pullOpts); } catch { return err('pull-failed', '没拉到'); }
     if (!res || typeof res !== 'object') return err('pull-failed', '没拉到');
     if (res.ok === false) return errFromResult(res, 'pull-failed', '没拉到');
     const c = plainText(res);
     if (c.err) return c.err;
-    const w = writeSee(d, c.text, WORLD, true);
+    const w = writeSee(d, c.text, WORLD, localPath === null);
     if (w.err) return w.err;
     const images = Array.isArray(res.images) ? res.images.filter((x) => x && typeof x === 'object') : [];
     const out = { ok: true, seenId: w.id, text: c.text, truncated: c.truncated, partial: res.partial === true };

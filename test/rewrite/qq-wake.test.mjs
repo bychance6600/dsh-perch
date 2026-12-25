@@ -9,7 +9,7 @@ import { inbound } from '../../src/qqadapter.js';
 import { readEvents } from '../../src/snapshot.js';
 import { openLedger } from '../../src/ledger.js';
 import { createRoomStore } from '../../src/roomtx.js';
-import { saveSticker } from '../../src/stickerstore.js';
+import { saveSticker, loadStickerLibrary } from '../../src/stickerstore.js';
 import { qqReplyTargetOf, buildQqWakeContent, createQqWaker } from '../../src/qqwake.js';
 import { WAKE_SOURCE_KIND } from '../../src/wakeruntime.js';
 
@@ -578,6 +578,59 @@ test('真实挂载接线（G03）：QQ 群回合里 perch_recall 只看见当前
     for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
   }
 });
+test('真实挂载接线：入站图片不自动入库；perch_sticker collect=true 收刚收到的 QQ 图片并命名', async (t) => {
+  FakeWS.inst = [];
+  const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-collect-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledgerFile = join(dir, 'ledger.jsonl');
+  await createRoomStore({ root: dir }).bind('perch-main', 'her-col-1', 1);
+  const followups = [], saved = [], listeners = { 'session/event': [] }, tools = [], disposers = [];
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+  const agent = { id: 'her-col-1', status: 'idle', options: { provider: 'p', model: 'm' }, followup: (m) => followups.push(m) };
+  const off = () => {};
+  const ctx = {
+    webServer: { register() { return off; } },
+    tools: { register(tool) { tools.push(tool); return off; }, guard() { return off; }, restrict() { return off; } },
+    effect(fn) { const d = fn(); if (typeof d === 'function') disposers.push(d); return d; },
+    on(name, fn) { if (name in listeners) listeners[name].push(fn); return off; },
+    get(name) {
+      if (name === 'agents') return { get: (sid) => (sid === 'her-col-1' ? agent : null) };
+      if (name === 'llm') return { resolveModelInfo: async () => ({ inputModalities: ['text', 'image'] }) };
+      if (name === 'attachments') return { saveImage: async (input) => { saved.push(input); return { attachmentId: 'att-col-1', mediaType: input.mediaType, bytes: input.data.length, width: 2, height: 2, name: input.name }; } };
+      return null;
+    },
+    createUserMessage: (input) => ({ id: 'um-col', ...input }),
+  };
+  const cfg = {
+    ledgerFile, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, settingsRoot: dir, instanceId: 'i-col', ownerId: OWNER, qqBubbleMergeMs: 0,
+    fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => null }, arrayBuffer: async () => PNG.buffer.slice(PNG.byteOffset, PNG.byteOffset + PNG.byteLength) }),
+    qq: { enabled: true, wsUrl: 'ws://bridge:3001', accessToken: 'tok', accountId: '999', WebSocket: FakeWS, timers: { setTimeout: () => 1, clearTimeout: () => {} }, callTimeoutMs: 5000 },
+  };
+  try {
+    apply(ctx, cfg);
+    const ws = FakeWS.inst[0];
+    ws.emit('open');
+    ws.emit('message', { post_type: 'meta_event', meta_event_type: 'heartbeat', self_id: 999 });
+    ws.emit('message', rawMsg({ message_id: 'col1', message: [{ type: 'image', data: { url: 'https://example.com/cat.png' } }] }));
+    await until(() => followups.length === 1);
+    for (const fn of listeners['session/event']) {
+      fn({ id: 'her-col-1' }, { type: 'turn/start', seq: 0, time: Date.now(), data: { turn: 1 } });
+      fn({ id: 'her-col-1' }, { type: 'user/message', seq: 1, time: Date.now(), data: { role: 'user', ...followups[0] } });
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(loadStickerLibrary({ root: dir }).length, 0, '入站图片不自动入库');
+    const tool = tools.find((x) => x.name === 'perch_sticker');
+    assert.ok(tool);
+    const r = await tool.execute({ collect: true, label: '猫猫' }, { callId: 'col-c1', agent: { id: 'her-col-1' } });
+    assert.equal(r.ok, true); assert.equal(r.collected, 1); assert.equal(r.message, '收进表情库 1 张（猫猫）');
+    const lib = loadStickerLibrary({ root: dir });
+    assert.equal(lib.length, 1); assert.equal(lib[0].label, '猫猫'); assert.equal(lib[0].scope, 'owner'); assert.equal(lib[0].mime, 'image/png');
+    assert.ok(lib[0].relPath.startsWith('media/stickers/'));
+  } finally {
+    for (const d of disposers.splice(0)) { try { if (typeof d === 'function') d(); } catch { /* 清理 */ } }
+  }
+});
+
 test('真实挂载接线（G04）：QQ 群回合里 perch_sticker 经 hostSend 真正发出图片段', async (t) => {
   FakeWS.inst = [];
   const dir = mkdtempSync(join(tmpdir(), 'perch-qqwake-g04-'));

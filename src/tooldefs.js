@@ -12,7 +12,7 @@ const INT = { type: 'integer' };
 const ENUM = (...v) => ({ type: 'string', enum: v });
 
 const SPEC = {
-  perch_remember: ['记下此刻的想法：判断（可带 stance/refs/contradicts）、自述、改口、拒绝或重逢；对某人的印象（kind=impression 带 about（填你看到的称呼或人物 id）和非空 refs，改印象用 kind=revise 指回旧印象）；承诺/问题（kind=promise/question）及了结（promise-fulfilled/promise-dropped/question-answered/question-dropped，带 refs）；和某人的关系线索（kind=relation 带 about（称呼或人物 id）与 scope/permit/survived 至少一项）；里程碑（kind=milestone）；回应主人给的名字/爱称（kind=name-accept/name-reject/name-change，refs 指回主人命名或叫法那条）；也记下自己的意愿、兴趣或计划（review_after 仅 plan-proposed）。', {
+  perch_remember: ['主人教你的道理、定下的规矩、跟你约好的事，或者你自己想明白、认同的重要判断，当场用这个写下来，别只回一句记住了就过去；光在对话里说一声，账本里不留痕迹。记下此刻的想法：判断（可带 stance/refs/contradicts）、自述、改口、拒绝或重逢；对某人的印象（kind=impression 带 about（填你看到的称呼或人物 id）和非空 refs，改印象用 kind=revise 指回旧印象）；承诺/问题（kind=promise/question）及了结（promise-fulfilled/promise-dropped/question-answered/question-dropped，带 refs）；和某人的关系线索（kind=relation 带 about（称呼或人物 id）与 scope/permit/survived 至少一项）；里程碑（kind=milestone）；回应主人给的名字/爱称（kind=name-accept/name-reject/name-change，refs 指回主人命名或叫法那条）；也记下自己的意愿、兴趣或计划（review_after 仅 plan-proposed）。对人有了新印象（kind=impression）、关系里有新变化（kind=relation），或心里冒出想做的事、兴趣和打算，也主动记下来别等被问。答应过的做完了、问过的问题想明白了，用 promise-fulfilled / question-answered / question-dropped 指回原条目收尾，别让旧事一直挂着。成长闭环：照着某个判断做了什么用 kind=action-observed（refs 指那条 judgment 的 id），后来结果或反馈用 kind=outcome-observed（refs 指判断或它的 action-observed），因此改了判断用 kind=revision 或 judgment-revised（refs 指原判断）。', {
     text: STR, kind: ENUM(
       'judgment', 'self', 'revise', 'refusal', 'reunion',
       'impression', 'promise', 'question', 'relation', 'milestone',
@@ -21,6 +21,7 @@ const SPEC = {
       'intention-created', 'intention-updated', 'intention-suspended', 'intention-resumed', 'intention-withdrawn',
       'interest-noted', 'interest-revisited', 'interest-paused', 'interest-ended',
       'plan-proposed', 'plan-step-observed', 'plan-revised', 'plan-abandoned',
+      'action-observed', 'outcome-observed', 'revision', 'judgment-revised',
     ), refs: ARR, unsure: BOOL,
     verdict: ENUM('refuted', 'refined', 'confirmed'), stance: ENUM('hold', 'adopt', 'doubt', 'reject', 'withdraw'),
     scope: STR, about: STR, permit: STR, survived: STR, contradicts: BOOL,
@@ -40,10 +41,10 @@ const SPEC = {
   perch_read: ['读一段文字：网页、文件或原文（source_type/url/path/text/limit）。', {
     source_type: ENUM('url', 'path', 'text'), url: STR, path: STR, text: STR, limit: INT,
   }],
-  perch_watch: ['看一段视频：抽画面拼成带格号/时间码的故事板，同时读公开字幕或语音转写（url/frames/max_minutes/transcript_only）。支持 B 站视频、抖音视频和公网视频直链；frames 控制故事板最多格数（1–12）；transcript_only=true 时只听不看画面。', {
-    url: STR, frames: INT, max_minutes: INT, transcript_only: BOOL,
+  perch_watch: ['看视频（url 或 path 二选一）。默认先粗看：按视频长短自动抽少量关键画面拼成带格号/时间码的故事板，同时读公开字幕或语音转写；没看清的段落可以再调一次，用 from/to（秒数或 mm:ss，如 30 或 "00:30"）只细看那一段，时间码仍标整条视频里的时间，细看不再重复转写声音。url 支持 B 站、抖音和公网直链；path 直接看本机视频文件（桌面等路径，也认 file://）。frames 可选 1–12 控制格数（粗看默认按长短 4–8 格，细看默认 8 格）；max_minutes 1–30；transcript_only=true 只听不看（不能配 from/to）。', {
+    url: STR, path: STR, from: { type: ['number', 'string'] }, to: { type: ['number', 'string'] }, frames: INT, max_minutes: INT, transcript_only: BOOL,
   }],
-  perch_sticker: ['在聊天回复里发一个表情（name 可填表情名或 id；不传就从当前能用的里挑一张）；不要手写文件路径。', { name: STR }],
+  perch_sticker: ['表情包归你自己管，发到哪都不按来源或群限制。name 可填表情名或 id；不传就从库里挑一张发；不要手写文件路径。collect=true 把当前 QQ 消息里刚收到的图片收进表情库（可带 label 命名，不发送）；remove=true 从表情库删掉 name 指定的那张（不发送）。', { name: STR, collect: BOOL, label: STR, remove: BOOL }],
   perch_hear: ['听一段声音，转成文字（path/url/max_minutes）。', { path: STR, url: STR, max_minutes: INT }],
   perch_look: ['看看网上有什么：逛一圈列表、搜一下，或点开某条看详情和评论（source/what/query/id/limit）。', {
     source: ENUM('bilibili', 'douyin'), what: ENUM('home', 'rank', 'search', 'video', 'comments', 'hot'),
