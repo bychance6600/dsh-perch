@@ -8,12 +8,14 @@
  * - 每个 present* 只吃已经按可信 reader 过滤过的 visible 事件；没有真实数据就回 ''，不造数据。
  */
 import { classifyClaim, narrativeDiversity } from './claims.js';
+import { effectiveJudgmentOf, isFaded, reviewSettingsOf } from './growth.js';
 import { absorptionState, canBeAbsorbed, ADOPT_TAG } from './absorb.js';
 import { materialStatus, judgmentProblems, MATERIAL_STATUSES } from './material.js';
 import { activeKnowledge } from './knowledge.js';
 import { narrativeReviewState, reviewChecklist } from './narrative.js';
 import { relationAudit } from './relation.js';
 import { envelopeView } from './continuity.js';
+import { visibleMetaOf, indexedEnvelopeText } from './visibleview.js';
 
 const STANCE_PREFIX = 'stance:';
 /** writeNote 词表 → material/absorb 词表（单向适配；已是 material 词表的标签原样保留）。 */
@@ -105,6 +107,12 @@ function quoteOf(visible, event) {
     if (!isPlainObject(event)) return '';
     const seq = event.seq;
     if (typeof seq !== 'number' || !Number.isFinite(seq)) return '';
+    // T-105：共享账本视图带有派生索引时，envelope 命中/更正判定的 O(1) 索引读（与原 envelopeView 同口径）。
+    const meta = visibleMetaOf(visible);
+    if (meta !== null && meta.index) {
+      const text = indexedEnvelopeText(meta.index, event);
+      return text === null ? '' : text;
+    }
     const view = envelopeView(visible, { seq });
     if (!view || view.ok !== true) return '';
     const env = view.envelope;
@@ -197,9 +205,15 @@ const CORE_MATERIAL_STATUS = new Set(['adopted', 'held-with-doubt']);
  * material（词表适配后）→ 「我对别人话的判断」：只列合规的 her judgment（带 refs + 恰一个合法 stance）。
  * 先保认下/存疑的立场（最多 6 条最新），再补没接受/收回（最多 2 条），避免日常否掉的碎话把核心价值挤掉。
  */
-export function presentMaterial(visible) {
+export function presentMaterial(visible, opts = {}) {
   try {
     if (!Array.isArray(visible)) return '';
+    const o = isPlainObject(opts) ? opts : {};
+    const nowMs = Number.isFinite(o.now) ? o.now : Date.now();
+    const fadeDays = reviewSettingsOf(o.settings).fadeDays;
+    // T-105：共享账本视图带派生索引时，现行性与淡出判定走索引的 O(1) 读（与 effectiveJudgmentOf / isFaded 同口径）。
+    const meta = visibleMetaOf(visible);
+    const ix = meta !== null && meta.index ? meta.index : null;
     const coreNew = [];
     const coreLegacy = [];
     const other = [];
@@ -208,6 +222,11 @@ export function presentMaterial(visible) {
       const event = visible[i];
       if (!isPlainObject(event) || event.type !== 'judgment') continue;
       if (!(event.source && typeof event.source === 'object' && event.source.kind === 'her')) continue;
+      // B2：refuted 不再作为现行判断进入默认提示；refined 用修订后的现行表述。
+      const eff = ix ? ix.effectiveJudgmentOf(event.id) : effectiveJudgmentOf(visible, event.id);
+      if (eff !== null && eff.current === false) continue;
+      // B6：淡出的旧判断不进「我对别人话的判断」自动提示（账本不删、perch_recall 仍可查）。
+      if (ix ? ix.isFaded(event.id, { nowMs, fadeDays }) : isFaded(visible, event.id, { nowMs, fadeDays })) continue;
       const adapted = adaptStanceEvent(event);
       const status = materialStatus(adapted);
       if (status === null) continue;
@@ -219,7 +238,8 @@ export function presentMaterial(visible) {
       if (isCore) {
         if (coreNew.length + coreLegacy.length >= MATERIAL_MAX_CORE) continue;
       } else if (other.length >= MATERIAL_MAX_OTHER) continue;
-      const text = quoteOf(visible, event);
+      const refinedText = eff !== null && eff.verdict === 'refined' && typeof eff.effectiveBody === 'string' ? clip(eff.effectiveBody) : '';
+      const text = refinedText !== '' ? refinedText : quoteOf(visible, event);
       if (text === '') continue;
       const line = `- 「${clip(text)}」（${dateOf(event.ts)}；${MATERIAL_STATUS_LABEL[status]}）`;
       if (!isCore) other.push(line);

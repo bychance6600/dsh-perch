@@ -188,7 +188,7 @@ export async function perchWatch(args, deps) {
       let fileUrlPath = null;
       if (/^file:\/\//i.test(a.url)) { try { fileUrlPath = fileURLToPath(a.url); } catch { return err('bad-url', '这个地址看不了'); } }
       if (fileUrlPath !== null) localPath = fileUrlPath;
-      else if (/^[a-zA-Z]:[\\/]/.test(a.url) || /^\\\\/.test(a.url)) localPath = a.url; // 直接把本机路径塞进 url 也认
+      else if (/^[a-zA-Z]:[\\/]/.test(a.url) || /^\\\\/.test(a.url) || /^\/(?!\/)/.test(a.url)) localPath = a.url; // 直接把本机绝对路径塞进 url 也认（Windows 盘符/UNC、POSIX /...）
       else urlToPull = a.url;
     } else {
       if (!isStr(a.path)) return bad('path 必须是非空字符串');

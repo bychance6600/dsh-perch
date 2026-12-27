@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { memoryView } from './epochview.js';
-import { readEvents } from './snapshot.js';
+import { readEvents } from './ledgerread.js';
 import { estimateTokens } from './injectbudget.js';
 import { HEAT_PREFIX, HEAT_TAINT_NOTE } from './rotation.js';
 

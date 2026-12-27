@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/rewrite/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.3.0-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.4.0-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
@@ -68,6 +68,11 @@ npm install dsh-perch
 
 ## 现在还不能做什么
 
+- **成长闭环 C：经验整合与关系性（1.4.0 · T-106）**：新增只读派生模块 `src/integration.js` 与独立提示节 `perch:integration`（order 134，标题「经验与关系回看」，独立字数/条数/开关，默认开启、零额外模型调用、不新增存储与账本格式）：从现行判断派生同主题簇与改过不止一次的判断（材料+开放问题，无结论无分数），按 `personId` 聚合她的印象/改口、关系线索与涉及该人的判断/拒绝/改口（印象并入关系性，改口可追溯），并显示「还守着的拒绝」这一最小未整合线索（只列原文与时间，不猜反应不判让步）。默认每天最多 1 张卡、每张最多 2 条、600 字预算、同候选冷却 3 天、最多提醒 2 次；day 组新增 7 个设置并真实生效，设置页新增只读「今日经验回看成本」，`/perch/api/settings` 返回 `integrationCost`。提醒状态复用 `growth-review-offer`（key 前缀 `integration:`），与 B 的日上限/冷却/成本互不占用。走共享增量索引：12k 隔离副本 15 节 warm 全 pass ≈1.5ms、追加 1 条首次 pass ≈2.7ms（整本读 0 次）；合成 61,850 条（5×）warm ≈1.1ms（0.73×）、追加首次 pass ≈2.4ms（0.89×）；门打开路径（assemble 不写 offer）12k warm ≈1.3ms/追加 ≈1.9ms，5× warm ≈1.2ms（0.92×）/追加 ≈2.4ms（1.26×）；turn 模式门判（旧 offer、追加后轮次未到）12k 追加 ≈1.8ms，5× ≈1.8ms（1.00×），不扫全量事件。说明见 [`docs/成长闭环-C-说明.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/成长闭环-C-说明.md)。
+- **每轮成长检查与 14 节 L2 都不再随账本变长（1.4.0 · T-105）**：`perch:growth` / `perch:growth-nudge` / `perch:growth-relevant` 共用一份「按账本版本判鲜、追加只读新增字节并增量吸收」的派生索引；其余 11 节共用同一账本视图（不再各自整本读 + `filterVisible`），与时间无关的 9 节输出缓存按追加事件依赖判定失效，`material`/`will` 走索引 O(1)/O(will) 读，`perch:affect` 追加也走新增字节；语义、文案、600 字预算与 offer 写入时机不变。12k 隔离副本实测：warm 14 节全 pass 7.70s → **≈1.1–1.3ms**、growth 三节 7.59s → ≈0.3–0.4ms；**追加 1 条后首次 pass ≈2.9ms，整本读 0 次**；合成 61,565 条 **warm 全 pass ≈1.0–1.1ms（相对 1× ≈0.9× ≤1.5×）**、追加后 ≈1.9–2.0ms（≈0.7×）。预算、失效矩阵与复跑方法见 [`docs/成长检查性能-说明.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/成长检查性能-说明.md)。
+- **T-105 v2：所有对话读取路径不再整本重读账本**：v1 的 14 节之外，把 `perch:continuity` 换房提示、`perch_recall`、`perch_diary`/写 taint、reflect、toolsay、roomlate、roomwire、lookintake、出站审计、wake runtime 等也接到共享账本读视图 `src/ledgerread.js`（按账本版本判鲜；warm 命中；纯追加只读新增字节；失配回退原整本 readEvents 口径；返回浅拷贝）。12k 副本实测 `perch_recall` warm ~88ms（cold 151ms）；追加 1 条后 ~93ms 只读新增字节、不整本读。工具检索本身仍随账本线性（12k ~88ms → 61k ~431ms）；v2 只承诺不再整本重读，不承诺检索 1.5×。
+
+- `1.4.0` 汇总 D 后续修复与记忆召回：主题聚合重做（见「经验与关系回看」）、`perch_recall kind=review`、证据/复审指引、owner 可见自己私聊原话、记忆召回 M1–M3 与 QQ 前情 16 条。
 - `1.3.0` 汇总成长闭环与呈现：`perch_remember` 新增行动/结果/修订等 kind，补上 `perch:growth`、`perch:self`、成长补位与“眼下用得上”等提示节，教过的事没落账会提醒补记，认下的判断/自述/拒绝更容易回到提示词；表情包改由她自己管（入站图片不再自动入库，`perch_sticker` 可收藏和真正删除）；`perch_watch` 支持本地视频、默认粗看和按时间段细看。`1.2.7` 修复 1.2.6 升级后 `perch_*` 工具丢失；设置 → 其它新增“额外工具授权”清单（搜索、分页、手动输入，保存即生效），设置 → 表情库改为搜索 + 每页 8 个翻页；修复 QQ 发出表情变成文字路径（恢复旧版 `[表情]media/...` 图片段外发），以及主人私聊下 `perch_sticker` 认不出主人私聊表情的问题。`1.2.6` 汇总群聊防互相搭话、禁言后停止自动回复与平台拦截不再无限重试；设置页新增“群里随机搭话”开关（默认关，只接点名），每群参与度改为按群白名单逐个下拉选择；修复对人的印象的写入、改口与展示，并让印象进入提示词和 `perch_recall`；修复换房后新会话丢失全部 `perch_*` 工具。`1.2.5` 汇总 QQ 私聊放宽（主人与姐妹 1v1 不拦、群聊和熟人陌生人照旧）、入站气泡合并放宽与忙时并入、QQ 表情包发送修复（含旧表情库重建），以及换会话时把主人的话和刚才在聊的话题一起带过去。`1.2.4` 新增 QQ 气泡拆分：纯文字回复按空行拆成多条消息依次发送，每条间隔约 0.8 秒；段落内单换行不拆，带图片的消息保持单条；账本仍按一次表达记。`1.2.3` 修复真实 DSH 只配 `root` 时的路径推导：设置 → 数据页的迁移状态、旧判断复核按钮和 `perch_recall` 恢复正常，生命周期入口也能从 `root` 回退定位数据根；同时更新插件市场图集与宣传头图。`1.2.2` 的集中修复、`1.2.1` 的 QQ 唤醒前情与 `1.2.0` 的看视频/看图/抖音/QQ 发图继续保留。
 - `1.2.2` 集中修复：`perch_*` 只允许她的绑定会话调用；QQ 群参与度、主人活动窗、私聊分流、身份校验、失败重试与自动回复投递账；看世界已看列表持久化与 B 站登录 cookie；作息跨夜/全天立即生效；设置默认一致且固定项真正生效、保存接口兼容宿主预解析请求体；账本按事件 id 去重（QQ 入站与 DSH 捕获）；反馈链接与接口清理、开发代码隔离和文档对齐。`1.2.1` 的 QQ 唤醒前情与 `1.2.0` 的看视频/看图/抖音/QQ 发图继续保留。
 - 设置 → 数据已开放「重置她」与「完全删除」：先看范围预览、重置需填原因、删除需输入「完全删除」，均需二次点击，执行后轮询状态；重置后旧 epoch 默认不可见（owner 接口可显式 `includeHistory`），完全删除后数据根只保留根级 `deletion-audit.json`，中断会留恢复标记并在重启后续删，期间不启动叫醒与 QQ。
@@ -84,7 +89,7 @@ npm install dsh-perch
 - 设置保存：`/perch/api/settings` 与其它 POST 接口共用请求体读取逻辑，同时接受宿主预解析好的对象请求体、字符串、Buffer 与可读流；对象请求体同样受 64KB 限长与坏值校验约束。
 - QQ 渠道：入站消息落账后会唤醒她；重启后绑定会话不在线时会先经宿主恢复该会话再唤醒；她忙碌时先排队等空闲，同一轮多条可见回复会合并后经出站闸发回同一个 QQ 目标；纯文字按空行拆成多条气泡、每条间隔约 0.8 秒顺序发送，带图片的消息保持单条，整段只过一次隐私/出站检查（跨人泄露检测只豁免主人私聊与设置里的姐妹私聊，熟人和陌生人私聊、群聊仍照常检测；秘密硬禁、脱敏、提示词回声打码对所有渠道保留），账本仍按一次表达记；接收侧会把同一人 2.5 秒内连续发来的纯文字消息（比如拆分后的气泡）合并成一次唤醒；她正忙、上一条还在队列里没递出时，同一人 10 秒内继续来的消息也并进同一条，不同发送人和带图片的消息不合并。整条还没发出时失败会退回队列重试，气泡发到一半失败会停住剩余气泡、不整条重发；等不到轮结束会静默兜底发送。待回发目标在本次进程内保留 5 分钟；落盘文件只作诊断快照，重启前未结束的回复不自动重发。无绑定会话、无宿主消息工厂或超时只落账不回发。群聊仍按群规则决定是否唤醒（默认只接点名）；真实群聊与超过 5 分钟过期仅单测覆盖。私聊按人分流：主人随时必回并落账；名单内熟人和姐妹只在醒着时段自动回，静默时段只落账，姐妹连续约 5 轮（10 条机器人消息）后刹车 30 分钟；账本有历史但不在名单的半熟人只在醒着时段低频回（同一人 10 分钟最多一次、每天最多 20 条）；完全不认识的陌生私聊默认不理（设置里可显式开启）。非白名单群即使主人在群里 @ 也不回；自动回复同样写投递账（speech-intent / delivery-attempt / delivery-result）。配置了 `expectedAccountId` 或机器人 QQ 号时，桥错连到别的账号的入站 message/notice 会直接丢弃，身份未确认/不符或信封账号对不上时自动发送也会拒绝。
 - 关于与反馈页默认显示项目仓库、GitHub 反馈、QQ 群与 GitHub Star 入口；可用插件配置 `links`（repo / githubIssue / qqGroup）覆盖；仓库不内置任何个人 token。
-- 测试基线：最近一次全量 `node --test` 2338 条（2337 过 / 0 红 / 1 skip）；当前 `node tools/test-rewrite.mjs` 2337 条（2336 过 / 0 红 / 1 skip）。
+- 测试基线：最近一次全量 `node --test` 2431 条（2430 过 / 0 红 / 1 skip）；当前 `node tools/test-rewrite.mjs` 2430 条（2429 过 / 0 红 / 1 skip）。
 
 ## 推广与分享
 
@@ -111,3 +116,12 @@ npm install dsh-perch
 深入说明见 [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/使用指南.md)、[`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/INDEX.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/INDEX.md) 和 [`https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/rewrite/docs/迁移指南.md)。MIT。分发时请保留许可证与版权声明。
 
 <p align="center"><em>给她一间屋子，剩下的，让经历自己说话。</em></p>
+
+
+> 可见性补充：owner 在主人 DSH 可见主人在私聊/群聊里自己说的原话（D-2026-12-26-026）；其他人的消息仍按受众判。
+
+
+> 记忆问句补充：主人最近的话在问「还记得/以前的事/忘了…吗」时，`growth-relevant` 会附一句「先用 perch_recall 翻一翻再答」；无相关条目时出「## 从前的事」+该提示（T-112）。
+
+
+> 记忆召回 M2+M3：她近 7 天的原话（≥2h、同义归一、近期加权）进「眼下用得上的」；每轮常驻「要紧旧话」自动带上关系/承诺/身份类旧话（T-113）。

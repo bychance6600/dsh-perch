@@ -134,7 +134,9 @@ export function filterAccessible(events, allowedScopes) {
       try {
         const event = events[i];
         const scope = eventScope(event);
-        if (scope !== null && set.has(scope)) out.push(event);
+        if (scope !== null && set.has(scope)) { out.push(event); continue; }
+        // D-2026-12-26-026（owner 选 A）：owner 视图（允许 owner scope）可见主人自己发的原话；guest/其他消息照旧。
+        if (set.has('owner') && event && event.source && event.source.kind === 'owner') out.push(event);
       } catch { /* 坏事件跳过 */ }
     }
     return out;

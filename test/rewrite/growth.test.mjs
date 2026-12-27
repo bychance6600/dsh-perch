@@ -30,11 +30,12 @@ test('判断 → 行动 → 后果 → 修订：形状恰好，pending false，s
   assert.deepEqual(t, {
     judgment: { id: 'j1', seq: 1, stance: 'adopted', refs: ['m1'] },
     actions: [{ id: 'a1', seq: 2 }], outcomes: [{ id: 'o1', seq: 3 }],
-    revisions: [{ id: 'r1', seq: 4 }], pending: false, problems: [],
+    revisions: [{ id: 'r1', seq: 4, verdict: null }], pending: false, problems: [],
   });
   assert.deepEqual(Object.keys(t).sort(), ['actions', 'judgment', 'outcomes', 'pending', 'problems', 'revisions']);
   assert.deepEqual(Object.keys(t.judgment).sort(), ['id', 'refs', 'seq', 'stance']);
   assert.deepEqual(Object.keys(t.actions[0]).sort(), ['id', 'seq']);
+  assert.deepEqual(Object.keys(t.revisions[0]).sort(), ['id', 'seq', 'verdict']);
   assert.equal(trajectoryFor([judgment(1, 'j1', { tags: ['diary', 'stance:unsure', 'stance:adopted'] })], 'j1').judgment.stance, 'unsure');
   assert.equal(trajectoryFor([judgment(1, 'j1', { tags: ['stance:', 'stance:kept'] })], 'j1').judgment.stance, 'kept');
   assert.equal(trajectoryFor([judgment(1, 'j1', { tags: ['diary'] })], 'j1').judgment.stance, null);
@@ -72,7 +73,7 @@ test('乱序输入按 seq 升序（同 seq 保持输入顺序）；judgment-revi
   const t = trajectoryFor(events, 'j1');
   assert.deepEqual(t.actions, [{ id: 'a2', seq: 2 }, { id: 'a5', seq: 5 }, { id: 'a5b', seq: 5 }, { id: 'a6', seq: 6 }]);
   assert.deepEqual(t.outcomes, [{ id: 'o3', seq: 3 }, { id: 'o4', seq: 4 }, { id: 'o7', seq: 7 }]);
-  assert.deepEqual(t.revisions, [{ id: 'r-rev', seq: 2 }, { id: 'r8', seq: 8 }, { id: 'r9', seq: 9 }]);
+  assert.deepEqual(t.revisions, [{ id: 'r-rev', seq: 2, verdict: null }, { id: 'r8', seq: 8, verdict: null }, { id: 'r9', seq: 9, verdict: null }]);
   assert.equal(t.pending, false);
   assert.deepEqual(t.problems, []);
 });
@@ -167,4 +168,28 @@ test('坏条目 / 数组索引 getter 抛错 → 进 problems 不抛', () => {
   assert.equal(gi.items.length, 1);
   assert.equal(gi.problems.length, 1);
   assert.ok(gi.problems[0].why.includes('entry getter failed'));
+});
+
+test('规范 revise（带 verdict）进入 revisions 并带 verdict；无 verdict 的 revise 不算修订', () => {
+  const events = [judgment(1, 'j1'), ev(2, 'r-confirm', 'revise', { refs: ['j1'], tags: ['confirmed'] }),
+    ev(3, 'r-refine', 'revise', { refs: ['j1'], tags: ['refined'] }), ev(4, 'r-refute', 'revise', { refs: ['j1'], tags: ['refuted'] }),
+    ev(5, 'r-no-verdict', 'revise', { refs: ['j1'], tags: [] }), ev(6, 'r-other', 'revise', { refs: ['j2'], tags: ['refuted'] })];
+  const t = trajectoryFor(events, 'j1');
+  assert.deepEqual(t.revisions, [
+    { id: 'r-confirm', seq: 2, verdict: 'confirmed' },
+    { id: 'r-refine', seq: 3, verdict: 'refined' },
+    { id: 'r-refute', seq: 4, verdict: 'refuted' },
+  ]);
+  assert.equal(t.pending, false);
+  assert.deepEqual(t.problems, []);
+});
+
+
+test('未来/循环引用（目标 seq 不小于连线事件）不计入成长证据', () => {
+  const events = [action(2, 'a-future', ['j1']), judgment(3, 'j1'), outcome(4, 'o-ok', ['j1']), action(5, 'a-late', ['j1']), outcome(2, 'o-future', ['a-late'])];
+  const t = trajectoryFor(events, 'j1');
+  assert.deepEqual(t.actions, [{ id: 'a-late', seq: 5 }]);
+  assert.deepEqual(t.outcomes, [{ id: 'o-ok', seq: 4 }]);
+  assert.deepEqual(t.revisions, []);
+  assert.equal(t.pending, false);
 });

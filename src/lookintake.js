@@ -1,7 +1,7 @@
 /** 集成层 · perch_look 素材入账（core-196）：每屏一条 see 事件，只放有限元信息；untrusted 标牌；受众继承。 */
 import { randomUUID } from 'node:crypto';
 import { makeEvent, validateEvent } from './event.js';
-import { readEvents } from './snapshot.js';
+import { readEvents } from './ledgerread.js';
 import { openLedger } from './ledger.js';
 export const LOOK_BODY_MAX = 2000;
 const str = (v) => (typeof v === 'string' ? v : '');

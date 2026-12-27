@@ -1,6 +1,6 @@
 /**
- * 第 1 层 · 事件模型：一条事件长什么样（账本格式 v1）。只钉形状——字段/类型/枚举/必填可空/时区/墓碑，
- * 外加格式版本（只认 v1）、结构指纹（字段/kind/必填/非 type 枚举变了没升版 → 测试红）与类型表指纹
+ * 第 1 层 · 事件模型：一条事件长什么样（账本格式 v2）。只钉形状——字段/类型/枚举/必填可空/时区/墓碑，
+ * 外加格式版本（只认 ≤v2）、结构指纹（字段/kind/必填/非 type 枚举变了没升版 → 测试红）与类型表指纹
  * （开放动作表：加类型不升版，但类型表自己有守护）这几件守护。本卡不写盘：不算 body_hash /
  * self_hash、不分配 seq、不碰 fs，只给 core-058 提供 `canonicalize()`。`required` = makeEvent 不代填、
  * 调用方必须给的字段；validateEvent 要求每个字段都在场（可空 = 允许 null，不允许缺席），未知/派生字段一律拒。
@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import { fail } from './errors.js';
 /** 账本格式版本。改字段语义 / 删字段 / 可空变必填都必须升它。 */
-export const LEDGER_FORMAT_VERSION = 1;
+export const LEDGER_FORMAT_VERSION = 2;
 /**
  * 事件种类：前 14 个是原 B1 §1 的 13 个 + `deleted`（§3 要求写删除审计事件，卡 §〇.4），顺序不动；
  * 后 62 个是 18 补丁登记的新类型（按图纸分组顺序，只登记不加实现，语义归各层；
@@ -31,6 +31,7 @@ export const EVENT_TYPES = Object.freeze([
   'perception-result', 'speaker-match',
   'wake-opportunity', 'wake-context-selected', 'wake-outcome',
   'rotation-proposed', 'rotation-started', 'rotation-completed', 'rotation-failed', 'continuity-issue',
+  'growth-review-offer',
 ]);
 /** 她做了什么，与 `type`（事件种类）分开记（B1 §关键定义）。 */
 export const ACTION_TYPES = Object.freeze(['say', 'do', 'see', 'think']);
@@ -42,7 +43,7 @@ function spec(name, required, kind, values) {
   if (values !== undefined) entry.values = Object.freeze([...values]);
   return Object.freeze(entry);
 }
-/** 冻结的字段规格表——账本格式 v1 的唯一定义。「算出来的不存」：不许夹带派生字段。 */
+/** 冻结的字段规格表——账本格式 v2 的唯一定义。「算出来的不存」：不许夹带派生字段。 */
 export const EVENT_FIELDS = Object.freeze([
   spec('seq', false, 'number'), spec('id', true, 'string'), spec('turn_id', true, 'string'),
   spec('type', true, 'enum', EVENT_TYPES), spec('ts', true, 'string'), spec('recorded_at', false, 'string'),
@@ -50,10 +51,13 @@ export const EVENT_FIELDS = Object.freeze([
   spec('tags', false, 'array'), spec('fidelity', false, 'enum', ['original', 'transcript', 'summary']),
   spec('source', true, 'object'), spec('audience', true, 'object'),
   spec('inferred', false, 'boolean'), spec('taint', false, 'nullable', ['untrusted']),
-  spec('taint_refs', false, 'array'), spec('prev_hash', false, 'nullable'),
+  spec('taint_refs', false, 'array'), spec('evidence_refs', false, 'array'), spec('counterevidence_refs', false, 'array'),
+  spec('prev_hash', false, 'nullable'),
   spec('self_hash', false, 'nullable'), spec('action', false, 'nullable', ACTION_TYPES),
 ]);
 const KNOWN_FIELDS = new Set(EVENT_FIELDS.map((field) => field.name));
+/** v2 新增的可缺席字段：旧账没有这两个字段也合法（缺省不写），读侧按空数组处理；新写经由 makeEvent 缺省补 []。 */
+const ABSENTABLE_FIELDS = new Set(['evidence_refs', 'counterevidence_refs']);
 function sha256Hex(text) {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
@@ -107,13 +111,13 @@ export function specFingerprint() {
   return sha256Hex(canonicalize(schemaSpecView()));
 }
 /** 结构指纹常量 = `sha256(canonicalize(EVENT_FIELDS 去掉 type 枚举值的视图))`（裸 64 位十六进制）。 */
-export const SCHEMA_FINGERPRINT = '918cd423add9f332b0018c34bceccc81514c68adb073e45ab959a8c7a75b20cd';
+export const SCHEMA_FINGERPRINT = 'f7691004eff4b1b402204f1c625cf18893db7f7db22a63e4348da1f1857f77de';
 /** 现算类型表指纹：`sha256(canonicalize(EVENT_TYPES))`。 */
 export function typesFingerprint() {
   return sha256Hex(canonicalize(EVENT_TYPES));
 }
 /** 类型表指纹常量 = `sha256(canonicalize(EVENT_TYPES))`（裸 64 位十六进制）；加类型要同步改它，不升账本版本。 */
-export const TYPES_FINGERPRINT = '8969ed52c1afb12fc996b9e28797966de273cc19e394d52cf121746081260abc';
+export const TYPES_FINGERPRINT = 'adbe2faa35887df63fb89650118526c06a4cf42a1a38898b83fe7d8dd788d5d5';
 const TIME_ZONE_SUFFIX = /(?:Z|[+-]\d{2}:\d{2})$/;
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 function timeProblem(value) {
@@ -171,11 +175,12 @@ export function validateEvent(input) {
   const problems = [];
   try {
     for (const key of Object.keys(input)) {
-      if (!KNOWN_FIELDS.has(key)) problems.push({ field: key, why: '不是账本格式 v1 的字段（派生/未知字段不许进账本）' });
+      if (!KNOWN_FIELDS.has(key)) problems.push({ field: key, why: '不是账本格式 v2 的字段（派生/未知字段不许进账本）' });
     }
     for (const field of EVENT_FIELDS) {
       const value = input[field.name];
       if (value === undefined) {
+        if (ABSENTABLE_FIELDS.has(field.name)) continue; // 可缺席字段：缺席合法，读侧按空处理
         problems.push({ field: field.name, why: field.required ? '缺少必填字段' : '缺少字段（可写 null，但不能缺席）' });
         continue;
       }
@@ -210,8 +215,8 @@ export function makeEvent(input, { now = () => new Date() } = {}) {
   // 只补「缺席」的：显式给的 null / false / [] 原样留下。recorded_at 要现算，单独一条。
   const defaults = [
     ['seq', null], ['body_hash', null], ['refs', []], ['tags', []], ['fidelity', 'original'],
-    ['inferred', false], ['taint', null], ['taint_refs', []], ['prev_hash', null],
-    ['self_hash', null], ['action', null],
+    ['inferred', false], ['taint', null], ['taint_refs', []], ['evidence_refs', []], ['counterevidence_refs', []],
+    ['prev_hash', null], ['self_hash', null], ['action', null],
   ];
   for (const [name, value] of defaults) if (event[name] === undefined) event[name] = value;
   if (event.recorded_at === undefined) event.recorded_at = recordedAt(now);
@@ -224,12 +229,12 @@ export function makeEvent(input, { now = () => new Date() } = {}) {
   }
   return event;
 }
-/** 格式版本必须是正整数且等于本程序认识的版本，否则 E_BAD_ARGUMENT；高版本一律拒（免得静默丢字段）。→ 回传版本号。 */
+/** 格式版本必须是正整数，且不得比本程序认识的版本新（免得静默丢字段）；旧版本照常读取（不因版本拒绝旧账）。→ 回传版本号。 */
 export function checkFormatVersion(version) {
   if (!Number.isInteger(version) || version < 1) {
     fail('E_BAD_ARGUMENT', `账本格式版本必须是正整数，收到 ${String(version)}`);
   }
-  if (version !== LEDGER_FORMAT_VERSION) {
+  if (version > LEDGER_FORMAT_VERSION) {
     fail('E_BAD_ARGUMENT', `账本格式版本 ${version} 比本程序认识的 v${LEDGER_FORMAT_VERSION} 新，拒绝读取（免得静默丢字段）`);
   }
   return version;
