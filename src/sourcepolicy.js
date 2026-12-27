@@ -1,7 +1,7 @@
 /** 第 5 层 · 来源采集器策略（core-190）：纯函数、零依赖、永不抛、不改入参；配额合并；黑名单/时段只拦逛列表。 */
 import { canonicalUrl } from './materialunit.js';
 export const SOURCE_NAMES = Object.freeze(['bilibili', 'douyin']);
-export const ROAM_ACTIONS = Object.freeze({ bilibili: Object.freeze(['home', 'rank', 'search', 'video', 'comments']), douyin: Object.freeze(['home', 'search', 'video', 'comments', 'hot']) });
+export const ROAM_ACTIONS = Object.freeze({ bilibili: Object.freeze(['home', 'rank', 'search', 'video', 'comments', 'hot']), douyin: Object.freeze(['home', 'search', 'video', 'comments', 'hot']) });
 export const ROAM_LIST_WHATS = Object.freeze(['home', 'rank', 'search', 'hot']);
 export const DAILY_ROAM_QUOTA_MAX = 6, ROAM_MAX_ITEMS = 10, SHORT_VIDEO_SECONDS = 60, DETAIL_MAX_DESC_CHARS = 200, RISK_COOLDOWN_MS = 30 * 60 * 1000;
 const S = (v) => (typeof v === 'string' ? v : ''), N = (v, d = null) => (typeof v === 'number' && Number.isFinite(v) ? v : d);

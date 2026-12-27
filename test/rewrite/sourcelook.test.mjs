@@ -17,7 +17,7 @@ const mkDeps = (over = {}) => {
 };
 test('冻结常量 / floorQuotaAfterRisk / isRoamList', () => {
   assert.deepEqual([...P.SOURCE_NAMES], ['bilibili', 'douyin']); assert.deepEqual([...P.ROAM_LIST_WHATS], ['home', 'rank', 'search', 'hot']);
-  assert.deepEqual([...P.ROAM_ACTIONS.bilibili], ['home', 'rank', 'search', 'video', 'comments']); assert.deepEqual([...P.ROAM_ACTIONS.douyin], ['home', 'search', 'video', 'comments', 'hot']);
+  assert.deepEqual([...P.ROAM_ACTIONS.bilibili], ['home', 'rank', 'search', 'video', 'comments', 'hot']); assert.deepEqual([...P.ROAM_ACTIONS.douyin], ['home', 'search', 'video', 'comments', 'hot']);
   assert.deepEqual([P.DAILY_ROAM_QUOTA_MAX, P.ROAM_MAX_ITEMS, P.SHORT_VIDEO_SECONDS, P.DETAIL_MAX_DESC_CHARS, P.RISK_COOLDOWN_MS], [6, 10, 60, 200, 1800000]);
   for (const a of [P.SOURCE_NAMES, P.ROAM_LIST_WHATS, P.ROAM_ACTIONS, P.ROAM_ACTIONS.bilibili, P.ROAM_ACTIONS.douyin]) assert.ok(Object.isFrozen(a));
   assert.deepEqual([P.floorQuotaAfterRisk(6), P.floorQuotaAfterRisk(1), P.floorQuotaAfterRisk(0), P.floorQuotaAfterRisk(7), P.floorQuotaAfterRisk(-1)], [3, 1, 0, 3, 3]); assert.equal(P.FLOOR_QUOTA_AFTER_RISK, P.floorQuotaAfterRisk);

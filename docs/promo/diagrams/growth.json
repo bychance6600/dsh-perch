@@ -1,1 +1,330 @@
-{"schema_version":2,"diagram_type":"workflow","meta":{"title":"她怎么长：事件到派生记忆","locale":"zh-CN","subtitle":"illustrative flow · synthetic example","output":"docs/promo/diagrams/growth.html","quality_profile":"showcase","visual_preset":"signal-flow","feedback_links":false,"repository":{"url":"https://github.com/bychance6600/dsh-perch.git","revision":"cb77c7b39d97e23b08714ac8e068c83ec1d680c5","link_mode":"web"}},"lanes":[{"id":"input","label":"输入与证据"},{"id":"ledger","label":"账本"},{"id":"derive","label":"派生视图"}],"phases":[{"id":"record","label":"发生","fromCol":0,"toCol":1},{"id":"replay","label":"重放","fromCol":2,"toCol":3},{"id":"show","label":"可见","fromCol":4,"toCol":5}],"mainPath":["event","append","replay","memory","relation","star"],"nodes":[{"id":"event","lane":"input","col":0,"type":"external","label":"事件","sublabel":"对话 / 观察 / 工具结果","sources":[{"path":"src/inboundflow.js","line":174,"end_line":211}]},{"id":"append","lane":"ledger","col":1,"type":"database","label":"只追加账本","sublabel":"events.jsonl · 唯一事实源","sources":[{"path":"src/ledger.js","line":168,"end_line":178}]},{"id":"replay","lane":"ledger","col":2,"type":"backend","label":"确定性重放","sublabel":"从事件重新计算派生状态","sources":[{"path":"src/derive.js","line":117,"end_line":148}]},{"id":"memory","lane":"derive","col":3,"type":"backend","label":"记忆与判断","sublabel":"带出处的派生信息","sources":[{"path":"src/readquery.js","line":101,"end_line":160}]},{"id":"relation","lane":"derive","col":4,"type":"backend","label":"关系线索","sublabel":"范围 / 许可 / 扛过","sources":[{"path":"src/relation.js","line":68,"end_line":116}]},{"id":"star","lane":"derive","col":5,"type":"frontend","label":"星图","sublabel":"按授权读取的可视化","sources":[{"path":"src/graphdisplay.js","line":102,"end_line":121}]}],"edges":[{"id":"e1","from":"event","to":"append","label":"append","variant":"emphasis"},{"id":"e2","from":"append","to":"replay","label":"replay","variant":"default"},{"id":"e3","from":"replay","to":"memory","label":"derive","variant":"emphasis"},{"id":"e4","from":"memory","to":"relation","label":"signals","variant":"default"},{"id":"e5","from":"relation","to":"star","label":"read-only view","variant":"emphasis"}],"cards":[{"dot":"cyan","title":"事实边界","items":["events.jsonl 只追加","记忆与关系都是可重建的派生物"]},{"dot":"rose","title":"示意数据","items":["图中节点与数量为合成示例","不会读取任何真实用户账本"]}]}
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "她怎么想起以前的事",
+    "locale": "zh-CN",
+    "subtitle": "事件 → 账本 → 每轮自动带回；被问以前时先翻账",
+    "output": "docs/promo/diagrams/growth.html",
+    "quality_profile": "showcase",
+    "visual_preset": "signal-flow",
+    "feedback_links": false,
+    "legend": {
+      "mode": "hidden"
+    },
+    "repository": {
+      "url": "https://github.com/bychance6600/dsh-perch.git",
+      "revision": "0e8185c687dc5ee1cacd927280240a38aedb995f",
+      "link_mode": "web"
+    }
+  },
+  "lanes": [
+    {
+      "id": "talk",
+      "label": "对话"
+    },
+    {
+      "id": "recall",
+      "label": "被问以前：先翻账"
+    },
+    {
+      "id": "memory",
+      "label": "账本与索引"
+    },
+    {
+      "id": "auto",
+      "label": "每轮自动带回"
+    },
+    {
+      "id": "answer",
+      "label": "她回应"
+    }
+  ],
+  "phases": [
+    {
+      "id": "record",
+      "label": "发生",
+      "fromCol": 0,
+      "toCol": 0
+    },
+    {
+      "id": "derive",
+      "label": "派生",
+      "fromCol": 1,
+      "toCol": 2
+    },
+    {
+      "id": "bring",
+      "label": "带回",
+      "fromCol": 3,
+      "toCol": 5,
+      "variant": "emphasis"
+    }
+  ],
+  "mainPath": [
+    "msg",
+    "events",
+    "index",
+    "core",
+    "reply"
+  ],
+  "semanticChecks": {
+    "allowedRoots": [
+      "msg"
+    ],
+    "allowedTerminals": [
+      "reply"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "msg",
+      "lane": "talk",
+      "col": 0,
+      "type": "external",
+      "label": "主人一句话",
+      "sublabel": "QQ / DSH 消息",
+      "sources": [
+        {
+          "path": "src/inboundflow.js",
+          "line": 84,
+          "end_line": 104
+        },
+        {
+          "path": "src/qqwake.js",
+          "line": 121,
+          "end_line": 137
+        }
+      ]
+    },
+    {
+      "id": "cue",
+      "lane": "recall",
+      "col": 4,
+      "type": "backend",
+      "label": "记忆问句提示 · M1",
+      "sublabel": "「还记得…吗 / 以前的事」→ 先翻账",
+      "sources": [
+        {
+          "path": "src/growthloop.js",
+          "line": 352,
+          "end_line": 378
+        }
+      ]
+    },
+    {
+      "id": "lookup",
+      "lane": "recall",
+      "col": 5,
+      "type": "backend",
+      "label": "perch_recall",
+      "sublabel": "只读查原话 · kind=review",
+      "sources": [
+        {
+          "path": "src/toolnotes.js",
+          "line": 519,
+          "end_line": 528
+        },
+        {
+          "path": "src/tooldefs.js",
+          "line": 33,
+          "end_line": 35
+        }
+      ]
+    },
+    {
+      "id": "events",
+      "lane": "memory",
+      "col": 1,
+      "type": "database",
+      "label": "只追加账本",
+      "sublabel": "events.jsonl · 唯一事实源",
+      "sources": [
+        {
+          "path": "src/ledger.js",
+          "line": 243,
+          "end_line": 260
+        }
+      ]
+    },
+    {
+      "id": "index",
+      "lane": "memory",
+      "col": 2,
+      "type": "backend",
+      "label": "共享增长索引",
+      "sublabel": "按账本版本增量维护",
+      "sources": [
+        {
+          "path": "src/growthindex.js",
+          "line": 1185,
+          "end_line": 1215
+        },
+        {
+          "path": "src/growthindex.js",
+          "line": 1971,
+          "end_line": 1992
+        }
+      ]
+    },
+    {
+      "id": "core",
+      "lane": "auto",
+      "col": 3,
+      "type": "backend",
+      "label": "要紧旧话 · M3",
+      "sublabel": "近 14 天 · 关系/承诺/身份/边界 · 4 条",
+      "sources": [
+        {
+          "path": "src/growthloop.js",
+          "line": 380,
+          "end_line": 413
+        }
+      ]
+    },
+    {
+      "id": "relevant",
+      "lane": "auto",
+      "col": 4,
+      "type": "backend",
+      "label": "眼下用得上的 · M2",
+      "sublabel": "近 7 天她的原话 + 判断/自述 · 4 条",
+      "sources": [
+        {
+          "path": "src/growthloop.js",
+          "line": 260,
+          "end_line": 276
+        },
+        {
+          "path": "src/growthloop.js",
+          "line": 317,
+          "end_line": 330
+        }
+      ]
+    },
+    {
+      "id": "reply",
+      "lane": "answer",
+      "col": 5,
+      "type": "backend",
+      "label": "她的回应",
+      "sublabel": "固定节 + 要紧旧话 + 眼下用得上的 + 前情 16 条",
+      "sources": [
+        {
+          "path": "src/qqwake.js",
+          "line": 64,
+          "end_line": 65
+        },
+        {
+          "path": "src/growthindex.js",
+          "line": 1734,
+          "end_line": 1765
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "msg",
+      "to": "events",
+      "label": "这一句入账",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e2",
+      "from": "events",
+      "to": "index",
+      "label": "按账本版本增量",
+      "variant": "default"
+    },
+    {
+      "id": "e3",
+      "from": "index",
+      "to": "core",
+      "label": "近 14 天要点",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e4",
+      "from": "index",
+      "to": "relevant",
+      "label": "近 7 天原话",
+      "variant": "default"
+    },
+    {
+      "id": "e5",
+      "from": "core",
+      "to": "reply",
+      "label": "自动带回 · M3",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e6",
+      "from": "relevant",
+      "to": "reply",
+      "label": "按眼前话题 · M2",
+      "variant": "default"
+    },
+    {
+      "id": "e7",
+      "from": "msg",
+      "to": "cue",
+      "label": "问「还记得…吗」",
+      "variant": "dashed"
+    },
+    {
+      "id": "e8",
+      "from": "cue",
+      "to": "lookup",
+      "label": "先翻账",
+      "variant": "emphasis"
+    },
+    {
+      "id": "e9",
+      "from": "lookup",
+      "to": "reply",
+      "label": "原话回来",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "right",
+      "route": "outside-right",
+      "labelDx": 24
+    },
+    {
+      "id": "e10",
+      "from": "events",
+      "to": "lookup",
+      "label": "只读查原话",
+      "variant": "default"
+    },
+    {
+      "id": "e11",
+      "from": "reply",
+      "to": "events",
+      "label": "新的回应也落账",
+      "variant": "dashed",
+      "role": "return"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "每轮自动带回（不用等 cue）",
+      "items": [
+        "M3：近 14 天关系 / 承诺 / 身份 / 边界旧话，取 4 条常驻",
+        "M2：近 7 天她自己的原话（≥2 小时）与判断 / 自述，按当前话题取 4 条",
+        "其余固定记忆节照常；QQ 唤醒前情最多 16 条"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "被问以前时",
+      "items": [
+        "M1：识别「记得…吗 / 以前的事」→ 提示先翻账再答",
+        "perch_recall 只读查原话；kind=review 可看经验与关系回看",
+        "查到了再答，查不到才说没翻到"
+      ]
+    }
+  ]
+}

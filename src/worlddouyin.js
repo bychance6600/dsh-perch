@@ -495,8 +495,9 @@ export function createDouyinCollector(opts = {}) {
         return merged.length > 0 ? { ok: true, items: merged.slice(0, want) } : { ok: false, why: 'empty' };
       }
       if (what === 'search') {
-        // 直开搜索页，同时抓新版 /aweme/v1/web/search/item/ 与旧版 general/search 响应；接口没给再用页面链接兜底。
-        // 首页输入框 + 回车在 headless 里并不总会真正提交，旧路线容易一直等到空结果。
+        // 2026-12-27：直开 /search/ 现在会落到「验证码中间页」；首页推荐还能开。
+        // 改走首页搜索框：等首页水合（实测 <5s 时输入框在但回车不提交）→ 聚焦 → 输入 → 回车 → 落 /root/search/ → 抓 general/search 响应；
+        // 没有输入/回车能力的旧 transport 仍走原来的直开搜索页路线（兼容测试夹具）。
         const readSearchApi = async () => {
           const seen = new Set(); const out = []; let sawBody = false;
           if (typeof transport.responseBodies === 'function') {
@@ -524,6 +525,43 @@ export function createDouyinCollector(opts = {}) {
           if (dom.ok && Array.isArray(dom.items) && dom.items.length > 0) return { items: dom.items, apiSawBody: api.sawBody, domOk: true, domItems: dom.items };
           return { items: [], apiSawBody: api.sawBody, domOk: dom.ok, domItems: dom.items };
         };
+        const canUiSearch = typeof transport.insertText === 'function' && typeof transport.pressEnter === 'function';
+        let enteredSearch = false;
+        if (canUiSearch) {
+          if (!(await navSafe(FEED_HOME))) return { ok: false, why: 'navigate-failed' };
+          await nap(Math.max(waitMs, 5000));
+          let focused = '';
+          for (let i = 0; i < 3; i += 1) {
+            const f = await evalSafe(searchFocusScript());
+            focused = f && typeof f.value === 'string' ? f.value : '';
+            if (focused === 'focused') break;
+            await nap(800);
+          }
+          if (focused === 'focused') {
+            try {
+              const ins = await transport.insertText(kw);
+              if (ins && ins.ok !== false) {
+                await nap(700);
+                const ent = await transport.pressEnter();
+                if (ent && ent.ok !== false) enteredSearch = true;
+              }
+            } catch { /* 走直开兜底 */ }
+          }
+        }
+        if (enteredSearch) {
+          let landed = false;
+          for (let i = 0; i < 10; i += 1) {
+            await nap(500);
+            const h = await evalSafe('location.href');
+            if (h && typeof h.value === 'string' && h.value.includes('/search/')) { landed = true; break; }
+          }
+          if (landed) {
+            await nap(3500);
+            let res = await collectSearch();
+            if (res.items.length === 0 && searchRetryMs > 0) { await nap(searchRetryMs); res = await collectSearch(); }
+            if (res.items.length > 0) return { ok: true, items: res.items.slice(0, want) };
+          }
+        }
         if (!(await navSafe(searchUrl(kw)))) return { ok: false, why: 'navigate-failed' };
         if (waitMs > 0) await nap(waitMs);
         let res = await collectSearch();
@@ -536,6 +574,7 @@ export function createDouyinCollector(opts = {}) {
         if (res.domItems === null && !res.apiSawBody) return { ok: false, why: 'bad-response' };
         return { ok: false, why: 'empty' };
       }
+
       if (what === 'video') {
         if (!(await navSafe(`https://www.douyin.com/video/${id}`))) return { ok: false, why: 'navigate-failed' };
         if (waitMs > 0) await nap(waitMs);
