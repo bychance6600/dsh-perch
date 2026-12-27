@@ -366,3 +366,21 @@ test('plugin 接线：perch_watch 遇到抖音链接走翻译器→通用故事�
   assert.equal(evs.length, 1);
   assert.ok(evs[0].body.includes('【抖音视频】') && !evs[0].body.includes(STREAM) && !evs[0].body.includes('fake-dy-cookie'));
 });
+
+test('抖音采集器：搜索先走首页搜索框（直开 /search 会被验证码拦），抓 general/search 响应', async () => {
+  const log = { nav: [], eval: [], insert: [], enter: 0, closed: 0 };
+  const payload = '1f07e\r\n' + JSON.stringify({ status_code: 0, data: [{ type: 1, aweme_info: { aweme_id: '7300000000000000022', desc: '首页搜索', author: { nickname: '搜作者' } } }] });
+  const tr = {
+    async start() { return { ok: true }; },
+    async navigate(u) { log.nav.push(u); return { ok: true }; },
+    async evaluate(expr) { const e = String(expr); log.eval.push(e); if (e.includes('searchbar-input')) return { ok: true, value: 'focused' }; if (e.includes('location.href')) return { ok: true, value: 'https://www.douyin.com/root/search/%E7%8C%AB?type=general' }; return { ok: false }; },
+    async insertText(text) { log.insert.push(text); return { ok: true }; },
+    async pressEnter() { log.enter += 1; return { ok: true }; },
+    async responseBodies(part) { return part.includes('/aweme/v1/web/general/search/') ? [payload] : []; },
+    async close() { log.closed += 1; },
+  };
+  const r = await createDouyinCollector({ transport: tr, sleep: async () => {}, waitMs: 0, searchRetryMs: 0 })({ source: 'douyin', what: 'search', query: '猫', limit: 4 });
+  assert.deepEqual([r.ok, r.items.map((x) => [x.id, x.title, x.author])], [true, [['7300000000000000022', '首页搜索', '搜作者']]]);
+  assert.equal(log.nav[0], FEED_HOME); assert.equal(log.nav.some((u) => u.includes('/search/')), false, '不走直开 /search（会撞验证码）');
+  assert.deepEqual(log.insert, ['猫']); assert.equal(log.enter, 1); assert.equal(log.closed, 1);
+});

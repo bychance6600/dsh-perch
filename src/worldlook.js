@@ -212,7 +212,7 @@ export function createBilibiliCollector(opts = {}) {
         if (!Array.isArray(r.data?.list)) return { ok: false, why: 'bad-response' };
         return { ok: true, items: r.data.list.map(mapBiliVideo).filter(Boolean) };
       }
-      if (what === 'rank') {
+      if (what === 'rank' || what === 'hot') {
         const r = await api('/x/web-interface/ranking/v2', { rid: 0, type: 'all' });
         if (!r.ok) return r;
         if (!Array.isArray(r.data?.list)) return { ok: false, why: 'bad-response' };

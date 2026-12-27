@@ -89,6 +89,8 @@ test('B 站采集器：home/rank/search/video/comments 五动作真解析；只�
   r = await look({ source: 'bilibili', what: 'rank', limit: 2 });
   assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => x.id), ['BV1yy411c7mE', BV]);
   assert.ok(calls.at(-1).url.startsWith(`${BILI_API}/x/web-interface/ranking/v2?rid=0&type=all`));
+  // hot 作为 rank 别名（B站无独立热榜 action；tool schema 里有 hot）
+  r = await look({ source: 'bilibili', what: 'hot', limit: 2 }); assert.equal(r.ok, true); assert.deepEqual(r.items.map((x) => x.id), ['BV1yy411c7mE', BV]); assert.ok(calls.at(-1).url.startsWith(`${BILI_API}/x/web-interface/ranking/v2?rid=0&type=all`));
   // search → nav(WBI) + search/all/v2 的 video 模块
   const before = calls.length;
   r = await look({ source: 'bilibili', what: 'search', query: '猫 狗', limit: 4 });

@@ -46,7 +46,7 @@ const SPEC = {
   }],
   perch_sticker: ['表情包归你自己管，发到哪都不按来源或群限制。name 可填表情名或 id；不传就从库里挑一张发；不要手写文件路径。collect=true 把当前 QQ 消息里刚收到的图片收进表情库（可带 label 命名，不发送）；remove=true 从表情库删掉 name 指定的那张（不发送）。', { name: STR, collect: BOOL, label: STR, remove: BOOL }],
   perch_hear: ['听一段声音，转成文字（path/url/max_minutes）。', { path: STR, url: STR, max_minutes: INT }],
-  perch_look: ['看看网上有什么：逛一圈列表、搜一下，或点开某条看详情和评论（source/what/query/id/limit）。', {
+  perch_look: ['看看网上有什么：逛一圈列表、搜一下，或点开某条看详情和评论（source/what/query/id/limit）。bilibili 支持 home/rank/search/video/comments（hot 等同 rank）；douyin 支持 home/search/video/comments/hot。', {
     source: ENUM('bilibili', 'douyin'), what: ENUM('home', 'rank', 'search', 'video', 'comments', 'hot'),
     query: STR, id: STR, limit: INT,
   }],
