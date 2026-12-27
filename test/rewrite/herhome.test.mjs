@@ -218,3 +218,30 @@ test('core-229 挂载依赖：inject 声明 workspaceRegistry/sessionController�
   assert.ok(herActiveBinding(root), '服务就绪后重试应建成绑定');
   assert.equal(ask(routes.find((x) => x.path === '/perch/api/entry')).mode, 'continue');
 });
+
+test('0.4 Workspace 实体：无 path，按 defaultEnvironmentId/mainDirectory 找回既有工作区；created 正确且重启不误换房', async (t) => {
+  const root = rootOf(t), work = herWorkspaceDir(root);
+  const envs = new Map(); let createWs = 0, createSession = 0; const wsList = [];
+  const reg = {
+    environments: { mainDirectory(id) { return envs.get(id) || ''; } },
+    async list() { return wsList.slice(); },
+    async get(id) { return wsList.find((w) => w.id === id) || null; },
+    async create(dir, title) { createWs += 1; const id = 'w' + createWs, eid = 'env' + createWs; envs.set(eid, dir); const w = { id, title, defaultEnvironmentId: eid, sessionIds: [], async setTitle(x) { w.title = x; } }; wsList.push(w); return w; },
+  };
+  let n = 0; const sc = {
+    async create({ workspaceId }) { createSession += 1; const id = 's' + (++n); const w = wsList.find((x) => x.id === workspaceId); if (w) w.sessionIds.push(id); return { sessionId: id }; },
+    async rename() {},
+  };
+  const first = await ensureHerWorkspace({ workspaceRegistry: reg, root });
+  assert.equal(first.ok, true); assert.equal(first.created, true); assert.equal(createWs, 1); assert.equal(first.dir, work);
+  assert.equal(Object.prototype.hasOwnProperty.call(first.workspace, 'path'), false, '0.4 实体没有 path');
+  const r1 = await ensureTalkSession({ workspaceRegistry: reg, sessionController: sc, root });
+  assert.equal(r1.ok, true); assert.equal(r1.sessionId, 's1'); assert.equal(createSession, 1);
+  const second = await ensureHerWorkspace({ workspaceRegistry: reg, root });
+  assert.equal(second.ok, true); assert.equal(second.created, false, '0.4 既有工作区不能误判为新建'); assert.equal(second.workspaceId, 'w1'); assert.equal(createWs, 1);
+  const r2 = await ensureTalkSession({ workspaceRegistry: reg, sessionController: sc, root });
+  assert.equal(r2.ok, true); assert.equal(r2.reused, true); assert.equal(r2.sessionId, 's1'); assert.equal(createSession, 1);
+  assert.equal(herActiveBinding(root).sessionId, 's1');
+  wsList[0].title = '鱼'; const third = await ensureHerWorkspace({ workspaceRegistry: reg, root });
+  assert.equal(third.created, false); assert.equal(third.workspace.title, '她的家');
+});

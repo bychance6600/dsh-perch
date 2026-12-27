@@ -83,7 +83,19 @@ export async function ensureHerWorkspace({ workspaceRegistry, root, title = HER_
     const wk2 = pathKey(dir); // mkdir 后复查真实路径仍在隔离内（防被换成链接）
     if (wk2 !== wk || within(rk, wk2) || within(wk2, rk)) return { ok: false, why: 'workspace-dir-unsafe', dir };
     const key = wk2;
-    let ws = list.find((w) => w && pathKey(w.path) === key) || null;
+    // DSH 0.4：Workspace 实体不再有 path，目录在主环境 defaultEnvironmentId 指向的 resources 里；
+    // 旧宿主/测试夹具仍可用 w.path。两种都要能找回既有工作区，否则 created 会被误判为 true → 每次启动误换房。
+    const mainDirOf = (w) => {
+      try {
+        if (w && typeof w.path === 'string' && w.path !== '') return w.path;
+        const envs = reg && reg.environments;
+        const eid = w && typeof w.defaultEnvironmentId === 'string' ? w.defaultEnvironmentId : '';
+        if (eid !== '' && envs && typeof envs.mainDirectory === 'function') return envs.mainDirectory(eid) || '';
+      } catch { /* 环境表异常：当作找不到，交给 create 的按目录去重兜底 */ }
+      return '';
+    };
+    const matchesDir = (w) => { const d = mainDirOf(w); return d !== '' && pathKey(d) === key; };
+    let ws = list.find(matchesDir) || null;
     const created = !ws;
     if (!ws) { try { ws = await reg.create(dir, title); } catch { return { ok: false, why: 'workspace-create-failed', dir }; } }
     if (!ws) return { ok: false, why: 'workspace-create-failed', dir };
