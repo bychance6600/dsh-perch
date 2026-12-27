@@ -15,6 +15,7 @@ import { activeKnowledge } from './knowledge.js';
 import { narrativeReviewState, reviewChecklist } from './narrative.js';
 import { relationAudit } from './relation.js';
 import { envelopeView } from './continuity.js';
+import { visibleMetaOf, indexedEnvelopeText } from './visibleview.js';
 
 const STANCE_PREFIX = 'stance:';
 /** writeNote 词表 → material/absorb 词表（单向适配；已是 material 词表的标签原样保留）。 */
@@ -106,6 +107,12 @@ function quoteOf(visible, event) {
     if (!isPlainObject(event)) return '';
     const seq = event.seq;
     if (typeof seq !== 'number' || !Number.isFinite(seq)) return '';
+    // T-105：共享账本视图带有派生索引时，envelope 命中/更正判定的 O(1) 索引读（与原 envelopeView 同口径）。
+    const meta = visibleMetaOf(visible);
+    if (meta !== null && meta.index) {
+      const text = indexedEnvelopeText(meta.index, event);
+      return text === null ? '' : text;
+    }
     const view = envelopeView(visible, { seq });
     if (!view || view.ok !== true) return '';
     const env = view.envelope;
@@ -204,6 +211,9 @@ export function presentMaterial(visible, opts = {}) {
     const o = isPlainObject(opts) ? opts : {};
     const nowMs = Number.isFinite(o.now) ? o.now : Date.now();
     const fadeDays = reviewSettingsOf(o.settings).fadeDays;
+    // T-105：共享账本视图带派生索引时，现行性与淡出判定走索引的 O(1) 读（与 effectiveJudgmentOf / isFaded 同口径）。
+    const meta = visibleMetaOf(visible);
+    const ix = meta !== null && meta.index ? meta.index : null;
     const coreNew = [];
     const coreLegacy = [];
     const other = [];
@@ -213,10 +223,10 @@ export function presentMaterial(visible, opts = {}) {
       if (!isPlainObject(event) || event.type !== 'judgment') continue;
       if (!(event.source && typeof event.source === 'object' && event.source.kind === 'her')) continue;
       // B2：refuted 不再作为现行判断进入默认提示；refined 用修订后的现行表述。
-      const eff = effectiveJudgmentOf(visible, event.id);
+      const eff = ix ? ix.effectiveJudgmentOf(event.id) : effectiveJudgmentOf(visible, event.id);
       if (eff !== null && eff.current === false) continue;
       // B6：淡出的旧判断不进「我对别人话的判断」自动提示（账本不删、perch_recall 仍可查）。
-      if (isFaded(visible, event.id, { nowMs, fadeDays })) continue;
+      if (ix ? ix.isFaded(event.id, { nowMs, fadeDays }) : isFaded(visible, event.id, { nowMs, fadeDays })) continue;
       const adapted = adaptStanceEvent(event);
       const status = materialStatus(adapted);
       if (status === null) continue;

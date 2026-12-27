@@ -12,7 +12,9 @@ import { aliasTable } from './indexing.js';
 import { selfStatements, boundaries } from './selfpage.js';
 import { growthTrajectories, inUnresolvedContradiction, latestReviewOf, isFaded, reviewSettingsOf } from './growth.js';
 import { presentRelevantGrowth } from './growthloop.js';
-import { presentGrowthReview, scheduleReview, isOfferEvent, localDayOf } from './growthreview.js';
+import { presentGrowthReview, scheduleReview, isOfferEvent, isIntegrationOffer, localDayOf } from './growthreview.js';
+import { scheduleIntegration } from './integration.js';
+import { visibleMetaOf } from './visibleview.js';
 
 const LINE_MAX = 100;
 const dateOf = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
@@ -40,12 +42,19 @@ export function presentWill(visible, options = {}) {
   try {
     if (!Array.isArray(visible)) return '';
     const now = isPlainObject(options) && options.now !== undefined ? options.now : null;
-    const state = willState(visible, now === null ? {} : { now });
+    // T-105：共享账本视图带派生索引时，只对 will 相关事件（她的 will 类型）做状态归约、byId 直接复用索引首条表，
+    // 避免每轮 O(N) 扫全量 / 建全量 Map；输出与原口径逐字一致。
+    const meta = visibleMetaOf(visible);
+    const ix = meta !== null && meta.index && Array.isArray(meta.index.willEvents) ? meta.index : null;
+    const state = willState(ix ? ix.willEvents : visible, now === null ? {} : { now });
     const items = openWills(state);
     if (!Array.isArray(items) || items.length === 0) return '';
-    const byId = new Map();
-    for (const event of visible) {
-      if (isPlainObject(event) && typeof event.id === 'string' && !byId.has(event.id)) byId.set(event.id, event);
+    let byId = ix ? ix.byId : null;
+    if (!byId) {
+      byId = new Map();
+      for (const event of visible) {
+        if (isPlainObject(event) && typeof event.id === 'string' && !byId.has(event.id)) byId.set(event.id, event);
+      }
     }
     const lines = [];
     for (const item of items.slice(-WILL_MAX_ITEMS)) {
@@ -231,7 +240,7 @@ export function presentGrowth(visible, opts = {}) {
     const offerCountOf = (judgmentId) => {
       let n = 0;
       for (const e of visible) {
-        if (!isPlainObject(e) || e.type !== 'growth-review-offer') continue;
+        if (!isPlainObject(e) || e.type !== 'growth-review-offer' || isIntegrationOffer(e)) continue;
         const refs = Array.isArray(e.refs) ? e.refs : [];
         if (refs.includes(judgmentId)) n += 1;
       }
@@ -249,7 +258,7 @@ export function presentGrowth(visible, opts = {}) {
       const tz = typeof o.timeZone === 'string' && o.timeZone !== '' ? o.timeZone : 'Asia/Shanghai';
       const today = localDayOf(nowMs, tz);
       for (const e of visible) {
-        if (!isOfferEvent(e)) continue;
+        if (!isOfferEvent(e) || isIntegrationOffer(e)) continue;
         const t = Date.parse(typeof e.ts === 'string' ? e.ts : '');
         if (!Number.isFinite(t) || localDayOf(t, tz) !== today) continue;
         for (const ref of Array.isArray(e.refs) ? e.refs : []) if (typeof ref === 'string') onReviewCard.add(ref);
@@ -311,6 +320,19 @@ export function presentGrowth(visible, opts = {}) {
   } catch { return ''; }
 }
 
+/**
+ * C：经验整合与关系性 → 「## 经验与关系回看」（perch:integration，order 134）。
+ * 数组路径的文本版（与 indexed 版同一 scheduleIntegration 口径）；关闭/无候选回 ''。
+ */
+export function presentIntegration(visible, opts = {}) {
+  try {
+    if (!Array.isArray(visible)) return '';
+    const o = isPlainObject(opts) ? opts : {};
+    const nowMs = Number.isFinite(o.now) ? o.now : (Number.isFinite(o.nowMs) ? o.nowMs : Date.now());
+    return scheduleIntegration(visible, o.settings, { nowMs, timeZone: o.timeZone }).text;
+  } catch { return ''; }
+}
+
 /** 真正接进运行时（plugin/index.js registerL2RestPrompt）的挂账接线 dynamic context：一节一模块，只读派生。 */
 export const L2_WIRE_SECTIONS = Object.freeze([
   Object.freeze({ id: 'will', name: 'perch:will', order: 126, present: presentWill }),
@@ -321,4 +343,5 @@ export const L2_WIRE_SECTIONS = Object.freeze([
   Object.freeze({ id: 'growth', name: 'perch:growth', order: 131, present: presentGrowth }),
   Object.freeze({ id: 'growth-nudge', name: 'perch:growth-nudge', order: 132, present: presentGrowthReview }),
   Object.freeze({ id: 'growth-relevant', name: 'perch:growth-relevant', order: 133, present: presentRelevantGrowth }),
+  Object.freeze({ id: 'integration', name: 'perch:integration', order: 134, present: presentIntegration }),
 ]);

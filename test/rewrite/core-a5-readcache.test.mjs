@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { apply, clearReadEventsCache, readEventsCacheStats, READ_EVENTS_CACHE_MAX } from '../../plugin/index.js';
 import { openLedger } from '../../src/ledger.js';
 import { readEvents } from '../../src/snapshot.js';
+import { readEventsFileCacheStats } from '../../src/ledgerread.js';
 
 const DAY = '2026-12-20';
 const TODAY = `/perch/api/today?date=${DAY}&tz=UTC`;
@@ -108,15 +109,18 @@ test('① 命中缓存：同一账本重复请求及跨路由共享不重读全�
   assert.equal(spy.reads, 1, 'ledgerEvents 路由命中同一缓存，未重读');
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8').trim().split('\n')[0]).id, 'a5-ev-0', '账本原样未改');
 
-  // 追加一条：下次请求重读并看到新事件；之后再次命中
+  // T-105 v2：追加一条 → 共享读缓存只读新增字节（不整本 fs.readFileSync）并看到新事件；之后再次命中。
+  // （v1 时代这里断言追加后整本读一次；现在读取改走 ledgerread 的增量路径，fs.readFileSync 不再增加。）
+  const rlBefore = readEventsFileCacheStats();
   const appended = ledger.append(evt(3));
   assert.equal(appended.seq, 4);
   const r3 = await call(h.routes.get('/perch/api/today'), TODAY, OWNER);
   assert.equal(r3.json.ok, true);
   assert.deepEqual(todayIds(r3.json), ['a5-ev-0', 'a5-ev-1', 'a5-ev-2', 'a5-ev-3'], '追加后立即可见');
-  assert.equal(spy.reads, 2, '追加使缓存失效，重读一次');
+  assert.equal(spy.reads, 1, '追加走共享账本的增量读，不再整本 fs.readFileSync');
+  assert.equal(readEventsFileCacheStats().appendReads, rlBefore.appendReads + 1, '追加只读新增字节 → ledgerread appendReads+1');
   await call(h.routes.get('/perch/api/today'), TODAY, OWNER);
-  assert.equal(spy.reads, 2, '再次命中不再重读');
+  assert.equal(spy.reads, 1, '再次命中不再重读');
 
   // 卸载清理该文件的条目（不留整份事件在内存）
   h.dispose();

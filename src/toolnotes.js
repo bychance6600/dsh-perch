@@ -3,7 +3,7 @@
  * 只做参数校验、引用校验（存在、可见、未删、非派生、非日记）与委派已有写入/检索函数；
  * 不注册工具、不写幂等索引、不外发。所有函数永不抛：失败 {ok:false, why, message}。
  */
-import { isPerchError } from './errors.js'; import { readEvents } from './snapshot.js';
+import { isPerchError } from './errors.js'; import { readEvents } from './ledgerread.js';
 import { currentEpochEvents } from './epochview.js'; import { filterVisible } from './visibility.js';
 import { filterAccessible } from './hostaccess.js';
 import { search, isPerceptionEvent } from './search.js';
@@ -21,8 +21,9 @@ import { legacyViewPage, readLegacyViewFile, legacyJudgmentEntries, LEGACY_VIEW_
 import { LEGACY_REVIEW_SELF_TAG } from './legacyreview.js';
 import { impressions, peopleKnown, personLabels, personNames, IMPRESSION_TAG } from './impression.js';
 import { aliasTable } from './indexing.js';
+import { integrationCandidates, renderIntegration, integrationSettingsOf } from './integration.js';
 export const TOOL_WHY = Object.freeze(['bad-args', 'bad-refs', 'denied', 'internal']);
-export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy', 'impression']);
+export const RECALL_KINDS = Object.freeze(['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy', 'impression', 'review']);
 export const RECALL_KIND_MAP = Object.freeze({
   judgment: 'type:judgment', revise: 'type:revise', refusal: 'type:refusal', reunion: 'type:reunion', see: 'type:see',
   self: 'tag:self-statement', diary: 'tag:diary', reflect: 'tag:reflect', replay: 'tag:replay', names: 'tag:names', legacy: 'tag:legacy', impression: 'tag:impression',
@@ -64,7 +65,7 @@ function depsOf(deps) {
   if (!isObj(deps)) return { err: fail('denied', '现在不能写') };
   let raw;
   // selfTestimonyImpl 仅供测试注入 render/visible 实现，用来证明证词管线的 fail-closed（生产调用不传）。
-  try { raw = { file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants, allowedScopes: deps.allowedScopes, selfTestimonyImpl: deps.selfTestimonyImpl, legacyViewFile: deps.legacyViewFile, herSelf: deps.herSelf === true }; }
+  try { raw = { settings: deps.settings, file: deps.file, reader: deps.reader, now: deps.now, toolUseId: deps.toolUseId, recallTaintRefs: deps.recallTaintRefs, grants: deps.grants, allowedScopes: deps.allowedScopes, selfTestimonyImpl: deps.selfTestimonyImpl, legacyViewFile: deps.legacyViewFile, herSelf: deps.herSelf === true }; }
   catch { return { err: fail('internal', INTERNAL_MSG) }; }
   if (typeof raw.file !== 'string' || raw.file === '') return { err: fail('internal', INTERNAL_MSG) };
   if (!readerOk(raw.reader)) return { err: fail('denied', '现在不能写') };
@@ -72,7 +73,7 @@ function depsOf(deps) {
   if (typeof now !== 'function') return { err: fail('internal', INTERNAL_MSG) };
   const tu = raw.toolUseId;
   return {
-    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], allowedScopes: raw.allowedScopes, recallTaintRefs: raw.recallTaintRefs, selfTestimonyImpl: raw.selfTestimonyImpl, legacyViewFile: raw.legacyViewFile, herSelf: raw.herSelf === true,
+    file: raw.file, reader: raw.reader, now, grants: raw.grants ?? [], allowedScopes: raw.allowedScopes, recallTaintRefs: raw.recallTaintRefs, selfTestimonyImpl: raw.selfTestimonyImpl, legacyViewFile: raw.legacyViewFile, herSelf: raw.herSelf === true, settings: raw.settings,
     id: typeof tu === 'string' && tu.trim() !== '' ? `${tu}:result` : undefined,
   };
 }
@@ -446,7 +447,7 @@ export function perchRecall(args, deps) {
   return wrap(args, ['query', 'limit', 'kind', 'since', 'until', 'offset', 'category'], deps, (a, d) => {
     const kind = a.kind;
     if (kind !== undefined && !RECALL_KINDS.includes(kind)) return bad();
-    const queryFree = kind === 'names' || kind === 'legacy' || kind === 'impression';
+    const queryFree = kind === 'names' || kind === 'legacy' || kind === 'impression' || kind === 'review';
     if (queryFree) { if (a.query !== undefined && typeof a.query !== 'string') return bad(); }
     else if (typeof a.query !== 'string' || a.query.trim() === '') return bad();
     const limit = a.limit === undefined ? RECALL_LIMIT_DEFAULT : a.limit;
@@ -513,6 +514,18 @@ export function perchRecall(args, deps) {
         items.push({ id: it.id, text, truncated: text.length < full.length, citable: true });
       }
       return { ok: true, items };
+    }
+    // F4/S-1：她主动回看——只读、同源 integrationCandidates；不写 offer、不占定时预算。
+    if (kind === 'review') {
+      const rs = integrationSettingsOf(d.settings);
+      if (rs.mode === 'off') return { ok: true, items: [] };
+      const visible = visibleEventsFor(d, events).filter((e) => !isPerceptionEvent(e));
+      let cands = [];
+      try { cands = integrationCandidates(visible, { nowMs: Date.now() }); } catch { cands = []; }
+      let text = '';
+      try { text = (renderIntegration(cands, d.settings, {}) || {}).text || ''; } catch { text = ''; }
+      if (!text) return { ok: true, items: [] };
+      return { ok: true, items: [{ id: 'review:1', text, citable: false }] };
     }
     // 旧版看法参考件：owner-only；每条标明旧版整理可能不准，能追原话的附原话和编号；分页只读，不替她认。
     if (kind === 'legacy') {

@@ -1,5 +1,5 @@
 /** 旧房迟到消息：入账一次 → 待交接引用 → 新房主人回合按当前可见账本取用 → 完成后只确认已取到的条目。 */
-import { readEvents } from './snapshot.js';
+import { readEvents } from './ledgerread.js';
 import { currentEpochEvents } from './epochview.js';
 import { recordDshMessage } from './dshcapture.js';
 import { classifyIntake } from './intake.js';

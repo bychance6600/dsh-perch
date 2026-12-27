@@ -59,6 +59,17 @@ export function isOfferEvent(e) {
   try { return isObj(e) && e.type === OFFER_TYPE && sourceKind(e) === 'system'; } catch { return false; }
 }
 
+/** C 阶段复用 offer 事件记「已展示」：key 以 `integration:` 开头（card 以 `integration-card:` 开头）。
+ *  它们不算 B 的复盘卡：B 的卡数/冷却/turn 节奏/成本统计/轨迹让位口径都排除它们（B 语义不回退）。 */
+export const INTEGRATION_OFFER_KEY_PREFIX = 'integration:';
+export function isIntegrationOffer(e) {
+  try {
+    if (!isOfferEvent(e)) return false;
+    const key = offerKeyOf(e);
+    return typeof key === 'string' && key.startsWith(INTEGRATION_OFFER_KEY_PREFIX);
+  } catch { return false; }
+}
+
 function byIdMap(events) {
   const m = new Map();
   try { for (const e of events) if (isObj(e) && typeof e.id === 'string' && e.id !== '' && !m.has(e.id)) m.set(e.id, e); } catch { /* ignore */ }
@@ -314,8 +325,8 @@ export function scheduleReview(events, settings, opts = {}) {
     const timeZone = typeof o.timeZone === 'string' && o.timeZone !== '' ? o.timeZone : 'Asia/Shanghai';
     const today = localDayOf(nowMs, timeZone);
     const byId = byIdMap(events);
-    // 已有 offer（系统提醒状态）。
-    const offerEvents = events.filter(isOfferEvent);
+    // 已有 offer（系统提醒状态）；排除 C 的整合回看 offer，避免占 B 的日上限/节奏。
+    const offerEvents = events.filter((e) => isOfferEvent(e) && !isIntegrationOffer(e));
     const offersToday = offerEvents.filter((e) => localDayOf(msOf(e), timeZone) === today);
     const cardsToday = new Set(offersToday.map((e) => { const t = tagsOf(e).find((x) => typeof x === 'string' && x.startsWith(OFFER_CARD_PREFIX)); return t || e.id; })).size;
     if (cardsToday >= s.dailyLimit) return { text: '', offers: [] };
@@ -385,7 +396,7 @@ export function growthReviewStats(events, opts = {}) {
     let lastCardKey = null;
     let lastMs = -Infinity;
     for (const e of events) {
-      if (!isOfferEvent(e)) continue;
+      if (!isOfferEvent(e) || isIntegrationOffer(e)) continue;
       const t = msOf(e);
       if (!Number.isFinite(t)) continue;
       if (localDayOf(t, timeZone) !== today) continue;
@@ -425,4 +436,4 @@ export function presentGrowthReview(visible, opts = {}) {
   } catch { return { text: '', offers: [] }; }
 }
 
-export default { OFFER_TYPE, OFFER_TAG, REVIEW_DEFAULTS, reviewSettingsOf, localDayOf, isOfferEvent, lastTouchedAt, isFaded, reviewCandidates, offerHistoryOf, reviewCardTextOf, renderReviewCard, scheduleReview, growthReviewStats, presentGrowthReview };
+export default { OFFER_TYPE, OFFER_TAG, REVIEW_DEFAULTS, reviewSettingsOf, localDayOf, isOfferEvent, isIntegrationOffer, lastTouchedAt, isFaded, reviewCandidates, offerHistoryOf, reviewCardTextOf, renderReviewCard, scheduleReview, growthReviewStats, presentGrowthReview };

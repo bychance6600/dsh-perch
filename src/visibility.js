@@ -52,7 +52,10 @@ export function eventVisible(reader, event, options = {}) {
     const scope = scopeOf(event?.audience);
     if (scope === null) return false;
     if (!Array.isArray(scopes)) return false;
-    return scopes.includes(scope);
+    if (scopes.includes(scope)) return true;
+    // D-2026-12-26-026（owner 选 A）：主人 DSH 里允许看见主人自己在私聊/群聊里说的原话；不放宽其他人的消息。
+    if (reader && reader.viewer === 'owner' && event && event.source && event.source.kind === 'owner') return true;
+    return false;
   } catch { return false; }
 }
 

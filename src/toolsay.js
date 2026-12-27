@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { openLedger } from './ledger.js'; import { readEvents } from './snapshot.js';
+import { openLedger } from './ledger.js'; import { readEvents } from './ledgerread.js';
 import { currentEpochEvents } from './epochview.js';
 import { computeWriteTaint } from './taintwrite.js';
 import { proactiveVerdict, SPEECH_OUTCOMES } from './speechpolicy.js';

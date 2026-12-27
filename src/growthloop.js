@@ -226,7 +226,7 @@ function keywordsOf(text) {
 const NEG_MARKERS = new Set(['不', '别', '勿', '没', '非', '无', '拒', '免', '莫', '休', '否']);
 const NEG_WINDOW = 3;
 /** 词面分词带极性：CJK 双字按「前面窗口内有没有否定标记」分 pos/neg；拉丁词一律 pos。永不抛。 */
-function polarityTokens(text) {
+export function polarityTokens(text) {
   const pos = new Set();
   const neg = new Set();
   const s = str(text).toLowerCase();
@@ -244,6 +244,12 @@ function polarityTokens(text) {
     }
   }
   return { pos, neg };
+}
+
+/** M2：把恋人/男女朋友等同义类归一，再切词；只用于自动召回，不改原句。 */
+export function memoryTokens(text) {
+  const s = str(text).replace(/男朋友/g, '男友').replace(/女朋友/g, '女友').replace(/男票/g, '男友').replace(/女票/g, '女友').replace(/恋人/g, '男友 女友');
+  return polarityTokens(s);
 }
 
 /**
@@ -272,18 +278,19 @@ export function relevantGrowth(events, opts = {}) {
       const refs = [...(Array.isArray(e.refs) ? e.refs : []), ...(Array.isArray(e.evidence_refs) ? e.evidence_refs : [])];
       for (const r of refs) if (typeof r === 'string' && r !== '') explicitRefs.add(r);
     }
-    const query = polarityTokens(recentTalk);
+    const query = memoryTokens(recentTalk);
     if (query.pos.size === 0 && query.neg.size === 0 && explicitRefs.size === 0) return [];
     const cands = [];
-    const add = (label, id, body, ts, seq, kind) => {
+    const add = (label, id, body, ts, seq, kind, bonus = 0) => {
       if (typeof id !== 'string' || id === '' || typeof body !== 'string' || body.trim() === '') return;
-      const tokens = polarityTokens(body);
+      const tokens = memoryTokens(body);
       let hit = 0;
       let total = 0;
       for (const q of query.pos) { total += 1; if (tokens.pos.has(q)) hit += 1; }
       for (const q of query.neg) { total += 1; if (tokens.neg.has(q)) hit += 1; }
       let score = total > 0 ? hit / total : 0;
       if (explicitRefs.has(id)) score += 2;
+      if (score > 0 && bonus > 0) score += bonus;
       if (score > 0) cands.push({ label, id, text: clip(body, 100), ts, score, seq: Number.isFinite(seq) ? seq : 0, kind });
     };
     // 现行判断（B2）：refuted 排除、refined 用现行表述；faded 不进自动提示（B6）。
@@ -307,6 +314,20 @@ export function relevantGrowth(events, opts = {}) {
       if (st.status === 'revised') continue;
       add('说过', st.id, st.body, st.ts, st.seq, 'self');
     }
+    // M2：她自己的原话（近 2 小时~7 天、词面命中；刚聊过的已在对话上下文里，不再喂回）。
+    // 候选池窗口以『最新事件时间』为右界（索引池构建时同样只用 latestTs-7d），两路径一致。
+    let latestTs = 0;
+    for (const e of events) { if (isObj(e) && typeof e.ts === 'string') { const t = Date.parse(e.ts); if (Number.isFinite(t) && t > latestTs) latestTs = t; } }
+    for (const e of events) {
+      if (!isObj(e) || e.type !== 'utterance' || !isObj(e.source) || e.source.kind !== 'her') continue;
+      if (typeof e.body !== 'string' || e.body.trim() === '') continue;
+      const tms = Date.parse(str(e.ts));
+      if (!Number.isFinite(tms)) continue;
+      if (tms < latestTs - 7 * 86400000) continue;
+      const ageH = (nowMs - tms) / 3600000;
+      if (!(ageH >= 2 && ageH <= 7 * 24)) continue;
+      add('自己说过', e.id, e.body, e.ts, e.seq, 'utterance', 0.3 * Math.exp(-ageH / 24));
+    }
     try {
       const oi = openItems(events);
       for (const p of Array.isArray(oi.promises) ? oi.promises : []) add('答应过的', p.id, p.body, p.ts, p.seq, 'promise');
@@ -327,12 +348,91 @@ export function relevantGrowth(events, opts = {}) {
 }
 
 /** 眼下用得上的动态提示节：按最近发言挑出相关判断/自述/拒绝/印象/未了事；没命中返回 ''。永不抛。 */
+/**
+ * M1：主人最近的话是不是在问「还记得/以前的事」——命中时给 growth-relevant 末尾加一句「先翻账再答」。
+ * 只看最近 5 条**主人**发言（other 问不算）；永不抛。
+ */
+const CUE = '（主人在问从前的事：先用 perch_recall 翻一翻再答，别把眼前没看到说成忘了或没发生；可以按人名、事、日子查；想大范围回看用 perch_recall kind=review。）';
+const MEMORY_STRONG_RE = /(?:还记得|是否记得|有没有记得|是不是记得|记不记得|记不得|记不起来|记不起|(?:是不是|是否|有没有).{0,10}忘(?:记|了)|忘记.{0,24}(?:吗|么|嘛|？|\?)|忘了.{0,24}(?:吗|么|嘛|？|\?)|忘没忘|忘了没|(?:能)?想起.{0,24}(?:吗|么|嘛|？|\?)|(?:能)?记起.{0,24}(?:吗|么|嘛|？|\?)|以前的事|从前的事|过去的事|回忆)/;
+const MEMORY_WEAK_RE = /记得.{0,24}(?:吗|么|嘛|？|\?)/;
+const MEMORY_PAST_RE = /(以前|从前|过去|那次|那回|那天|那时|当初|曾经|第一次|小时候|昨天|昨晚|昨夜|前天|上次|上回|刚才|刚刚|今早|今天早上|生日|名字|约定|答应|说过|发生过|记性|记忆)/;
+const MEMORY_REMIND_RE = /(明天|明早|明晚|后天|等会|待会儿?|回头|到时候|出门|带伞|吃药|别忘|不要忘|不能忘|不许忘)/;
+function isMemoryQuestionText(text) {
+  const t = str(text);
+  const remind = MEMORY_REMIND_RE.test(t);
+  const past = MEMORY_PAST_RE.test(t);
+  if (remind && !past) return false;
+  if (MEMORY_STRONG_RE.test(t)) return true;
+  return MEMORY_WEAK_RE.test(t);
+}
+export function memoryQuestionOf(events) {
+  try {
+    if (!Array.isArray(events)) return false;
+    const talks = [];
+    for (const e of events) {
+      if (!isObj(e)) continue;
+      if ((e.type === 'utterance' || e.type === 'see') && isObj(e.source) && e.source.kind === 'owner') talks.push(e);
+    }
+    return isMemoryQuestionText(talks.slice(-5).map((e) => str(e.body)).join(' '));
+  } catch { return false; }
+}
+
+/** M3：把她近 14 天里关于关系/承诺/身份/边界的『要紧旧话』按关键词 + 时间衰减选出来（不用翻也带上）。 */
+const CORE_CATS = [
+  /男朋友|女朋友|恋人|名分|喜欢你|爱你/,
+  /不反悔|说到做到|答应|约定|说好|我在呢|不走|不换|认下|我认/,
+  /名字|生日|称呼|我叫|云雀|云湄|雀雀/,
+  /不接|不点头|不愿意|不给|不换/,
+];
+export function coreMemoriesOf(events, opts = {}) {
+  try {
+    if (!Array.isArray(events)) return [];
+    const o = isObj(opts) ? opts : {};
+    const nowMs = Number.isFinite(o.nowMs) ? o.nowMs : (Number.isFinite(o.now) ? o.now : Date.now());
+    const rows = [];
+    for (const e of events) {
+      if (!isObj(e) || e.type !== 'utterance' || !isObj(e.source) || e.source.kind !== 'her') continue;
+      if (typeof e.body !== 'string' || e.body.trim() === '') continue;
+      const t = Date.parse(str(e.ts));
+      if (!Number.isFinite(t)) continue;
+      const ageD = (nowMs - t) / 86400000;
+      if (!(ageD >= 0 && ageD <= 14)) continue;
+      let hits = 0; for (const re of CORE_CATS) if (re.test(e.body)) hits += 1;
+      if (hits === 0) continue;
+      rows.push({ e, score: hits + 1.2 * Math.exp(-ageD / 7), seq: Number.isFinite(e.seq) ? e.seq : 0 });
+    }
+    rows.sort((a, b) => (b.score - a.score) || (b.seq - a.seq));
+    const out = [];
+    for (const r of rows) {
+      if (out.length >= 4) break;
+      if (out.some((x) => x.baseText === r.e.body.slice(0, 100))) continue;
+      out.push({ label: '要紧旧话', id: r.e.id, text: clip(r.e.body, 100), ts: r.e.ts, seq: r.seq, kind: 'core', baseText: r.e.body.slice(0, 100) });
+    }
+    return out.map(({ baseText, ...rest }) => rest);
+  } catch { return []; }
+}
+
 export function presentRelevantGrowth(visible, opts = {}) {
   try {
     if (!Array.isArray(visible)) return '';
+    const o = isObj(opts) ? opts : {};
+    const nowMs = Number.isFinite(o.nowMs) ? o.nowMs : (Number.isFinite(o.now) ? o.now : Date.now());
     const items = relevantGrowth(visible, opts);
-    if (items.length === 0) return '';
-    const lines = items.map((it) => `- ${it.label}：「${it.text}」（${dateOf(it.ts)}，${it.id}）`);
-    return ['## 眼下用得上的（自己认下的话）', ...lines].join('\n');
+    const memoryQ = memoryQuestionOf(visible);
+    const core = coreMemoriesOf(visible, { nowMs });
+    const out = [];
+    if (core.length > 0) {
+      out.push('## 要紧旧话（不用翻也还在的）');
+      for (const c of core) out.push(`- 要紧旧话：「${c.text}」（${dateOf(c.ts)}，${c.id}）`);
+    }
+    if (items.length > 0) {
+      const lines = items.map((it) => `- ${it.label}：「${it.text}」（${dateOf(it.ts)}，${it.id}）`);
+      out.push('## 眼下用得上的（自己认下的话）', ...lines, '（如果上面某条正是你此刻判断的依据或反证，写 judgment 时把它的编号填进 evidence_refs / counterevidence_refs；回头确认或改口用 kind=revise + verdict。）');
+    }
+    if (memoryQ) {
+      if (out.length === 0) out.push('## 从前的事');
+      out.push(CUE);
+    }
+    return out.join('\n');
   } catch { return ''; }
 }

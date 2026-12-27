@@ -1,5 +1,6 @@
 import { continueEntry } from '../src/continueentry.js';
 import { readEvents } from '../src/snapshot.js';
+import { readEvents as readEventsCached, clearReadEventsFileCache } from '../src/ledgerread.js';
 import { currentEpochEvents, historyEpochEvents } from '../src/epochview.js';
 import { readToday } from '../src/dayread.js';
 import { readBodies } from '../src/readbodies.js';
@@ -20,6 +21,7 @@ import { perchLook } from '../src/toollook.js';
 import { hostSeeRecord } from '../src/hostsee.js';
 import { writeGrowthReviewOffer } from '../src/capture.js';
 import { growthReviewStats } from '../src/growthreview.js';
+import { integrationStats } from '../src/integration.js';
 import { dshMessageOf, recordDshMessage } from '../src/dshcapture.js';
 import { createOneBotClient } from '../src/qqclient.js';
 import { ingestInbound } from '../src/inboundflow.js';
@@ -98,6 +100,9 @@ import { pathsFor, provisionHome } from '../src/home.js';
 export { runQueryPeriod, queryPeriodFromConfig } from '../src/queryperiod.js';
 export { loadVectorAsset } from '../src/vectorasset.js';
 import { AFFECT_TYPES } from '../src/affect.js';
+import { growthViewOf, presentIndexedGrowthSection, clearGrowthIndexCache, readLedgerJsonlRange } from '../src/growthindex.js';
+import { setVisibleMeta } from '../src/visibleview.js';
+import { cachedSectionOutput } from '../src/l2outputcache.js';
 
 /** 插件包根目录：随包 ffmpeg 在 <PLUGIN_ROOT>/bin/<platform>-<arch>/ffmpeg(.exe)。 */
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -265,8 +270,8 @@ function affectCacheSet(file, entry) {
 /** 清理缓存：给 file → 只清该账本；不给 → 全清。 */
 export function clearAffectEventsCache(file) {
   try {
-    if (typeof file === 'string' && file !== '') { affectEventsCache.delete(file); l2EventsCache.delete(file); }
-    else if (file === undefined) { affectEventsCache.clear(); l2EventsCache.clear(); }
+    if (typeof file === 'string' && file !== '') { affectEventsCache.delete(file); l2EventsCache.delete(file); clearGrowthIndexCache(file); }
+    else if (file === undefined) { affectEventsCache.clear(); l2EventsCache.clear(); clearGrowthIndexCache(); }
   } catch { /* 清理不抛 */ }
 }
 /** 只读观测（测试用）：当前缓存条数、上限、缓存的事件总条数（缓存的是证词子集而非整本账）。 */
@@ -285,8 +290,26 @@ function affectEventsOf(file) {
       affectEventsCache.delete(file); affectEventsCache.set(file, hit); // 命中即移到最近使用端
       return hit.events;
     }
+    // T-105 返工：追加时只读新增字节并增量并入证词子集（不整本 readEvents）；连续性/格式不符或 reset 之外的情况回退整本重读。
+    if (hit && tail.bytes > hit.bytes && typeof hit.lastSeq === 'number') {
+      const appended = readLedgerJsonlRange(file, hit.bytes, tail.bytes);
+      if (Array.isArray(appended) && appended.length > 0) {
+        const first = appended[0];
+        const okSeq = first.seq === hit.lastSeq + 1;
+        const okHash = first.prev_hash === undefined || first.prev_hash === hit.hash;
+        if (okSeq && okHash) {
+          const events = hit.events;
+          for (const e of appended) {
+            if (e && e.type === 'reset-completed') { events.length = 0; }
+            if (e !== null && typeof e === 'object' && AFFECT_TYPES.includes(e.type) && e.source !== null && typeof e.source === 'object' && e.source.kind === 'her') events.push(e);
+          }
+          affectCacheSet(file, { bytes: tail.bytes, hash: tail.self_hash, lastSeq: tail.seq, events });
+          return events;
+        }
+      }
+    }
     const events = affectSubsetOf(currentEpochEvents(readEvents(file)));
-    affectCacheSet(file, { bytes: tail.bytes, hash: tail.self_hash, events });
+    affectCacheSet(file, { bytes: tail.bytes, hash: tail.self_hash, lastSeq: tail.seq, events });
     return events;
   } catch { return null; }
 }
@@ -358,24 +381,35 @@ export function presentL2RestPrompt(sectionId, config = {}, context = undefined)
     if (!spec) return '';
     const acc = readerForRequest(null, c);
     if (!acc || !acc.reader) return '';
-    const events = l2EventsOf(c.ledgerFile);
-    if (!Array.isArray(events)) return '';
-    // B3 offer 隔离：只有 review scheduler（growth-nudge）与要看 offer 轮转/协调的 growth 轨迹读 offer 状态；
-    // 其它只读内容节一律拿不到 growth-review-offer（filterVisible 默认剔除）。
-    const includeOffers = spec.id === 'growth' || spec.id === 'growth-nudge';
-    const visible = filterVisible(acc.reader, events, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now(), includeOffers });
-    if (!Array.isArray(visible)) return '';
+    // B3 offer 隔离：只有 review scheduler（growth-nudge）、C 的整合回看 scheduler（integration）与要看 offer 轮转/协调的
+    // growth 轨迹读 offer 状态；其它只读内容节一律拿不到 growth-review-offer（filterVisible 默认剔除）。
+    const includeOffers = spec.id === 'growth' || spec.id === 'growth-nudge' || spec.id === 'integration';
+    const grants = Array.isArray(c.grants) ? c.grants : [];
+    const now = Date.now();
     const cur = currentSettingsOf(c);
     const settings = cur && cur.ok === true ? cur.settings : undefined;
     const timeZone = typeof c.timeZone === 'string' && c.timeZone !== '' ? c.timeZone : undefined;
-    const result = spec.present(visible, { now: Date.now(), settings, timeZone });
+    // T-105 返工：全部 14 节共用同一份按账本版本判鲜的可见视图（与 growth 索引同一账本状态；warm 只 tail 判鲜，
+    // 追加只读新增字节并增量更新 visible / 索引；不再每节各自 filterVisible 全量重扫或整本重读账本）。
+    const view = growthViewOf(c.ledgerFile, acc.reader, grants, includeOffers, now);
+    if (view === null || !Array.isArray(view.events)) return '';
+    const visible = view.events;
+    setVisibleMeta(visible, { index: view });
+    let result;
+    if (spec.id === 'growth' || spec.id === 'growth-nudge' || spec.id === 'growth-relevant' || spec.id === 'integration') {
+      // T-105：成长三节共用一份按账本版本判鲜、增量维护的派生索引；C 的 integration 也走这份共享索引 + 按版本缓存。
+      result = presentIndexedGrowthSection(spec.id, view, { now, settings, timeZone });
+    } else {
+      // 其余 11 节：与时间/settings 无关的 9 节走「输出缓存 + 追加依赖判定」；material/will 每次现算（用共享索引 O(1) 读）。
+      result = cachedSectionOutput(view, spec.id, () => spec.present(visible, { now, settings, timeZone }));
+    }
     if (typeof result === 'string') return result;
     // B3：growth-nudge 复盘卡返回 { text, offers }；offer 只由 review scheduler 经这里写（幂等 appendUnique）。
     // B-AC8：assemble（context 带 toolStep）只算文本、不写 offer；refresh/准入（不带 toolStep）用同一 scheduleReview
     // 结果再算一次（此时 ledger 仍无本步 offer → 同一张卡），文本定稿后再写 offer。无 context 的直接调用保持旧语义（写）。
     if (result && typeof result === 'object' && Array.isArray(result.offers)) {
       const text = typeof result.text === 'string' ? result.text : '';
-      const assemblePhase = spec.id === 'growth-nudge' && contextIsAssemble(context);
+      const assemblePhase = (spec.id === 'growth-nudge' || spec.id === 'integration') && contextIsAssemble(context);
       if (assemblePhase) return text;
       for (const offer of result.offers) {
         if (!offer || typeof offer.key !== 'string' || offer.key === '') continue;
@@ -1031,7 +1065,7 @@ export function createQqInboundHandler(config, qqState = null) {
     const tail = openLedger({ file }).tail();
     if (tail.partial) throw new Error('ledger-partial');
     if (cache !== null && cache.bytes === tail.bytes && cache.hash === tail.self_hash) return cache;
-    const events = readEvents(file), ids = new Set();
+    const events = readEventsCached(file), ids = new Set();
     for (const ev of events) if (isRec(ev) && typeof ev.id === 'string') ids.add(ev.id);
     cache = { bytes: tail.bytes, hash: tail.self_hash, ids, events };
     return cache;
@@ -1204,7 +1238,7 @@ export async function hostSend(qqState, config, payload) {
       }
       // core-235 G1：A1 放行后接出站链增量（跨人检测默认生效；payload 带了 refs 时走 outboundflow 全链）。失败关闭不发。
       let ledgerEvents = [];
-      try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = currentEpochEvents(readEvents(c.ledgerFile)); } catch { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'outbound-pool-unavailable' }; }
+      try { if (typeof c.ledgerFile === 'string' && c.ledgerFile !== '') ledgerEvents = currentEpochEvents(readEventsCached(c.ledgerFile)); } catch { reportOutboundAudit(c.onOutboundAudit, guarded.audit); return { ok: false, why: 'outbound-pool-unavailable' }; }
       let nowMs = NaN; try { nowMs = typeof c.now === 'function' ? c.now() : Date.now(); } catch { nowMs = NaN; }
       const ownerId = c.ownerId ?? (qqState && qqState.ownerId);
       // 仅主人私聊与姐妹名单私聊豁免跨人隐私检测；熟人/陌生人私聊和群聊仍检测（outgate 秘密硬禁/脱敏/回声打码保留）。
@@ -1501,6 +1535,7 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
       : groupInputOf(c, activeConversation ? activeConversation.audience : null, [], Date.now(), true))
     : undefined);
   return {
+    settings: (() => { try { const curS = currentSettingsOf(c); return curS && curS.ok === true ? curS.settings : undefined; } catch { return undefined; } })(),
     file: c.ledgerFile,
     indexFile: c.indexFile ?? (c.ledgerFile ? c.ledgerFile + '.idem.jsonl' : ''),
     legacyViewFile,
@@ -1796,6 +1831,7 @@ export function clearReadEventsCache(file) {
   try {
     if (typeof file === 'string' && file !== '') readEventsCache.delete(file);
     else if (file === undefined) readEventsCache.clear();
+    clearReadEventsFileCache(file);
   } catch { /* 清理不抛 */ }
 }
 export function readEventsCacheStats() {
@@ -1816,7 +1852,8 @@ function cachedReadEvents(file, includeHistory = false) {
       return includeHistory ? historyEpochEvents(hit.events) : hit.visible;
     }
   }
-  const events = readEvents(file); // 唯一的全量重读入口：未命中 / partial / stat|tail 读不出来都走原口径（返回或抛）
+  // v2：缓存未命中时走 ledgerread 的共享读缓存（warm 命中；纯追加只读新增字节；失配才整本原口径）。
+  const events = readEventsCached(file);
   if (!usable || tail === null || tail.partial || !Array.isArray(events)) return includeHistory ? historyEpochEvents(events) : currentEpochEvents(events); // 失败或半截状态不入缓存
   readEventsCacheMisses += 1;
   readEventsCache.delete(file);
@@ -2053,7 +2090,14 @@ function settingsHandler(config, hooks = {}) {
             nowMs: Date.now(), timeZone: typeof config.timeZone === 'string' && config.timeZone !== '' ? config.timeZone : undefined, settings: cur.settings,
           });
         } catch { reviewCost = null; }
-        sendJson(res, 200, { ok: true, schema: getSettingsSchema(), settings: cur.settings, hasAccessToken: cur.hasAccessToken === true, toolCandidates, reviewCost }); return;
+        // C5：今日经验回看成本（只读对账，只算 integration 前缀的 offer；不回显用户内容）。
+        let integrationCost = null;
+        try {
+          integrationCost = integrationStats(ledgerEvents(c, false), {
+            nowMs: Date.now(), timeZone: typeof config.timeZone === 'string' && config.timeZone !== '' ? config.timeZone : undefined, settings: cur.settings,
+          });
+        } catch { integrationCost = null; }
+        sendJson(res, 200, { ok: true, schema: getSettingsSchema(), settings: cur.settings, hasAccessToken: cur.hasAccessToken === true, toolCandidates, reviewCost, integrationCost }); return;
       }
       if (method === 'POST') {
         const b = await readJsonBody(req);
@@ -2824,7 +2868,7 @@ function mount(ctx, config = {}) {
       const createUserMessage = hostCreateUserMessageOf(wakeCfg, ctx);
       wake = createWakeRuntime({
         now: () => Date.now(),
-        readEvents: () => (wakeFile === null ? null : currentEpochEvents(readEvents(wakeFile))),
+        readEvents: () => (wakeFile === null ? null : currentEpochEvents(readEventsCached(wakeFile))),
         append: (event) => { if (wakeLedger === null) throw new Error('wake: no ledger'); return wakeLedger.append(event); },
         instanceId: typeof wakeCfg.instanceId === 'string' && wakeCfg.instanceId !== '' ? wakeCfg.instanceId : undefined,
         tzOffsetMin: wakeTzOffsetMin(wakeCfg),
@@ -2844,7 +2888,7 @@ function mount(ctx, config = {}) {
         context: async ({ events, nowMs }) => buildWakeContextInput({ events, nowMs }),
         situation: async ({ selected, world }) => {
           try {
-            const events = wakeFile === null ? [] : currentEpochEvents(readEvents(wakeFile));
+            const events = wakeFile === null ? [] : currentEpochEvents(readEventsCached(wakeFile));
             return [buildSituationText({ selected, events }), buildWorldSituation(world, events)].filter(Boolean).join('\n\n') || undefined;
           } catch { return undefined; }
         },

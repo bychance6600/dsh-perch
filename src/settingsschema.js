@@ -19,6 +19,13 @@ export const SETTINGS_GROUPS = Object.freeze([
     F('growthReviewCooldownDays', '同一条至少隔几天', 'int', 3, { min: 1, max: 30 }),
     F('growthReviewMaxItems', '每张卡最多几条候选', 'int', 2, { min: 1, max: 3 }),
     F('growthReviewMaxOffers', '同一条最多提醒几次', 'int', 2, { min: 1, max: 5 }),
+    F('growthIntegrationMode', '经验回看节奏', 'string', 'day', { enum: ['off', 'day', 'turn'], help: 'off 关闭经验与关系回看；day 每天最多一次；turn 每隔若干条新消息再出' }),
+    F('growthIntegrationEveryTurns', '回看 turn 模式间隔（条）', 'int', 8, { min: 1, max: 50 }),
+    F('growthIntegrationDailyLimit', '每天最多几张回看卡', 'int', 1, { min: 1, max: 5 }),
+    F('growthIntegrationMaxChars', '每张回看卡字数上限', 'int', 600, { min: 200, max: 2000 }),
+    F('growthIntegrationCooldownDays', '同一条回看至少隔几天', 'int', 3, { min: 1, max: 30 }),
+    F('growthIntegrationMaxItems', '每张回看卡最多几条', 'int', 2, { min: 1, max: 3 }),
+    F('growthIntegrationMaxOffers', '同一条最多回看几次', 'int', 2, { min: 1, max: 5 }),
   ]),
   G('speech', '说话·群', [
     F('ownerCooldownMin', '主人冷却', 'int', 30, { min: 15, max: 30 }), F('othersCooldownMin', '他人冷却', 'int', 60, { min: 30, max: 120 }), F('groupDailyLimit', '群每天最多几条', 'int', 5, { min: 1, max: 5 }),

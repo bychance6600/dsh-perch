@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { fail, isPerchError } from './errors.js';
 import { indexTagProblems } from './indexing.js';
 import { openLedger } from './ledger.js';
-import { readEvents } from './snapshot.js';
+import { readEvents } from './ledgerread.js';
 import { currentEpochEvents } from './epochview.js';
 import { computeWriteTaint, EPISODE_BOUNDARY_TYPE } from './taintwrite.js';
 import { STATUS_BY_TYPE, makeIntentionEvent } from './will.js';

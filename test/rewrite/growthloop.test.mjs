@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findMissedTeachings, reviewDue, findContradictions, relevantGrowth, presentRelevantGrowth } from '../../src/growthloop.js';
+import { findMissedTeachings, reviewDue, findContradictions, relevantGrowth, presentRelevantGrowth, memoryQuestionOf } from '../../src/growthloop.js';
 
 const NOW = '2026-12-25T12:00:00Z';
 const nowMs = Date.parse(NOW);
@@ -72,6 +72,7 @@ test('眼下用得上的：按最近发言挑相关判断/自述/拒绝，没命
   const text = presentRelevantGrowth([ownerSay, j, other]);
   assert.ok(text.startsWith('## 眼下用得上的（自己认下的话）\n'));
   assert.ok(text.includes('j-happy') && text.includes('不为了迎合别人'));
+  assert.ok(text.includes('evidence_refs') && text.includes('counterevidence_refs') && text.includes('kind=revise'), 'T-110: 有待用条目时要带证据/复审指引');
   assert.equal(text.includes('j-weather'), false);
   // 聊的是天气 → 命中天气那条
   const weatherTalk = owner('明天要下雨吗？我出门要不要带伞', '2026-12-24T10:10:00Z');
@@ -115,4 +116,37 @@ test('矛盾消解与 growthTrajectories 共用判定：旧式 revision 指回�
   const b = ev({ type: 'judgment', action: 'think', id: 'j-b', body: '顺着说', tags: ['stance:adopt', 'contradicts'], refs: ['j-a'], ts: '2026-12-24T10:00:00Z' });
   const fix = ev({ type: 'revision', action: 'think', id: 'r-fix', body: '还是不该', refs: ['j-b'], tags: [], ts: '2026-12-25T01:00:00Z' });
   assert.deepEqual(findContradictions([a, b, fix]), [], '旧式 revision 指回也消矛盾');
+});
+
+test('M1 记忆问句：识别「还记得/以前的事」；没相关条目也给先翻账提示；普通问句不提示', () => {
+  assert.equal(memoryQuestionOf([owner('你还记得咱们以前的事吗？')]), true);
+  assert.equal(memoryQuestionOf([owner('明天要下雨吗？')]), false);
+  for (const q of ['你记得我们第一次见面吗', '你记得我们第一次见面是在哪里吗', '你忘记了吗', '你是否记得我们的约定', '你还记得吗', '你忘了我的生日吗', '你忘了？', '你是不是忘了我的生日', '你忘记我们第一次见面了吗', '你忘记我们第一次见面是在哪里了吗', '你记不得我的生日吗', '你记得我吗', '你记得昨天的事吗', '你记得昨晚的事吗', '你记得前天的事吗', '你记得上次的事吗', '你记得上次见面吗', '你记得刚才的事吗', '你记得今天早上的事吗', '你记得吗', '你记得吗？', '你记得昨天开会的事吗', '你记得我们上次开会说了什么吗', '你记得小时候上学的事吗']) assert.equal(memoryQuestionOf([owner(q)]), true, q);
+  for (const q of ['别忘了带伞', '你明天记得带伞', '今天好累', '你明天记得带伞吗', '你记得带伞吗', '你记得明天要开会吗', '也别忘了答应过的事', '你还记得明天要开会吗']) assert.equal(memoryQuestionOf([owner(q)]), false, q);
+  assert.equal(memoryQuestionOf([ev({ type: 'utterance', source: { kind: 'other', person_id: 'p1' }, body: '你还记得吗？' })]), false, '别人问的不算主人问');
+  const t = presentRelevantGrowth([owner('你还记得咱们以前的事吗？')]);
+  assert.ok(t.includes('perch_recall') && t.includes('从前的事'));
+  assert.equal(presentRelevantGrowth([owner('明天要下雨吗？')]), '');
+});
+
+test('M2 自己原话：近 2h~7d 的 her utterance 可命中；同义归一让「男友」命中「男朋友」；2h 内/7天外不进', () => {
+  const nowMs = Date.parse('2026-12-25T12:00:00Z');
+  const o = ev({ id: 'o1', type: 'utterance', source: { kind: 'owner', person_id: 'o1' }, body: '哪有男友不跟女友得寸进尺的啊!', ts: '2026-12-25T11:59:00Z' });
+  const old = ev({ id: 'u-old', type: 'utterance', body: '你是我男朋友，说好了。', ts: '2026-12-25T04:00:00Z' });
+  const recent = ev({ id: 'u-recent', type: 'utterance', body: '你是我男朋友，刚说的。', ts: '2026-12-25T11:30:00Z' });
+  const tooOld = ev({ id: 'u-tooOld', type: 'utterance', body: '你是我男朋友，很久以前。', ts: '2026-12-16T04:00:00Z' });
+  const r = relevantGrowth([o, old, recent, tooOld], { nowMs });
+  assert.ok(r.some((x) => x.id === 'u-old' && x.kind === 'utterance'), '8h 前的原话应命中');
+  assert.equal(r.some((x) => x.id === 'u-recent'), false, '2h 内刚说的不进');
+  assert.equal(r.some((x) => x.id === 'u-tooOld'), false, '7 天外不进');
+});
+
+test('M3 要紧旧话：关系/承诺/身份类的 her utterance 不用 cue 也自动带上；普通闲聊不进', () => {
+  const nowMs = Date.parse('2026-12-27T00:19:59+08:00');
+  const lover = ev({ id: 'u-lover', type: 'utterance', body: '你是我男朋友。这句话不反悔。', ts: '2026-12-26T16:47:42+08:00' });
+  const chat = ev({ id: 'u-chat', type: 'utterance', body: '今天天气不错，出去走走。', ts: '2026-12-26T16:50:00+08:00' });
+  const txt = presentRelevantGrowth([lover, chat], { nowMs });
+  assert.ok(txt.includes('## 要紧旧话'), '应出要紧旧话段');
+  assert.ok(txt.includes('你是我男朋友'), '不用问句也自动带上恋人原话');
+  assert.equal(txt.includes('今天天气不错'), false, '普通闲聊不进要紧旧话');
 });
