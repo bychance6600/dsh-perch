@@ -61,7 +61,7 @@ function speakerOf(record) {
   } catch { return '有人'; }
 }
 
-const RECENT_TURNS_MAX = 4;
+const RECENT_TURNS_MAX = 16; // T-114：前情由 4 条（两轮）扩到 16 条，减少聊天脱节
 const RECENT_TEXT_MAX = 240;
 const RECENT_SPEAKER_MAX = 24;
 function clampRecentText(text, max) {

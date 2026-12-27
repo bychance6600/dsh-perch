@@ -62,6 +62,31 @@ test('remember：成功/确定性 id/字段组合/引用校验', (t) => {
   why(perchRemember({ text: 'x', kind: 'judgment' }, null), 'denied');
 });
 
+test('remember：evidence/counterevidence 落盘读回；成长 kind 目标类型校验（A4）', (t) => {
+  const { file, deps } = fresh(t);
+  const j1 = writeNote({ file, kind: 'judgment', body: '我喜欢咖啡', stance: 'hold', now: NOW });
+  const act = writeNote({ file, kind: 'action-observed', body: '我喝了咖啡', refs: [j1.id], now: NOW });
+  const see = observeOne(file, '她说喜欢茶');
+  const w = perchRemember({ text: '咖啡我喜欢', kind: 'judgment', stance: 'adopt', evidence_refs: [see.id], counterevidence_refs: [], uncertainty: '有点' }, deps({ toolUseId: 'ev-write' }));
+  assert.equal(w.ok, true, JSON.stringify(w));
+  const ev = evs(file).find((e) => e.id === 'ev-write:result');
+  assert.deepEqual(ev.evidence_refs, [see.id]);
+  assert.deepEqual(ev.counterevidence_refs, []);
+  assert.ok(ev.tags.includes('uncertainty:有点'));
+  // 无效 evidence（diary）拒绝，不落账
+  const diary = writeDiary({ file, body: '日记', now: NOW });
+  why(perchRemember({ text: 'x', kind: 'judgment', evidence_refs: [diary.id] }, deps()), 'bad-refs');
+  // A4：action-observed 至少一条 refs 是 judgment
+  why(perchRemember({ text: '做了', kind: 'action-observed', refs: [see.id] }, deps()), 'bad-refs');
+  assert.equal(perchRemember({ text: '做了', kind: 'action-observed', refs: [j1.id] }, deps({ toolUseId: 'act-ok' })).ok, true);
+  // outcome-observed 至少一条 judgment 或 action-observed
+  why(perchRemember({ text: '结果', kind: 'outcome-observed', refs: [see.id] }, deps()), 'bad-refs');
+  assert.equal(perchRemember({ text: '结果', kind: 'outcome-observed', refs: [act.id] }, deps({ toolUseId: 'out-ok' })).ok, true);
+  // revision / judgment-revised 至少一条 judgment
+  why(perchRemember({ text: '改', kind: 'revision', refs: [act.id] }, deps()), 'bad-refs');
+  assert.equal(perchRemember({ text: '改', kind: 'revision', refs: [j1.id] }, deps({ toolUseId: 'rev-ok' })).ok, true);
+});
+
 test('印象：about 按昵称/群名片/别名/人物 id 解析成 personId，未知或重名拒绝；改口可引用印象；recall(kind=impression) 可查', (t) => {
   const { file, deps } = fresh(t);
   const ledger = openLedger({ file });
@@ -185,7 +210,7 @@ test('diary：日期/未来/非法/随机 id；失败形状/不抛/常量冻结'
   const f2 = fresh(t); writeFileSync(f2.file, '{"seq":1,"broken"\n', 'utf8');
   for (const [fn, a] of [[perchRecall, { query: 'x' }], [perchRemember, { text: 'x', kind: 'judgment' }], [perchReflect, { text: 'x' }], [perchReplay, { text: 'x', refs: ['a'] }], [perchDiary, { text: 'x' }]]) why(fn(a, f2.deps()), 'internal');
   assert.deepEqual([...TOOL_WHY], ['bad-args', 'bad-refs', 'denied', 'internal']);
-  assert.deepEqual([...RECALL_KINDS], ['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy', 'impression']);
+  assert.deepEqual([...RECALL_KINDS], ['judgment', 'revise', 'refusal', 'reunion', 'see', 'self', 'diary', 'reflect', 'replay', 'names', 'legacy', 'impression', 'review']);
   assert.ok(Object.isFrozen(TOOL_WHY) && Object.isFrozen(RECALL_KINDS) && Object.isFrozen(RECALL_KIND_MAP));
   assert.deepEqual([RECALL_LIMIT_DEFAULT, RECALL_LIMIT_MAX, RECALL_MAX_CHARS, TEXT_MAX], [10, 50, 4000, 2000]);
   assert.throws(() => TOOL_WHY.push('x'), TypeError);

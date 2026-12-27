@@ -8,7 +8,7 @@ import {
 } from '../../src/event.js';
 // 规格表的期望视图（硬编码一份，防止实现悄悄增删字段 / 改枚举）。
 const NOW = new Date('2026-12-14T04:00:00.000Z');
-// 76 个：原 14 个顺序不动在前，18 补丁新增 62 个按图纸分组顺序在后（硬编码，和实现各写一份）。
+// 77 个：原 14 个顺序不动在前，18 补丁新增 63 个按图纸分组顺序在后（硬编码，和实现各写一份）。
 const EXPECTED_TYPES = [
   'utterance', 'judgment', 'revise', 'correction', 'refusal', 'reunion', 'see', 'do', 'think', 'taint-cleared', 'rotation', 'derived', 'derived-invalidated', 'deleted',
   'judgment-revised', 'judgment-withdrawn', 'action-observed', 'outcome-observed', 'revision',
@@ -24,13 +24,14 @@ const EXPECTED_TYPES = [
   'perception-result', 'speaker-match',
   'wake-opportunity', 'wake-context-selected', 'wake-outcome',
   'rotation-proposed', 'rotation-started', 'rotation-completed', 'rotation-failed', 'continuity-issue',
+  'growth-review-offer',
 ];
-const EXPECTED_FIELDS = ['seq', 'id', 'turn_id', 'type', 'ts', 'recorded_at', 'body', 'body_hash', 'refs', 'tags', 'fidelity', 'source', 'audience', 'inferred', 'taint', 'taint_refs', 'prev_hash', 'self_hash', 'action'];
+const EXPECTED_FIELDS = ['seq', 'id', 'turn_id', 'type', 'ts', 'recorded_at', 'body', 'body_hash', 'refs', 'tags', 'fidelity', 'source', 'audience', 'inferred', 'taint', 'taint_refs', 'evidence_refs', 'counterevidence_refs', 'prev_hash', 'self_hash', 'action'];
 const REQUIRED_FIELDS = ['id', 'turn_id', 'type', 'ts', 'body', 'source', 'audience'];
 // 每个格式版本必须登记自己那份指纹：改规格不改这里 = 红（字段变了没升版 = 红）。结构指纹不含 type 枚举值。
-const EXPECTED_FINGERPRINTS = { 1: '918cd423add9f332b0018c34bceccc81514c68adb073e45ab959a8c7a75b20cd' };
+const EXPECTED_FINGERPRINTS = { 1: '918cd423add9f332b0018c34bceccc81514c68adb073e45ab959a8c7a75b20cd', 2: 'f7691004eff4b1b402204f1c625cf18893db7f7db22a63e4348da1f1857f77de' };
 // 类型表指纹硬编码期望值：加/删类型的卡必须同步改它（开放动作表的守护；不升账本版本）。
-const EXPECTED_TYPES_FINGERPRINT = '8969ed52c1afb12fc996b9e28797966de273cc19e394d52cf121746081260abc';
+const EXPECTED_TYPES_FINGERPRINT = 'adbe2faa35887df63fb89650118526c06a4cf42a1a38898b83fe7d8dd788d5d5';
 /** 最小必填输入；其余默认值由 makeEvent 补。 */
 const minimal = (over = {}) => ({
   id: 'ev_1', turn_id: 't_1', type: 'utterance', ts: '2026-12-14T13:00:00+08:00',
@@ -45,10 +46,11 @@ const isBadArgument = (error) => {
   assert.equal(error.code, 'E_BAD_ARGUMENT');
   return true;
 };
-test('格式版本常量是 1；checkFormatVersion(1) 通过；v2 与非法值一律 E_BAD_ARGUMENT', () => {
-  assert.equal(LEDGER_FORMAT_VERSION, 1);
-  assert.equal(checkFormatVersion(1), 1);
-  assert.throws(() => checkFormatVersion(2), (error) => {
+test('格式版本常量是 2；checkFormatVersion(1 旧账) 与 checkFormatVersion(2) 通过；v3 与非法值一律 E_BAD_ARGUMENT', () => {
+  assert.equal(LEDGER_FORMAT_VERSION, 2);
+  assert.equal(checkFormatVersion(2), 2);
+  assert.equal(checkFormatVersion(1), 1, '旧账 v1 不得因版本被拒');
+  assert.throws(() => checkFormatVersion(3), (error) => {
     isBadArgument(error);
     assert.match(error.message, /新/);
     return true;
@@ -57,11 +59,11 @@ test('格式版本常量是 1；checkFormatVersion(1) 通过；v2 与非法值�
     assert.throws(() => checkFormatVersion(bad), isBadArgument, `版本 ${String(bad)} 应被拒`);
   }
 });
-test('类型/动作枚举：76 个 type 无重复、全小写连字符、顺序一致且逐个能 makeEvent，未知 type 报在 type 上；四值动作 + null 可用、feel 被报', () => {
+test('类型/动作枚举：77 个 type 无重复、全小写连字符、顺序一致且逐个能 makeEvent，未知 type 报在 type 上；四值动作 + null 可用、feel 被报', () => {
   assert.deepEqual([...EVENT_TYPES], EXPECTED_TYPES);
-  assert.equal(EVENT_TYPES.length, 76);
-  assert.equal(EXPECTED_TYPES.length, 76, '期望清单自己也得是 76 个');
-  assert.equal(new Set(EVENT_TYPES).size, 76);
+  assert.equal(EVENT_TYPES.length, 77);
+  assert.equal(EXPECTED_TYPES.length, 77, '期望清单自己也得是 77 个');
+  assert.equal(new Set(EVENT_TYPES).size, 77);
   for (const type of EXPECTED_TYPES) assert.match(type, /^[a-z][a-z0-9-]*$/, `类型名不合规：${type}`);
   assert.equal(Object.isFrozen(EVENT_TYPES), true);
   assert.ok(!EVENT_TYPES.includes('step-observed') && !EVENT_TYPES.includes('continuity_issue'), '旧写法不许留在类型表里');
@@ -79,7 +81,7 @@ test('类型/动作枚举：76 个 type 无重复、全小写连字符、顺序�
   assert.deepEqual(fieldsOf(validateEvent(full({ action: 'feel' }))), ['action']);
   assert.throws(() => makeEvent(minimal({ type: 'meta' }), { now: () => NOW }), isBadArgument);
 });
-test('EVENT_FIELDS 字段集合恰为 19 个、顺序与规格一致、逐条冻结、键形状合规、required 只标 7 个', () => {
+test('EVENT_FIELDS 字段集合恰为 21 个、顺序与规格一致、逐条冻结、键形状合规、required 只标 7 个', () => {
   assert.deepEqual(EVENT_FIELDS.map((field) => field.name), EXPECTED_FIELDS);
   assert.equal(Object.isFrozen(EVENT_FIELDS), true);
   for (const field of EVENT_FIELDS) {
@@ -104,9 +106,13 @@ test('缺 ts 报在 ts 上；每个字段缺席都各报一条（可空字段也
   assert.deepEqual(fieldsOf(validateEvent(without('ts'))), ['ts']);
   assert.throws(() => makeEvent(minimal({ ts: undefined }), { now: () => NOW }), isBadArgument);
   for (const name of EXPECTED_FIELDS) {
+    if (name === 'evidence_refs' || name === 'counterevidence_refs') continue; // 可缺席字段，见下
     const result = validateEvent(without(name));
     assert.equal(result.ok, false, `少了 ${name} 该被报`);
     assert.deepEqual(fieldsOf(result), [name], `少 ${name} 时应只报它`);
+  }
+  for (const name of ['evidence_refs', 'counterevidence_refs']) {
+    assert.equal(validateEvent(without(name)).ok, true, `少了可缺席字段 ${name} 也应合法（缺省不写）`);
   }
 });
 const BAD_CASES = [
@@ -162,7 +168,7 @@ test('makeEvent 只给最小必填 → 补齐全部默认值（recorded_at 用�
   for (const [name, value] of nullable) assert.equal(event[name], value, name);
   assert.equal(event.inferred, false);
   assert.equal(event.fidelity, 'original');
-  for (const name of ['refs', 'tags', 'taint_refs']) assert.deepEqual(event[name], [], name);
+  for (const name of ['refs', 'tags', 'taint_refs', 'evidence_refs', 'counterevidence_refs']) assert.deepEqual(event[name], [], name);
   assert.deepEqual(validateEvent(event), { ok: true, problems: [] });
   const kept = makeEvent(minimal({ fidelity: 'summary', tags: ['promise'], action: 'say', seq: 5, inferred: true }), { now: () => NOW });
   assert.equal(kept.inferred, true);

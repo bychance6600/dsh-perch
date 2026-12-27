@@ -85,12 +85,12 @@ test('更正标记 + ACL：已更正只认可见证据；owner 默认只见 publ
   const e = herSpeak({ file: h.file, body: '约定口令：不该被私下改的', audience: PUBLIC, now: FIXED });
   observe({ file: h.file, from: { kind: 'owner', person_id: null }, body: '私下改口记录', tags: ['invalidated'], refs: [e.id], audience: PERSON, now: FIXED });
 
-  // owner 默认会话：只见 public/owner；e 的更正事件是 person 私有（不可见）→ 无「已更正」
+  // owner 默认会话：可见 public/owner + owner 自己在 person 里说的原话（D-2026-12-26-026）→ e 的更正事件（source owner）可见 → 「已更正」
   const o = byId((await h.call({ query: '约定口令', limit: 20 })).items);
   assert.deepEqual([...o.keys()].sort(), [a.id, c.id, e.id].sort());
   assert.equal(o.get(a.id).text, '约定口令：雨天带伞（已更正）');
   assert.equal(o.get(c.id).text, DOWN + c.body);
-  assert.equal(o.get(e.id).text, '约定口令：不该被私下改的');
+  assert.equal(o.get(e.id).text, '约定口令：不该被私下改的（已更正）');
   assert.equal(o.has(b.id) || o.has(d.id), false, '群/私聊事件不进 owner 默认会话');
 
   // 群会话：只见 group:g1；群内可见的 invalidated 更正 → 「已更正」；群内他人指令同样降级

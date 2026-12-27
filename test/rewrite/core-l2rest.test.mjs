@@ -690,7 +690,8 @@ test('self：注册 perch:self order 130，呈现未改口自述与不接的事�
 });
 
 test('growth：判断→行动→后果→修订能写入，并作为「我的成长轨迹」进提示；关系栏给出收尾提示', (t) => {
-  const h = mount(t);
+  // 关掉复盘卡：这里验的是固定成长轨迹（perch:growth）本身；默认 day 模式下同一 judgment 会先上复盘卡、轨迹让位（B4 不重复）。
+  const h = mount(t, { settings: { day: { growthReviewMode: 'off' } } });
   const j = note(h, 'judgment', '不为了迎合别人把自己丢掉', { stance: 'adopt', day: '11' });
   const a = note(h, 'action-observed', '有人劝我顺着说，我照自己的想法回了', { refs: [j.id], day: '12' });
   const o = note(h, 'outcome-observed', '聊完没翻车，他听进去了', { refs: [j.id], day: '12' });
@@ -740,7 +741,7 @@ test('growth-nudge 节注册：order 132，非她会话不回；待补记教导�
   // 她口头应写成 utterance（via herSpeak），不写任何成长记录
   herSpeak({ file: h.file, body: '记住了，我会按自己的想法来', audience: PUBLIC, now: () => new Date(Date.parse(iso) - 25000) });
   let text = def.text(HER);
-  assert.ok(text.includes('成长待办'));
+  assert.ok(text.includes('成长回看'));
   assert.ok(text.includes(o.id), '列出主人原话的事件编号');
   // 她用判断补记（refs 指回主人原话）→ 待办消失
   note(h, 'judgment', '不为了迎合别人把自己丢掉', { refs: [o.id], stance: 'adopt', now: () => new Date(Date.parse(iso) - 10000) });

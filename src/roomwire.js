@@ -14,7 +14,7 @@ import { closeVerdict, evictResident, l2Placeholder } from './residentlife.js';
 import { makeCompressRecord, compressVerdict, applyCompress, rollbackProfile, isCompressEvent } from './profilegate.js';
 import { makeRawTurn, makeDerivedNote, applyTombstone, costEntry, savingOrder } from './ledgersplit.js';
 import { estimateTokens } from './injectbudget.js';
-import { readEvents } from './snapshot.js';
+import { readEvents } from './ledgerread.js';
 import { memoryView } from './epochview.js';
 import { openItems } from './relation.js';
 import { makeContinuityPacket, continuityRelPath } from './rotationprompt.js';
