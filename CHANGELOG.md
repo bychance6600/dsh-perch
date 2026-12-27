@@ -1,3 +1,10 @@
+## 1.4.1（2026-12-28）
+
+- **兼容 DSH 0.4.0-rc.1**：`Workspace` 实体不再有 `path`，改为 `defaultEnvironmentId` + `workspaceRegistry.environments.mainDirectory()`；dsh-perch 的 `herhome` 现在两种形态都能找回既有「她的家」工作区，修掉 0.4 下 `created` 误判 → 启动时新建会话并 `session-lost` 换房的问题（保留旧 `w.path` 兜底）。
+- **B站 / 抖音主动搜索修复**：抖音搜索改走首页搜索框（等待页面水合 → 输入关键词 → 回车 → 落 `/root/search/` 读 `general/search` 响应；直开 `/search/` 现在会被验证码中间页拦），保留旧路线兜底；B站 `hot` 等价到热门榜 `rank`，并在 `perch_look` 工具说明里写清两个源各自支持的动作。
+- **README 与流程图**：中英 README 更新记忆召回 M1–M3 与 QQ 前情 16 条说明；用 archify-dsh 重画「她怎么想起以前的事」流程图（`docs/promo/diagrams/growth.{svg,html,json}`）；README 图片/文档链接改指 `main` 分支。
+- 测试基线：`node --test` 2433 条 / 2432 过 / 0 红 / 1 skip；`release-check --strict --run-tests` PASS 17 / FAIL 0。
+
 ## 1.4.0（2026-12-27）
 
 - **D 后续修复：主题聚合重做、主动回看、证据提示与可见性（T-108～T-111）**：C 主题聚合改用 `Intl.Segmenter` 分词 + 高频词上限 20 + 两条共享≥3 词才连边 + 簇≤20；默认「经验与关系回看」字数 200→600，主题回看≤2 秒；`perch_recall` 新增只读 `kind=review` 按需回看；`growth-relevant` 末尾加证据/复审指引；owner 可在主人 DSH 看见自己在 QQ 私聊里说的原话（只放行 `source.kind=owner`，warm 增量对齐）；两处性能小修。
