@@ -10,11 +10,27 @@
 
 <p align="center"><a href="README.md">简体中文</a>　·　<a href="https://github.com/bychance6600/dsh-perch">Open the repository</a>　·　<a href="https://raw.githack.com/bychance6600/dsh-perch/main/docs/promo/interactive-demo.html">Open the interactive tour</a></p>
 
-```bash
-npm install dsh-perch
-```
+**dsh-perch is a zero-dependency plugin for DeepSeek Harness (DSH)**: there are no personality sliders, affinity scores, or persona prompts; her experiences live in a local append-only event stream, so the model or the room can change while what happened remains — who she is can only grow from experience. It is for people who want an AI that remembers what happened between them and can show its sources.
 
-Prepare DSH `>=0.2.0-rc.1` and Node `>=22`, install the plugin, and restart the host. The default path starts in a DSH session. QQ, browsing, Bilibili/Douyin login, and voice are optional entry points shaped by the host and local assets. The npm package includes `bin/` ffmpeg when present on the packaging machine; if it is missing, run `node tools/setup-ffmpeg.mjs <ffmpeg.zip>` in the repository, or use `install.ps1` to install into a DSH profile with optional ffmpeg (`-LocalPath` / `-FfmpegZip`).
+## Quick start
+
+**Prerequisites**: DSH `>=0.2.0-rc.1` and Node `>=22`; npm package name `dsh-perch`. Data lives in `~/.dsh-perch` by default (Windows: `C:\Users\<you>\.dsh-perch`, override with `DSH_PERCH_HOME`), and the ledger is `<data dir>/ledger/events.jsonl`. The default entry point is a DSH session; QQ, browsing, Bilibili/Douyin login, and voice are optional entry points shaped by the host and local assets.
+
+**Install** (pick one, then restart the host):
+
+1. **Windows one-shot script**: run from the repository directory
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+   It finds your DSH profile (default `desktop`, or pass `-Profile`), installs the plugin into the profile with pnpm, and adds `"dsh-perch"` to `dsh.profile.bundles` in the profile's `package.json`. Optional flags: `-LocalPath <repo dir>` links a local checkout, `-FfmpegZip <ffmpeg.zip>` installs ffmpeg too, `-DryRun` only previews.
+2. **Manual profile install**: go to the DSH profile directory (default `~/.dsh/profiles/desktop`), install the package, then add `"dsh-perch"` to the `dsh.profile.bundles` array in that directory's `package.json`:
+   ```bash
+   cd ~/.dsh/profiles/desktop
+   pnpm add dsh-perch   # or with npm: npm install dsh-perch
+   ```
+3. **Restart DSH** (running package files are not hot-replaced). The first start creates her default home in the data directory; the entry page notes that no session is bound yet. Follow the host prompt into “跟她说话” or continue in a DSH session and say one sentence.
+
+**ffmpeg (optional, only for “watching frames”)**: the npm package ships the `bin/` ffmpeg present on the packaging machine (1.4.1 includes `bin/win32-x64/ffmpeg.exe`). If it is missing, run `node tools/setup-ffmpeg.mjs <ffmpeg.zip>` in the repository or install directory, or use `install.ps1 -FfmpegZip <ffmpeg.zip>`. Without it the plugin still works; only frame viewing degrades.
 
 ## She is not a prompt
 
@@ -42,7 +58,7 @@ Each turn now carries a small **“important old words”** block: what she said
 
 ![How she recalls the past: events to ledger, carried back each turn, looked up when asked](https://raw.githubusercontent.com/bychance6600/dsh-perch/main/docs/promo/diagrams/growth.svg)
 
-Events enter `events.jsonl` first; the ledger is append-only. Derived results can be thrown away and recomputed — the ledger never becomes a second suspect source of truth; the important old words and the useful-right-now items are both a small slice of that ledger brought back before her each turn.
+Events enter `ledger/events.jsonl` first; the ledger is append-only. Derived results can be thrown away and recomputed — the ledger never becomes a second suspect source of truth; the important old words and the useful-right-now items are both a small slice of that ledger brought back before her each turn.
 
 ## Permission before polish
 
@@ -52,13 +68,34 @@ The memory graph and star map show only what the current grant can see. Writes a
 
 Security is not a badge in the corner. It is the path from inbound material through ledger and projections to the view. The full boundary diagram appears once here. Its SVG and interactive source remain in `docs/promo/diagrams/`.
 
-## How it was made
+## Settings and defaults
 
-This was not a showcase page finished by one model. Codex / astra 6.3 handled UI, visual work, and copy. The blueprint owner handled contract-setting, acceptance, and merge. S4 used independent tickets from gpt-6.3-astra and gemini-4-neon. The migration tool's five gates are for migration calibration only, exercised against two anonymous copies and kept independent.
+Settings hold environment parameters only: **no personality, character, or affinity settings**; each switch changes where, when, and how often, not who she is. There are eight groups: Her day, Speech & groups, Browsing the world, QQ channel, Stickers, Data, Runtime assets, Other. Except for fixed / read-only items, click Save in the group after editing. Defaults follow `src/settingsschema.js`:
 
-![Multi-model collaboration and acceptance](https://raw.githubusercontent.com/bychance6600/dsh-perch/main/docs/promo/diagrams/collaboration.svg)
+- **Her day**: waking hours 08:00–23:00, up to 4 wake-ups per day, at least 45 minutes between them, evening summary on; growth review and experience review default to `day` (at most 1 card per day, 2 items per card, 600 characters).
+- **Speech & groups**: random group replies off by default (mention-only); unknown private chats off by default (ignored); proactively contacting acquaintances off; quiet hours 23:00–08:00; group whitelist empty (non-whitelisted groups are ignored even when the owner @-mentions her); “never proactively message strangers” and “at most one message per turn” are fixed on.
+- **Browsing the world**: master browsing switch on by default, browsing hours 08:00–23:00, up to 6 batches per day, empty blacklist.
+- **QQ channel**: QQ bridge disabled by default; it takes effect only after entering the bridge WS URL, token, and owner QQ number (bot QQ number optional) and saving; the token is stored encrypted and never echoed.
+- **Other**: extra tool authorization is empty by default; dangerous tools are never allowed.
 
-The workflow has boundaries too. It describes how this delivery was checked. It does not claim broader host support or unfinished product capabilities.
+Safe by default: she only sees tools on the allowlist, and extra tools must be ticked by the owner; untrusted text cannot directly change personality or rules, outbound text passes an output check; after a reset old epochs are hidden by default; the repository contains no personal token. Full details: [User Guide](https://github.com/bychance6600/dsh-perch/blob/main/docs/使用指南.md).
+
+## Data, backup and uninstall
+
+- **Where data lives**: `~/.dsh-perch` by default (Windows: `C:\Users\<you>\.dsh-perch`); the ledger `<data dir>/ledger/events.jsonl` is append-only and all her experience is local; logs are in `<data dir>/logs/perch.log`.
+- **Backup and moving machines**: Settings → Data → “现在备份” (Backup now) copies the current ledger into `backups/` under the data directory, keeping the latest 3 (tokens are not copied); you can also copy the whole `~/.dsh-perch`. To move machines, take the whole directory and reinstall the plugin with the steps above.
+- **Reset and complete deletion**: Settings → Data. Both show a scope preview first and need a second confirmation (a reason for reset; type “完全删除” for deletion). After reset, old epochs are hidden by default; complete deletion leaves only the root-level `deletion-audit.json` and cannot be undone; if interrupted, restarting DSH resumes cleanup while wake and QQ stay held.
+- **Rollback**: during old-data migration you can roll back to the old ledger before any new event is written; once new events exist it only rolls forward.
+- **Uninstall**: back up first, then remove `dsh-perch` from the DSH profile (`pnpm remove dsh-perch` or `npm uninstall dsh-perch`, and delete `"dsh-perch"` from `dsh.profile.bundles`), then restart DSH; whether to keep `~/.dsh-perch` is up to you. Full steps: [Uninstall](https://github.com/bychance6600/dsh-perch/blob/main/docs/卸载.md).
+- **Privacy**: zero third-party dependencies, data stays local; credentials are never copied in plaintext, and the repository ships no token.
+
+## FAQ
+
+- **She ignores me?** Check whether the Today page has new events, then the end of `<data dir>/logs/perch.log`. Common causes: no bound session, the agent is busy (QQ inbound messages queue until idle), or the host provides no message factory.
+- **She doesn't remember what we said?** Check whether you just reset her (old epochs are hidden by default), then whether the record is in the current epoch and visible under permissions. Not finding it does not mean it was deleted.
+- **She doesn't answer in a group even when @-mentioned?** Check whether the group is whitelisted, whether the bridge is connected (Settings → QQ channel shows status), and whether group rules allow it.
+- **Reset or complete deletion fails?** Follow the page prompt; if deletion is interrupted, restarting DSH resumes cleanup while the service stays held. Do not hand-delete `deletion-audit.json` / `deletion-in-progress.json` to bypass recovery.
+- **When reporting an issue, bring three things**: version (Settings → Other), `<data dir>/logs/perch.log`, and her exact words plus your previous message. More in the [User Guide](https://github.com/bychance6600/dsh-perch/blob/main/docs/使用指南.md), section 9.
 
 ## About migrating old data
 
@@ -66,40 +103,24 @@ Old 0.6.x data can be migrated from Settings → Data: first review the preview 
 
 After migration, to have her re-judge the old judgments herself: follow the [User Guide](https://github.com/bychance6600/dsh-perch/blob/main/docs/使用指南.md) in her bound session (“跟她说话”), or click “开始自动续批” under Settings → Data → “旧判断复核”, which sends the standard prompt only to that bound session; she uses only `perch_recall(kind=legacy, category=judgment, offset, limit)` and `perch_remember(kind=judgment, ...)`. Only new `judgment` events she writes herself in the bound session (tagged `legacy-review:self` automatically by the tool) count toward review progress; a `judgment` citing an old-judgment source written from any other session is rejected.
 
-You can also call the owner-only `/perch/api/migrate` endpoint directly (GET preview; POST `preview` / `migrate` / `rollback`). See [`docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/main/docs/迁移指南.md).
+You can also call the owner-only `/perch/api/migrate` endpoint directly (GET preview; POST `preview` / `migrate` / `rollback`). See [Migration Guide](https://github.com/bychance6600/dsh-perch/blob/main/docs/迁移指南.md).
 
-## Recent updates and limits
+## How this delivery is checked
 
-- **Memory recall M1–M3 and a 16-message QQ carry-over (1.4.0)**: each turn carries a standing “important old words” block; her own words from the last 7 days join “useful right now”; memory questions tell her to check `perch_recall` first and answer from what she finds; QQ carry-over grows from 4 to 16 messages. See “How she grows” above.
-- **Growth loop C: experience integration and relationship (1.4.0 · T-106)**: adds the read-only derivation module `src/integration.js` and a separate prompt section `perch:integration` (order 134, titled "经验与关系回看", with its own character/item limits and off switch; on by default, zero extra model calls, no new storage or ledger format): derives same-topic clusters of current judgments and judgments revised more than once (material + open question, no conclusion, no scores), aggregates per `personId` her impressions/revisions, relation signals and judgments/refusals/revisions involving that person (impressions live inside relationship, revisions stay traceable), and shows still-held refusals as the minimal unsettled clue (original text and time only; no guessing reactions or concessions). Defaults: at most 1 card per day, 2 items per card, 600-character budget, 3-day per-candidate cooldown, at most 2 offers per candidate; 7 new settings in the `day` group take effect, a read-only "今日经验回看成本" row appears in Settings, and `/perch/api/settings` returns `integrationCost`. Offer state reuses `growth-review-offer` (key prefix `integration:`) and does not consume B's daily limit, cooldown or cost. It runs on the shared incremental index: on an isolated 12k copy a warm 15-section pass is ≈1.5ms and the first pass after one append is ≈2.7ms with zero full-ledger reads; on a synthetic 61,850-event ledger (5×) warm ≈1.1ms (0.73×) and append first pass ≈2.4ms (0.89×); on the open-gate path (assemble, no offer write) 12k warm ≈1.3ms / append ≈1.9ms and 5× warm ≈1.2ms (0.92×) / append ≈2.4ms (1.26×); on the turn-mode gate path (old offer, her append keeps the turn gate closed) 12k append ≈1.8ms and 5× ≈1.8ms (1.00×) without rescanning the ledger. See [`docs/成长闭环-C-说明.md`](https://github.com/bychance6600/dsh-perch/blob/main/docs/成长闭环-C-说明.md).
-- **Per-turn growth checks and all 14 L2 sections no longer slow down as the ledger grows (1.4.0 · T-105)**: `perch:growth`, `perch:growth-nudge` and `perch:growth-relevant` share one derived index that is validated against the ledger tail and absorbs appended events by reading only the new bytes; the other 11 sections share that same ledger view (no per-section full read + `filterVisible`), the nine time-independent sections reuse cached output until an appended event may affect them, `material`/`will` read through the index (O(1)/O(will)), and `perch:affect` also appends incrementally. Wording, thresholds, the 600-character budget and offer write timing are unchanged. On an isolated 12k-event copy, a warm 14-section pass went from 7.70s to **≈1.1–1.3ms** and the three growth sections from 7.59s to ≈0.3–0.4ms; the first pass after appending one event is **≈2.9ms with zero full-ledger reads**; a synthetic 61,565-event ledger is **≈1.0–1.1ms warm (≈0.9× of 1×, ≤1.5×)** and ≈1.9–2.0ms after one append (≈0.7×). Budgets, invalidation matrix and how to rerun: [`docs/成长检查性能-说明.md`](https://github.com/bychance6600/dsh-perch/blob/main/docs/成长检查性能-说明.md).
-- **T-105 v2: every conversation read path stops re-reading the whole ledger**: beyond the 14 v1 sections, `perch:continuity`, `perch_recall`, `perch_diary`/taint writes, reflect, toolsay, roomlate, roomwire, lookintake, outbound audit and wake runtime now use the shared ledger read view `src/ledgerread.js` (version-checked; warm hits; append reads only new bytes; mismatch falls back to the original full readEvents semantics; returns a shallow copy). Tools still search linearly (recall warm ~88ms at 12k -> ~431ms at 61k); v2 promises no whole-ledger re-read, not a 1.5x search ratio.
+- The public repository keeps only what users and contributors need: the document map and more notes are in [docs/INDEX.md](https://github.com/bychance6600/dsh-perch/blob/main/docs/INDEX.md), and the hard constraints for changing code are in [AGENTS.md](https://github.com/bychance6600/dsh-perch/blob/main/AGENTS.md).
+- Before each release, run `node tools/release-check.mjs --strict --run-tests` in the repository (checks zero dependencies, published surface, version consistency, CHANGELOG, README test count, and runs the full test suite); per-release changes are in [CHANGELOG.md](https://github.com/bychance6600/dsh-perch/blob/main/CHANGELOG.md).
+- Zero third-party dependencies, MIT; keep the license and copyright notice when redistributing.
 
-- `1.4.1` adds DSH 0.4.0-rc.1 workspace-environment compatibility (no more false session rotation on startup), fixes Bilibili/Douyin active search, and refreshes the README and the new memory-recall diagram.
-- `1.4.0` collects the D follow-up fixes and memory recall: reworked topic clustering, `perch_recall kind=review`, evidence/review hints, owner visibility of their own private-chat words, memory recall M1–M3, and a 16-message QQ carry-over.
-- `1.3.0` collects the growth loop and presentation: `perch_remember` adds action/outcome/revision kinds, new prompt sections for growth, self, growth nudges and "useful right now", reminders when taught things were not recorded, and better surfacing of accepted judgments, self-descriptions and refusals; stickers are managed by her (inbound images are no longer auto-added, and `perch_sticker` can collect and truly remove them); `perch_watch` supports local videos, coarse first-pass viewing and detailed time-range viewing. `1.2.7` fixes `perch_*` tools disappearing after upgrading to 1.2.6; adds an extra-tool authorization list under Settings → Other (search, pagination, manual entry, effective on save) and turns the Settings → Stickers list into search with 8 per page; fixes QQ stickers being sent as a plain-text path (restores the legacy `[表情]media/...` line as an image segment) and `perch_sticker` in the owner's private chat not recognizing stickers collected from that chat. `1.2.6` collects group-chat safeguards (no bot-to-bot chit-chat, stop auto-replies after a mute/block, and no endless retries on platform blocks), a new "random group replies" switch (off by default: mention-only) with per-group participation dropdowns, fixes to how impressions of people are written, revised, stored and shown (including prompt context and `perch_recall`), and a fix for all `perch_*` tools disappearing from the new session after a room rotation. `1.2.5` collects the QQ private-chat relaxation (no cross-audience privacy interception for owner↔her and sister 1:1 chats, while group and acquaintance/stranger private chats keep the original checks), wider inbound bubble merging (including while she is busy), sticker sending fixes (including legacy sticker library rebuild), and continuity packets that carry both the owner's words and the recent conversation topic across a room rotation. `1.2.4` adds QQ bubble splitting: plain-text replies are split on blank lines into multiple messages sent in order with an ~0.8s pause, single newlines inside a paragraph are kept, messages with images stay as one message, and the ledger still records one expression. `1.2.3` fixes path derivation when a real DSH profile only sets `root`: the Settings → Data migration status, legacy-judgment review button, and `perch_recall` work again, and lifecycle entry points fall back to `root` when locating the data root; it also refreshes the marketplace gallery and promo header. The focused fixes from `1.2.2`, the `1.2.1` QQ wake context, and the `1.2.0` video/image/Douyin/QQ drawing features remain.
-- `1.2.2` is a focused fix release: `perch_*` tools are restricted to her bound session; QQ group participation, owner activity window, private-chat routing, identity checks, retry behavior, and auto-reply delivery records; persisted world-look state and Bilibili login cookies; overnight/all-day waking windows taking effect immediately; consistent settings defaults with fixed/read-only items really consumed at runtime, plus settings save accepting host-preparsed request bodies; ledger-level per-event-id dedupe for QQ inbound and DSH capture; feedback link/API cleanup, dev-only module isolation, and documentation alignment. The `1.2.1` QQ wake context and `1.2.0` video/image/Douyin/QQ drawing features remain.
-- Settings → Data now opens “Reset her” and “Complete deletion”: review the scope preview first, enter a reason for reset, type “完全删除” for deletion, and confirm with a second click; execution is polled. After reset, old epochs are hidden by default (owner endpoints can request `includeHistory`); after complete deletion only the root-level `deletion-audit.json` remains, interrupted deletion keeps a recovery marker and resumes on restart while wake and QQ stay held.
-- ASR exposes prepare, cancel, and status only. The host has no uninstall interface and no voiceprint installation interface.
-- Waking hours: the window supports overnight spans (for example 22:00–08:00) and equal start/end (treated as all day); saved changes take effect immediately for scheduling and waking rather than waiting for the next day.
-- Browsing the world: seen items are stored in `look-state.json` at the data root (most recent 500), so neither `perch_look` nor automatic world collection repeats the same item after a restart; world settings are also read from `config.json` under `root` / the `ledgerFile` directory, so the whole group no longer silently falls back when `settingsRoot` is omitted.
-- Sticky notes: the read state behind “读过了” is stored in `notes-read.json` at the data root and survives closing the page or a restart; it writes nothing to the ledger and never deletes notes, and the page copy now says so.
-- API cleanup: the old `/perch/api/lifecycle` endpoint now truthfully reports only backup as available (reset/delete live under the newer `/perch/api/lifecycle/{reset,delete}/prepare`, execute, and status routes); `/perch/api/migrate` drops the unused `apply` alias while keeping the documented preview, migrate, and rollback actions.
-- Dev-only code isolation: 20 modules used only for migration verification, statistics, and test fixtures during development moved from `src/` to `tools/offline/`; repository scripts and tests keep using them, but they are no longer shipped in the npm package.
-- Tool surface cleanup: the reserved `schedule_*` host-tool channel (off by default with no settings entry) has been removed from the allowlist/tool surface; internal wake scheduling is unaffected.
-- Settings consistency: the owner cooldown default is unified at 30 minutes across settings and runtime fallback; fixed/read-only items (never proactively message strangers, short-video threshold, sticker library limit/idle days, update mode) are now consumed from settings instead of separate hardcoded constants, with drift-guard tests.
-- Feedback links: when only `links.githubIssue` is configured, the generated new-issue URL now targets that repository (owner/repo parsed from it) instead of losing to the default `links.repo`; invalid issue links fall back to `links.repo`.
-- Inbound idempotency: QQ inbound messages and DSH session capture now write once per event id at the ledger layer (sharing the cross-process append lock and incrementally checking existing ids); duplicate deliveries, restart replays, or multiple processes receiving the same message record only one event, without duplicate wake-ups or migration-count bumps.
-- Settings save: `/perch/api/settings` now shares the body-reading logic used by other POST routes, accepting host-preparsed object bodies as well as strings, buffers, and readable streams; object bodies are subject to the same 64KB limit and validation.
-- QQ channel: after an inbound message is recorded it wakes her, resuming her bound session through the host first if it is not live after a restart; while she is busy messages queue until idle, multiple visible messages in one turn are merged and sent back to the same QQ target through the outbound gate; plain text is split on blank lines into separate bubbles sent in order with an ~0.8s pause, messages with images stay as one message, the whole text passes the privacy/outbound gate once (cross-audience leak detection is exempt only for the owner's private chat and private chats with sisters listed in settings; acquaintances, strangers, and group chats are still checked, while hard secret blocking, redaction, and prompt-echo scrubbing still apply everywhere), and the ledger still records it as one expression; on the receiving side, consecutive plain-text messages from the same sender within 2.5 seconds (such as split bubbles) are merged into one wake; when she is busy and the previous wake is still queued, messages from the same sender within 10 seconds also join it, while messages from different senders or with images are not merged. If nothing was sent yet a failure is requeued with retry; if a bubble fails halfway the remaining bubbles stop and the whole reply is not resent; a silent fallback sends if the turn end never arrives. Pending reply targets stay valid for 5 minutes within the current process; the on-disk file is only a diagnostic snapshot and unfinished replies are not auto-resent after a restart. Without a bound session, host message factory, or after timeout, the message is recorded only. Group chats still follow group rules for whether to wake her (mention-only by default); real group-chat tests and the over-5-minute expiry path remain unit-tested only. Private chats are routed by person: the owner always gets a reply and ledger record; listed acquaintances and sisters get automatic replies only during her waking window, and at quiet hours the message is recorded only, with sisters paused after about 5 rounds (10 bot messages) for 30 minutes; semi-acquaintances with ledger history but not on a list get low-frequency replies only while she is awake (at most once per person per 10 minutes and 20 per day); completely unknown private chats are ignored by default (an explicit setting can opt in). Non-whitelisted groups are ignored even when the owner @-mentions her, and automatic replies also write delivery journal entries (speech-intent / delivery-attempt / delivery-result). When `expectedAccountId` or the bot QQ id is configured, inbound messages/notices from a wrongly connected account are dropped, and automatic sends are refused while identity is unconfirmed/mismatched or when the envelope account id disagrees.
-- The About & Feedback page shows the project repository, GitHub issue, QQ group, and GitHub star entries by default; the plugin `links` config (repo / githubIssue / qqGroup) can override them. The repository contains no personal token.
-- Test baseline: last full `node --test` 2433 total (2432 pass / 0 fail / 1 skipped); current `node tools/test-rewrite.mjs` 2432 (2431 pass / 0 fail / 1 skipped).
+## Limits and verification
+
+- ASR exposes prepare, cancel, and status only; the host has no uninstall interface and there is no voiceprint installation interface yet.
+- Real group chats and QQ pending-reply targets older than 5 minutes are covered by unit tests only, not long-term verified in a real group.
+- Watching video / frames needs local ffmpeg; Douyin, Bilibili, and voice depend on host capabilities and local assets; on failure check Settings → Runtime assets and the log.
+- One symlink-related test is skipped on Windows (1 skipped). Test baseline: full `node --test` 2433 total (2432 pass / 0 fail / 1 skipped); current `node tools/test-rewrite.mjs` 2432 total (2431 pass / 0 fail / 1 skipped).
+- Current release `1.4.1` (2026-12-28): DSH 0.4.0-rc.1 workspace-environment compatibility (no more false session rotation on startup), fixes for Bilibili/Douyin active search, and refreshed README and memory-recall diagram; `1.4.0` brought growth loop C and memory recall M1–M3 (16-message QQ carry-over). Earlier releases and details: [CHANGELOG.md](https://github.com/bychance6600/dsh-perch/blob/main/CHANGELOG.md).
+- The isolated walkthrough covers Windows only; real DSH host auto-install and macOS / Linux were not tested in this pass.
 
 ## Promotion and sharing
-
-This card is for GitHub Social Preview, the opening of an article, and a product intro.
-
-<p align="center"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/main/docs/promo/social-card.webp" width="100%" alt="dsh-perch share card" /></p>
 
 - [Long copy](https://github.com/bychance6600/dsh-perch/blob/main/docs/promo/promo-long.md) is for a release note or product article.
 - [Short copy](https://github.com/bychance6600/dsh-perch/blob/main/docs/promo/promo-short.md) is for a feed, forum, or video description.
@@ -117,15 +138,6 @@ Invite link: https://qm.qq.com/q/6oaKwUtwis
 
 ## Docs and license
 
-See [`https://github.com/bychance6600/dsh-perch/blob/main/docs/使用指南.md`](https://github.com/bychance6600/dsh-perch/blob/main/docs/使用指南.md), [`https://github.com/bychance6600/dsh-perch/blob/main/docs/INDEX.md`](https://github.com/bychance6600/dsh-perch/blob/main/docs/INDEX.md), and [`https://github.com/bychance6600/dsh-perch/blob/main/docs/迁移指南.md`](https://github.com/bychance6600/dsh-perch/blob/main/docs/迁移指南.md). MIT. Keep the license and copyright notice when redistributing.
+More in the [User Guide](https://github.com/bychance6600/dsh-perch/blob/main/docs/使用指南.md), [document map](https://github.com/bychance6600/dsh-perch/blob/main/docs/INDEX.md), [Migration Guide](https://github.com/bychance6600/dsh-perch/blob/main/docs/迁移指南.md), and [Uninstall](https://github.com/bychance6600/dsh-perch/blob/main/docs/卸载.md); hard constraints for changing code are in [AGENTS.md](https://github.com/bychance6600/dsh-perch/blob/main/AGENTS.md). MIT. Keep the license and copyright notice when redistributing.
 
 <p align="center"><em>Give her a room. Let experience do the talking.</em></p>
-
-
-> Visibility note: the owner can see their own messages from private/group chats in the owner DSH (D-2026-12-26-026); other people's messages still follow audience scopes.
-
-
-> Memory-question note: when the owner's recent message asks “do you remember / what happened before”, `growth-relevant` appends a hint to check `perch_recall` first; if there are no related entries it emits `## 从前的事` plus that hint (T-112).
-
-
-> Memory recall M2+M3: her own utterances from the last 7 days (≥2h old, synonym-normalized, recency-weighted) join `growth-relevant`; a standing “要紧旧话” block carries relationship/commitment/identity memories every turn (T-113).
