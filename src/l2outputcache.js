@@ -67,6 +67,9 @@ export function mayAffectSection(sectionId, e, ctx) {
   try {
     if (!isObj(e)) return true;
     const tags = tagsOf(e);
+    // T-119 G0：删除/派生失效/重置可能让任何节的引用材料消失，缓存必须重算（保守）。
+    if (e.type === 'deleted' || e.type === 'derived-invalidated' || e.type === 'reset-completed') return true;
+    if (tags.some((t) => t === 'deleted' || t === 'tombstone' || t === 'derived-invalidated')) return true;
     const src = sourceOf(e);
     const kind = src ? src.kind : undefined;
     const per = isPerception(tags);
@@ -100,6 +103,8 @@ export function mayAffectSection(sectionId, e, ctx) {
         return false;
       }
       case 'narrative': {
+        // P3 现行性：规范 revise 会改 self-statement 的现行正文/状态，narrative 计数与分类要跟着重算。
+        if (e.type === 'revise') return true;
         // narrativeReviewState / narrativeDiversity：narrative-review 标记、她的 self-statement、她的 withdraw 撤回。
         if (tags.includes('narrative-review')) return true;
         if (kind === 'her' && (tags.includes('self-statement') || tags.includes('withdraw'))) return true;

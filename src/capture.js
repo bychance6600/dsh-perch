@@ -13,6 +13,8 @@ import { readEvents } from './ledgerread.js';
 import { currentEpochEvents } from './epochview.js';
 import { computeWriteTaint, EPISODE_BOUNDARY_TYPE } from './taintwrite.js';
 import { STATUS_BY_TYPE, makeIntentionEvent } from './will.js';
+import { withLedgerAppendLock } from './ledgerlock.js';
+import { REPAIR_RESTRICTED_KINDS, REPAIR_LINK_KINDS } from './repairnotes.js';
 
 export const DIARY_TAG = 'diary';
 
@@ -20,7 +22,9 @@ const AUDIENCE_KINDS = ['owner', 'person', 'group', 'public'];
 const OBSERVE_KINDS = ['owner', 'other', 'world', 'system'];
 const FIDELITIES = ['original', 'transcript', 'summary'];
 const CAPTURE_TURN = 'capture';
-const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion', 'impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change', 'action-observed', 'outcome-observed', 'revision', 'judgment-revised'];
+const NOTE_KINDS = ['judgment', 'self', 'revise', 'refusal', 'reunion', 'impression', 'promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change', 'action-observed', 'outcome-observed', 'revision', 'judgment-revised', 'affect-report', 'affect-revisited', 'affect-revised', 'regulation-action', 'rupture-noted', 'repair-proposed', 'repair-followup', 'repair-stop'];
+// P4-A：她的感受只来自她本人在自己会话里的主动提交；四种受限 kind 走 writeNote 的分支（写死来源/受众/时间）。
+const AFFECT_WRITE_KINDS = ['affect-report', 'affect-revisited', 'affect-revised', 'regulation-action'];
 const UTTERANCE_NOTE_KINDS = ['promise', 'question', 'relation', 'milestone', 'promise-fulfilled', 'promise-dropped', 'question-answered', 'question-dropped', 'name-accept', 'name-reject', 'name-change'];
 // 印象和自述都是她心里的记录，不是她对谁说过的话：写 think/think，不写成 utterance/say。
 const THINK_NOTE_KINDS = ['self', 'impression'];
@@ -31,11 +35,13 @@ const MAX_BODY = 2000; const MAX_REFS = 20;
 const NOTE_FIELDS = ['unsure', 'verdict', 'stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty', 'about', 'permit', 'survived', 'contradicts'];
 const KIND_FIELDS = {
   judgment: ['stance', 'scope', 'evidence_refs', 'counterevidence_refs', 'uncertainty', 'contradicts'],
-  self: ['unsure'], revise: ['verdict'], refusal: [], reunion: [],
+  self: ['unsure'], revise: ['verdict', 'evidence_refs', 'counterevidence_refs', 'scope'], refusal: [], reunion: [],
   impression: ['about'], promise: [], question: [], relation: ['about', 'scope', 'permit', 'survived'], milestone: [],
   'promise-fulfilled': [], 'promise-dropped': [], 'question-answered': [], 'question-dropped': [],
   'name-accept': [], 'name-reject': [], 'name-change': [],
   'action-observed': [], 'outcome-observed': [], revision: [], 'judgment-revised': [],
+  'affect-report': [], 'affect-revisited': [], 'affect-revised': [], 'regulation-action': [],
+  'rupture-noted': [], 'repair-proposed': [], 'repair-followup': [], 'repair-stop': [],
 };
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isStringArray = (value) => {
@@ -67,6 +73,98 @@ function dedupeStrings(fn, field, value) {
 }
 const snapArray = (value) => (Array.isArray(value) ? [...value] : value);
 const snapAudience = (value) => (isPlainObject(value) ? { kind: value.kind, id: value.id } : value);
+
+/** 同 id 重放的载荷比对：只看宿主写死的来源/受众/动作与正文、引用。 */
+const sameRefs = (a, b) => Array.isArray(a) && a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** P4-A：受限感受写入。整段校验、同 id 去重/异载荷冲突、写权限与污染检查都在账本锁内重验，再落账。
+ *  recheck(events, nowMs) 由 toolnotes 注入：锁内重读后重验引用目标（更早 report / 可见经历）与 memoryZoneAllows。
+ *  返回 { event, duplicate }。 */
+function writeAffectEvent({ file, kind, body, refs, now, id, recallTaintRefs, recheck }) {
+  const time = nowIso('writeNote', now);
+  const timeMs = Date.parse(time);
+  try {
+    return withLedgerAppendLock(file, () => {
+      const events = currentEpochEvents(readEvents(file));
+      const existing = events.find((e) => isPlainObject(e) && e.id === id);
+      if (existing !== undefined) {
+        const same = existing.type === kind && existing.body === body && sameRefs(existing.refs, refs)
+          && isPlainObject(existing.source) && existing.source.kind === 'her' && existing.source.person_id === null
+          && isPlainObject(existing.audience) && existing.audience.kind === 'owner' && existing.audience.id === null
+          && existing.action === 'think';
+        if (!same) fail('E_BAD_ARGUMENT', 'writeNote：同一个操作 id 已用于不同内容，按冲突拒绝', { context: { field: 'id' } });
+        return { event: existing, duplicate: true };
+      }
+      if (typeof recheck !== 'function') fail('E_BAD_ARGUMENT', 'writeNote：缺少锁内重验，不能写', { context: { field: 'refs' } });
+      const verdict = recheck(events, timeMs);
+      if (!verdict || verdict.ok !== true) {
+        fail('E_BAD_ARGUMENT', (verdict && typeof verdict.message === 'string' && verdict.message) || '现在不能写', { context: { field: 'refs' } });
+      }
+      const computed = computeWriteTaint({ events, kind, refs, recallTaintRefs });
+      if (computed.ok !== true) fail('E_BAD_ARGUMENT', 'writeNote：当前片段读不全，不能落成她的感受', { context: { field: 'refs' } });
+      if (computed.taint !== null || computed.taint_refs.length > 0) {
+        fail('E_BAD_ARGUMENT', 'writeNote：当前片段或引用带污染，不能落成她的感受', { context: { field: 'refs' } });
+      }
+      const event = openLedger({ file }).append({
+        id, turn_id: CAPTURE_TURN, type: kind, action: 'think',
+        ts: time, recorded_at: time, body, refs, tags: [], fidelity: 'original',
+        source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
+        taint: null, taint_refs: [],
+      });
+      return { event, duplicate: false };
+    });
+  } catch (cause) {
+    if (isPerchError(cause)) throw cause;
+    fail('E_LEDGER_APPEND', `writeNote：账本写不进去：${file}`, { cause, context: { file } });
+  }
+}
+
+/** P5-E：关系修复的四种受限记录。整段校验、同 id 去重/异载荷冲突、写权限、引用与停止条件都在账本锁内重验，再落账。
+ *  rupture-noted / repair-proposed 落同类型；repair-followup / repair-stop 落成 her 的 interaction-observed，
+ *  tags 分别是 repair-followup / repair-stop（不新增事件类型，不改主人原话、不替对方签收）。
+ *  返回 { event, duplicate }。 */
+function writeRepairEvent({ file, kind, body, refs, now, id, recallTaintRefs, recheck }) {
+  const time = nowIso('writeNote', now);
+  const timeMs = Date.parse(time);
+  const isLink = REPAIR_LINK_KINDS.includes(kind);
+  const eventType = isLink ? 'interaction-observed' : kind;
+  const eventTags = isLink ? [kind] : [];
+  const sameTags = (tags) => Array.isArray(tags) && tags.length === eventTags.length && tags.every((t, i) => t === eventTags[i]);
+  try {
+    return withLedgerAppendLock(file, () => {
+      const events = currentEpochEvents(readEvents(file));
+      const existing = events.find((e) => isPlainObject(e) && e.id === id);
+      if (existing !== undefined) {
+        const same = existing.type === eventType && existing.body === body && sameRefs(existing.refs, refs)
+          && isPlainObject(existing.source) && existing.source.kind === 'her' && existing.source.person_id === null
+          && isPlainObject(existing.audience) && existing.audience.kind === 'owner' && existing.audience.id === null
+          && existing.action === 'think' && sameTags(existing.tags);
+        if (!same) fail('E_BAD_ARGUMENT', 'writeNote：同一个操作 id 已用于不同内容，按冲突拒绝', { context: { field: 'id' } });
+        return { event: existing, duplicate: true };
+      }
+      if (typeof recheck !== 'function') fail('E_BAD_ARGUMENT', 'writeNote：缺少锁内重验，不能写', { context: { field: 'refs' } });
+      const verdict = recheck(events, timeMs);
+      if (!verdict || verdict.ok !== true) {
+        fail('E_BAD_ARGUMENT', (verdict && typeof verdict.message === 'string' && verdict.message) || '现在不能写', { context: { field: 'refs' } });
+      }
+      const computed = computeWriteTaint({ events, kind, refs, recallTaintRefs });
+      if (computed.ok !== true) fail('E_BAD_ARGUMENT', 'writeNote：当前片段读不全，不能落成关系修复记录', { context: { field: 'refs' } });
+      if (computed.taint !== null || computed.taint_refs.length > 0) {
+        fail('E_BAD_ARGUMENT', 'writeNote：当前片段或引用带污染，不能落成关系修复记录', { context: { field: 'refs' } });
+      }
+      const event = openLedger({ file }).append({
+        id, turn_id: CAPTURE_TURN, type: eventType, action: 'think',
+        ts: time, recorded_at: time, body, refs, tags: eventTags, fidelity: 'original',
+        source: { kind: 'her', person_id: null }, audience: { kind: 'owner', id: null },
+        taint: null, taint_refs: [],
+      });
+      return { event, duplicate: false };
+    });
+  } catch (cause) {
+    if (isPerchError(cause)) throw cause;
+    fail('E_LEDGER_APPEND', `writeNote：账本写不进去：${file}`, { cause, context: { file } });
+  }
+}
 
 function nowIso(fn, now) {
   let raw;
@@ -260,7 +358,7 @@ export function writeNote(args = {}) {
   return guarded('writeNote', () => {
     const { file, kind, body, refs = [], unsure, verdict, stance, scope, evidence_refs, counterevidence_refs,
       uncertainty, happened_at, tags = [], entities, audience = { kind: 'owner', id: null }, about, permit, survived, contradicts,
-      now = () => new Date(), id, recallTaintRefs = [], ...extra } = args ?? {};
+      now = () => new Date(), id, recallTaintRefs = [], recheck, ...extra } = args ?? {};
     rejectSource('writeNote', extra);
     const snap = { file, body, refs: snapArray(refs), tags: snapArray(tags), audience: snapAudience(audience),
       taint: null, taint_refs: [], fidelity: 'original' };
@@ -273,7 +371,31 @@ export function writeNote(args = {}) {
     const given = { unsure, verdict, stance, scope, evidence_refs, counterevidence_refs, uncertainty, about, permit, survived, contradicts };
     const badField = NOTE_FIELDS.find((name) => given[name] !== undefined && !KIND_FIELDS[kind].includes(name));
     if (badField !== undefined) fail('E_BAD_ARGUMENT', `writeNote：${kind} 不接受 ${badField}`, { context: { field: badField } });
+    if (AFFECT_WRITE_KINDS.includes(kind)) {
+      if (happened_at !== undefined) fail('E_BAD_ARGUMENT', `writeNote：${kind} 不接受 happened_at（时间由宿主记录）`, { context: { field: 'happened_at' } });
+      if (tags.length > 0 || entities !== undefined) fail('E_BAD_ARGUMENT', `writeNote：${kind} 不接受调用方指定标签或实体`, { context: { field: 'tags' } });
+      if (!isPlainObject(audience) || audience.kind !== 'owner' || audience.id !== null) fail('E_BAD_ARGUMENT', `writeNote：${kind} 的受众由宿主固定`, { context: { field: 'audience' } });
+      return writeAffectEvent({ file: snap.file, kind, body: snap.body, refs: finalRefs, now, id: finalId, recallTaintRefs, recheck });
+    }
+    if (REPAIR_RESTRICTED_KINDS.includes(kind)) {
+      if (happened_at !== undefined) fail('E_BAD_ARGUMENT', `writeNote：${kind} 不接受 happened_at（时间由宿主记录）`, { context: { field: 'happened_at' } });
+      if (tags.length > 0 || entities !== undefined) fail('E_BAD_ARGUMENT', `writeNote：${kind} 不接受调用方指定标签或实体`, { context: { field: 'tags' } });
+      if (!isPlainObject(audience) || audience.kind !== 'owner' || audience.id !== null) fail('E_BAD_ARGUMENT', `writeNote：${kind} 的受众由宿主固定`, { context: { field: 'audience' } });
+      return writeRepairEvent({ file: snap.file, kind, body: snap.body, refs: finalRefs, now, id: finalId, recallTaintRefs, recheck });
+    }
     const kindTags = []; let evRefs = []; let ceRefs = []; let sourcePersonId = null;
+    // judgment / revise 共用：可选的新依据/新反证去重、上限与互斥校验；字段缺省按空数组（兼容旧写入）。
+    const parseEvidenceRefs = () => {
+      if (evidence_refs !== undefined) {
+        evRefs = dedupeStrings('writeNote', 'evidence_refs', evidence_refs);
+        if (evRefs.length > MAX_REFS) fail('E_BAD_ARGUMENT', `writeNote：evidence_refs 去重后不能超过 ${MAX_REFS} 个`, { context: { field: 'evidence_refs' } });
+      }
+      if (counterevidence_refs !== undefined) {
+        ceRefs = dedupeStrings('writeNote', 'counterevidence_refs', counterevidence_refs);
+        if (ceRefs.length > MAX_REFS) fail('E_BAD_ARGUMENT', `writeNote：counterevidence_refs 去重后不能超过 ${MAX_REFS} 个`, { context: { field: 'counterevidence_refs' } });
+      }
+      if (evRefs.some((item) => ceRefs.includes(item))) fail('E_BAD_ARGUMENT', 'writeNote：同一个 id 不能同时放进 evidence_refs 和 counterevidence_refs', { context: { field: 'evidence_refs' } });
+    };
     const needAbout = () => {
       if (typeof about !== 'string' || about.trim() === '' || about.trim().length > 120) fail('E_BAD_ARGUMENT', `writeNote：${kind} 需要非空 about（人名/人物 id）`, { context: { field: 'about' } }); // 工具入口会先把名字解析成 person_id
       return about.trim();
@@ -293,15 +415,7 @@ export function writeNote(args = {}) {
           kindTags.push('contradicts');
         }
       }
-      if (evidence_refs !== undefined) {
-        evRefs = dedupeStrings('writeNote', 'evidence_refs', evidence_refs);
-        if (evRefs.length > MAX_REFS) fail('E_BAD_ARGUMENT', `writeNote：evidence_refs 去重后不能超过 ${MAX_REFS} 个`, { context: { field: 'evidence_refs' } });
-      }
-      if (counterevidence_refs !== undefined) {
-        ceRefs = dedupeStrings('writeNote', 'counterevidence_refs', counterevidence_refs);
-        if (ceRefs.length > MAX_REFS) fail('E_BAD_ARGUMENT', `writeNote：counterevidence_refs 去重后不能超过 ${MAX_REFS} 个`, { context: { field: 'counterevidence_refs' } });
-      }
-      if (evRefs.some((item) => ceRefs.includes(item))) fail('E_BAD_ARGUMENT', 'writeNote：同一个 id 不能同时放进 evidence_refs 和 counterevidence_refs', { context: { field: 'evidence_refs' } });
+      parseEvidenceRefs();
     } else if (kind === 'self' || kind === 'revise') {
       if (finalRefs.length === 0) fail('E_BAD_ARGUMENT', `writeNote：${kind} 的 refs 必填非空`, { context: { field: 'refs' } });
       if (kind === 'self') {
@@ -310,6 +424,13 @@ export function writeNote(args = {}) {
       } else {
         if (!VERDICTS.includes(verdict)) fail('E_BAD_ARGUMENT', 'writeNote：revise 的 verdict 必须是 refuted | refined | confirmed 之一', { context: { field: 'verdict' } });
         kindTags.push(verdict);
+        // P5-B：revise 可带新的适用范围，复用 judgment 的校验/落盘方式（非空字符串 → scope:<文本> tag）。
+        if (scope !== undefined) {
+          if (typeof scope !== 'string' || scope.trim() === '') fail('E_BAD_ARGUMENT', 'writeNote：scope 必须是非空字符串', { context: { field: 'scope' } });
+          kindTags.push(`scope:${scope}`);
+        }
+        // P3：修订的新依据/新反证与 judgment 同口径校验，落盘在 revise 事件自己的 evidence_refs / counterevidence_refs 上。
+        parseEvidenceRefs();
       }
     } else if (kind === 'impression') {
       const who = needAbout();

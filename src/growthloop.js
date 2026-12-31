@@ -9,6 +9,7 @@ import { growthTrajectories, revisionRecordOf, revisionVerdictOf, effectiveJudgm
 import { openItems } from './relation.js';
 import { selfStatements, boundaries } from './selfpage.js';
 import { impressions } from './impression.js';
+import { scrubScaffold } from './scaffold.js';
 
 const GROWTH_TYPES = new Set([
   'judgment', 'revise', 'refusal', 'promise', 'question', 'relation', 'milestone', 'impression',
@@ -38,6 +39,34 @@ const recordedMsOf = (e) => { const r = Date.parse(str(e && e.recorded_at)); ret
 const dateOf = (ts) => (typeof ts === 'string' && ts.length >= 10 ? ts.slice(0, 10) : '日期不详');
 const isOwner = (e) => isObj(e) && (e.type === 'utterance' || e.type === 'see') && isObj(e.source) && e.source.kind === 'owner';
 const isHerTalk = (e) => isObj(e) && e.type === 'utterance' && isObj(e.source) && e.source.kind === 'her';
+/**
+ * G3：系统/工具失败回执不得冒充她的旧话与承诺。只认明确回执结构，不按“失败/记下/答应”等词面屏蔽真实表达：
+ * ①整条正文都是输出侧工具汇报脚手架（scaffold 判定整条只剩工具汇报，如「工具：…」）；
+ * ②正文以工具失败说明为主导：同时出现具体工具名（perch_*）、返回/提示语与工具错误码（bad-args / bad-refs / denied / internal / E_*），
+ *   且开头一句就是操作失败陈述（含第一人称失败引导，如“我没能记上这条印象”）或开头一句本身即工具返回/错误说明
+ *   （“perch_remember 返回了 bad-args …”/“我调用 perch_remember 时返回了 bad-args …”）。
+ * 满足其一才算回执；她正常说话顺带提到工具名或“记下/答应”、或第一人称叙述里引用失败（“我用 perch_remember 想…它却报 bad-args；
+ * 我有点难过……”）不算，真实表达不被误过滤。
+ */
+export function isToolFailureReceipt(event) {
+  try {
+    if (!isObj(event) || event.type !== 'utterance' || !isObj(event.source) || event.source.kind !== 'her') return false;
+    const body = event.body;
+    if (typeof body !== 'string' || body.trim() === '') return false;
+    const scanned = scrubScaffold(body);
+    if (scanned !== null && typeof scanned === 'object' && scanned.action === 'block') return true;
+    const receiptRe = /perch_[a-z][a-z0-9_]*[^。！？；\n]{0,30}(?:返回了|返回|提示是|提示|报错|出错)[^。！？；\n]{0,20}(?:\bbad-args\b|\bbad-refs\b|\bdenied\b|\binternal\b|\bE_[A-Z][A-Z0-9_]+\b)/i;
+    if (!receiptRe.test(body)) return false;
+    const trimmed = body.trim();
+    const firstSentence = trimmed.split(/[。！？\n]/, 1)[0] ?? '';
+    // 开头一句本身即工具返回/错误说明（允许“我”作主语，但必须紧跟工具名与返回/错误结构，不是“我用…想…”式叙述）。
+    const firstReceiptRe = /^(?:我)?\s*(?:调用了?|用|使用)?\s*`?perch_[a-z][a-z0-9_]*`?\s*(?:时)?\s*(?:返回了|返回|提示是|提示|报错|出错)[^。！？\n]{0,20}(?:\bbad-args\b|\bbad-refs\b|\bdenied\b|\binternal\b|\bE_[A-Z][A-Z0-9_]+\b)/i;
+    const firstSentenceHasReceipt = firstReceiptRe.test(firstSentence);
+    // 首句即操作失败陈述（允许“我”开头，如“我没能记上这条印象”）；真实叙述“我用…想…却报…”不是失败引导。
+    const startsWithFailure = /^(?:我)?\s*[^。！？\n]{0,24}(?:没能|没有|未|无法|不能)[^。！？\n]{0,10}(?:记上|记下|写入|保存|生效|成功|通过|留下|完成)/.test(firstSentence);
+    return firstSentenceHasReceipt || startsWithFailure;
+  } catch { return false; }
+}
 const isGrowthRecord = (e) => {
   if (!isObj(e) || !isObj(e.source) || e.source.kind !== 'her') return false;
   const tags = tagsOf(e);
@@ -86,6 +115,7 @@ export function findMissedTeachings(events, opts = {}) {
         const x = list[j];
         if (isOwner(x)) break;
         if (!isHerTalk(x)) continue;
+        if (isToolFailureReceipt(x)) continue; // G3：工具失败回执不是她口头应下（即使含「记下」等词）
         herSeen += 1;
         if (ACK_RE.test(str(x.body))) { reply = x; break; }
         if (herSeen >= 3) break;
@@ -304,14 +334,18 @@ export function relevantGrowth(events, opts = {}) {
       if (!j) continue;
       add('判断', eff.id, eff.effectiveBody, j.ts, j.seq, 'judgment');
     }
-    for (const e of events) {
-      if (!isObj(e) || !isObj(e.source) || e.source.kind !== 'her') continue;
-      const tags = tagsOf(e);
-      if (e.type === 'refusal') add('不接的', e.id, e.body, e.ts, e.seq, 'refusal');
-      else if (e.type === 'think' && tags.includes('impression')) add('印象', e.id, e.body, e.ts, e.seq, 'impression');
+    // 现行性（P3）：与 presentImpressions / presentSelf 同口径——被改口/撤回的旧印象、自述、拒绝不再入候选；
+    // refined 用修订正文；refuted 隐藏；旧事件仍保留在账本，历史召回不受影响。
+    for (const b of boundaries(events).items) {
+      if (b.status === 'revised' || b.status === 'refuted') continue;
+      add('不接的', b.id, b.body, b.ts, b.seq, 'refusal');
+    }
+    for (const it of impressions(events).items) {
+      if (it.status !== 'stated') continue;
+      add('印象', it.id, it.body, it.ts, it.seq, 'impression');
     }
     for (const st of selfStatements(events).statements) {
-      if (st.status === 'revised') continue;
+      if (st.status === 'revised' || st.status === 'refuted') continue;
       add('说过', st.id, st.body, st.ts, st.seq, 'self');
     }
     // M2：她自己的原话（近 2 小时~7 天、词面命中；刚聊过的已在对话上下文里，不再喂回）。
@@ -321,6 +355,7 @@ export function relevantGrowth(events, opts = {}) {
     for (const e of events) {
       if (!isObj(e) || e.type !== 'utterance' || !isObj(e.source) || e.source.kind !== 'her') continue;
       if (typeof e.body !== 'string' || e.body.trim() === '') continue;
+      if (isToolFailureReceipt(e)) continue; // G3：工具失败回执不当她的旧话/承诺
       const tms = Date.parse(str(e.ts));
       if (!Number.isFinite(tms)) continue;
       if (tms < latestTs - 7 * 86400000) continue;
@@ -384,32 +419,87 @@ const CORE_CATS = [
   /名字|生日|称呼|我叫|云雀|云湄|雀雀/,
   /不接|不点头|不愿意|不给|不换/,
 ];
+/** 从事件提取一条「要紧旧话」候选行；不命中/不是她的有效发言 → null。
+ *  T-134：供数组路径与 growthindex 的增量索引共用同一口径（增量只收候选，不再每次全量扫）。 */
+export function coreMemoryRowOf(e) {
+  try {
+    if (!isObj(e) || e.type !== 'utterance' || !isObj(e.source) || e.source.kind !== 'her') return null;
+    if (typeof e.body !== 'string' || e.body.trim() === '') return null;
+    if (isToolFailureReceipt(e)) return null; // G3：工具失败回执不当她的旧话/承诺
+    const t = Date.parse(str(e.ts));
+    if (!Number.isFinite(t)) return null;
+    let hits = 0; for (const re of CORE_CATS) if (re.test(e.body)) hits += 1;
+    if (hits === 0) return null;
+    return { e, tMs: t, hits, seq: Number.isFinite(e.seq) ? e.seq : 0 };
+  } catch { return null; }
+}
+
+/** 把一条事件的 superseded/invalidated 更正标记并入 correctedAt（与 envelope.isCorrected 同口径）。
+ *  T-134：增量索引逐条调用；返回 map 是否变化。 */
+export function coreMemoryCorrectedUpdate(correctedAt, e) {
+  try {
+    if (!(correctedAt instanceof Map)) return false;
+    if (!isObj(e) || !Number.isInteger(e.seq) || !Array.isArray(e.tags) || !Array.isArray(e.refs)) return false;
+    if (!e.tags.includes('superseded') && !e.tags.includes('invalidated')) return false;
+    let changed = false;
+    for (const ref of e.refs) {
+      if (typeof ref !== 'string') continue;
+      const prev = correctedAt.get(ref);
+      if (prev === undefined || e.seq < prev) { correctedAt.set(ref, e.seq); changed = true; }
+    }
+    return changed;
+  } catch { return false; }
+}
+
+/** 由候选行 + 更正表 + nowMs 生成「要紧旧话」输出（数组路径与增量索引共用，保证同输入逐字段一致）。 */
+export function coreMemoriesFromRows(rows, correctedAt, nowMs) {
+  try {
+    if (!Array.isArray(rows)) return [];
+    const scored = [];
+    for (const r of rows) {
+      if (!r || !isObj(r.e)) continue;
+      const ageD = (nowMs - r.tMs) / 86400000;
+      if (!(ageD >= 0 && ageD <= 14)) continue;
+      scored.push({ e: r.e, score: r.hits + 1.2 * Math.exp(-ageD / 7), seq: r.seq });
+    }
+    scored.sort((a, b) => (b.score - a.score) || (b.seq - a.seq));
+    const out = [];
+    for (const r of scored) {
+      if (out.length >= 4) break;
+      if (out.some((x) => x.baseText === r.e.body.slice(0, 100))) continue;
+      const corrected = Number.isInteger(r.e.seq) && typeof r.e.id === 'string' && correctedAt instanceof Map && correctedAt.has(r.e.id) && correctedAt.get(r.e.id) > r.e.seq;
+      out.push({ label: '历史原话', id: r.e.id, text: clip(r.e.body, 100), ts: r.e.ts, seq: r.seq, kind: 'core', corrected, baseText: r.e.body.slice(0, 100) });
+    }
+    return out.map(({ baseText, ...rest }) => rest);
+  } catch { return []; }
+}
+
 export function coreMemoriesOf(events, opts = {}) {
   try {
     if (!Array.isArray(events)) return [];
     const o = isObj(opts) ? opts : {};
     const nowMs = Number.isFinite(o.nowMs) ? o.nowMs : (Number.isFinite(o.now) ? o.now : Date.now());
+    // 后续 superseded/invalidated 标记指回（seq 更大、refs 含该 id）→ 该原话已被更正/失效。
+    const correctedAt = new Map();
     const rows = [];
     for (const e of events) {
-      if (!isObj(e) || e.type !== 'utterance' || !isObj(e.source) || e.source.kind !== 'her') continue;
-      if (typeof e.body !== 'string' || e.body.trim() === '') continue;
-      const t = Date.parse(str(e.ts));
-      if (!Number.isFinite(t)) continue;
-      const ageD = (nowMs - t) / 86400000;
-      if (!(ageD >= 0 && ageD <= 14)) continue;
-      let hits = 0; for (const re of CORE_CATS) if (re.test(e.body)) hits += 1;
-      if (hits === 0) continue;
-      rows.push({ e, score: hits + 1.2 * Math.exp(-ageD / 7), seq: Number.isFinite(e.seq) ? e.seq : 0 });
+      coreMemoryCorrectedUpdate(correctedAt, e);
+      const row = coreMemoryRowOf(e);
+      if (row !== null) rows.push(row);
     }
-    rows.sort((a, b) => (b.score - a.score) || (b.seq - a.seq));
-    const out = [];
-    for (const r of rows) {
-      if (out.length >= 4) break;
-      if (out.some((x) => x.baseText === r.e.body.slice(0, 100))) continue;
-      out.push({ label: '要紧旧话', id: r.e.id, text: clip(r.e.body, 100), ts: r.e.ts, seq: r.seq, kind: 'core', baseText: r.e.body.slice(0, 100) });
-    }
-    return out.map(({ baseText, ...rest }) => rest);
+    return coreMemoriesFromRows(rows, correctedAt, nowMs);
   } catch { return []; }
+}
+
+/** 「要紧旧话」是历史原话的摘录，不是当前立场：明确标注当时说过、是否仍适用需核对；被 superseded/invalidated 指回的额外标注。 */
+export function coreMemoryLines(core) {
+  if (!Array.isArray(core) || core.length === 0) return [];
+  const lines = ['## 要紧旧话（历史原话：当时说过，是否仍适用需核对；不用翻也还在的）'];
+  for (const c of core) {
+    const mark = c.corrected === true ? '（后来有 superseded/invalidated 标记指回，是否仍适用需核对；原文保留）' : '';
+    lines.push(`- 历史原话：「${c.text}」（${dateOf(c.ts)}，${c.id}）${mark}`);
+  }
+  return lines;
 }
 
 export function presentRelevantGrowth(visible, opts = {}) {
@@ -421,13 +511,10 @@ export function presentRelevantGrowth(visible, opts = {}) {
     const memoryQ = memoryQuestionOf(visible);
     const core = coreMemoriesOf(visible, { nowMs });
     const out = [];
-    if (core.length > 0) {
-      out.push('## 要紧旧话（不用翻也还在的）');
-      for (const c of core) out.push(`- 要紧旧话：「${c.text}」（${dateOf(c.ts)}，${c.id}）`);
-    }
+    out.push(...coreMemoryLines(core));
     if (items.length > 0) {
       const lines = items.map((it) => `- ${it.label}：「${it.text}」（${dateOf(it.ts)}，${it.id}）`);
-      out.push('## 眼下用得上的（自己认下的话）', ...lines, '（如果上面某条正是你此刻判断的依据或反证，写 judgment 时把它的编号填进 evidence_refs / counterevidence_refs；回头确认或改口用 kind=revise + verdict。）');
+      out.push('## 眼下用得上的（自己认下的话）', ...lines, '（如果上面某条正是你此刻判断的依据或反证，写 judgment 时把它的编号填进 evidence_refs / counterevidence_refs；回头确认或改口用 kind=revise + verdict，这次的新依据/新反证也可填进 revise 的 evidence_refs / counterevidence_refs。）');
     }
     if (memoryQ) {
       if (out.length === 0) out.push('## 从前的事');

@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/main/docs/promo/social-card.webp" width="100%" alt="dsh-perch share card: switch models, she is still herself" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.4.1-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.4.2-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>Append-only ledger</strong>　·　<strong>Switch models, keep her</strong>　·　<strong>Auditable permissions and sources</strong></p>
 
@@ -30,7 +30,7 @@
    ```
 3. **Restart DSH** (running package files are not hot-replaced). The first start creates her default home in the data directory; the entry page notes that no session is bound yet. Follow the host prompt into “跟她说话” or continue in a DSH session and say one sentence.
 
-**ffmpeg (optional, only for “watching frames”)**: the npm package ships the `bin/` ffmpeg present on the packaging machine (1.4.1 includes `bin/win32-x64/ffmpeg.exe`). If it is missing, run `node tools/setup-ffmpeg.mjs <ffmpeg.zip>` in the repository or install directory, or use `install.ps1 -FfmpegZip <ffmpeg.zip>`. Without it the plugin still works; only frame viewing degrades.
+**ffmpeg (optional, only for “watching frames”)**: the npm package ships the `bin/` ffmpeg present on the packaging machine (1.4.2 includes `bin/win32-x64/ffmpeg.exe`). If it is missing, run `node tools/setup-ffmpeg.mjs <ffmpeg.zip>` in the repository or install directory, or use `install.ps1 -FfmpegZip <ffmpeg.zip>`. Without it the plugin still works; only frame viewing degrades.
 
 ## She is not a prompt
 
@@ -105,6 +105,10 @@ After migration, to have her re-judge the old judgments herself: follow the [Use
 
 You can also call the owner-only `/perch/api/migrate` endpoint directly (GET preview; POST `preview` / `migrate` / `rollback`). See [Migration Guide](https://github.com/bychance6600/dsh-perch/blob/main/docs/迁移指南.md).
 
+## Recovery preflight (offline, read-only)
+
+The package root also exports `preflightRecovery` (same implementation as `src/recoverycheck.js`): `import { preflightRecovery } from 'dsh-perch'`. It reads only the explicit `currentFile` (the original `events.jsonl`) and `backupFile` (backup `events.jsonl`) you pass, with optional `expectedInstanceId` and `anchorFile`; it never searches for backups, writes or modifies any file, or performs a switch or rollback. The returned report contains only counts, sequence numbers, hashes, type statistics and refusal codes — never event text. `switchEligible` is advisory only; whether to actually switch or recover remains the owner's decision.
+
 ## How this delivery is checked
 
 - The public repository keeps only what users and contributors need: the document map and more notes are in [docs/INDEX.md](https://github.com/bychance6600/dsh-perch/blob/main/docs/INDEX.md), and the hard constraints for changing code are in [AGENTS.md](https://github.com/bychance6600/dsh-perch/blob/main/AGENTS.md).
@@ -116,8 +120,8 @@ You can also call the owner-only `/perch/api/migrate` endpoint directly (GET pre
 - ASR exposes prepare, cancel, and status only; the host has no uninstall interface and there is no voiceprint installation interface yet.
 - Real group chats and QQ pending-reply targets older than 5 minutes are covered by unit tests only, not long-term verified in a real group.
 - Watching video / frames needs local ffmpeg; Douyin, Bilibili, and voice depend on host capabilities and local assets; on failure check Settings → Runtime assets and the log.
-- One symlink-related test is skipped on Windows (1 skipped). Test baseline: full `node --test` 2433 total (2432 pass / 0 fail / 1 skipped); current `node tools/test-rewrite.mjs` 2432 total (2431 pass / 0 fail / 1 skipped).
-- Current release `1.4.1` (2026-12-28): DSH 0.4.0-rc.1 workspace-environment compatibility (no more false session rotation on startup), fixes for Bilibili/Douyin active search, and refreshed README and memory-recall diagram; `1.4.0` brought growth loop C and memory recall M1–M3 (16-message QQ carry-over). Earlier releases and details: [CHANGELOG.md](https://github.com/bychance6600/dsh-perch/blob/main/CHANGELOG.md).
+- One symlink-related test is skipped on Windows (1 skipped). Test baseline: full `node --test` 2672 total (2671 pass / 0 fail / 1 skipped); current `node tools/test-rewrite.mjs` 2671 total (2670 pass / 0 fail / 1 skipped).
+- Current release `1.4.2` (2026-12-31): completes the P1–P5, X1 and X2 mental-layer work: plan/event continuity, current beliefs, affect and autonomous action, feedback growth and relationship repair, first-context cultural background, offline recovery preflight and evidence provenance. X3 album is deferred; `1.4.1` brought DSH 0.4.0-rc.1 workspace-environment compatibility, Bilibili/Douyin active-search fixes, and refreshed README and memory-recall diagram. Earlier releases and details: [CHANGELOG.md](https://github.com/bychance6600/dsh-perch/blob/main/CHANGELOG.md).
 - The isolated walkthrough covers Windows only; real DSH host auto-install and macOS / Linux were not tested in this pass.
 
 ## Promotion and sharing

@@ -113,6 +113,26 @@ test('plan 逾期：now 晚于 review_after → pending-reconfirm；早于/缺�
   assert.equal(intentionDue.items[0].status, 'open');
 });
 
+test('P1 计划：到期后的明确修订不再被旧 review_after 压回，最新目标与进度分别保留', () => {
+  const DUE = '2026-12-01T00:00:00.000Z';
+  const NOW = '2026-12-14T00:00:00.000Z';
+  const events = [
+    ev(1, 'p1', 'plan-proposed', { body: '打算读一本书', review_after: DUE, ts: '2026-11-01T00:00:00.000Z' }),
+    ev(2, 'p2', 'plan-step-observed', { body: '读完了第一章', refs: ['p1'], ts: '2026-11-02T00:00:00.000Z' }),
+    ev(3, 'p3', 'plan-revised', { body: '改成先读短篇', refs: ['p1'], ts: '2026-12-02T00:00:00.000Z' }),
+    ev(4, 'p4', 'plan-step-observed', { body: '读完了短篇第一章', refs: ['p1'], ts: '2026-12-03T00:00:00.000Z' }),
+  ];
+  const state = willState(events, { now: NOW });
+  assert.equal(state.items[0].status, 'active');
+  assert.equal(state.detailsById.get('p1').revision.id, 'p3');
+  assert.equal(state.detailsById.get('p1').progress.id, 'p4');
+  assert.equal(state.detailsById.get('p1').latest.id, 'p4');
+  assert.deepEqual(Object.keys(state).sort(), ['items', 'problems']);
+  assert.equal(JSON.stringify(state).includes('detailsById'), false);
+  const beforeDue = [...events.slice(0, 2)];
+  assert.equal(willState(beforeDue, { now: NOW }).items[0].status, 'pending-reconfirm', '进度早于原截止日仍需复审');
+});
+
 test('openWills 排掉 withdrawn/ended/abandoned，留 pending-reconfirm；noContinuation 判空', () => {
   const state = willState([
     ev(1, 'i1', 'intention-created'), ev(2, 'i2', 'intention-created'),

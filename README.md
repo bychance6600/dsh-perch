@@ -4,7 +4,7 @@
 
 <p align="center"><a href="https://github.com/bychance6600/dsh-perch"><img src="https://raw.githubusercontent.com/bychance6600/dsh-perch/main/docs/promo/social-card.webp" width="100%" alt="dsh-perch 分享海报：换什么模型，她还是她" /></a></p>
 
-<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.4.1-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
+<p align="center"><img src="https://img.shields.io/github/stars/bychance6600/dsh-perch?style=flat" alt="GitHub stars" /> <img src="https://img.shields.io/npm/v/dsh-perch" alt="npm version" /> <img src="https://img.shields.io/badge/release-v1.4.2-6a5acd" alt="release" /> <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" /></p>
 
 <p align="center"><strong>只追加账本</strong>　·　<strong>换模型不换她</strong>　·　<strong>权限与出处可审</strong></p>
 
@@ -30,7 +30,7 @@
    ```
 3. **重启 DSH**（运行中的包文件不会热替换）。第一次启动会在数据目录默认建屋，入口页会提示当前还没绑定会话；按宿主提示进入「跟她说话」或继续 DSH 会话，说一句话即可。
 
-**ffmpeg（可选，只有「看画面」要用）**：npm 包会带上打包机已有的 `bin/` ffmpeg（1.4.1 含 `bin/win32-x64/ffmpeg.exe`）；缺 ffmpeg 时可在仓库或安装目录运行 `node tools/setup-ffmpeg.mjs <ffmpeg.zip>`，或用 `install.ps1 -FfmpegZip <ffmpeg.zip>`。缺它时插件照常可用，只是「看画面」降级。
+**ffmpeg（可选，只有「看画面」要用）**：npm 包会带上打包机已有的 `bin/` ffmpeg（1.4.2 含 `bin/win32-x64/ffmpeg.exe`）；缺 ffmpeg 时可在仓库或安装目录运行 `node tools/setup-ffmpeg.mjs <ffmpeg.zip>`，或用 `install.ps1 -FfmpegZip <ffmpeg.zip>`。缺它时插件照常可用，只是「看画面」降级。
 
 ## 她不是一段提示词
 
@@ -105,6 +105,10 @@
 
 也可以直接调用 owner-only 接口 `/perch/api/migrate`（GET 预览；POST `preview` / `migrate` / `rollback`）。迁移口径见 [迁移指南](https://github.com/bychance6600/dsh-perch/blob/main/docs/迁移指南.md)。
 
+## 恢复预检（离线只读）
+
+发布包根入口也导出 `preflightRecovery`（与 `src/recoverycheck.js` 同一实现）：`import { preflightRecovery } from 'dsh-perch'`。它只读取你显式传入的 `currentFile`（原账 `events.jsonl`）与 `backupFile`（备份 `events.jsonl`），可选 `expectedInstanceId` 和 `anchorFile`；不自动搜索备份，不写入或改动任何文件，也不执行切换或回滚。返回的报告只含计数、序号、哈希、类型统计与拒绝码，不含事件原文；`switchEligible` 只是预检建议，是否真正切换或恢复仍由主人另行决定。
+
 ## 怎么核对这份交付
 
 - 公开仓库只放使用与改代码需要的文档：文档地图与更多说明文档见 [docs/INDEX.md](https://github.com/bychance6600/dsh-perch/blob/main/docs/INDEX.md)，改代码的硬约束见 [AGENTS.md](https://github.com/bychance6600/dsh-perch/blob/main/AGENTS.md)。
@@ -116,8 +120,8 @@
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
 - 真实群聊、超过 5 分钟的 QQ 待回发目标只由单测覆盖，未在真实群聊长期验证。
 - 看视频 / 看画面依赖本机 ffmpeg；抖音、B 站、语音依赖宿主能力与本机资产，失败时看 设置 → 运行资产 与日志。
-- Windows 上 1 条符号链接相关测试因权限跳过（1 skip）。测试基线：全量 `node --test` 2433 条（2432 过 / 0 红 / 1 skip）；当前 `node tools/test-rewrite.mjs` 2432 条（2431 过 / 0 红 / 1 skip）。
-- 当前版本 `1.4.1`（2026-12-28）：兼容 DSH 0.4.0-rc.1 工作区环境（启动不再误换房）、修复 B 站/抖音主动搜索、更新 README 与记忆召回流程图；`1.4.0` 带来成长闭环 C 与记忆召回 M1–M3（QQ 前情 16 条）。更早版本与细节见 [CHANGELOG.md](https://github.com/bychance6600/dsh-perch/blob/main/CHANGELOG.md)。
+- Windows 上 1 条符号链接相关测试因权限跳过（1 skip）。测试基线：全量 `node --test` 2672 条（2671 过 / 0 红 / 1 skip）；当前 `node tools/test-rewrite.mjs` 2671 条（2670 过 / 0 红 / 1 skip）。
+- 当前版本 `1.4.2`（2026-12-31）：完成心智层 P1–P5、X1–X2 的技术实现与验收：计划/事件关联、现行认识、情绪与自主行动、反馈成长与关系修复、初识文化背景、离线恢复预检和证据来源复核；X3 共同相册暂缓。`1.4.1` 兼容 DSH 0.4.0-rc.1 工作区环境、修复 B 站/抖音主动搜索并更新 README/流程图。更早版本与细节见 [CHANGELOG.md](https://github.com/bychance6600/dsh-perch/blob/main/CHANGELOG.md)。
 - 隔离走查只覆盖 Windows；真实 DSH 宿主自动安装、macOS / Linux 未在本次实测。
 
 ## 推广与分享

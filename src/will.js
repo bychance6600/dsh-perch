@@ -29,6 +29,23 @@ const KIND_BY_CREATE_TYPE = Object.freeze({
 });
 const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const nonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
+// P4-D：一次尝试只用现有 will 更新事件（intention-updated / plan-step-observed）承载；
+// 「那次可见表达」是她本人的可见事件（对话回复 utterance、自述、判断等），不含 will 状态事件/wake/维护事件。
+// 不从词表判断“有没有做到/算不算成长”，只区分有没有可见表达与有没有她后来的明确原话。
+const ATTEMPT_TYPES = new Set(['intention-updated', 'plan-step-observed']);
+const HER_EXPRESSION_TYPES = new Set([
+  'utterance', 'judgment', 'self', 'revise', 'correction', 'refusal', 'reunion', 'promise', 'question', 'relation', 'milestone',
+  'name-accept', 'name-reject', 'name-change', 'do', 'action-observed', 'outcome-observed', 'revision', 'judgment-revised',
+  'affect-report', 'affect-revisited', 'affect-revised', 'regulation-action',
+]);
+export function isHerExpression(event) {
+  try {
+    if (!isPlainObject(event)) return false;
+    if (sourceKind(event) !== 'her') return false;
+    const type = event.type;
+    return typeof type === 'string' && HER_EXPRESSION_TYPES.has(type) && !hasOwn(STATUS_BY_TYPE, type);
+  } catch { return false; }
+}
 
 function isPlainObject(value) {
   if (value === null || typeof value !== 'object') return false;
@@ -53,6 +70,9 @@ function reasonOf(cause) {
   try { return String(cause); } catch { return '（无法显示的异常）'; }
 }
 const safeSeq = (event) => { try { return event.seq; } catch { return undefined; } };
+const progressTime = (event) => {
+  try { const ms = Date.parse(event.ts); return Number.isFinite(ms) ? ms : -Infinity; } catch { return -Infinity; }
+};
 
 /** 合法时间 → 毫秒数；Date / 可解析字符串 / 有限毫秒数，否则 null。 */
 function toMillis(value) {
@@ -114,7 +134,19 @@ function collect(events, problems) {
 export function willState(events, options = {}) {
   const problems = [];
   const entries = [];
-  for (const { event, index } of collect(events, problems)) {
+  const all = collect(events, problems);
+  const opts = options !== null && typeof options === 'object' ? options : {};
+  // P4-D：共享索引路径只喂 will 事件；一次尝试的「当时可见表达」与后来反馈在 utterance/self/judgment 等事件里，
+  // 由调用方用外部 byId（索引首条表）与 allEvents（同一份可见事件表）提供查找；缺省保持原口径（只看传入 events）。
+  const externalById = opts.byId instanceof Map ? opts.byId : null;
+  const byId = externalById !== null ? externalById : new Map();
+  const willEventIds = new Set();
+  if (externalById === null) {
+    for (const { event } of all) {
+      try { if (typeof event.id === 'string' && !byId.has(event.id)) byId.set(event.id, event); } catch { /* 坏 id 只略过查表 */ }
+    }
+  }
+  for (const { event, index } of all) {
     try {
       if (sourceKind(event) !== 'her') continue;
       const { type, id, seq, refs } = event;
@@ -123,6 +155,7 @@ export function willState(events, options = {}) {
       if (!nonEmptyString(id)) { problems.push({ seq, why: 'id 必须是非空字符串' }); continue; }
       if (!isStringArray(refs)) { problems.push({ seq, why: 'refs 必须是字符串数组' }); continue; }
       entries.push({ event, index, id, seq, type, refs: copyStrings(refs) });
+      willEventIds.add(id);
     } catch (cause) {
       problems.push({ seq: safeSeq(event), why: `事件属性读取失败：${reasonOf(cause)}` });
     }
@@ -130,18 +163,90 @@ export function willState(events, options = {}) {
   entries.sort(bySeqThenIndex);
 
   const items = [];
-  for (const { event, type, id, seq, refs } of entries) {
+  const detailsById = new Map();
+  const attemptOf = (item, event, index) => {
+    const refs = Array.isArray(event.refs) ? event.refs : [];
+    const evidenceIds = [];
+    for (const ref of refs) if (typeof ref === 'string' && ref !== item.id && !willEventIds.has(ref)) evidenceIds.push(ref);
+    const expressions = evidenceIds.filter((rid) => isHerExpression(byId.get(rid)));
+    return { event, index, evidenceIds, expressions, feedback: [] };
+  };
+  const remember = (item, event, index) => {
+    let detail = detailsById.get(item.id);
+    if (detail === undefined) { detail = { latest: null, revision: null, progress: null, attempts: [] }; detailsById.set(item.id, detail); }
+    detail.latest = event;
+    if (event.type === 'plan-revised' || event.type === 'intention-updated') detail.revision = event;
+    if (event.type === 'plan-step-observed') {
+      const prev = detail.progress;
+      // 迟到旧进度不能顶掉更新的进度；时间都不可解析时按账本顺序取后者。
+      if (prev === null || progressTime(event) >= progressTime(prev)) detail.progress = event;
+    }
+    if (ATTEMPT_TYPES.has(event.type)) detail.attempts.push(attemptOf(item, event, index));
+  };
+  for (const { event, type, id, seq, refs, index } of entries) {
     const kind = hasOwn(KIND_BY_CREATE_TYPE, type) ? KIND_BY_CREATE_TYPE[type] : undefined;
     if (kind !== undefined) {
       let reviewAfter = null;
       try { reviewAfter = safeReviewAfter(event); } catch { reviewAfter = null; }
       items.push({ id, kind, status: STATUS_BY_TYPE[type], seq, refs, review_after: reviewAfter });
+      remember(items[items.length - 1], event, index);
+      continue;
+    }
+    // P5-E：一次 interest-revisited 可明确指回多个兴趣（如同时重访看云和散步）。
+    // 对所有被引用且未终止的兴趣应用同一状态/记录；重复 refs 去重，不碰非兴趣与已结束条目。
+    if (type === 'interest-revisited') {
+      const seen = new Set();
+      let matched = false;
+      for (const item of items) {
+        if (item.kind !== 'interest' || !refs.includes(item.id)) continue;
+        matched = true;
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        if (TERMINAL_STATUSES.includes(item.status)) continue;
+        item.status = STATUS_BY_TYPE[type];
+        remember(item, event, index);
+      }
+      if (!matched) problems.push({ seq, why: `更新事件 refs 指不到任何兴趣条目：${id}` });
       continue;
     }
     const target = items.find((item) => refs.includes(item.id));
     if (target === undefined) { problems.push({ seq, why: `更新事件 refs 指不到任何条目：${id}` }); continue; }
     if (TERMINAL_STATUSES.includes(target.status)) continue;
     target.status = STATUS_BY_TYPE[type];
+    remember(target, event, index);
+  }
+  // P4-D：后来的、她本人的可见原话若明确指回某次尝试 id，就算明确反馈；没有就保持未知（不猜成功/失败）。
+  // 没有尝试时不扫全表（共享索引路径保持 O(will) 快路）；有尝试时才用 allEvents（共享索引的完整可见表）查反馈。
+  let hasAnyAttempt = false;
+  for (const detail of detailsById.values()) {
+    if (Array.isArray(detail.attempts) && detail.attempts.length > 0) { hasAnyAttempt = true; break; }
+  }
+  if (hasAnyAttempt) {
+    const fullAll = Array.isArray(opts.allEvents) ? collect(opts.allEvents, []) : all;
+    const posOf = new Map();
+    for (const { event, index } of fullAll) {
+      try { if (event !== null && typeof event === 'object' && !posOf.has(event)) posOf.set(event, index); } catch { /* 坏事件略过 */ }
+    }
+    const orderOf = (event, fallback) => (posOf.has(event) ? posOf.get(event) : fallback);
+    for (const detail of detailsById.values()) {
+      if (!Array.isArray(detail.attempts) || detail.attempts.length === 0) continue;
+      const byAttemptId = new Map();
+      for (const a of detail.attempts) {
+        try { if (a.event && nonEmptyString(a.event.id) && !byAttemptId.has(a.event.id)) byAttemptId.set(a.event.id, a); } catch { /* 坏 id 略过 */ }
+      }
+      for (const { event: ev, index } of fullAll) {
+        try {
+          if (!isHerExpression(ev) || !Array.isArray(ev.refs)) continue;
+          for (const ref of ev.refs) {
+            if (typeof ref !== 'string') continue;
+            const a = byAttemptId.get(ref);
+            if (a === undefined) continue;
+            if (index <= orderOf(a.event, a.index)) continue;
+            a.feedback.push(ev);
+          }
+        } catch { /* 坏反馈按没有明确反馈 */ }
+      }
+    }
   }
 
   const nowMs = toMillis(readNow(options));
@@ -149,10 +254,14 @@ export function willState(events, options = {}) {
     for (const item of items) {
       if (item.kind !== 'plan' || item.status === 'abandoned') continue;
       const dueMs = toMillis(item.review_after);
-      if (dueMs !== null && nowMs > dueMs) item.status = 'pending-reconfirm';
+      const latest = detailsById.get(item.id)?.latest;
+      const latestMs = latest && typeof latest.ts === 'string' ? Date.parse(latest.ts) : NaN;
+      if (dueMs !== null && nowMs > dueMs && !(Number.isFinite(latestMs) && latestMs > dueMs && latest && latest.id !== item.id)) item.status = 'pending-reconfirm';
     }
   }
-  return { items, problems };
+  const result = { items, problems };
+  try { Object.defineProperty(result, 'detailsById', { value: detailsById, enumerable: false }); } catch { /* keep legacy shape */ }
+  return result;
 }
 
 /** 未结束的条目（含 pending-reconfirm）；新数组，永不抛。 */
@@ -173,6 +282,34 @@ export function openWills(state) {
     }
   } catch { /* 读不动就当作空 */ }
   return out;
+}
+
+const CONTINUABLE_STATUSES = Object.freeze({
+  intention: Object.freeze(['open']),
+  interest: Object.freeze(['open']),
+  plan: Object.freeze(['proposed', 'active', 'pending-reconfirm']),
+});
+
+/** G1 候选资格：只有当前可继续的状态；paused/suspended 可回忆，但不自动入选。永不抛。 */
+export function isContinuableWill(item) {
+  try {
+    if (!isPlainObject(item)) return false;
+    const allowed = hasOwn(CONTINUABLE_STATUSES, item.kind) ? CONTINUABLE_STATUSES[item.kind] : null;
+    return allowed !== null && allowed.includes(item.status);
+  } catch { return false; }
+}
+
+/** G1 进度归属：明确指向当前修订，或晚于修订，才算当前版本进度；不确定只作历史。永不抛。 */
+export function isCurrentPlanProgress(revision, progress) {
+  try {
+    if (progress === null || progress === undefined) return false;
+    if (revision === null || revision === undefined) return true;
+    const refs = progress.refs;
+    if (Array.isArray(refs) && typeof revision.id === 'string' && revision.id !== '' && refs.includes(revision.id)) return true;
+    const pMs = Date.parse(progress.ts);
+    const rMs = Date.parse(revision.ts);
+    return Number.isFinite(pMs) && Number.isFinite(rMs) && pMs > rMs;
+  } catch { return false; }
 }
 
 /** 「本轮无可继续事项」的判据：没有任何未结束的意愿 / 兴趣 / 计划。 */

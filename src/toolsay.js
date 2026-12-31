@@ -7,10 +7,10 @@ import { currentEpochEvents } from './epochview.js';
 import { computeWriteTaint } from './taintwrite.js';
 import { proactiveVerdict, SPEECH_OUTCOMES } from './speechpolicy.js';
 import { speechOutcomeOfDelivery } from './adaptercontract.js';
-import { canContact } from './contactgate.js';
+import { contactRecordsOf, canContact } from './contactgate.js';
 import { scopeOf } from './acl.js';
 import { pickSticker, stickerUsable, stickerUseVerdict } from './stickers.js';
-import { roundVerdict, stickerHourlySent } from './deliverysemantics.js';
+import { roundVerdict, stickerHourlySent, claimDelivery, finishDelivery } from './deliverysemantics.js';
 import { classifyOutput, scrubEcho, outboundAudit } from './outgate.js';
 import { advanceOutgoing, audienceKeyOf, isCrossAudienceExempt, outboundPoolOf, targetOfAudience } from './outboundwire.js';
 import { planDelivery } from './deliveryflow.js';
@@ -21,6 +21,20 @@ export const SAY_TARGETS = F(['owner', 'person', 'group']);
 export const SAY_TOOL_WHY = F(['bad-args', 'bad-refs', 'denied', 'internal', 'no-conversation', 'sticker-unsupported', 'unknown-sticker', 'hourly-limit', 'no-sticker', 'blocked-outgate']);
 const OUTGATE_BLOCKED_BODY = '（已隐去）';
 const blockedFallback = (original) => ({ blocked: true, action: 'block', reasons: ['internal-error'], text: '', audit: outboundAudit(original, { action: 'block', reasons: ['internal-error'], text: '' }), echo: null });
+/**
+ * B2：停止检查的接触记录来源。显式 deps.contact 优先（有 records 用 records，否则维持不检查的旧口径）；
+ * 缺 contact 且调用方给了 file 时，从当前账本现算停止/恢复记录，避免非 live 注入 send 绕过停止。
+ * 缺 file 又缺 contact 维持旧口径，不新增失败。
+ */
+function contactRecordsFor(deps, evs) {
+  if (deps.contact) return Array.isArray(deps.contact.records) ? deps.contact.records : null;
+  const file = deps.file;
+  if (typeof file !== 'string' || file === '') return null;
+  try {
+    const list = Array.isArray(evs) ? evs : currentEpochEvents(readEvents(file));
+    return contactRecordsOf(list);
+  } catch { return null; }
+}
 /**
  * A1：外发文本统一过输出侧隐私闸（纯函数；block 失败关闭、不回显原文、不改入参）。
  * 顺序：classifyOutput（硬禁 block / 软规则与内部名降级）→ 非 block 走 scrubEcho（只认调用方传入的 fragments）→ outboundAudit(原文, 处理后 verdict)。
@@ -212,6 +226,7 @@ export async function perchSay(args, deps) {
     if (!str(file) || !str(indexFile) || !str(toolUseId)) return INT();
     const ownerId = deps.ownerId ?? null;
     const aud = to === 'owner' || (to === 'person' && ownerId !== null && target === ownerId) ? { kind: 'owner', id: null } : { kind: to, id: target };
+    const f1 = deps.business !== undefined && deps.business !== null ? (typeof deps.business === 'object' && !Array.isArray(deps.business) ? deps.business : {}) : null;
     const ac = deps.activeConversation ?? null;
     // 主人 QQ 通道可用时，没在 QQ 对话轮里也能直接发到主人 QQ；只有通道不可用才落留话。
     const directOwnerQq = aud.kind === 'owner' && ac === null && deps.ownerQqReady === true;
@@ -304,7 +319,8 @@ export async function perchSay(args, deps) {
           await quiet(tk.release);
           return { ok: true, outcome: 'deferred_by_policy' };
         };
-        if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return await defer(['contact']);
+        const contactRecords = contactRecordsFor(deps, evs);
+        if (contactRecords !== null && !canContact(contactRecords, scopeOf(aud), { mode: 'proactive' })) return await defer(['contact']);
         const sp = deps.speech ?? {};
         const nowDate = new Date(timeMs(deps));
         const hour = sp.hour ?? nowDate.getHours();
@@ -334,6 +350,46 @@ export async function perchSay(args, deps) {
           if (verdict.allowed !== true) return await defer([String(verdict.reason ?? 'deferred')]);
         }
         const nowMs = timeMs(deps);
+        if (f1 !== null) {
+          // P4-F1：可信适配器给了业务上下文 → 共同业务键 + 锁内原子领取；不靠 toolUseId/正文去重。
+          const claimRes = claimDelivery({
+            file, instanceId: f1.instanceId, channel: f1.channel ?? channel, accountId: f1.accountId ?? deps.accountId,
+            target: aud, inboundKey: f1.inboundKey, inboundKeys: f1.inboundKeys, sourceIds: f1.sourceIds,
+            purpose: f1.purpose ?? 'reply', segment: f1.segment, text: outgoing, segments: f1.segments,
+            tags: f1.tags, turnId: str(deps.turnId) ? deps.turnId : 'tools', now: nowMs, audience: aud,
+            expectedAccountId: str(deps.accountId) ? deps.accountId : undefined,
+            isStopped: typeof f1.isStopped === 'function' ? f1.isStopped : undefined, lockOptions: f1.lockOptions,
+            // P4-F2：工具调用是一次新的决定，允许重新审视“仅登记未尝试”的根；恢复扫描不得带这个标记。
+            reexamine: true,
+          });
+          if (!claimRes.ok) {
+            if (claimRes.why === 'already-done') {
+              try { done({ outcome: claimRes.outcome }); } catch { /* 幂等写失败不改变已定结果 */ }
+              // 已定结果重放：沿用既有 token 语义（被平台挡住退还，其余消耗一次机会）。
+              await quiet(claimRes.outcome === 'blocked_by_platform' ? tk.release : tk.consume);
+              return { ok: true, outcome: claimRes.outcome };
+            }
+            if (claimRes.why === 'already-unknown' || claimRes.why === 'frozen') {
+              try { done({ outcome: 'delivery_unknown' }); } catch { /* 幂等写失败不改变未知结论 */ }
+              await quiet(tk.consume);
+              return { ok: true, outcome: 'delivery_unknown' };
+            }
+            // 缺键/身份不符/锁失败/登记失败/停止/异文：零调用，归还本次 acquire 的 token，不泄漏也不消耗配额；不标 done 保留重新核对机会。
+            await quiet(tk.release);
+            return { ok: false, why: claimRes.why, message: '这次没有发出，先停下核对' };
+          }
+          let res;
+          try { res = await send({ channel, to: aud.kind, target: aud.kind === 'owner' ? null : aud.id, audience: aud, text: claimRes.text }); } catch { res = { status: 'unknown' }; }
+          const status = deliveryStatusOf(res);
+          const outcome = speechOutcomeOfDelivery(status) ?? 'delivery_unknown';
+          let retcode = null;
+          try { if (status === 'failed' && res && typeof res === 'object' && res.retcode !== undefined && res.retcode !== null) retcode = res.retcode; } catch {}
+          const fin = finishDelivery({ file, claim: claimRes, status, retcode, now: timeMs(deps), accountId: claimRes.accountId ?? deps.accountId, audience: aud });
+          if (!fin.ok) { try { done({ outcome: 'delivery_unknown' }); } catch { /* 结果没记上按未知 */ } await quiet(tk.consume); return { ok: true, outcome: 'delivery_unknown' }; }
+          done({ outcome: fin.outcome });
+          await quiet(outcome === 'blocked_by_platform' ? tk.release : tk.consume);
+          return { ok: true, outcome: fin.outcome };
+        }
         const dup = evs.some((e) => e.type === 'speech-intent' && !(Array.isArray(e.tags) && e.tags.includes('sticker')) && e.id !== intentId && e.body === outgoing && sameAud(e.audience, aud) && Date.parse(e.ts) >= nowMs - DEDUPE_WINDOW_MS && Date.parse(e.ts) <= nowMs);
         if (dup) {
           appendSpeech(deps, { id: intentId, type: 'speech-suppressed', body: outgoing, tags: ['duplicate-24h'], audience: aud });
@@ -409,8 +465,10 @@ export async function perchSticker(args, deps) {
           if (look.state === 'conflict') return BAD();
           if (look.state === 'done') return { ok: true };
           if (look.state === 'none' && !appendIdem(indexFile, { toolUseId, fingerprint: fp, state: 'processing' })) throw new Error('idem');
-          if (!currentEpochEvents(readEvents(file)).some((e) => e.id === intentId && e.type === 'speech-intent')) {
-            if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
+          const stickerEvs = currentEpochEvents(readEvents(file));
+          if (!stickerEvs.some((e) => e.id === intentId && e.type === 'speech-intent')) {
+            const stickerContact = contactRecordsFor(deps, stickerEvs);
+            if (stickerContact !== null && !canContact(stickerContact, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
             const nowMs = timeMs(deps), sentCount = stickerQuotaCount(deps, nowMs);
             const count = sentCount !== null ? sentCount : currentEpochEvents(readEvents(file)).filter((e) => e.type === 'speech-intent' && Array.isArray(e.tags) && e.tags.includes('sticker') && ((t) => t <= nowMs && t > nowMs - STICKER_WINDOW_MS)(Date.parse(e.ts))).length;
             if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };
@@ -481,7 +539,8 @@ export async function perchSticker(args, deps) {
         }
         let wrote = false;
         if (!evs.some((e) => e.id === intentId && e.type === 'speech-intent')) {
-          if (deps.contact && Array.isArray(deps.contact.records) && !canContact(deps.contact.records, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
+          const libraryContact = contactRecordsFor(deps, evs);
+          if (libraryContact !== null && !canContact(libraryContact, scopeOf(aud), { mode: 'proactive' })) return { ok: true, outcome: 'deferred_by_policy' };
           const nowMs = timeMs(deps), sentCount = stickerQuotaCount(deps, nowMs);
           const count = sentCount !== null ? sentCount : evs.filter((e) => e.type === 'speech-intent' && Array.isArray(e.tags) && e.tags.includes('sticker') && ((t) => t <= nowMs && t > nowMs - STICKER_WINDOW_MS)(Date.parse(e.ts))).length;
           if (count >= STICKER_HOURLY_MAX) return { ok: false, why: 'hourly-limit', message: '这个小时发表情太多了' };

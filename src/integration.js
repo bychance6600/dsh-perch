@@ -54,7 +54,21 @@ const sourceKind = (e) => { try { return isObj(e && e.source) ? e.source.kind : 
 const seqOf = (e) => (Number.isInteger(e && e.seq) ? e.seq : 0);
 const bySeqThenIndex = (a, b) => ((seqOf(a.event || a) - seqOf(b.event || b)) || (a.index - b.index));
 
-function charLen(text) { try { return Array.from(String(text)).length; } catch { return 0; } }
+function charLen(text) {
+  try {
+    const s = String(text);
+    let n = 0;
+    for (let i = 0; i < s.length; i += 1) {
+      const c = s.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.length) {
+        const d = s.charCodeAt(i + 1);
+        if (d >= 0xDC00 && d <= 0xDFFF) i += 1;
+      }
+      n += 1;
+    }
+    return n;
+  } catch { return 0; }
+}
 function hashIds(ids) {
   const s = ids.slice().sort().join('|');
   let h = 2166136261;
@@ -165,6 +179,226 @@ function splitOversizedThemeItems(items) {
     }
     return out;
   } catch { return []; }
+}
+
+// ---------------------------------------------------------------------------
+// T-134：超大主题簇（>20 条现行判断，splitOversizedThemeItems 口径）的增量词图缓存。
+// 每次追加判断只加入一条：按词频（df≤20 才有边）增量维护 pairCount/邻接表，再按邻接表重算连通分量；
+// 不再每次对全部成员重建 df/idx/pairCount（O(N) 每次追加 → 词图增量 + O(V+E) 连通分量）。
+// 语义与 splitOversizedThemeItems 的原始全量实现逐字段一致；回归见 test/rewrite/growth-latency.test.mjs。
+// ---------------------------------------------------------------------------
+function splitPairKey(a, b) { return a < b ? a * 100000 + b : b * 100000 + a; }
+
+function splitAdjAdd(cache, a, b) {
+  let sa = cache.adj.get(a);
+  if (!sa) { sa = new Set(); cache.adj.set(a, sa); }
+  sa.add(b);
+  let sb = cache.adj.get(b);
+  if (!sb) { sb = new Set(); cache.adj.set(b, sb); }
+  sb.add(a);
+}
+
+function splitAdjRemove(cache, a, b) {
+  const sa = cache.adj.get(a);
+  if (sa) { sa.delete(b); if (sa.size === 0) cache.adj.delete(a); }
+  const sb = cache.adj.get(b);
+  if (sb) { sb.delete(a); if (sb.size === 0) cache.adj.delete(b); }
+}
+
+function splitBumpPair(cache, a, b, delta) {
+  if (a === b) return;
+  const key = splitPairKey(a, b);
+  const prev = cache.pairCount.get(key) || 0;
+  const next = prev + delta;
+  if (next <= 0) cache.pairCount.delete(key); else cache.pairCount.set(key, next);
+  if ((prev >= 3) !== (next >= 3)) {
+    if (next >= 3) splitAdjAdd(cache, a, b); else splitAdjRemove(cache, a, b);
+    cache.dirtyVerts.add(a);
+    cache.dirtyVerts.add(b);
+  }
+}
+
+/** 把一条判断按插入顺序并入词图（与原始 split 的 df/idxByWord/pairCount 口径一致）。 */
+function splitCacheAddItem(cache, item) {
+  const idx = cache.items.length;
+  cache.dirtyVerts.add(idx);
+  cache.items.push(item);
+  const ws = segmentedWordsOf(item);
+  cache.words.push(ws);
+  for (const w of ws) {
+    const info = cache.wordInfo.get(w);
+    if (info === undefined) { cache.wordInfo.set(w, { df: 1, list: [idx] }); continue; }
+    if (info.list !== null) {
+      if (info.df < INTEGRATION_MAX_THEME_JUDGMENTS) {
+        // df 1→2：该词进入可连边 / 可作标签词的集合；含旧词条目的既有分量可能因此换标签（记录旧条目下标，不扫全部分量）。
+        if (info.df === 1) for (const oi of info.list) cache.labelDirtyItems.add(oi);
+        for (const oi of info.list) splitBumpPair(cache, oi, idx, 1);
+        info.list.push(idx);
+        info.df += 1;
+      } else {
+        // df 20 → 21：该词退出可连边集合（原实现 d<=20 才参与），撤掉它对旧 20 条贡献的边/计数。
+        // 同样退出可作标签词集合：含这 20 条旧条目的分量（成员 key 未变也必须重算标签，round-1 review：alpha→bravo）。
+        for (const oi of info.list) cache.labelDirtyItems.add(oi);
+        const old = info.list;
+        for (let x = 0; x < old.length; x += 1) for (let y = x + 1; y < old.length; y += 1) splitBumpPair(cache, old[x], old[y], -1);
+        info.df = INTEGRATION_MAX_THEME_JUDGMENTS + 1;
+        info.list = null;
+      }
+    } else {
+      info.df += 1; // 高频词（df>20）：不连边，只维护 df
+    }
+  }
+  cache.count = cache.items.length;
+}
+
+function buildSplitCache(items) {
+  const cache = { items: [], words: [], wordInfo: new Map(), pairCount: new Map(), adj: new Map(), count: 0, themeByKey: new Map(), themeList: [], compOf: new Map(), compList: [], dirtyVerts: new Set(), labelDirtyItems: new Set(), contentRev: 0 };
+  for (const it of items) splitCacheAddItem(cache, it);
+  return cache;
+}
+
+const SPLIT_THEME_MAXSEQ = new WeakMap();
+
+/** 由缓存词图里的一个连通分量构造主题（与 splitOversizedThemeItems 的字段/标签口径一致）。 */
+function buildOversizedThemeFromComp(cache, comp) {
+  const items = cache.items;
+  const tf = new Map();
+  for (const i of comp) {
+    for (const w of cache.words[i]) {
+      const info = cache.wordInfo.get(w);
+      const d = info ? info.df : 0;
+      if (d >= 2 && d <= INTEGRATION_MAX_THEME_JUDGMENTS) tf.set(w, (tf.get(w) || 0) + 1);
+    }
+  }
+  const best = [...tf.entries()].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))[0];
+  const label = best ? best[0] : '一条判断';
+  const sub = comp.map((i) => items[i]).slice().sort((x, y) => (y.seq - x.seq) || ((y.index || 0) - (x.index || 0)));
+  const stances = new Set(sub.map((j) => j.effStance).filter((x) => typeof x === 'string' && x !== ''));
+  const theme = { key: 'kw:' + label, label, kind: 'keyword', stance: stances.size === 1 ? [...stances][0] : null, judgments: sub.map((j) => ({ id: j.id, seq: j.seq, ts: j.ts, text: j.text, stance: j.effStance, evidence: (j.side && j.side.evidence ? j.side.evidence : []).slice(), counter: (j.side && j.side.counter ? j.side.counter : []).slice(), uncertainty: j.side && j.side.uncertainty ? j.side.uncertainty : '' })) };
+  let maxSeq = 0;
+  for (const j of sub) { const s = j.seq || 0; if (s > maxSeq) maxSeq = s; }
+  try { SPLIT_THEME_MAXSEQ.set(theme, maxSeq); } catch { /* ignore */ }
+  return theme;
+}
+
+/** 重算活跃连通分量，并复用成员完全未变的分量的旧主题对象；只对变化的少量分量重建主题。 */
+function splitCacheRefreshThemes(cache) {
+  try {
+    const seen = new Set();
+    const nextByKey = new Map();
+    const list = [];
+    const compList = [];
+    for (const start of cache.adj.keys()) {
+      if (seen.has(start)) continue;
+      seen.add(start);
+      const stack = [start];
+      const comp = [];
+      while (stack.length > 0) {
+        const v = stack.pop();
+        comp.push(v);
+        const ns = cache.adj.get(v);
+        if (ns) for (const u of ns) { if (!seen.has(u)) { seen.add(u); stack.push(u); } }
+      }
+      if (comp.length < 2 || comp.length > INTEGRATION_MAX_THEME_JUDGMENTS) continue;
+      comp.sort((a, b) => a - b);
+      const key = comp.join(',');
+      let th = cache.themeByKey.get(key);
+      if (!th) th = buildOversizedThemeFromComp(cache, comp);
+      nextByKey.set(key, th);
+      list.push(th);
+      compList.push({ key, members: comp, theme: th });
+    }
+    const compOf = new Map();
+    for (const c of compList) for (const m of c.members) compOf.set(m, c);
+    cache.compOf = compOf;
+    cache.compList = compList;
+    cache.themeByKey = nextByKey;
+    cache.themeList = list;
+    cache.dirtyVerts.clear();
+    cache.labelDirtyItems.clear();
+    return list;
+  } catch { cache.compOf = new Map(); cache.compList = []; cache.themeByKey = new Map(); cache.themeList = []; cache.dirtyVerts.clear(); cache.labelDirtyItems.clear(); return []; }
+}
+
+/** 增量更新连通分量：只重算被本次边变化触及的旧分量（超大簇里通常只是很小的一块）。 */
+function splitCacheUpdateComponents(cache) {
+  const dirty = cache.dirtyVerts;
+  const labelDirtyItems = cache.labelDirtyItems;
+  const hasLabelDirty = !!(labelDirtyItems && labelDirtyItems.size > 0);
+  if ((!dirty || dirty.size === 0) && !hasLabelDirty) return cache.themeList;
+  try {
+    const labelDirtyComps = new Set();
+    if (hasLabelDirty) {
+      for (const idx of labelDirtyItems) {
+        const c = cache.compOf.get(idx);
+        if (c) labelDirtyComps.add(c);
+      }
+    }
+    const candidates = new Set();
+    const removed = new Set();
+    for (const v of dirty) {
+      const old = cache.compOf.get(v);
+      if (old) removed.add(old);
+      candidates.add(v);
+    }
+    for (const c of removed) for (const m of c.members) candidates.add(m);
+    const kept = [];
+    const removedKeys = new Set();
+    for (const c of cache.compList) {
+      if (removed.has(c)) removedKeys.add(c.key);
+      else {
+        // 成员未变，但含 df 跨越可连边/可标签边界（1→2 或 20→21）的旧条目 → 必须按新 df 重算标签与主题对象。
+        const touches = hasLabelDirty && labelDirtyComps.has(c);
+        if (touches) {
+          const th = buildOversizedThemeFromComp(cache, c.members);
+          c.theme = th;
+          cache.themeByKey.set(c.key, th);
+        }
+        kept.push(c);
+      }
+    }
+    for (const v of candidates) cache.compOf.delete(v);
+    const added = [];
+    const newKeys = new Set();
+    const visited = new Set();
+    for (const start of candidates) {
+      if (visited.has(start)) continue;
+      visited.add(start);
+      const stack = [start];
+      const comp = [];
+      let outside = false;
+      while (stack.length > 0) {
+        const v = stack.pop();
+        comp.push(v);
+        const ns = cache.adj.get(v);
+        if (ns) for (const u of ns) {
+          if (!candidates.has(u)) { outside = true; continue; }
+          if (!visited.has(u)) { visited.add(u); stack.push(u); }
+        }
+      }
+      if (outside) { cache.dirtyVerts.clear(); return splitCacheRefreshThemes(cache); }
+      if (comp.length < 2 || comp.length > INTEGRATION_MAX_THEME_JUDGMENTS) continue;
+      comp.sort((a, b) => a - b);
+      const key = comp.join(',');
+      let touchesLabel = false;
+      if (hasLabelDirty) {
+        for (const m of comp) if (labelDirtyItems.has(m)) { touchesLabel = true; break; }
+      }
+      let th = touchesLabel ? undefined : cache.themeByKey.get(key);
+      if (!th) th = buildOversizedThemeFromComp(cache, comp);
+      cache.themeByKey.set(key, th);
+      newKeys.add(key);
+      const compObj = { key, members: comp, theme: th };
+      added.push(compObj);
+      for (const m of comp) cache.compOf.set(m, compObj);
+    }
+    for (const key of removedKeys) if (!newKeys.has(key)) cache.themeByKey.delete(key);
+    cache.compList = kept.concat(added);
+    cache.themeList = cache.compList.map((c) => c.theme);
+    cache.dirtyVerts.clear();
+    cache.labelDirtyItems.clear();
+    return cache.themeList;
+  } catch { cache.dirtyVerts.clear(); cache.labelDirtyItems.clear(); return splitCacheRefreshThemes(cache); }
 }
 
 function scopeOfEvent(e) {
@@ -388,13 +622,21 @@ export function relationshipClusters(events) {
       const impSorted = p.impressions.slice().sort((a, b) => (seqOf(a) - seqOf(b)));
       for (const it of impSorted) {
         if (typeof it.body !== 'string' || it.body.trim() === '') continue;
-        segs.push(`印象：「${flat(it.body)}」（${dateOf(it.ts)}，${it.id}）`);
-        refs.push(it.id);
-        if (it.status === 'revised' && typeof it.revisedBy === 'string') {
-          const rev = byId.get(it.revisedBy);
-          if (rev && !isOfferEvent(rev) && typeof rev.body === 'string' && rev.body.trim() !== '') {
-            const v = tagsOf(rev).find((t) => t === 'confirmed' || t === 'refined' || t === 'refuted') || null;
-            segs.push(`后来改过：「${flat(rev.body)}」（${v && VERDICT_LABEL[v] ? `${VERDICT_LABEL[v]}，` : ''}${dateOf(rev.ts)}，${rev.id}）`);
+        const rev = typeof it.revisedBy === 'string' ? byId.get(it.revisedBy) : null;
+        const revBody = rev && !isOfferEvent(rev) && typeof rev.body === 'string' && rev.body.trim() !== '' ? rev.body : '';
+        const v = rev ? (tagsOf(rev).find((t) => t === 'confirmed' || t === 'refined' || t === 'refuted') || null) : null;
+        const original = typeof it.originalBody === 'string' && it.originalBody.trim() !== '' ? it.originalBody : null;
+        if (original !== null) {
+          // P3：refined 的现行 body 已是修订正文；旧原话用 originalBody 留在历史里，再标出来源 revise。
+          segs.push(`印象：「${flat(original)}」（${dateOf(it.ts)}，${it.id}）`);
+          refs.push(it.id);
+          segs.push(`后来改过：「${flat(it.body)}」（${v && VERDICT_LABEL[v] ? `${VERDICT_LABEL[v]}，` : ''}${dateOf(rev.ts)}，${rev.id}）`);
+          refs.push(rev.id);
+        } else {
+          segs.push(`印象：「${flat(it.body)}」（${dateOf(it.ts)}，${it.id}）`);
+          refs.push(it.id);
+          if (rev && revBody !== '' && (it.status === 'revised' || v === 'refuted')) {
+            segs.push(`后来改过：「${flat(revBody)}」（${v && VERDICT_LABEL[v] ? `${VERDICT_LABEL[v]}，` : ''}${dateOf(rev.ts)}，${rev.id}）`);
             refs.push(rev.id);
           }
         }
@@ -675,7 +917,12 @@ function markIntegrationItemChanged(state, item) {
   }
   const root = stateFind(state, item.id);
   const comp = state.comps.get(root);
-  if (comp) { comp.themeDirty = true; comp.fullDirty = true; refreshRootActive(state, root); }
+  if (comp) {
+    comp.themeDirty = true; comp.fullDirty = true;
+    // T-134 round-2：正文/立场等变化（refine 等）会改既有大簇成员；内容版本递增，拆分缓存必须据此重建对应主题，禁止复用旧 body。
+    comp._contentRev = (comp._contentRev || 0) + 1;
+    refreshRootActive(state, root);
+  }
 }
 
 function rebuildIntegrationState(ix) {
@@ -836,8 +1083,25 @@ export function integrationStateThemes(ix) {
       }
       if (comp.members.length > INTEGRATION_MAX_THEME_JUDGMENTS) {
         if (!comp.splitThemes || comp.themeDirty) {
-          const its = comp.members.map((id) => state.items.get(id)).filter(Boolean);
-          comp.splitThemes = splitOversizedThemeItems(its);
+          const cache = comp._splitCache;
+          const newItem = state.items.get(comp.members[comp.members.length - 1]);
+          // T-134：单条追加的常见路径先做 O(1) 判定（不把全部 members 映射一遍）；校验缓存前缀仍是同一批对象。
+          const canInc = cache && newItem !== undefined && cache.count === comp.members.length - 1
+            && cache.items.length === cache.count
+            && cache.contentRev === (comp._contentRev || 0)
+            && cache.items[0] === state.items.get(comp.members[0])
+            && cache.items[cache.count - 1] === state.items.get(comp.members[cache.count - 1]);
+          if (canInc) {
+            // T-134：单条追加的常见路径——只把新判断并入词图缓存并重算连通分量（O(V+E)），不再全量重建。
+            splitCacheAddItem(cache, newItem);
+            comp.splitThemes = splitCacheUpdateComponents(cache);
+          } else {
+            // 首次/结构变化/改正文/合并/重建：仍走原始全量实现保证语义，并建立可继续增量的缓存。
+            const its = comp.members.map((id) => state.items.get(id)).filter(Boolean);
+            comp._splitCache = buildSplitCache(its);
+            comp._splitCache.contentRev = comp._contentRev || 0;
+            comp.splitThemes = splitCacheRefreshThemes(comp._splitCache);
+          }
           comp.themeDirty = false;
         }
         for (const t of comp.splitThemes) out.push(t);
@@ -849,7 +1113,12 @@ export function integrationStateThemes(ix) {
       const g = state.scopeGroups.get(scope);
       if (g && g.members.length >= 2) out.push(scopeThemeOf(state, g));
     }
-    const maxSeqByTheme = new Map(out.map((t) => [t, t.judgments.reduce((m, j) => Math.max(m, j.seq || 0), 0)]));
+    const maxSeqByTheme = new Map();
+    for (const t of out) {
+      let m = SPLIT_THEME_MAXSEQ.get(t);
+      if (m === undefined) m = t.judgments.reduce((acc, j) => Math.max(acc, j.seq || 0), 0);
+      maxSeqByTheme.set(t, m);
+    }
     out.sort((a, b) => ((maxSeqByTheme.get(b) - maxSeqByTheme.get(a)) || ((a.key < b.key) ? -1 : (a.key > b.key) ? 1 : 0)));
     return out;
   } catch {
@@ -979,12 +1248,24 @@ export function renderIntegration(candidates, settings, opts = {}) {
     if (!isArr(candidates) || candidates.length === 0) return { text: '', accepted: [] };
     const accepted = [];
     const blocks = [];
+    // T-134：按码点长度增量判定，避免每个候选都拼接整段文字再 Array.from（大账本下一次回看要试几十个候选）。
+    // 与 integrationTextOf(blocks) 的码点数完全等价：标题 + '\n' + 每行 '- block' 用 '\n' 连接。
+    let blockChars = 0;
+    let titleChars = -1;
     for (const c of candidates) {
       if (accepted.length >= maxItems) break;
       if (!isObj(c) || typeof c.block !== 'string' || c.block.trim() === '') continue;
-      const nextText = integrationTextOf([...blocks, c.block]);
-      if (charLen(nextText) > maxChars) continue;
+      const lineChars = charLen(`- ${c.block}`);
+      let nextLen;
+      if (blocks.length === 0) {
+        if (titleChars < 0) titleChars = charLen(INTEGRATION_TITLE);
+        nextLen = titleChars + 1 + lineChars;
+      } else {
+        nextLen = blockChars + 1 + lineChars;
+      }
+      if (nextLen > maxChars) continue;
       blocks.push(c.block);
+      blockChars = nextLen;
       accepted.push(c);
     }
     if (accepted.length === 0) return { text: '', accepted: [] };

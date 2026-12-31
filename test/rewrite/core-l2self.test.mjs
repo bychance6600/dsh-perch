@@ -47,7 +47,8 @@ test('真实回注路径：kind=self 的 recall 用证词行（带日期/状态�
   assert.equal(r.ok, true);
   const m = new Map(r.items.map((i) => [i.id, i]));
   assert.deepEqual([...m.keys()].sort(), [plain.id, unsure.id].sort());
-  assert.equal(m.get(plain.id).text, `- 你说过：「约定的事我会记在心上」（2026-12-11，${plain.id}）（后来我改了：${revise.id}）`);
+  // P3 现行性：refined 改口保留现行、用修订正文（不再是旧说法 + 后来我改了注记）。
+  assert.equal(m.get(plain.id).text, `- 你说过：「改口：约定前先想清楚」（2026-12-11，${plain.id}）`);
   assert.equal(m.get(unsure.id).text, `- 你说过：「约定之前我不太确定自己是不是爱热闹」（2026-12-12，${unsure.id}）（当时说没想清楚）`);
   for (const item of r.items) {
     assert.deepEqual(Object.keys(item).sort(), ['citable', 'id', 'text', 'truncated']);
@@ -55,10 +56,11 @@ test('真实回注路径：kind=self 的 recall 用证词行（带日期/状态�
   }
   // 只读：recall 不改账本
   assert.equal(readFileSync(h.file, 'utf8'), before);
-  // 普通召回（不带 kind）仍是原话：证词渲染只作用于「翻自述」这一路
+  // D-2026-12-30-044（G3/T-123）：普通召回（不带 kind）对 refined 自述也必须标出现行/修订并给现行正文，旧正文不再冒充现行；
+  // 原文仍在本条旧自述原文里保留可查（kind=self 的证词渲染仍照旧）。
   const raw = await h.call({ query: '心上' });
   const rawItem = raw.items.find((i) => i.id === plain.id);
-  assert.equal(rawItem.text, '约定的事我会记在心上');
+  assert.equal(rawItem.text, `（她的自述；已修订：refined，修订 ${revise.id}）现行：「改口：约定前先想清楚」；旧自述原文：「约定的事我会记在心上」`);
 });
 
 test('撤回是一等公民：她撤回的自述不再作为 self 证词返回，原话仍可经普通 recall 翻到', async (t) => {
@@ -139,7 +141,8 @@ test('kind=refusal 的召回按 stance.ruleGates 标注：还守着 / 被哪次�
   const m = new Map(r.items.map((i) => [i.id, i]));
   assert.deepEqual([...m.keys()].sort(), [kept.id, dropped.id].sort());
   assert.equal(m.get(kept.id).text, `- 你说过不：「不想被叫外号」（2026-12-10，${kept.id}）（还守着的拒绝）`);
-  assert.equal(m.get(dropped.id).text, `- 你拒过：「不想晚上出门」（2026-12-10，${dropped.id}）（后来撤回了：${rev.id}）`);
+  // P3 现行性：refined 的拒绝仍现行（修订正文），只有 refuted 才撤回；召回历史里仍保留她当时说的原话。
+  assert.equal(m.get(dropped.id).text, `- 你说过不：「不想晚上出门」（2026-12-10，${dropped.id}）（已修订：refined，修订 ${rev.id}；现行：「晚上出门也可以，看跟谁」）`);
   const raw = await h.call({ query: '外号' });
   assert.equal(raw.items.find((i) => i.id === kept.id).text, '不想被叫外号');
 });

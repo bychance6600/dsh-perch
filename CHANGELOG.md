@@ -1,3 +1,10 @@
+## 1.4.2（2026-12-31）
+
+- **心智层 P1–P5**：计划修订后的进度与自主上下文一致；跨天事项按显式引用关联并在歧义时澄清；判断、印象、自述、拒绝统一区分现行与历史；感受、意愿、自主行动和投递不确定性分开；结果回看、修订新依据、适合范围、兴趣/改变回看与克制的关系修复进入成长回看。
+- **X1/X2 与恢复**：初识背景按当前绑定会话提供，保留独立判断并理解中国家庭语境；恢复预检只读、显式路径、异常时不建议切换；同源转述不重复计数、反证与正常分歧保留；非 live 发送缺少显式停止记录时从账本回退检查。
+- 包入口导出 `preflightRecovery`；离线包保留 Windows FFmpeg，完整包含新增运行模块。
+- 验证：全量 `node --test` 2672 条 / 2671 过 / 0 红 / 1 skip；`release-check --strict --run-tests --pack-json ...` PASS 27 / FAIL 0。X3 共同相册按 D-2026-12-31-015 暂缓。
+
 ## 1.4.1（2026-12-28）
 
 - **兼容 DSH 0.4.0-rc.1**：`Workspace` 实体不再有 `path`，改为 `defaultEnvironmentId` + `workspaceRegistry.environments.mainDirectory()`；dsh-perch 的 `herhome` 现在两种形态都能找回既有「她的家」工作区，修掉 0.4 下 `created` 误判 → 启动时新建会话并 `session-lost` 换房的问题（保留旧 `w.path` 兜底）。

@@ -10,6 +10,15 @@
 
 export const IMPRESSION_TAG = 'impression';
 export const IMPRESSION_SUBJECT_PREFIX = 'impression:';
+const VERDICTS = new Set(['confirmed', 'refined', 'refuted']);
+function verdictOf(tags) {
+  if (!Array.isArray(tags)) return null;
+  for (let i = 0; i < tags.length; i += 1) {
+    const tag = tags[i];
+    if (typeof tag === 'string' && VERDICTS.has(tag)) return tag;
+  }
+  return null;
+}
 
 function isPlainObject(value) { if (value === null || typeof value !== 'object') return false; try { const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; } catch { return false; } }
 const nonEmptyString = (value) => typeof value === 'string' && value.trim() !== '';
@@ -139,18 +148,25 @@ export function peopleKnown(events) {
 /**
  * 印象清单 `{ items: [{ id, seq, ts, subject, body, refs, status, revisedBy? }], problems }`，永不抛；
  * 按 seq 升序；不带任何分数字段；没有印象 → items: []。
+ * 修订只认规范 type=revise + verdict（confirmed 保留现行 / refined 用修订正文 / refuted 隐藏）；
+ * 旧式无 verdict 的 revise 兼容标 revised；revision/judgment-revised 只进历史轨迹。
  */
 export function impressions(events) {
   const items = [];
   const problems = [];
   const revises = [];
+  const normative = [];
   for (const { event, index } of plainEvents(events, problems)) {
     try {
       const { id, seq, type, ts, body, refs, tags, action } = event;
       if (type === 'revise') {
         if (!Number.isInteger(seq) || !nonEmptyString(id) || !isStringArray(refs)) {
           problems.push({ seq, why: 'revise 事件不完整：需要整数 seq、非空字符串 id 与字符串数组 refs' });
-        } else revises.push({ id, seq, refs: copyStrings(refs), index });
+        } else {
+          const verdict = verdictOf(tags);
+          if (verdict !== null) normative.push({ id, seq, refs: copyStrings(refs), index, verdict, body });
+          else revises.push({ id, seq, refs: copyStrings(refs), index });
+        }
       }
       const kind = sourceKind(event);
       if (kind !== 'her' || !hasTag(tags, IMPRESSION_TAG)) continue;
@@ -174,6 +190,23 @@ export function impressions(events) {
   }
   items.sort(bySeqThenIndex);
   for (const item of items) {
+    let normBest = null;
+    let normRefined = null;
+    for (const rev of normative) {
+      if (rev.seq <= item.seq || !rev.refs.includes(item.id)) continue;
+      if (normBest === null || rev.seq > normBest.seq || (rev.seq === normBest.seq && rev.index > normBest.index)) normBest = rev;
+      if (rev.verdict === 'refined' && nonEmptyString(rev.body)
+        && (normRefined === null || rev.seq > normRefined.seq || (rev.seq === normRefined.seq && rev.index > normRefined.index))) normRefined = rev;
+    }
+    if (normBest !== null) {
+      item.revisedBy = normBest.id;
+      if (normBest.verdict === 'refuted') item.status = 'refuted';
+      else if (normRefined !== null && normRefined.body !== item.body) {
+        item.originalBody = item.body;
+        item.body = normRefined.body;
+      }
+      continue;
+    }
     let best = null;
     for (const rev of revises) {
       if (rev.seq <= item.seq || !rev.refs.includes(item.id)) continue;

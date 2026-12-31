@@ -26,6 +26,7 @@ import {
   settleWorldScreen, ownerActiveMinAgoFromEvents,
 } from './schedulehost.js';
 import { buildOwnTurnContent } from './ownturn.js';
+import { resumeProjection } from './relation.js';
 
 export const TICK_INTERVAL_MS = 60000;
 export const WAKE_TIMEOUT_MS = 300000;
@@ -36,6 +37,75 @@ const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Arra
 const isFn = (v) => typeof v === 'function';
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const pad2 = (n) => String(n).padStart(2, '0');
+
+// P4-E：同一主体/房间的短临界区仲裁（QQ drain 与 wake.followup 竞争）与急事标记。
+// 只覆盖同步的「复验空闲 + 交宿主 followup」；不跨 await 持锁，不强杀正在运行的动作；拿不到锁就停。
+const ROOM_TURNS = new Map(); // key -> { owner, depth }
+const URGENT_INBOUND = new Map(); // key -> Set<token>
+const roomKeyOk = (key) => typeof key === 'string' && key.trim() !== '';
+/** 尝试占用某房间的送交临界区；同一 owner 可重入。失败返回 {ok:false}，调用方必须停。 */
+export function acquireRoomTurn(key, owner) {
+  try {
+    if (!roomKeyOk(key) || owner === undefined || owner === null) return { ok: false, why: 'bad-key' };
+    const cur = ROOM_TURNS.get(key);
+    if (cur !== undefined) {
+      if (cur.owner !== owner) return { ok: false, why: 'room-busy' };
+      cur.depth += 1;
+      return { ok: true, reentrant: true };
+    }
+    ROOM_TURNS.set(key, { owner, depth: 1 });
+    return { ok: true, reentrant: false };
+  } catch { return { ok: false, why: 'bad-key' }; }
+}
+/** 释放房间临界区；owner 不符/未持有不误放别人的锁。 */
+export function releaseRoomTurn(key, owner) {
+  try {
+    if (!roomKeyOk(key)) return { ok: false, why: 'bad-key' };
+    const cur = ROOM_TURNS.get(key);
+    if (cur === undefined || cur.owner !== owner) return { ok: false, why: 'not-owner' };
+    cur.depth -= 1;
+    if (cur.depth <= 0) ROOM_TURNS.delete(key);
+    return { ok: true };
+  } catch { return { ok: false, why: 'bad-key' }; }
+}
+/** 标记这个房间有未递的新来信（急事优先）；token 让不同 waker 各自清除。 */
+export function markInboundUrgent(key, token = 'default') {
+  try {
+    if (!roomKeyOk(key)) return false;
+    let set = URGENT_INBOUND.get(key);
+    if (!set) { set = new Set(); URGENT_INBOUND.set(key, set); }
+    set.add(token);
+    return true;
+  } catch { return false; }
+}
+export function clearInboundUrgent(key, token = 'default') {
+  try {
+    const set = URGENT_INBOUND.get(key);
+    if (!set) return false;
+    set.delete(token);
+    if (set.size === 0) URGENT_INBOUND.delete(key);
+    return true;
+  } catch { return false; }
+}
+export function isInboundUrgent(key) {
+  try { const set = URGENT_INBOUND.get(key); return set !== undefined && set.size > 0; } catch { return false; }
+}
+/** 账本里在领取之后是否又来了渠道入站消息（送交前复验最新来信）。 */
+function newInboundAfter(events, claimSeq) {
+  try {
+    if (!Array.isArray(events) || !Number.isInteger(claimSeq)) return false;
+    for (const e of events) {
+      try {
+        if (!isObj(e) || e.type !== 'utterance' || !Number.isInteger(e.seq) || e.seq <= claimSeq) continue;
+        const tags = e.tags;
+        if (!Array.isArray(tags) || !tags.includes('inbound')) continue;
+        if (e.source && e.source.kind === 'her') continue;
+        return true;
+      } catch { /* skip */ }
+    }
+  } catch { /* ignore */ }
+  return false;
+}
 
 function freezeDeep(value, seen = new WeakSet()) {
   if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return value;
@@ -255,16 +325,87 @@ export function createWakeRuntime(deps = {}) {
       if (!contentRes || contentRes.ok !== true || typeof contentRes.content !== 'string') return done({ ok: false, action: 'error', why: (contentRes && contentRes.reason) || 'bad-content', claimId, roam });
       if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
 
-      // 9) 交宿主：createUserMessage → agent.followup → 立刻取 whenIdle 捕获本轮结束。
-      let message;
-      try { message = d.createUserMessage({ content: [{ type: 'text', text: contentRes.content }], source: { kind: WAKE_SOURCE_KIND } }); } catch { message = null; }
-      if (!message) return done({ ok: false, action: 'error', why: 'create-message', claimId, roam });
-      try { agentNow.followup(message); } catch { return done({ ok: false, action: 'error', why: 'followup', claimId, roam }); }
-      // S4 BLOCK 修复：超时从 followup 成功那一刻起算（异步取世界的耗时不算进她的 5 分钟）。
-      const followupAt = nowOf();
+      // 8.5) P4-E：送交前复验最新账本——取消/暂缓/待核的接回不送；领取后又有新来信就先让急事。
+      let roomKey = null;
+      try { const v = isFn(d.sessionId) ? d.sessionId() : null; roomKey = typeof v === 'string' && v.trim() !== '' ? v : null; } catch { roomKey = null; }
+      const latest2 = await readEventsSafe();
+      if (disposed) return done({ ok: true, action: 'skip', why: 'disposed' });
+      if (!latest2) {
+        const ev = wakeOutcomeEvent({ claimId, outcome: 'abandoned', ts: checkNow });
+        if (!ev) return done({ ok: false, action: 'error', why: 'abandoned-event' });
+        try { await d.append(ev); } catch { return done({ ok: false, action: 'error', why: 'append-abandoned' }); }
+        return done({ ok: true, action: 'abandoned', why: 'events-unavailable', claimId, roam });
+      }
+      let claimSeq = null;
+      for (const e of latest2) { try { if (isObj(e) && e.type === 'wake-opportunity' && e.id === claimId && Number.isInteger(e.seq)) claimSeq = e.seq; } catch { /* skip */ } }
+      const selectedResume = Array.isArray(sel.selected) ? sel.selected.filter((s) => s && typeof s.ref === 'string' && s.ref.startsWith('resume:')).map((s) => s.ref.slice(7)) : [];
+      let resumeStillOpen = true;
+      if (selectedResume.length > 0) {
+        try {
+          const rp = resumeProjection(latest2);
+          resumeStillOpen = selectedResume.every((root) => {
+            const p = Array.isArray(rp.promises) ? rp.promises.find((x) => x && x.root === root) : null;
+            return !!p && (p.state === 'pending-resume' || p.state === 'claimed');
+          });
+        } catch { resumeStillOpen = false; }
+      }
+      const urgentBefore = roomKey !== null && isInboundUrgent(roomKey);
+      const preStop = (roomKey !== null && newInboundAfter(latest2, claimSeq)) || urgentBefore ? 'urgent-inbound' : (resumeStillOpen ? null : 'resume-not-eligible');
+      if (preStop !== null) {
+        const ev = wakeOutcomeEvent({ claimId, outcome: 'abandoned', ts: nowOf() });
+        if (!ev) return done({ ok: false, action: 'error', why: 'abandoned-event' });
+        try { await d.append(ev); } catch { return done({ ok: false, action: 'error', why: 'append-abandoned' }); }
+        return done({ ok: true, action: 'abandoned', why: preStop, claimId, roam });
+      }
+
+      // 9) 交宿主：同一房间短临界区内同步复验空闲/急事 → createUserMessage → agent.followup → whenIdle。
+      const lockOwner = {};
+      let lock = { ok: true };
+      if (roomKey !== null) {
+        lock = acquireRoomTurn(roomKey, lockOwner);
+        if (!lock.ok) {
+          const ev = wakeOutcomeEvent({ claimId, outcome: 'abandoned', ts: nowOf() });
+          if (!ev) return done({ ok: false, action: 'error', why: 'abandoned-event' });
+          try { await d.append(ev); } catch { return done({ ok: false, action: 'error', why: 'append-abandoned' }); }
+          return done({ ok: true, action: 'abandoned', why: 'room-busy', claimId, roam });
+        }
+      }
+      let message = null;
       let settled = null;
-      try { settled = agentNow.whenIdle(); } catch { settled = null; }
-      inFlight = { claimId, startedAt: Number.isFinite(followupAt) ? followupAt : now };
+      let gateWhy = null;
+      let followupAt = now;
+      try {
+        if (disposed) gateWhy = 'disposed';
+        else {
+          let statusNow = 'idle';
+          try { statusNow = agentNow.status; } catch { statusNow = 'busy'; }
+          if (statusNow !== 'idle') gateWhy = 'busy';
+          else if (roomKey !== null && isInboundUrgent(roomKey)) gateWhy = 'urgent-inbound';
+        }
+        if (gateWhy === null) {
+          try { message = d.createUserMessage({ content: [{ type: 'text', text: contentRes.content }], source: { kind: WAKE_SOURCE_KIND } }); } catch { message = null; }
+          if (!message) gateWhy = 'create-message';
+        }
+        if (gateWhy === null) {
+          try { agentNow.followup(message); } catch { gateWhy = 'followup'; }
+        }
+        if (gateWhy === null) {
+          // S4 BLOCK 修复：超时从 followup 成功那一刻起算（异步取世界的耗时不算进她的 5 分钟）。
+          followupAt = nowOf();
+          try { settled = agentNow.whenIdle(); } catch { settled = null; }
+          inFlight = { claimId, startedAt: Number.isFinite(followupAt) ? followupAt : now };
+        }
+      } finally {
+        if (roomKey !== null) releaseRoomTurn(roomKey, lockOwner);
+      }
+      if (gateWhy === 'disposed') return done({ ok: true, action: 'skip', why: 'disposed' });
+      if (gateWhy === 'create-message' || gateWhy === 'followup') return done({ ok: false, action: 'error', why: gateWhy, claimId, roam });
+      if (gateWhy !== null) {
+        const ev = wakeOutcomeEvent({ claimId, outcome: 'abandoned', ts: nowOf() });
+        if (!ev) return done({ ok: false, action: 'error', why: 'abandoned-event' });
+        try { await d.append(ev); } catch { return done({ ok: false, action: 'error', why: 'append-abandoned' }); }
+        return done({ ok: true, action: 'abandoned', why: gateWhy, claimId, roam });
+      }
       if (settled && isFn(settled.then)) {
         try { settled.then(() => finish(claimId), () => undefined); } catch { /* 收不到结束信号就等超时 */ }
       }

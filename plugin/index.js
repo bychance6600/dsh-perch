@@ -64,16 +64,17 @@ import { loadStickerLibrary, markStickerUsed, removeSticker, saveSticker, pruneS
 import { checkHostCompatibility, hostCompatReport } from '../src/hostcompat.js';
 import { buildIdentityDoc } from '../src/capabilities.js';
 import { formatTimeLine } from '../src/timenow.js';
+import { LIVING_CONTEXT_NAME, LIVING_CONTEXT_ORDER, LIVING_CONTEXT_TEXT, livingContextText } from '../src/firstcontext.js';
 import { createRoomStore } from '../src/roomtx.js';
 import { contactRecordsOf, canContact } from '../src/contactgate.js';
 import { createRotationRuntime } from '../src/rotationruntime.js';
 import { rotationInputsFromRoot } from '../src/roomwire.js';
-import { pairDeliveries } from '../src/deliverysemantics.js';
+import { pairDeliveries, claimDelivery, finishDelivery } from '../src/deliverysemantics.js';
 import { registerContinuityPrompt, markContinuityConsumed } from '../src/rotationprompt.js';
 import { ownerIdsOf, primaryOwnerIdOf } from '../src/ownerids.js';
 import { createLateRoomBridge, isDirectRoomOwner } from '../src/roomlate.js';
 import { herRootOf, herWorkspaceDir, herActiveBinding, ensureHerHome, HER_SCOPE } from '../src/herhome.js';
-import { affectPresentation, presentLine } from '../src/affectpresent.js';
+import { affectPresentation, presentLine, deletionClosure } from '../src/affectpresent.js';
 import { replyFrame, HONEST_PREFIXES, LOW_CONFIDENCE_MAX, UNOPENED_HINT } from '../src/perceptionhonesty.js';
 // 运行治理接线（wire-gov）：只写自己的进程标记/日志/账本旁证锚点，只读报告自检与日志策略；不改路由/ACL/账本口径。
 import { markRunning, reportUnclean, markCleanExit } from '../src/lifecycle.js';
@@ -99,6 +100,8 @@ import { homedir } from 'node:os';
 import { pathsFor, provisionHome } from '../src/home.js';
 export { runQueryPeriod, queryPeriodFromConfig } from '../src/queryperiod.js';
 export { loadVectorAsset } from '../src/vectorasset.js';
+// B1：恢复预检也从发布包根入口导出（与 src/recoverycheck.js 同一实现；离线只读、显式路径、不自动切换）。
+export { preflightRecovery } from '../src/recoverycheck.js';
 import { AFFECT_TYPES } from '../src/affect.js';
 import { growthViewOf, presentIndexedGrowthSection, clearGrowthIndexCache, readLedgerJsonlRange } from '../src/growthindex.js';
 import { setVisibleMeta } from '../src/visibleview.js';
@@ -212,6 +215,48 @@ export function registerPerceptionPrompt(ctx, config = {}) {
   } catch { return null; }
 }
 
+/** X1（T-141）初识与文化语境：按规格原文注册独立 dynamic context perch:living-context。
+ *  只读静态背景，每次 assemble 求值才用 isPerchSessionContext 判定当前绑定会话；
+ *  未绑定 / 已解绑 / 无身份的会话返回空串。不写账本、不改授权或记忆、不进缓存 section、不改身份节。 */
+export { LIVING_CONTEXT_NAME, LIVING_CONTEXT_ORDER, LIVING_CONTEXT_TEXT, livingContextText };
+/** 按宿主 systemPrompt 实例记录当前有效的 living-context 注册（WeakMap，不跨宿主/不泄漏）。 */
+const livingContextHosts = new WeakMap();
+export function registerLivingContextPrompt(ctx, config = {}) {
+  let sp;
+  try {
+    sp = ctx && ctx.systemPrompt;
+    if (!sp || typeof sp.context !== 'function') return null;
+  } catch { return null; }
+  // 同一宿主重入：先撤销旧注册（旧 disposer 随旧记录失效，不能再清掉新注册）。
+  try {
+    const prev = livingContextHosts.get(sp);
+    if (prev) { livingContextHosts.delete(sp); try { prev.dispose(); } catch { /* 旧清理失败不挡新注册 */ } }
+  } catch { /* 读不到旧记录按无旧注册处理 */ }
+  const state = { active: true, off: null };
+  const dispose = () => {
+    if (!state.active) return;
+    state.active = false;
+    try { if (typeof state.off === 'function') state.off(); } catch { /* 清理不抛 */ }
+    try { if (livingContextHosts.get(sp) === state) livingContextHosts.delete(sp); } catch { /* 清理不抛 */ }
+  };
+  state.dispose = dispose;
+  try {
+    state.off = sp.context({
+      name: LIVING_CONTEXT_NAME, order: LIVING_CONTEXT_ORDER,
+      text: (context) => (state.active && isPerchSessionContext(context, config) ? LIVING_CONTEXT_TEXT : ''),
+      interpolate: false, required: true,
+    });
+    livingContextHosts.set(sp, state);
+    return dispose;
+  } catch {
+    // 异常不留死标志：撤销可能已半挂的返回 disposer，并保证宿主记录不残留。
+    state.active = false;
+    try { if (typeof state.off === 'function') state.off(); } catch { /* 清理不抛 */ }
+    try { if (livingContextHosts.get(sp) === state) livingContextHosts.delete(sp); } catch { /* 清理不抛 */ }
+    return null;
+  }
+}
+
 /** 把身份段注册进宿主 systemPrompt（实际组装入口）；组装失败/宿主没有该服务时不注册、不崩。 */
 export function registerIdentityPrompt(ctx, config = {}, brief = null) {
   try {
@@ -297,19 +342,44 @@ function affectEventsOf(file) {
         const first = appended[0];
         const okSeq = first.seq === hit.lastSeq + 1;
         const okHash = first.prev_hash === undefined || first.prev_hash === hit.hash;
-        if (okSeq && okHash) {
+        // T-119 G0 返工：追加含 deleted、或任一追加事件（不论类型/来源）refs 命中已删 id 使闭包变化时，
+        // 都必须回退全量重读，按当前 epoch 用 deletionClosure 重算，保证热读=冷读（隐藏引用链不截断）。
+        const hasDeletion = appended.some((e) => e !== null && typeof e === 'object' && e.type === 'deleted');
+        const hitDeleted = hit.deleted instanceof Set ? hit.deleted : new Set();
+        let closureChanged = false;
+        if (!hasDeletion) {
+          let lastReset = -1;
+          for (let i = 0; i < appended.length; i += 1) { if (appended[i] && appended[i].type === 'reset-completed') lastReset = i; }
+          if (lastReset >= 0 && hitDeleted.size > 0) closureChanged = true;
+          const trial = new Set(lastReset >= 0 ? [] : hitDeleted);
+          let changed = true;
+          while (changed) {
+            changed = false;
+            for (let i = Math.max(0, lastReset + 1); i < appended.length; i += 1) {
+              const e = appended[i];
+              if (e === null || typeof e !== 'object') continue;
+              if (typeof e.id !== 'string' || e.id === '' || trial.has(e.id)) continue;
+              if (Array.isArray(e.refs) && e.refs.some((r) => trial.has(r))) { trial.add(e.id); changed = true; closureChanged = true; }
+            }
+          }
+        }
+        if (okSeq && okHash && !hasDeletion && !closureChanged) {
           const events = hit.events;
+          const deleted = new Set(hitDeleted);
           for (const e of appended) {
-            if (e && e.type === 'reset-completed') { events.length = 0; }
+            if (e && e.type === 'reset-completed') { events.length = 0; deleted.clear(); }
             if (e !== null && typeof e === 'object' && AFFECT_TYPES.includes(e.type) && e.source !== null && typeof e.source === 'object' && e.source.kind === 'her') events.push(e);
           }
-          affectCacheSet(file, { bytes: tail.bytes, hash: tail.self_hash, lastSeq: tail.seq, events });
+          affectCacheSet(file, { bytes: tail.bytes, hash: tail.self_hash, lastSeq: tail.seq, events, deleted });
           return events;
         }
       }
     }
-    const events = affectSubsetOf(currentEpochEvents(readEvents(file)));
-    affectCacheSet(file, { bytes: tail.bytes, hash: tail.self_hash, lastSeq: tail.seq, events });
+    // 全量路径：先定当前 epoch 与删除闭包（含反向依赖），再切 her 证词子集。
+    const current = currentEpochEvents(readEvents(file));
+    const deleted = deletionClosure(current, null);
+    const events = affectSubsetOf(current).filter((e) => !deleted.has(e && e.id));
+    affectCacheSet(file, { bytes: tail.bytes, hash: tail.self_hash, lastSeq: tail.seq, events, deleted });
     return events;
   } catch { return null; }
 }
@@ -331,7 +401,182 @@ function l2EventsOf(file) {
     return events;
   } catch { return null; }
 }
-export function presentAffectPrompt(config = {}) {
+/** T-125 P4-B：有出处的感受进入真实提示的呈现边界。最多两组、总计 480 字（含标题与换行，不增总预算）。 */
+export const AFFECT_PROMPT_MAX_GROUPS = 2;
+export const AFFECT_PROMPT_MAX_CHARS = 480;
+export const AFFECT_PROMPT_HEADER = '## 我说过的心里话';
+const AFFECT_DELIVERY_SESSIONS_MAX = 16;
+/** 已交付回合状态（仅内存）：按 账本+会话 记录已呈现的证词 id 与同回合 assembly 的待确认文本。
+ *  assemble(toolStep) 只算并挂起；下一回合 assembly 先把上一回合登记为已交付（不因 refresh 次数重复计数）；
+ *  refresh 同回合复用挂起文本；直接调用/预览不读写交付状态（无法确认是否交付时不主动变更或重推）。 */
+const affectDeliveryStates = new Map();
+export function clearAffectPromptDeliveryState(file) {
+  try {
+    if (typeof file === 'string' && file !== '') {
+      for (const key of [...affectDeliveryStates.keys()]) if (key.startsWith(file + '|')) affectDeliveryStates.delete(key);
+    } else if (file === undefined) affectDeliveryStates.clear();
+  } catch { /* 清理不抛 */ }
+}
+function affectDeliveryKey(file, context) {
+  try {
+    const session = context && context.session;
+    const sid = session && typeof session.id === 'string' ? session.id : '';
+    if (sid === '') return null;
+    return file + '|' + sid;
+  } catch { return null; }
+}
+function affectDeliveryStateOf(key) {
+  let state = affectDeliveryStates.get(key);
+  if (state === undefined) {
+    state = { delivered: new Set(), pending: null, cold: true };
+    affectDeliveryStates.set(key, state);
+    while (affectDeliveryStates.size > AFFECT_DELIVERY_SESSIONS_MAX) affectDeliveryStates.delete(affectDeliveryStates.keys().next().value);
+  } else {
+    affectDeliveryStates.delete(key); affectDeliveryStates.set(key, state); // 命中即移到最近使用端
+  }
+  return state;
+}
+function affectTurnIdOf(context) {
+  try {
+    const ts = context && context.toolStep;
+    if (ts !== null && typeof ts === 'object') {
+      if (typeof ts.id === 'string' && ts.id !== '') return 'id:' + ts.id;
+      return ts;
+    }
+    if (ts !== undefined && ts !== null) return 'v:' + String(ts);
+  } catch { /* 坏 context */ }
+  return null;
+}
+/** 事件 id → 顺序（seq；缺 seq 用出现下标）。仅用于组内/组间最近相关排序。 */
+function affectOrderMap(events) {
+  const map = new Map();
+  try {
+    if (!Array.isArray(events)) return map;
+    for (let i = 0; i < events.length; i += 1) {
+      try {
+        const event = events[i];
+        if (event !== null && typeof event === 'object' && typeof event.id === 'string' && event.id !== '') {
+          map.set(event.id, Number.isInteger(event.seq) ? event.seq : i);
+        }
+      } catch { /* 坏条目跳过 */ }
+    }
+  } catch { /* 读不动按空序 */ }
+  return map;
+}
+/** 按根聚合：report 为根；revisited/revised 归其 target；regulation-action 归其 refs 中第一个可见根（无根则自成组）。
+ *  组内保留原句、最近一条回看/更正、最近一条调节；组间按最新证据顺序降序。 */
+function buildAffectGroups(pres, events) {
+  const orderMap = affectOrderMap(events);
+  const orderOf = (id) => (orderMap.has(id) ? orderMap.get(id) : -1);
+  const groups = new Map();
+  for (const item of pres.then) {
+    groups.set(item.id, { key: 'root:' + item.id, root: item, rootOrder: orderOf(item.id), laters: [], regs: [], order: orderOf(item.id) });
+  }
+  for (const item of pres.later) {
+    if (typeof item.target === 'string' && groups.has(item.target)) {
+      const group = groups.get(item.target);
+      group.laters.push(item);
+      group.order = Math.max(group.order, orderOf(item.id));
+    }
+  }
+  for (const item of pres.regulation) {
+    let target = null;
+    if (Array.isArray(item.refs)) {
+      for (const ref of item.refs) { if (groups.has(ref)) { target = ref; break; } }
+    }
+    if (target !== null) {
+      const group = groups.get(target);
+      group.regs.push(item);
+      group.order = Math.max(group.order, orderOf(item.id));
+    } else {
+      groups.set('reg:' + item.id, { key: 'reg:' + item.id, root: null, rootOrder: -1, laters: [], regs: [item], order: orderOf(item.id) });
+    }
+  }
+  const latestOf = (items) => {
+    let best = null;
+    for (const item of items) if (best === null || orderOf(item.id) >= orderOf(best.id)) best = item;
+    return best;
+  };
+  const out = [];
+  for (const group of groups.values()) {
+    const latestLater = latestOf(group.laters);
+    const latestReg = latestOf(group.regs);
+    const evidence = [];
+    // 证据身份带顺序：#id@seq；reset 后即使复用 id 也视为新依据，不被旧交付状态压住。
+    if (group.root !== null) evidence.push(group.root.id + '@' + orderOf(group.root.id));
+    if (latestLater !== null) evidence.push(latestLater.id + '@' + orderOf(latestLater.id));
+    if (latestReg !== null) evidence.push(latestReg.id + '@' + orderOf(latestReg.id));
+    out.push({ key: group.key, order: group.order, root: group.root, rootOrder: group.rootOrder, latestLater, latestReg, evidence });
+  }
+  out.sort((a, b) => (b.order !== a.order ? b.order - a.order : (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)));
+  return out;
+}
+function affectLineText(item) {
+  try {
+    const line = presentLine(item);
+    return line && line.ok === true && typeof line.text === 'string' && line.text !== '' ? '- ' + line.text : null;
+  } catch { return null; }
+}
+/** 渲染选中的组：最多两组、总长 ≤480（含标题/换行）；预算不足先删调节背景，仍放不下整组就不呈现，绝不截断原句。
+ *  保证最新出现的新经历根不被旧句挤出两组（如果它在候选里）。 */
+function renderAffectGroups(groups) {
+  const picked = [];
+  let text = AFFECT_PROMPT_HEADER;
+  const tryAdd = (group, core, optional) => {
+    if (picked.length >= AFFECT_PROMPT_MAX_GROUPS) return false;
+    const sep = picked.length === 0 ? '\n' : '\n\n';
+    let lines = optional.length > 0 ? core.concat(optional) : core.slice();
+    let candidate = text + sep + lines.join('\n');
+    if (candidate.length > AFFECT_PROMPT_MAX_CHARS && optional.length > 0) {
+      lines = core.slice();
+      candidate = text + sep + lines.join('\n');
+    }
+    if (candidate.length > AFFECT_PROMPT_MAX_CHARS) return false;
+    text = candidate;
+    picked.push({ evidence: group.evidence.slice(), lines });
+    return true;
+  };
+  for (const group of groups) {
+    if (picked.length >= AFFECT_PROMPT_MAX_GROUPS) break;
+    const rootLine = group.root !== null ? affectLineText(group.root) : null;
+    if (group.root !== null && rootLine === null) continue;
+    const laterLine = group.latestLater !== null ? affectLineText(group.latestLater) : null;
+    if (group.latestLater !== null && laterLine === null) continue;
+    const regLine = group.latestReg !== null ? affectLineText(group.latestReg) : null;
+    const core = [];
+    if (rootLine !== null) core.push(rootLine);
+    if (laterLine !== null) core.push(laterLine);
+    if (group.root === null && regLine !== null) core.push(regLine);
+    if (core.length === 0) continue;
+    const optional = (group.root !== null && regLine !== null) ? [regLine] : [];
+    tryAdd(group, core, optional);
+  }
+  // 新近根保护：候选组里最新根若因旧根新回看被挤出，替换掉第二组，避免后续新经历被旧句压住。
+  const newestRoot = groups.filter((g) => g.root !== null).sort((a, b) => b.rootOrder - a.rootOrder)[0];
+  if (newestRoot !== undefined && picked.length >= AFFECT_PROMPT_MAX_GROUPS) {
+    const hasNewest = picked.some((p) => p.evidence.includes(newestRoot.root.id + '@' + newestRoot.rootOrder));
+    if (!hasNewest) {
+      const keep = picked.slice(0, AFFECT_PROMPT_MAX_GROUPS - 1).map((p) => p.evidence.join('|'));
+      picked.length = 0; text = AFFECT_PROMPT_HEADER;
+      const retry = groups.filter((g) => keep.includes(g.evidence.join('|')) || g === newestRoot);
+      retry.sort((a, b) => b.order - a.order);
+      for (const group of retry) {
+        if (picked.length >= AFFECT_PROMPT_MAX_GROUPS) break;
+        const rootLine = group.root !== null ? affectLineText(group.root) : null;
+        const laterLine = group.latestLater !== null ? affectLineText(group.latestLater) : null;
+        const regLine = group.latestReg !== null ? affectLineText(group.latestReg) : null;
+        const core = [];
+        if (rootLine !== null) core.push(rootLine);
+        if (laterLine !== null) core.push(laterLine);
+        if (core.length === 0) continue;
+        const optional = regLine !== null ? [regLine] : [];
+        tryAdd(group, core, optional);
+      }
+    }
+  }
+  return { text: picked.length === 0 ? '' : text, picked };
+}
+export function presentAffectPrompt(config = {}, context = undefined) {
   try {
     const c = plainObj(config) ? config : {};
     if (typeof c.ledgerFile !== 'string' || c.ledgerFile === '') return '';
@@ -341,13 +586,34 @@ export function presentAffectPrompt(config = {}) {
     if (!Array.isArray(events)) return '';
     const pres = affectPresentation(events, acc.reader, { grants: Array.isArray(c.grants) ? c.grants : [], now: Date.now() });
     if (!pres || pres.ok !== true) return '';
-    const lines = [];
-    for (const item of [...pres.then, ...pres.later, ...pres.regulation]) {
-      const line = presentLine(item);
-      if (line && line.ok === true && typeof line.text === 'string' && line.text !== '') lines.push(`- ${line.text}`);
+    const groups = buildAffectGroups(pres, events);
+    const key = affectDeliveryKey(c.ledgerFile, context);
+    if (key === null) return renderAffectGroups(groups).text; // 直接读取/预览：不改交付状态（无法确认是否已给过）
+    const state = affectDeliveryStateOf(key);
+    if (!contextIsAssemble(context)) {
+      if (state.pending !== null) return state.pending.text; // 同回合 refresh/准入：复用文本，不再算一次交付
+      // 没有同回合 assembly 标记（或缺少回合标识）：无法确认这是已交付回合，不登记交付、保持读取可见（旧读取契约）。
+      return renderAffectGroups(groups).text;
     }
-    if (lines.length === 0) return '';
-    return ['## 我说过的心里话', ...lines].join('\n');
+    const turnId = affectTurnIdOf(context);
+    if (state.cold === true) {
+      // 新进程/新会话首次 assembly：不知道既有感受是否已交付过 → 不主动重推；登记为未知基线，只等新依据。
+      state.cold = false;
+      for (const g of groups) for (const id of g.evidence) state.delivered.add(id);
+      state.pending = { turnId, text: '', evidence: [] };
+      return '';
+    }
+    if (state.pending !== null && state.pending.turnId === turnId) return state.pending.text;
+    if (state.pending !== null) {
+      // 上一回合已 assembly 过：无论它有没有走到 refresh，都不主动重推；只在下一回合开始时登记为已交付。
+      for (const id of state.pending.evidence) state.delivered.add(id);
+      state.pending = null;
+    }
+    const eligible = groups.filter((g) => g.evidence.some((id) => !state.delivered.has(id)));
+    const rendered = renderAffectGroups(eligible);
+    // 即使本轮无新依据也挂起空文本：同回合 refresh 不会把旧证词重新当成可推送内容。
+    state.pending = { turnId, text: rendered.text, evidence: rendered.picked.flatMap((p) => p.evidence) };
+    return rendered.text;
   } catch { return ''; }
 }
 /** 仅当配置了账本才向宿主 systemPrompt 注册此节（无账本时保持既有 section 列表不变）。 */
@@ -358,7 +624,7 @@ export function registerAffectPrompt(ctx, config = {}) {
     if (typeof config.ledgerFile !== 'string' || config.ledgerFile === '') return null;
     return sp.section({
       name: AFFECT_SECTION_NAME, order: AFFECT_SECTION_ORDER, interpolate: false,
-      text: (context) => (isPerchSessionContext(context, config) ? presentAffectPrompt(config) : ''),
+      text: (context) => (isPerchSessionContext(context, config) ? presentAffectPrompt(config, context) : ''),
     });
   } catch { return null; }
 }
@@ -997,7 +1263,10 @@ function autoReplyStatusOf(res) {
 }
 /** G09：QQ 自动回复也写投递账（speech-intent / delivery-attempt / delivery-result，tag auto-reply），
  *  记录对象优先认领原来的入站 recordId，每次实际发送生成一对唯一 toolUseId（重试各自结算）。永不抛。 */
-export function autoReplyDeliveryRecorder(file, now = () => new Date()) {
+export function autoReplyDeliveryRecorder(file, now = () => new Date(), opts = {}) {
+  const o = opts !== null && typeof opts === 'object' && !Array.isArray(opts) ? opts : {};
+  // P4-F1：可信接线给了实例 id（或显式 f1）→ 共同业务键 + 锁内领取；旧调用（无 opts）保持原口径。
+  const f1On = o.f1 === true || (typeof o.instanceId === 'string' && o.instanceId !== '');
   const latest = new Map();
   const stamp = () => {
     try {
@@ -1016,6 +1285,12 @@ export function autoReplyDeliveryRecorder(file, now = () => new Date()) {
       });
     } catch { /* 单条投递账写失败不影响发送 */ }
   };
+  const safeAutoText = (text) => {
+    try {
+      const guarded = guardOutgoingText(text);
+      return guarded && guarded.blocked !== true && typeof guarded.text === 'string' ? guarded.text : '[blocked]';
+    } catch { return '[blocked]'; }
+  };
   return function onAutoReplyDelivery(evt) {
     try {
       if (evt === null || typeof evt !== 'object' || Array.isArray(evt)) return;
@@ -1027,13 +1302,41 @@ export function autoReplyDeliveryRecorder(file, now = () => new Date()) {
       else if ((target.kind === 'person' || target.kind === 'group') && typeof target.id === 'string' && target.id.trim() !== '') audience = { kind: target.kind, id: target.id.trim() };
       if (audience === null) return;
       const text = typeof evt.text === 'string' ? evt.text : '';
+      if (f1On) {
+        if (evt.phase === 'attempt') {
+          const safe = safeAutoText(text);
+          const claim = claimDelivery({
+            file, instanceId: o.instanceId, channel: typeof evt.channel === 'string' && evt.channel !== '' ? evt.channel : (typeof o.channel === 'string' && o.channel !== '' ? o.channel : 'qq'),
+            accountId: evt.accountId ?? o.accountId ?? null, target: audience,
+            inboundKey: typeof evt.inboundKey === 'string' && evt.inboundKey !== '' ? evt.inboundKey : null,
+            inboundKeys: Array.isArray(evt.inboundKeys) ? evt.inboundKeys : [],
+            sourceIds: Array.isArray(evt.sourceIds) && evt.sourceIds.length > 0 ? evt.sourceIds : [recordId],
+            purpose: 'reply', text: safe, turnId: 'auto-reply', now: stamp(), audience, tags: ['auto-reply'],
+            lockOptions: o.lockOptions,
+            // P4-F2：自动回复是新的决定，可重新审视“仅登记未尝试”的根；停止/撤权在账本锁内复验（目标交给回调）。
+            reexamine: true,
+            isStopped: typeof o.isStopped === 'function' ? (events) => { try { return o.isStopped(events, { target: audience, recordId, accountId: evt.accountId ?? o.accountId ?? null }) === true; } catch { return true; } } : undefined,
+          });
+          if (!claim.ok || claim.action !== 'send') { latest.delete(recordId); return { send: false, f1: true, why: claim.why ?? 'not-claimed', outcome: claim.outcome }; }
+          latest.set(recordId, { claim, audience });
+          if (latest.size > 500) { const k = latest.keys().next().value; if (k !== undefined) latest.delete(k); }
+          return { send: true, f1: true };
+        }
+        if (evt.phase === 'result') {
+          const cur = latest.get(recordId);
+          if (!cur || !cur.claim) return;
+          const status = autoReplyStatusOf(evt.result);
+          let retcode = null;
+          try { if (status === 'failed' && evt.result && evt.result.retcode !== undefined && evt.result.retcode !== null) retcode = evt.result.retcode; } catch { /* 忽略 */ }
+          const fin = finishDelivery({ file, claim: cur.claim, status, retcode, now: stamp(), accountId: evt.accountId ?? o.accountId ?? null, audience: cur.audience });
+          if (status === 'sent') latest.delete(recordId);
+          return { f1: true, recorded: fin.ok === true, outcome: fin.ok === true && typeof fin.outcome === 'string' ? fin.outcome : 'delivery_unknown', ...(fin.duplicate === true ? { duplicate: true } : {}) };
+        }
+        return;
+      }
       if (evt.phase === 'attempt') {
         // 投递账同样不落未过出站闸的原始文本（秘密硬禁会 block，软规则降级/打码）。
-        let safeText = '';
-        try {
-          const guarded = guardOutgoingText(text);
-          safeText = guarded && guarded.blocked !== true && typeof guarded.text === 'string' ? guarded.text : '[blocked]';
-        } catch { safeText = '[blocked]'; }
+        const safeText = safeAutoText(text);
         const base = `auto-reply:${recordId}:${randomUUID().replace(/-/g, '').slice(0, 12)}`;
         latest.set(recordId, { base, audience });
         if (latest.size > 500) { const k = latest.keys().next().value; if (k !== undefined) latest.delete(k); }
@@ -1042,7 +1345,7 @@ export function autoReplyDeliveryRecorder(file, now = () => new Date()) {
         append(`${base}:attempt`, 'delivery-attempt', safeText, ['auto-reply'], audience, ts);
       } else if (evt.phase === 'result') {
         const cur = latest.get(recordId);
-        if (!cur) return;
+        if (!cur || !cur.base) return;
         const status = autoReplyStatusOf(evt.result);
         const outcome = speechOutcomeOfDelivery(status) ?? 'delivery_unknown';
         const tags = ['auto-reply'];
@@ -1050,7 +1353,7 @@ export function autoReplyDeliveryRecorder(file, now = () => new Date()) {
         append(`${cur.base}:result`, 'delivery-result', `outcome:${outcome}`, tags, cur.audience, stamp());
         if (status === 'sent') latest.delete(recordId);
       }
-    } catch { /* 自动回复投递账永不外抛 */ }
+    } catch { /* 自动回复投递账永不外抛；F1 已启用时回明确拒绝/未落账，避免 qqwake 回落旧重试 */ return f1On ? { f1: true, send: false, recorded: false, why: 'recorder-failed' } : undefined; }
   };
 }
 /** core-234（A3）：QQ 入站只落账的 onEvent。事件原样交 inboundflow.ingestInbound（准入/notice/自回流全按既有口径），
@@ -1534,6 +1837,16 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
       ? groupInputOf(c, activeConversation ? activeConversation.audience : null, liveEventsOf(), Date.now())
       : groupInputOf(c, activeConversation ? activeConversation.audience : null, [], Date.now(), true))
     : undefined);
+  // B2：contact 惰性构造——只有真正读 deps.contact 的工具（perch_say / perch_sticker）才读账本，
+  // 其余工具（如 perch_recall 的非法入参）不新增账本读取。显式 c.contact 优先；缺 contact 且有 ledgerFile 时从账本现算停止/恢复记录。
+  let contactMemo;
+  const contactForTool = () => {
+    if (contactMemo !== undefined) return contactMemo;
+    if (plainObj(c.contact)) contactMemo = c.contact;
+    else if (liveQq || (typeof c.ledgerFile === 'string' && c.ledgerFile !== '')) contactMemo = { records: contactRecordsOf(liveEventsOf()) };
+    else contactMemo = null;
+    return contactMemo;
+  };
   return {
     settings: (() => { try { const curS = currentSettingsOf(c); return curS && curS.ok === true ? curS.settings : undefined; } catch { return undefined; } })(),
     file: c.ledgerFile,
@@ -1564,8 +1877,23 @@ function toolDeps(config, exec, qqState, lookMemo, refsMemo, hostMedia = null) {
     activeConversation,
     ownerQqReady,
     ownerInteractive,
+    // P4-F1：真实 QQ 回合的入站业务上下文（可信接线：来自 waker 的 pending 入站）；缺稳定键时领取层拒绝，不再靠 toolUseId/正文去重。
+    business: (() => {
+      try {
+        if (!liveQq || pendingAud === null || !qqState || !qqState.waker || typeof qqState.waker.currentInbound !== 'function') return undefined;
+        const inbound = qqState.waker.currentInbound(execSid) || {};
+        return {
+          instanceId: typeof c.instanceId === 'string' && c.instanceId !== '' ? c.instanceId : 'dsh-perch',
+          channel: typeof inbound.channel === 'string' && inbound.channel !== '' ? inbound.channel : 'qq',
+          accountId: inbound.accountId ?? c.accountId ?? qqState.accountId,
+          inboundKey: typeof inbound.inboundKey === 'string' && inbound.inboundKey !== '' ? inbound.inboundKey : null,
+          inboundKeys: Array.isArray(inbound.inboundKeys) ? inbound.inboundKeys : [], sourceIds: Array.isArray(inbound.sourceIds) ? inbound.sourceIds : [],
+          target: convNow, purpose: 'reply',
+        };
+      } catch { return undefined; }
+    })(),
     speech: speechInput,
-    contact: plainObj(c.contact) ? c.contact : (liveQq ? { records: contactRecordsOf(liveEventsOf()) } : null),
+    get contact() { return contactForTool(); },
     // core-235 G2（A4）：deliveryflow/speechgate 的可选内部输入直通（同 refs，工具 schema 不改）：调用方已持有会话信号时原样交给
     // toolsay→planDelivery/proactiveVerdict；缺省 undefined 仍走原口径（群 bad-input、熟人 switch-off → deferred）。
     // settings.speech→speechpolicy/群的按目标快照映射与真实会话态不在此硬造，挂 A4/B7。
@@ -2866,6 +3194,9 @@ function mount(ctx, config = {}) {
       const wakeFile = typeof wakeCfg.ledgerFile === 'string' && wakeCfg.ledgerFile !== '' ? wakeCfg.ledgerFile : null;
       const wakeLedger = wakeFile === null ? null : openLedger({ file: wakeFile });
       const createUserMessage = hostCreateUserMessageOf(wakeCfg, ctx);
+      // 叫醒上下文/处境复用请求侧 reader（授权）与 grants：无有效 reader 时按 filterVisible 口径 fail-closed，不把无权材料念进自主回合。
+      const wakeAccess = (() => { try { const acc = readerForRequest(null, wakeCfg); return acc && acc.reader ? acc.reader : null; } catch { return null; } })();
+      const wakeGrants = Array.isArray(wakeCfg.grants) ? wakeCfg.grants : [];
       wake = createWakeRuntime({
         now: () => Date.now(),
         readEvents: () => (wakeFile === null ? null : currentEpochEvents(readEventsCached(wakeFile))),
@@ -2875,6 +3206,8 @@ function mount(ctx, config = {}) {
         policy: () => { const cur = currentSettingsOf(wakeCfg); return schedulePolicyFromSettings(cur && cur.ok === true ? cur.settings : undefined); },
         agent: () => hostAgentOf(ctx, herActiveBinding(herRootOf(wakeCfg))?.sessionId ?? null),
         createUserMessage,
+        // P4-E：同一房间（绑定会话）的短临界区仲裁与急事让路；取不到会话就不参与仲裁，不猜房间。
+        sessionId: () => { try { return herActiveBinding(herRootOf(wakeCfg))?.sessionId ?? null; } catch { return null; } },
         // world-runtime E：背景自主看世界（每次 tick 现读世界设置；只有真实设置且总闸开/时段内/配额未满才采集；
         // 成功 items 经 lookintake 写 see（world/untrusted），配额由 runtime 的 settleWorldScreen 全成功才 +1；失败不改配额不写成功）。
         collectWorld: createWorldAutoCollector({
@@ -2885,11 +3218,11 @@ function mount(ctx, config = {}) {
         worldState: () => lookMemo.state,
         saveWorldState: (s) => { lookMemo.state = s; saveLookStateFile(lookStateFile, s, lookMemo.seen); },
         // 叫醒上下文与处境：从账本现算未结束的意愿/兴趣/计划与还没合上的问题；处境只念选中条目的原文与编号，不造话题。
-        context: async ({ events, nowMs }) => buildWakeContextInput({ events, nowMs }),
-        situation: async ({ selected, world }) => {
+        context: async ({ events, nowMs }) => buildWakeContextInput({ events, nowMs, reader: wakeAccess, grants: wakeGrants }),
+        situation: async ({ selected, world, nowMs }) => {
           try {
             const events = wakeFile === null ? [] : currentEpochEvents(readEventsCached(wakeFile));
-            return [buildSituationText({ selected, events }), buildWorldSituation(world, events)].filter(Boolean).join('\n\n') || undefined;
+            return [buildSituationText({ selected, events, nowMs, reader: wakeAccess, grants: wakeGrants }), buildWorldSituation(world, events, { reader: wakeAccess, grants: wakeGrants, nowMs })].filter(Boolean).join('\n\n') || undefined;
           } catch { return undefined; }
         },
       });
@@ -2909,6 +3242,7 @@ function mount(ctx, config = {}) {
   registerIdentityPrompt(ctx, config);
   registerTimePrompt(ctx, config);
   registerPerceptionPrompt(ctx, config);
+  registerLivingContextPrompt(ctx, config);
   registerAffectPrompt(ctx, config);
   registerL2RestPrompt(ctx, config);
   // 第 8 层换房记忆接续：新会话未消费携带包时以 dynamic context 注入首轮；只在当前 active 绑定会话求值。
@@ -3082,7 +3416,27 @@ function mount(ctx, config = {}) {
         mergeMs: qqMergeMs,
         createUserMessage: qqCreateUserMessage,
         send: async (payload) => hostSend(qqState, runtimeConfig, payload),
-        onDelivery: autoReplyDeliveryRecorder(runtimeConfig.ledgerFile, () => new Date()),
+        onDelivery: autoReplyDeliveryRecorder(runtimeConfig.ledgerFile, () => new Date(), {
+          instanceId: typeof runtimeConfig.instanceId === 'string' && runtimeConfig.instanceId !== '' ? runtimeConfig.instanceId : 'dsh-perch', channel: 'qq', accountId: qqState.accountId ?? runtimeConfig.accountId ?? null,
+          // P4-F2：停止/撤权在领取的账本锁内按最新账本复验（与工具发送同一道效果检查），不靠之前的内存判断。
+          isStopped: (events, info) => {
+            try {
+              const target = info && info.target;
+              if (!target || typeof target !== 'object') return false;
+              const records = contactRecordsOf(currentEpochEvents(Array.isArray(events) ? events : []));
+              const ownerId = runtimeConfig.ownerId ?? qqState?.ownerId ?? null;
+              const auds = [];
+              if (target.kind === 'group' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('group:' + target.id.trim());
+              else if (target.kind === 'person' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('person:' + target.id.trim());
+              else if (target.kind === 'owner') {
+                auds.push('owner');
+                if (ownerId !== null && ownerId !== undefined && String(ownerId).trim() !== '') auds.push('person:' + String(ownerId).trim());
+              }
+              if (auds.length === 0) return false;
+              return auds.some((aud) => canContact(records, aud, { mode: 'proactive' }) === false);
+            } catch { return true; }
+          },
+        }),
         // 自动回复也要认禁言/踢出/拉黑等接触停止记录：停了就不唤醒、不发送、不重试。
         contactBlocked: (target) => {
           try {

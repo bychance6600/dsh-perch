@@ -80,6 +80,31 @@ function verdictOf(tags) {
   for (const tag of tags) if (typeof tag === 'string' && VERDICT_VALUES.has(tag)) return tag;
   return null;
 }
+/** 事件上的 scope 标签（scope:<文本>，兼容事件 scope 字段）；空白/坏值 → ''。永不抛。 */
+export function scopeOfJudgment(event) {
+  try {
+    if (event === null || typeof event !== 'object') return '';
+    const tags = event.tags;
+    if (Array.isArray(tags)) {
+      for (const t of tags) if (typeof t === 'string' && t.startsWith('scope:')) { const v = t.slice('scope:'.length).trim(); if (v !== '') return v; }
+    }
+    if (typeof event.scope === 'string' && event.scope.trim() !== '') return event.scope.trim();
+  } catch { /* 坏事件按无范围 */ }
+  return '';
+}
+/** refined 修订是否带可用的现行正文（非空白字符串）。永不抛。 */
+export function hasEffectiveRefinedBody(event) {
+  try {
+    return isPlainObject(event) && typeof event.body === 'string' && event.body.trim() !== '';
+  } catch { return false; }
+}
+/** 现行正文规则（P3）：最近一条有效 refined 正文；没有则用原判断正文。永不抛。 */
+export function effectiveBodyOf(originalBody, refinedEvent) {
+  try {
+    if (hasEffectiveRefinedBody(refinedEvent)) return refinedEvent.body;
+  } catch { /* 回落原文 */ }
+  return originalBody;
+}
 /**
  * 判断某条事件是不是「指向 judgmentId 的修订」——findContradictions 与 growthTrajectories 共用的同一判定：
  * - kind=revise 且带合法 verdict 且 refs 含 judgmentId → 规范修订，返回 { verdict }；
@@ -136,12 +161,23 @@ export function latestReviewOf(events, judgmentId) {
   } catch { return null; }
 }
 
-/** 单条判断的现行性（B2 共用 helper）：取最新一条指向它的规范 revise（verdict）决定现行表述与是否现行。
- *  - 无 revise → verdict null、current true、effectiveBody 用原判断正文（沿用 A 语义）；
- *  - confirmed → current true、effectiveBody 用原判断正文；
- *  - refined → current true、effectiveBody 用这条 revise 的 body（证据/refs 继续来自原判断）；
- *  - refuted → current false，不再作为现行判断进默认提示与候选（旧事件保留，成长轨迹/perch_recall 仍可见）。
- *  返回 { id, seq, ts, verdict, current, effectiveBody, event, stance, refs, evidence_refs, counterevidence_refs }；
+/** 单条判断的现行性（B2 共用 helper）：最新一条指向它的规范 revise（带合法 verdict）决定 verdict 与 current；
+ *  effectiveBody 始终取最近一条有效 refined 正文（无 refined 则原判断正文），confirmed 不会把正文回退到旧版。
+ *  - 无规范 revise → verdict null、current true、effectiveBody 用原判断正文（沿用 A 语义）；
+ *  - confirmed → current true、effectiveBody 保留最近有效 refined 正文（无 refined 则原判断正文）；
+ *  - refined → current true、effectiveBody 用这条 refine 的 body（证据/refs 继续来自原判断）；
+ *  - refuted → current false，不再作为现行判断进默认提示与候选（旧事件保留，成长轨迹/perch_recall 仍可见）；
+ *  - 旧式 revision / judgment-revised（无 verdict）只进历史轨迹，不参与 verdict/current/effectiveBody 计算。
+ *  返回 { id, seq, ts, verdict, current, effectiveBody, event, stance, refs, evidence_refs, counterevidence_refs,
+ *         revisionId, revision_evidence_refs, revision_counterevidence_refs }；
+ *  - evidence_refs / counterevidence_refs 始终是**原判断**落盘的依据/反证（旧含义不变）；
+ *  - revision_evidence_refs / revision_counterevidence_refs 是现行认识所依据的**修订新依据/新反证**：
+ *    最近一条有效 refined（决定现行正文，若有）的新依据在前，最近一条规范修订（决定 verdict，带合法 verdict 的 revise）的新依据在后，
+ *    去重保序合并；这样 refined 带 E 后 confirmed 不带依据时不会清空 E，confirmed 另带 E2 时两者都在。
+ *  - revisionId 是最近一条规范修订（决定 verdict）的 id；没有规范修订时为 null，两个 revision_* 数组为空。
+ *    旧式 revision / judgment-revised 不算规范修订，不会填进 revision_* 字段。
+ *  - P5-B：effectiveScope 是当前有效 scope（最近规范修订的非空 scope，无 scope 修订继承；都没有则原判断 scope，空串表示未限定）；
+ *    effectiveScopeRevisionId 是提供该 scope 的修订 id，来自原判断或没有 scope 时为 null。原 scope 仍从 event 可查。
  *  不是 her judgment / 找不到 → null。永不抛。 */
 export function effectiveJudgmentOf(events, judgmentId) {
   try {
@@ -155,11 +191,20 @@ export function effectiveJudgmentOf(events, judgmentId) {
     }
     if (target === null) return null;
     let best = null;
+    let bestRefined = null;
+    let bestScope = null;
     for (const event of events) {
       const rec = revisionRecordOf(event, judgmentId);
-      if (rec === null) continue;
+      if (rec === null || rec.verdict === null) continue; // 旧式修订只进轨迹，不改现行正文
       const seq = Number.isInteger(event.seq) ? event.seq : -Infinity;
       if (best === null || seq > best.seq) best = { event, verdict: rec.verdict, seq };
+      if (rec.verdict === 'refined' && hasEffectiveRefinedBody(event)
+        && (bestRefined === null || seq > bestRefined.seq)) bestRefined = { event, seq };
+      // P5-B：最近规范修订中的非空 scope 覆盖；无 scope 的修订跳过（继承之前的有效范围）。
+      const evScope = scopeOfJudgment(event);
+      if (evScope !== '' && (bestScope === null || seq > bestScope.seq)) {
+        bestScope = { scope: evScope, id: typeof event.id === 'string' && event.id !== '' ? event.id : null, seq };
+      }
     }
     const stance = stanceOf(Array.isArray(target.tags) ? target.tags : []);
     const base = {
@@ -172,12 +217,42 @@ export function effectiveJudgmentOf(events, judgmentId) {
       counterevidence_refs: Array.isArray(target.counterevidence_refs) ? target.counterevidence_refs : [],
       event: target,
     };
-    if (best === null) return { ...base, verdict: null, current: true, effectiveBody: target.body };
+    const baseScope = {
+      effectiveScope: bestScope === null ? scopeOfJudgment(target) : bestScope.scope,
+      effectiveScopeRevisionId: bestScope === null ? null : bestScope.id,
+    };
+    if (best === null) {
+      return { ...base, ...baseScope, verdict: null, current: true, effectiveBody: target.body,
+        revisionId: null, revision_evidence_refs: [], revision_counterevidence_refs: [] };
+    }
     const verdict = best.verdict;
     const current = verdict !== 'refuted';
-    const effectiveBody = verdict === 'refined' ? (typeof best.event.body === 'string' ? best.event.body : target.body) : target.body;
-    return { ...base, verdict, current, effectiveBody };
+    const effectiveBody = effectiveBodyOf(target.body, bestRefined === null ? null : bestRefined.event);
+    const rev = best.event;
+    const revEvidence = revisionEvidenceOf(bestRefined === null ? null : bestRefined.event, rev);
+    return { ...base, ...baseScope, verdict, current, effectiveBody,
+      revisionId: typeof rev.id === 'string' && rev.id !== '' ? rev.id : null,
+      revision_evidence_refs: revEvidence.evidence_refs,
+      revision_counterevidence_refs: revEvidence.counterevidence_refs };
   } catch { return null; }
+}
+
+/** P3：合并修订新依据。最近有效 refined（决定现行正文）的 evidence_refs / counterevidence_refs 在前，
+ *  最近规范修订（决定 verdict）的在后；同 id 只保留第一次出现的位置。两个入参可为 null；永不抛。 */
+export function revisionEvidenceOf(refinedEvent, latestEvent) {
+  try {
+    const merge = (key) => {
+      const out = [];
+      for (const event of [refinedEvent, latestEvent]) {
+        if (event === null || event === undefined) continue;
+        const arr = event[key];
+        if (!Array.isArray(arr)) continue;
+        for (const item of arr) if (!out.includes(item)) out.push(item);
+      }
+      return out;
+    };
+    return { evidence_refs: merge('evidence_refs'), counterevidence_refs: merge('counterevidence_refs') };
+  } catch { return { evidence_refs: [], counterevidence_refs: [] }; }
 }
 
 /** 全部现行判断（B2 共用 helper）：逐条 effectiveJudgmentOf；返回按 seq 升序的数组（含 refuted，current=false）。永不抛。 */

@@ -39,7 +39,8 @@ function mount(t, cfg = {}) {
   const config = { ledgerFile: file, indexFile: join(dir, 'idem.jsonl'), workspaceRoot: dir, ownerId: '900000001', ...cfg };
   apply(ctx, config);
   let n = 0;
-  const call = (name, args) => seen.tools.find((x) => x.name === name).execute(args, { callId: `c-wire7a-will-${++n}` });
+  // D-2026-12-31-003：认领写入口按本人绑定会话判定（exec.agent.id）；旧夹具未给 agent 会落成 herSelf=false。
+  const call = (name, args) => seen.tools.find((x) => x.name === name).execute(args, { callId: `c-wire7a-will-${++n}`, agent: { id: HER_ID } });
   const remember = (args) => call('perch_remember', args);
   const willCtx = () => seen.contexts.find((c) => c.name === 'perch:will');
   return { dir, file, config, seen, call, remember, willCtx };
@@ -73,11 +74,13 @@ test('真实入口：perch_remember 的 will kind 产出 v1 合法事件（sourc
   const h = mount(t);
   const seed = await h.call('perch_diary', { text: '今天想起一件事', date: '2026-12-20' });
   assert.equal(seed.ok, true);
+  // D-2026-12-31-003：新认领必须有她本人可见来源/本人表达；旧断言钉住的无 refs 创建改为指回她本人原话。
+  const said = herSpeak({ file: h.file, body: '我想以后每周去一次图书馆，也打算周末整理书架', audience: { kind: 'owner', id: null }, now: AT });
   const before = readFileSync(h.file, 'utf8');
   const beforeEvents = readEvents(h.file).length;
-  assert.equal((await h.remember({ text: '想以后每周去一次图书馆', kind: 'intention-created' })).ok, true);
+  assert.equal((await h.remember({ text: '想以后每周去一次图书馆', kind: 'intention-created', refs: [said.id] })).ok, true);
   assert.equal((await h.remember({ text: '对潮汐为什么涨落很好奇', kind: 'interest-noted' })).ok, true);
-  assert.equal((await h.remember({ text: '打算周末整理书架', kind: 'plan-proposed', review_after: '2026-12-31T00:00:00.000Z' })).ok, true);
+  assert.equal((await h.remember({ text: '打算周末整理书架', kind: 'plan-proposed', refs: [said.id], review_after: '2026-12-31T00:00:00.000Z' })).ok, true);
   const afterRaw = readFileSync(h.file, 'utf8');
   assert.ok(afterRaw.startsWith(before), '旧账本字节不动（只追加）');
   const events = readEvents(h.file);
@@ -91,10 +94,13 @@ test('真实入口：perch_remember 的 will kind 产出 v1 合法事件（sourc
     assert.equal(ev.source.kind, 'her');
     assert.equal(ev.source.person_id, null);
     assert.deepEqual(ev.audience, { kind: 'owner', id: null });
-    assert.deepEqual(ev.refs, []);
     assert.equal(ev.action, 'think');
     assert.equal(Object.hasOwn(ev, 'review_after'), false, 'v1 事件顶层不夹带 review_after 字段');
   }
+  // 认领（intention-created / plan-proposed）指回她本人原话；interest-noted 保持原契约（无 refs）。
+  assert.deepEqual(wills[0].refs, [said.id]);
+  assert.deepEqual(wills[1].refs, []);
+  assert.deepEqual(wills[2].refs, [said.id]);
   assert.deepEqual(wills[2].tags, ['review_after:2026-12-31T00:00:00.000Z'], '复审时间编成 tag 承载');
   assert.deepEqual(wills[0].tags, []);
   // 直接喂 reducer：三项都建出；plan 的 review_after 可读出（读侧认 tag）。
@@ -109,9 +115,10 @@ test('真实入口：perch_remember 的 will kind 产出 v1 合法事件（sourc
 
 test('呈现：perch:will 只对她的会话，列出未结束的意愿/兴趣/计划（种类+状态+正文+日期+id），只读不写账', async (t) => {
   const h = mount(t);
-  await h.remember({ text: '想以后每周去一次图书馆', kind: 'intention-created' });
+  const said = herSpeak({ file: h.file, body: '想以后每周去一次图书馆，也打算周末整理书架', audience: { kind: 'owner', id: null }, now: AT });
+  await h.remember({ text: '想以后每周去一次图书馆', kind: 'intention-created', refs: [said.id] });
   await h.remember({ text: '对潮汐为什么涨落很好奇', kind: 'interest-noted' });
-  await h.remember({ text: '打算周末整理书架', kind: 'plan-proposed', review_after: '2020-01-01T00:00:00.000Z' });
+  await h.remember({ text: '打算周末整理书架', kind: 'plan-proposed', refs: [said.id], review_after: '2020-01-01T00:00:00.000Z' });
   const before = readFileSync(h.file, 'utf8');
   const text = h.willCtx().text(HER);
   assert.ok(text.startsWith('## 我还放在心上的意愿、兴趣和计划\n'), text.slice(0, 80));
@@ -139,10 +146,11 @@ test('呈现：perch:will 只对她的会话，列出未结束的意愿/兴趣/�
 test('状态机：搁置/恢复/撤回、暂停/重游/结束、做了一步/修订/放弃 都经真实入口；终态不再呈现；三组互不串 kind', async (t) => {
   const h = mount(t);
   const ids = {};
+  const said = herSpeak({ file: h.file, body: '想学游泳，也打算读一本书', audience: { kind: 'owner', id: null }, now: AT });
   for (const [key, args] of Object.entries({
-    intention: { text: '想学游泳', kind: 'intention-created' },
+    intention: { text: '想学游泳', kind: 'intention-created', refs: [said.id] },
     interest: { text: '喜欢看云', kind: 'interest-noted' },
-    plan: { text: '打算读一本书', kind: 'plan-proposed', review_after: '2099-01-01T00:00:00.000Z' },
+    plan: { text: '打算读一本书', kind: 'plan-proposed', refs: [said.id], review_after: '2099-01-01T00:00:00.000Z' },
   })) {
     const r = await h.remember(args);
     assert.equal(r.ok, true);
@@ -173,8 +181,10 @@ test('状态机：搁置/恢复/撤回、暂停/重游/结束、做了一步/修
   assert.equal((await stateOf())[ids.plan], 'active');
   await step('plan-revised', 'plan', '改成先读短篇');
   assert.equal((await stateOf())[ids.plan], 'proposed');
-  // 更新事件正文不改条目正文：呈现仍以创建事件那句为准。
-  assert.match(h.willCtx().text(HER), /打算读一本书/);
+  // P1：原始目标仍保留，同时呈现最新修订，不能拿旧正文冒充当前计划。
+  const updated = h.willCtx().text(HER);
+  assert.match(updated, /打算读一本书/);
+  assert.match(updated, /现在：「改成先读短篇」/);
 
   // 终止态：撤回 / 结束 / 放弃 → 状态落终态且不再呈现。
   await step('intention-withdrawn', 'intention', '游泳先不学了');
@@ -196,10 +206,12 @@ test('状态机：搁置/恢复/撤回、暂停/重游/结束、做了一步/修
 
 test('负向：更新缺 refs / 指不到 / 跨 kind / 指向非 will / 用判断字段 / review_after 规则 / guest 写入，全部拒且不写盘', async (t) => {
   const h = mount(t);
-  const base = await h.remember({ text: '想学画画', kind: 'intention-created' });
+  const said = herSpeak({ file: h.file, body: '想学画画', audience: { kind: 'owner', id: null }, now: AT });
+  const base = await h.remember({ text: '想学画画', kind: 'intention-created', refs: [said.id] });
   assert.equal(base.ok, true);
   const other = await h.remember({ text: '喜欢看海', kind: 'interest-noted' });
   const see = observe({ file: h.file, body: '窗外有只鸟', from: { kind: 'world', person_id: null }, now: AT });
+  const ownerSay = observe({ file: h.file, body: '你要更有耐心', from: { kind: 'owner', person_id: null }, now: AT });
   const judge = writeNote({ file: h.file, kind: 'judgment', body: '一句判断', now: AT });
   const diary = writeDiary({ file: h.file, body: '一篇日记', now: AT });
   const raw = readFileSync(h.file, 'utf8');
@@ -221,6 +233,11 @@ test('负向：更新缺 refs / 指不到 / 跨 kind / 指向非 will / 用判�
     [{ text: 'x', kind: 'interes-noted' }, 'bad-args'], // 拼错 kind 不猜
     [{ text: 'x', kind: 'intention-created', refs: 'x' }, 'bad-args'],
     [{ text: 'x', kind: 'intention-created', refs: Array.from({ length: 21 }, (_, i) => `e${i}`) }, 'bad-args'],
+    // D-2026-12-31-003：新认领必须有她本人可见来源/本人表达；空 refs、主人来源、非本人表达的世界见闻都拒。
+    [{ text: 'x', kind: 'intention-created' }, 'bad-args'],
+    [{ text: 'x', kind: 'plan-proposed' }, 'bad-args'],
+    [{ text: 'x', kind: 'intention-created', refs: [ownerSay.id] }, 'bad-refs'],
+    [{ text: 'x', kind: 'plan-proposed', refs: [see.id] }, 'bad-refs'],
   ];
   for (const [args, why] of rejected) {
     const r = await h.remember(args);
@@ -237,10 +254,10 @@ test('负向：更新缺 refs / 指不到 / 跨 kind / 指向非 will / 用判�
   const { tombstoneEvent } = await import('../../tools/offline/amend.js');
   tombstoneEvent({ file: h.file, targetSeq: judge.seq, reason: '删', by: 'owner', confirm: true, now: AT });
   assert.equal((await h.remember({ text: '想回应那句被删的判断', kind: 'intention-created', refs: [judge.id] })).why, 'bad-refs');
-  // 创建带 refs 指向可见经历：允许，且 taint 按写时继承规则算（world see 本身无 taint → 仍 null）。
-  const withRef = await h.remember({ text: '看到鸟以后想学观鸟', kind: 'intention-created', refs: [see.id] });
+  // 创建带 refs 指向她本人原话（另附可见经历作背景）：允许，且 taint 按写时继承规则算（world see 本身无 taint → 仍 null）。
+  const withRef = await h.remember({ text: '看到鸟以后想学观鸟', kind: 'intention-created', refs: [said.id, see.id] });
   assert.equal(withRef.ok, true);
-  assert.deepEqual(readEvents(h.file).at(-1).refs, [see.id]);
+  assert.deepEqual(readEvents(h.file).at(-1).refs, [said.id, see.id]);
   // guest 不可写她的意愿：denied，不落账。
   const { perchRemember } = await import('../../src/toolnotes.js');
   const gRaw = readFileSync(h.file, 'utf8');

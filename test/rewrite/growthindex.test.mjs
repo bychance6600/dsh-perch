@@ -309,3 +309,59 @@ test('T-105 空账本 / 空数组：索引与原实现都回空且不抛', () =>
   assert.equal(presentRelevantGrowthIndexed(ix, { now: T0 }), '');
   assert.deepEqual(presentGrowthReviewIndexed(ix, { now: T0 }), { text: '', offers: [] });
 });
+
+test('P3 现行性：refined B 后 confirmed/旧式修订不回退；refuted 不可用；重建/增量同源', () => {
+  const A = '原文 A：我喜欢咖啡';
+  const B = '修订 B：我更喜欢茶';
+  const j1 = (seq) => makeEvent(seq, { id: 'p3-j1', type: 'judgment', body: A, tags: ['stance:adopt'] });
+  const refine = (seq) => makeEvent(seq, { id: 'p3-refine', type: 'revise', body: B, tags: ['refined'], refs: ['p3-j1'] });
+  const confirmed = (seq) => makeEvent(seq, { id: 'p3-confirm', type: 'revise', body: '回头看仍成立', tags: ['confirmed'], refs: ['p3-j1'] });
+  const legacy = (seq) => makeEvent(seq, { id: 'p3-legacy', type: 'revision', body: '旧式修订', refs: ['p3-j1'] });
+  const legacyJr = (seq) => makeEvent(seq, { id: 'p3-legacy-jr', type: 'judgment-revised', body: '旧式复核', refs: ['p3-j1'] });
+  const refuted = (seq) => makeEvent(seq, { id: 'p3-refuted', type: 'revise', body: '作废', tags: ['refuted'], refs: ['p3-j1'] });
+
+  const cases = [
+    { label: 'A→refined B→confirmed', events: [j1(1), refine(2), confirmed(3)], verdict: 'confirmed', current: true, body: B, revisions: 2 },
+    { label: 'A→confirmed（无 refined）', events: [j1(1), confirmed(2)], verdict: 'confirmed', current: true, body: A, revisions: 1 },
+    { label: 'A→refined B→旧式 revision/judgment-revised', events: [j1(1), refine(2), legacy(3), legacyJr(4)], verdict: 'refined', current: true, body: B, revisions: 3 },
+    { label: 'A→旧式 revision（无 refined）', events: [j1(1), legacy(2)], verdict: null, current: true, body: A, revisions: 1 },
+    { label: 'A→refuted', events: [j1(1), refuted(2)], verdict: 'refuted', current: false, body: A, revisions: 1 },
+  ];
+  for (const c of cases) {
+    const full = G.effectiveJudgmentOf(c.events, 'p3-j1');
+    assert.ok(full !== null, `${c.label}: full 结果存在`);
+    assert.equal(full.verdict, c.verdict, `${c.label}: verdict`);
+    assert.equal(full.current, c.current, `${c.label}: current`);
+    assert.equal(full.effectiveBody, c.body, `${c.label}: effectiveBody`);
+    assert.equal(full.event.body, A, `${c.label}: 原判断正文保留`);
+    const fullTraj = G.trajectoryFor(c.events, 'p3-j1');
+    assert.equal(fullTraj.revisions.length, c.revisions, `${c.label}: 所有修订都在轨迹里`);
+
+    const rebuilt = createGrowthIndex(c.events);
+    assert.deepEqual(rebuilt.effectiveJudgmentOf('p3-j1'), full, `${c.label}: 重建 effectiveJudgmentOf`);
+    assert.deepEqual(rebuilt.effectiveJudgments(), G.effectiveJudgments(c.events), `${c.label}: 重建全量现行列表`);
+    assert.deepEqual(rebuilt.trajectoryFor('p3-j1'), fullTraj, `${c.label}: 重建轨迹`);
+    assert.deepEqual(rebuilt.growthTrajectories(), G.growthTrajectories(c.events), `${c.label}: 重建全部轨迹`);
+
+    const incremental = createGrowthIndex([]);
+    for (const e of c.events) incremental.absorb(e);
+    assert.deepEqual(incremental.effectiveJudgmentOf('p3-j1'), full, `${c.label}: 增量 effectiveJudgmentOf`);
+    assert.deepEqual(incremental.effectiveJudgments(), G.effectiveJudgments(c.events), `${c.label}: 增量全量现行列表`);
+    assert.deepEqual(incremental.trajectoryFor('p3-j1'), fullTraj, `${c.label}: 增量轨迹`);
+    assert.deepEqual(incremental.growthTrajectories(), G.growthTrajectories(c.events), `${c.label}: 增量全部轨迹`);
+  }
+
+  // 乱序追加：先到 confirmed（seq 3），后补 refined（seq 2）——正文仍取 refined B，与顺序输入一致。
+  const outOfOrder = createGrowthIndex([j1(1), confirmed(3)]);
+  assert.equal(outOfOrder.effectiveJudgmentOf('p3-j1').effectiveBody, A, '补 refined 前用原文');
+  outOfOrder.absorb(refine(2));
+  const ordered = G.effectiveJudgmentOf([j1(1), refine(2), confirmed(3)], 'p3-j1');
+  assert.deepEqual(outOfOrder.effectiveJudgmentOf('p3-j1'), ordered, '乱序追加后与顺序输入对拍');
+  assert.equal(outOfOrder.effectiveJudgmentOf('p3-j1').effectiveBody, B, '乱序追加后正文仍是 B');
+  assert.deepEqual(outOfOrder.effectiveJudgments(), G.effectiveJudgments([j1(1), refine(2), confirmed(3)]), '乱序追加后现行列表对拍');
+
+  // refuted 不出现在默认现行材料里；原判断与全部修订仍可查。
+  const refutedEvents = [j1(1), refuted(2)];
+  assert.equal(G.effectiveJudgments(refutedEvents).filter((e) => e.current === true).length, 0, 'refuted 没有现行项');
+  assert.deepEqual(createGrowthIndex(refutedEvents).trajectoryFor('p3-j1'), G.trajectoryFor(refutedEvents, 'p3-j1'));
+});

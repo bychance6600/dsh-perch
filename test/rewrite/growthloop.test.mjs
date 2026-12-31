@@ -141,12 +141,14 @@ test('M2 自己原话：近 2h~7d 的 her utterance 可命中；同义归一让�
   assert.equal(r.some((x) => x.id === 'u-tooOld'), false, '7 天外不进');
 });
 
-test('M3 要紧旧话：关系/承诺/身份类的 her utterance 不用 cue 也自动带上；普通闲聊不进', () => {
+test('M3 要紧旧话：关系/承诺/身份类的 her utterance 不用 cue 也自动带上，但明确是历史原话、是否仍适用需核对；普通闲聊不进', () => {
   const nowMs = Date.parse('2026-12-27T00:19:59+08:00');
   const lover = ev({ id: 'u-lover', type: 'utterance', body: '你是我男朋友。这句话不反悔。', ts: '2026-12-26T16:47:42+08:00' });
   const chat = ev({ id: 'u-chat', type: 'utterance', body: '今天天气不错，出去走走。', ts: '2026-12-26T16:50:00+08:00' });
   const txt = presentRelevantGrowth([lover, chat], { nowMs });
-  assert.ok(txt.includes('## 要紧旧话'), '应出要紧旧话段');
-  assert.ok(txt.includes('你是我男朋友'), '不用问句也自动带上恋人原话');
+  assert.ok(txt.includes('## 要紧旧话（历史原话：当时说过，是否仍适用需核对'), '标题明说是历史原话、是否仍适用需核对');
+  assert.ok(txt.includes('- 历史原话：「你是我男朋友。这句话不反悔。」（2026-12-26，u-lover）'), '保留原话、日期、id，行内标历史原话');
+  assert.equal(txt.includes('- 要紧旧话：'), false, '不再用会被误读为现行立场的旧行内标签');
+  assert.equal(txt.includes('## 要紧旧话（不用翻也还在的）'), false, '不再用旧标题');
   assert.equal(txt.includes('今天天气不错'), false, '普通闲聊不进要紧旧话');
 });

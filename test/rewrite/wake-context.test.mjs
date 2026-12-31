@@ -47,9 +47,30 @@ test('buildSituationText：只念选中条目原文与编号，空/坏项跳过�
   assert.equal(buildSituationText(null), undefined);
   const plugin = readFileSync(new URL('../../plugin/index.js', import.meta.url), 'utf8');
   assert.ok(plugin.includes('buildWakeContextInput') && plugin.includes('buildSituationText'));
-  assert.ok(plugin.includes('context: async ({ events, nowMs })') && plugin.includes('situation: async ({ selected, world })'));
+  assert.ok(plugin.includes('context: async ({ events, nowMs })') && plugin.includes('situation: async ({ selected, world, nowMs })'));
 });
 
+
+test('P1 计划更新：原始目标、修订、进度和到期状态进入聊天与自主回合', () => {
+  const events = [
+    ev('p1', 1, 'plan-proposed', '打算读一本书', { review_after: '2026-12-01T00:00:00.000Z', ts: '2026-11-01T00:00:00.000Z' }),
+    ev('p2', 2, 'plan-step-observed', '读完了第一章', { refs: ['p1'], ts: '2026-11-02T00:00:00.000Z' }),
+    ev('p3', 3, 'plan-revised', '改成先读短篇', { refs: ['p1'], ts: '2026-12-02T00:00:00.000Z' }),
+    ev('p4', 4, 'plan-step-observed', '读完了短篇第一章', { refs: ['p1'], ts: '2026-12-03T00:00:00.000Z' }),
+  ];
+  const nowMs = Date.parse('2026-12-14T00:00:00.000Z');
+  const candidate = buildWakeContextInput({ events, nowMs }).candidates.find((c) => c.ref === 'p1');
+  assert.ok(candidate, '更新后的计划仍可进入自主回合');
+  assert.equal(candidate.state, undefined, '到期后有明确更新，不再被旧截止日期标成待确认');
+  const text = buildSituationText({ events, selected: [candidate], nowMs });
+  assert.match(text, /计划：打算读一本书（p1）/);
+  assert.match(text, /现在：「改成先读短篇」/);
+  assert.match(text, /进度：「读完了短篇第一章」/);
+  const due = [events[0], ev('old', 5, 'wake-context-selected', '已选过', { refs: ['p1'], tags: ['candidate:open-plan:p1'] })];
+  const dueCandidate = buildWakeContextInput({ events: due, nowMs }).candidates.find((c) => c.ref === 'p1');
+  assert.equal(dueCandidate.state, 'pending-reconfirm');
+  assert.match(buildSituationText({ events: due, selected: [dueCandidate], nowMs }), /到期计划（待重新确认）：打算读一本书（p1）/);
+});
 
 test('重置前的问题、当前已删除的问题以及选完之后被删除的正文都不进叫醒提示', () => {
   const events = [ev('old', 1, 'utterance', '重置前的合成问题', { tags: ['question'] }),

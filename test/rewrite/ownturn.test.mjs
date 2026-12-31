@@ -69,6 +69,7 @@ test('selectWakeContext：候选过滤/去重窗口四态/上限/空回合', () 
   assert.deepEqual(dedup.refs, ['int:1']);
   assert.equal(dedup.reason, 'candidates');
   assert.deepEqual(selectWakeContext({ candidates: cands(), recentSelectedRefs: ['plan:1'], newExperience: true }).refs, ['plan:1', 'int:1']);
+  assert.deepEqual(selectWakeContext({ candidates: [{ kind: 'open-plan', ref: 'plan:9', state: 'pending-reconfirm' }], recentSelectedRefs: ['plan:9'] }).refs, ['plan:9'], '待重新确认的计划不被历史去重跳过');
   assert.deepEqual(selectWakeContext({ candidates: cands(), recentSelectedRefs: ['plan:1'], explicitContinue: true }).refs, ['plan:1', 'int:1']);
   assert.deepEqual(selectWakeContext({ candidates: cands(), maxCandidates: 1 }).refs, ['plan:1']);
   const allKinds = KIND_LIST.map((kind, i) => ({ kind, ref: 'r' + i }));
