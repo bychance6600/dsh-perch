@@ -6,8 +6,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { classifyIntake } from './intake.js';
-import { WAKE_SOURCE_KIND, WAKE_TIMEOUT_MS } from './wakeruntime.js';
+import {
+  WAKE_SOURCE_KIND, WAKE_TIMEOUT_MS, acquireRoomTurn, releaseRoomTurn, markInboundUrgent, clearInboundUrgent,
+} from './wakeruntime.js';
 import { ownerIdsOf } from './ownerids.js';
+import { inboundIdentityOf } from './inboundflow.js';
 
 const isObj = (v) => { try { return v !== null && typeof v === 'object' && !Array.isArray(v); } catch { return false; } };
 const isFn = (v) => typeof v === 'function';
@@ -143,6 +146,21 @@ export function buildQqWakeContent(input = {}) {
 }
 
 const cleanTarget = (t) => (validTarget(t) ? (t.kind === 'owner' ? { kind: 'owner', id: null } : { kind: t.kind, id: t.id.trim() }) : null);
+/** P4-F1：合并入站的稳定业务身份（原入站键集与原 id 集）；缺稳定键时各字段为空，由领取层拒绝执行。 */
+function inboundMetaOf(records) {
+  const keys = [], ids = []; let channel = null, accountId = null;
+  try {
+    for (const r of Array.isArray(records) ? records : []) {
+      const id = inboundIdentityOf(r);
+      if (!id) continue;
+      if (!keys.includes(id.key)) keys.push(id.key);
+      if (id.sourceId && !ids.includes(id.sourceId)) ids.push(id.sourceId);
+      if (channel === null) channel = id.channel;
+      if (accountId === null) accountId = id.accountId;
+    }
+  } catch { /* 缺键留空 */ }
+  return { inboundKey: keys[0] ?? null, inboundKeys: keys, sourceIds: ids, channel, accountId };
+}
 const cleanAudiencePart = (v) => (v === undefined || v === null ? '' : String(v).trim());
 /** 连续气泡合并键：同一回发目标 + 同一发送人 + 同一会话受众，群聊里不把不同人的话并在一起。 */
 function mergeKeyOf(record, target) {
@@ -193,6 +211,11 @@ export function createQqWaker(deps = {}) {
   const timers = new Map();
   const sending = new Set();
   const retryAttempts = new Map();
+  // P4-E：同一房间的急事标记（有未递入站等宿主空闲）；唤醒运行时看到就让路，先递新来信。
+  const urgentToken = {};
+  const myUrgentKeys = new Set();
+  const setUrgent = (sid) => { if (typeof sid === 'string' && sid !== '') { markInboundUrgent(sid, urgentToken); myUrgentKeys.add(sid); } };
+  const clearUrgent = (sid) => { if (typeof sid === 'string' && sid !== '') { clearInboundUrgent(sid, urgentToken); myUrgentKeys.delete(sid); } };
   const nowOf = () => { try { const t = isFn(d.now) ? d.now() : Date.now(); return Number.isFinite(t) ? t : Date.now(); } catch { return Date.now(); } };
   const timeout = Number.isFinite(d.timeoutMs) && d.timeoutMs > 0 ? d.timeoutMs : WAKE_TIMEOUT_MS;
   const batchMs = Number.isFinite(d.batchMs) && d.batchMs >= 0 ? d.batchMs : 500;
@@ -286,6 +309,7 @@ export function createQqWaker(deps = {}) {
       if (Array.isArray(q)) {
         const kept = q.filter((item) => !contactBlocked(item.target));
         if (kept.length !== q.length) { changed = true; if (kept.length === 0) queued.delete(sid); else queued.set(sid, kept); }
+        if (kept.length === 0) clearUrgent(sid);
       }
       if (changed) persist();
     } catch { /* 接触状态检查失败不影响原队列 */ }
@@ -323,28 +347,50 @@ export function createQqWaker(deps = {}) {
     if (q.length === 0) pending.delete(sid); else pending.set(sid, q);
     persist();
     const notifyDelivery = (phase, result) => {
-      if (!isFn(d.onDelivery)) return;
+      if (!isFn(d.onDelivery)) return undefined;
       try {
-        const out = d.onDelivery({ phase, recordId: item.recordId, target: item.target, text, ...(phase === 'result' ? { result } : {}) });
+        const meta = isObj(item.inboundMeta) ? item.inboundMeta : {};
+        const out = d.onDelivery({ phase, recordId: item.recordId, target: item.target, text, ...(phase === 'result' ? { result } : {}), inboundKey: meta.inboundKey ?? null, inboundKeys: Array.isArray(meta.inboundKeys) ? meta.inboundKeys.slice() : [], sourceIds: Array.isArray(meta.sourceIds) ? meta.sourceIds.slice() : [], channel: meta.channel ?? null, accountId: meta.accountId ?? null });
         if (out && typeof out.catch === 'function') out.catch(() => {});
-      } catch { /* 投递账失败不影响发送 */ }
+        return out && typeof out === 'object' ? out : undefined;
+      } catch { return undefined; /* 投递账失败不影响旧路径发送 */ }
     };
-    notifyDelivery('attempt');
     let sent = null;
+    let f1Mode = false;
+    let resultInfo = undefined;
     try {
+      const gate = notifyDelivery('attempt');
+      // P4-F2：F1 投递账接管后，未知/失败一律不回到旧 retry 队列，也不安排退避重试。
+      f1Mode = !!(gate && gate.f1 === true);
+      // P4-F1：领取层拒绝（缺键/重复/异文/停止/登记或锁失败）→ 零调用、不重排、不发结果。旧回调返回 undefined 时照旧发送。
+      // 放在 try 内：任何拒绝都经 finally 清理 sending，后续新入站/新意图仍能正常发送。
+      if (gate && gate.send === false) {
+        retryAttempts.delete(sid);
+        clearTimer(`retry:${sid}`);
+        return { ok: false, why: typeof gate.why === 'string' && gate.why !== '' ? gate.why : 'delivery-gated', recordId: item.recordId, target: item.target, text, requeued: false, dropped: true, ...(f1Mode ? { f1: true, retryable: false } : {}) };
+      }
       let why = null;
-      if (!isFn(d.send)) { why = 'no-transport'; notifyDelivery('result', null); }
+      if (!isFn(d.send)) { why = 'no-transport'; resultInfo = notifyDelivery('result', null); }
       else {
         try { sent = await d.send({ audience: item.target, text }); } catch { sent = null; }
-        notifyDelivery('result', sent);
+        resultInfo = notifyDelivery('result', sent);
         const ok = sent != null && (sent.status === 'sent' || (sent.ok === true && sent.status === undefined));
         if (!ok) why = sent?.why ?? sent?.status ?? 'send-failed';
+        // 桥已受理但结果没写进账本：留 unknown，且同样不得旧 retry。
+        // F1 接管后，结果回调没有确认已落账（异常/缺 claim）也按结果写失败留 unknown，不回落旧重试。
+        else if (f1Mode && !(resultInfo && resultInfo.f1 === true && resultInfo.recorded === true)) why = 'result-write-failed';
       }
       if (why === null) {
         pushRecent(sid, { who: 'her', name: '你', text });
         retryAttempts.delete(sid);
         clearTimer(`retry:${sid}`);
         return { ok: true, recordId: item.recordId, target: item.target, text, sent };
+      }
+      // P4-F2：F1 接管后未知/明确失败都只由账本状态表达；撤出旧 retry 与启动补发（不再退回 pending）。
+      if (f1Mode) {
+        retryAttempts.delete(sid);
+        clearTimer(`retry:${sid}`);
+        return { ok: false, why, recordId: item.recordId, target: item.target, text, sent, requeued: false, dropped: true, retryable: false, outcome: resultInfo && typeof resultInfo.outcome === 'string' ? resultInfo.outcome : 'delivery_unknown' };
       }
       // 气泡拆条后中途失败：前面的气泡已经发出去，不能退回队首整条重发，否则会重复刷屏。
       if (sent && sent.partial === true) {
@@ -425,19 +471,22 @@ export function createQqWaker(deps = {}) {
           if (merged.ok) {
             last.records = nextRecords;
             last.recordIds = [...prevIds, record.id];
+            last.inboundMeta = inboundMetaOf(nextRecords);
             last.text = merged.text;
             last.recapText = typeof merged.safeText === 'string' ? merged.safeText : last.recapText;
             last.lastAt = now;
             last.readyAt = now + mergeMs;
+            setUrgent(sid);
             scheduleFlush(sid, mergeMs);
             if (prune(sid).length > 0 || sending.has(sid)) return { ok: false, why: 'busy', queued: true, coalescing: true };
             return { ok: true, sessionId: sid, target: last.target, recordId: last.recordId, queued: true, coalescing: true };
           }
         }
       }
-      const item = { target, recordId: record.id, recordIds: [record.id], at: now, lastAt: now, text: built.text, recapText, records: [record], mergeKey, readyAt: mergeOn && pureText ? now + mergeMs : 0, speaker: speakerOf(record), images: images.slice(), imageCount, imageIssue };
+      const item = { target, recordId: record.id, recordIds: [record.id], at: now, lastAt: now, text: built.text, recapText, records: [record], inboundMeta: inboundMetaOf([record]), mergeKey, readyAt: mergeOn && pureText ? now + mergeMs : 0, speaker: speakerOf(record), images: images.slice(), imageCount, imageIssue };
       const waiting = pruneQueued(sid).length > 0;
       enqueueBusy(sid, item);
+      setUrgent(sid);
       if (mergeOn && item.readyAt > 0) {
         scheduleFlush(sid, mergeMs);
         if (waiting || prune(sid).length > 0) return { ok: false, why: 'busy', queued: true, coalescing: true };
@@ -456,7 +505,7 @@ export function createQqWaker(deps = {}) {
       if (old !== sid) { queued.delete(old); clearTimer(`flush:${old}`); }
     }
     const list = [...new Map(merged.sort((a, b) => a.at - b.at).map((item) => [item.recordId, item])).values()].slice(-20);
-    if (list.length > 0) queued.set(sid, list);
+    if (list.length > 0) { queued.set(sid, list); setUrgent(sid); }
     return list;
   }
   async function drainQueued() {
@@ -486,36 +535,51 @@ export function createQqWaker(deps = {}) {
       if (!isObj(agent) || !isFn(agent.followup)) { scheduleFlush(sid); return { ok: false, why: 'no-agent', queued: true }; }
       if (prune(sid).length > 0 || sending.has(sid) || agent.status !== 'idle') { scheduleFlush(sid); return { ok: false, why: 'busy', queued: true }; }
       if (!isFn(d.createUserMessage)) { scheduleFlush(sid); return { ok: false, why: 'host-unavailable', queued: true }; }
-      const item = q[0], rpcId = randomUUID();
-      const recap = typeof item.recapText === 'string' ? item.recapText : '';
-      if (recap !== '') pushRecent(sid, { who: 'them', name: typeof item.speaker === 'string' && item.speaker !== '' ? item.speaker : '对方', text: recap });
-      let message = null;
-      const content = [{ type: 'text', text: item.text }];
-      if (Array.isArray(item.images)) for (const blk of item.images) if (isObj(blk)) content.push(blk);
-      try { message = d.createUserMessage({ content, source: { kind: WAKE_SOURCE_KIND, rpcId } }); } catch { /* 坏消息工厂 */ }
-      if (!message) { scheduleFlush(sid); return { ok: false, why: 'create-message', queued: true }; }
-      const flight = { target: item.target, recordId: item.recordId, at: nowOf(), texts: [], rpcId, messageId: message.id, confirmed: !requireInput };
-      // 先占位，宿主可能在 followup 内同步发 user/message。
-      pending.set(sid, [flight]);
-      q.shift();
-      if (q.length === 0) queued.delete(sid);
-      persist();
-      const rejected = () => {
-        if (pending.get(sid)?.[0] !== flight) return;
-        pending.delete(sid);
-        persist();
-        // G05：followup 被拒/抛错时把这条输入退回 queued 队首，别丢；随后再试。
-        if (!disposed && activeSid() === sid) {
-          const cur = queued.get(sid) || [];
-          if (!cur.some((x) => x.recordId === item.recordId)) queued.set(sid, [item, ...cur].slice(0, 20));
-          scheduleFlush(sid);
-        }
-      };
+      // P4-E：同一房间短临界区仲裁 QQ drain 与 wake.followup；拿不到锁就保持排队，不强杀在跑回合。
+      const lockOwner = {};
+      const lock = acquireRoomTurn(sid, lockOwner);
+      if (!lock.ok) { scheduleFlush(sid); return { ok: false, why: 'room-busy', queued: true }; }
       try {
-        const started = agent.followup(message);
-        if (started && typeof started.catch === 'function') started.catch(rejected);
-      } catch { rejected(); return { ok: false, why: 'followup' }; }
-      return { ok: true, sessionId: sid, target: item.target, recordId: item.recordId, queued: true };
+        // 锁内再复验一次：空闲、没有新 pending 占位、队列头仍在（不被别的执行者拿走）。
+        const qNow = pruneQueued(sid);
+        let idleNow = 'idle';
+        try { idleNow = agent.status; } catch { idleNow = 'busy'; }
+        if (qNow.length === 0) return { ok: false, why: 'empty-queue' };
+        if (idleNow !== 'idle' || prune(sid).length > 0 || sending.has(sid)) { scheduleFlush(sid); return { ok: false, why: 'busy', queued: true }; }
+        const item = qNow[0], rpcId = randomUUID();
+        const recap = typeof item.recapText === 'string' ? item.recapText : '';
+        if (recap !== '') pushRecent(sid, { who: 'them', name: typeof item.speaker === 'string' && item.speaker !== '' ? item.speaker : '对方', text: recap });
+        let message = null;
+        const content = [{ type: 'text', text: item.text }];
+        if (Array.isArray(item.images)) for (const blk of item.images) if (isObj(blk)) content.push(blk);
+        try { message = d.createUserMessage({ content, source: { kind: WAKE_SOURCE_KIND, rpcId } }); } catch { /* 坏消息工厂 */ }
+        if (!message) { scheduleFlush(sid); return { ok: false, why: 'create-message', queued: true }; }
+        const flight = { target: item.target, recordId: item.recordId, recordIds: item.recordIds, inboundMeta: item.inboundMeta, at: nowOf(), texts: [], rpcId, messageId: message.id, confirmed: !requireInput };
+        // 先占位，宿主可能在 followup 内同步发 user/message。
+        pending.set(sid, [flight]);
+        qNow.shift();
+        if (qNow.length === 0) { queued.delete(sid); clearUrgent(sid); }
+        persist();
+        const rejected = () => {
+          if (pending.get(sid)?.[0] !== flight) return;
+          pending.delete(sid);
+          persist();
+          // G05：followup 被拒/抛错时把这条输入退回 queued 队首，别丢；随后再试。
+          if (!disposed && activeSid() === sid) {
+            const cur = queued.get(sid) || [];
+            if (!cur.some((x) => x.recordId === item.recordId)) queued.set(sid, [item, ...cur].slice(0, 20));
+            setUrgent(sid);
+            scheduleFlush(sid);
+          }
+        };
+        try {
+          const started = agent.followup(message);
+          if (started && typeof started.catch === 'function') started.catch(rejected);
+        } catch { rejected(); return { ok: false, why: 'followup' }; }
+        return { ok: true, sessionId: sid, target: item.target, recordId: item.recordId, queued: true };
+      } finally {
+        releaseRoomTurn(sid, lockOwner);
+      }
     } catch { return { ok: false, why: 'flush-failed' }; }
   }
 
@@ -619,6 +683,17 @@ export function createQqWaker(deps = {}) {
     } catch { return null; }
   }
   /** 清理全部内存状态并落盘清空（测试/重置用）。dispose 只停定时器，保留持久 pending 供重启后对回。 */
+  /** P4-F1：当前等回复的入站业务身份（工具回复与自动回复共享同一 reply 键）；无 pending → null。 */
+  function currentInbound(sessionId, event) {
+    try {
+      if (typeof sessionId !== 'string' || sessionId === '') return null;
+      const q = prune(sessionId);
+      if (activeSid() !== sessionId || q.length === 0) return null;
+      if (!(event === undefined ? q[0].confirmed && (!requireInput || q[0].turn === openTurns.get(sessionId)?.turn) : matches(q[0], event))) return null;
+      const meta = isObj(q[0].inboundMeta) ? q[0].inboundMeta : {};
+      return { recordId: q[0].recordId, target: q[0].target, inboundKey: meta.inboundKey ?? null, inboundKeys: Array.isArray(meta.inboundKeys) ? meta.inboundKeys.slice() : [], sourceIds: Array.isArray(meta.sourceIds) ? meta.sourceIds.slice() : [], channel: meta.channel ?? null, accountId: meta.accountId ?? null };
+    } catch { return null; }
+  }
   function clear() {
     clearAllTimers();
     pending.clear();
@@ -628,10 +703,11 @@ export function createQqWaker(deps = {}) {
     retryAttempts.clear();
     lastEnd.clear();
     openTurns.clear();
+    for (const sid of [...myUrgentKeys]) clearUrgent(sid);
     persist();
   }
-  function dispose() { disposed = true; clearAllTimers(); }
+  function dispose() { disposed = true; clearAllTimers(); for (const sid of [...myUrgentKeys]) clearUrgent(sid); }
   // 重启读回的 pending 若已收集了本轮可见回复，安排一次兜底发送（宿主不再发 turn/end 也能发回）。
   for (const [sid, q] of pending.entries()) if (q.some((item) => item.texts.length > 0) && setT) scheduleBatch(sid);
-  return { wakeFromInbound, onTurnStart, onUserMessage, onAssistantMessage, onTurnEnd, flush: drainQueued, pendingCount, queueCount, currentTarget, clear, dispose };
+  return { wakeFromInbound, onTurnStart, onUserMessage, onAssistantMessage, onTurnEnd, flush: drainQueued, pendingCount, queueCount, currentTarget, currentInbound, clear, dispose };
 }

@@ -74,10 +74,11 @@ test('印象完整链路：按昵称写入并归到 person_id、think 不进对�
 
   const revised = await h.call('perch_remember', { text: '熟了以后发现其实很细心', kind: 'revise', verdict: 'refined', refs: [made.eventId] });
   assert.equal(revised.ok, true, JSON.stringify(revised));
-  assert.equal(impressions(readEvents(h.file)).items.find((x) => x.id === made.eventId).status, 'revised');
-  assert.equal(def.text(HER), '', '改口后旧印象不再列进当前印象；没有新印象时这一节为空');
+  // P3 现行性：refined 改口保留现行、用修订正文；旧原话仍在账本里可作历史回查。
+  assert.equal(impressions(readEvents(h.file)).items.find((x) => x.id === made.eventId).status, 'stated');
+  assert.ok(def.text(HER).includes('熟了以后发现其实很细心') && !def.text(HER).includes('果子说话很直接'), '改口后当前印象显示修订正文');
   const history = await h.call('perch_recall', { kind: 'impression' });
-  assert.ok(history.items[0].text.includes('已改口'), '回忆里仍能看到旧印象并标明已改口');
+  assert.ok(history.items[0].text.includes('熟了以后发现其实很细心'), '回忆列出修订后的现行印象');
 
   const next = await h.call('perch_remember', { text: '熟了以后发现其实很细心', kind: 'impression', about: 'qq:1001', refs: ['ev-seed'] });
   assert.equal(next.ok, true, JSON.stringify(next));

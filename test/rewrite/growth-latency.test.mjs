@@ -13,8 +13,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { presentL2RestPrompt } from '../../plugin/index.js';
-import { clearGrowthIndexCache, growthIndexCacheStats } from '../../src/growthindex.js';
+import { clearGrowthIndexCache, growthIndexCacheStats, createGrowthIndex, presentRelevantGrowthIndexed } from '../../src/growthindex.js';
+import { presentRelevantGrowth } from '../../src/growthloop.js';
+import { integrationStateThemes, integrationThemes, integrationCandidates, renderIntegration, integrationSettingsOf } from '../../src/integration.js';
 import { l2OutputCacheStats, resetL2OutputCacheStats } from '../../src/l2outputcache.js';
+import { createReadTracker, installReadSpy } from '../../tools/bench-ledger-latency.mjs';
 
 // 观测整本读：readEvents 走 fs.readFileSync；tail 判鲜/新增字节走 readSync（不计入）。
 let fullFileReads = 0;
@@ -179,4 +182,277 @@ test('T-105 性能预算：12k warm / 追加 1 条 / 合成 50k 规模（全 pas
   assert.ok(append50.growth <= 100, `合成 ${N50} 条追加 1 条后 growth ${append50.growth.toFixed(1)}ms ≤ 100ms`);
 
   console.log(`[T-105 latency test] 12k: warm total=${warmTotal.toFixed(1)}ms growth=${warmGrowth.toFixed(1)}ms; append total=${appendPass.total.toFixed(1)}ms growth=${appendPass.growth.toFixed(1)}ms; 50k: warm total=${warm50Total.toFixed(1)}ms growth=${warm50Growth.toFixed(2)}ms (total ${fullRatio.toFixed(2)}× / growth ${growthRatio.toFixed(2)}×); append total=${append50.total.toFixed(1)}ms (${append50Ratio.toFixed(2)}×) growth=${append50.growth.toFixed(1)}ms`);
+});
+
+// T-134：基准读 spy 必须按目标 ledgerFile 路径分类——账本锁/回收守卫 owner 的 readFileSync 不得误报成账本全文读，
+// 目标账本自身的 readFileSync 必须计入整本读。
+test('T-134 bench 读 spy：lock / lock.reap 另计不误报，目标账本全文读会报', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'perch-t134-spy-'));
+  try {
+    const ledger = join(dir, 'events.jsonl');
+    writeFileSync(ledger, '{"seq":1,"id":"e1"}\n', 'utf8');
+    const lock = `${ledger}.lock`;
+    const guardDir = `${ledger}.lock.reap`;
+    const owner = join(guardDir, 'owner');
+    fs.mkdirSync(guardDir, { recursive: true });
+    writeFileSync(lock, '{"pid":1,"ts":1,"token":"t"}', 'utf8');
+    writeFileSync(owner, '{"pid":1,"ts":1,"token":"t"}', 'utf8');
+    writeFileSync(join(guardDir, 'stale-x'), 'stale', 'utf8');
+    const other = join(dir, 'other.jsonl');
+    writeFileSync(other, '{"seq":1}\n', 'utf8');
+
+    const tracker = createReadTracker([ledger]);
+    let ledgerFullReads = 0;
+    const uninstall = installReadSpy(tracker, fs, (cls) => { if (cls === 'ledger') ledgerFullReads += 1; });
+    try {
+      fs.readFileSync(lock, 'utf8');
+      fs.readFileSync(owner, 'utf8');
+      fs.readFileSync(join(guardDir, 'stale-x'), 'utf8');
+      assert.equal(ledgerFullReads, 0, '读 lock / lock.reap 不得计成账本全文读');
+      assert.equal(tracker.counters.lockReads, 1, '主锁读单独计数');
+      assert.equal(tracker.counters.lockReapReads, 2, 'lock.reap 内 owner 等读取单独计数');
+      assert.equal(tracker.counters.ledgerReads, 0, '锁读取不增加账本读计数');
+      assert.equal(tracker.classify(lock), 'lock');
+      assert.equal(tracker.classify(owner), 'lockReap');
+      assert.equal(tracker.classify(other), 'other');
+
+      fs.readFileSync(ledger, 'utf8');
+      assert.equal(ledgerFullReads, 1, '读目标账本本身必须计成整本读');
+      assert.equal(tracker.counters.ledgerReads, 1, '账本读计数增长');
+      assert.equal(tracker.counters.lockReads, 1, '账本正文读不计入锁读');
+
+      fs.readFileSync(other, 'utf8');
+      assert.equal(ledgerFullReads, 1, '非目标账本文件不计入账本全文读');
+      assert.equal(tracker.counters.otherReads, 1, '其它文件读取单独计数');
+    } finally { uninstall(); }
+  } finally { try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ } }
+});
+
+// T-134：growth-relevant 的增量派生（owner 最近发言 tail 5 / 要紧旧话候选与更正表）与数组全量路径逐字一致；
+// 追加命中/不命中、记忆提问、superseded 指回、重建后的冷索引都必须同结果。
+test('T-134 growth-relevant 增量：追加/更正/记忆提问热冷与数组路径逐字一致', () => {
+  const T = Date.parse('2026-12-26T04:41:00.000Z');
+  const base = (seq, over = {}) => {
+    const ts = over.ts ?? new Date(T - (900 - seq) * 60000).toISOString();
+    return {
+      seq, id: `r-${seq}`, turn_id: 't134', type: 'utterance', ts, recorded_at: ts, body: `事件 ${seq}`,
+      body_hash: `sha256:${'a'.repeat(60)}${String(seq).padStart(4, '0')}`, refs: [], tags: [],
+      fidelity: 'original', source: { kind: 'her', person_id: null }, audience: { kind: 'public', id: null },
+      inferred: false, taint: null, taint_refs: [], evidence_refs: [], counterevidence_refs: [],
+      prev_hash: null, self_hash: `sha256:${String(seq).padStart(64, '0')}`,
+      ...over,
+    };
+  };
+  const events = [
+    base(1, { body: '我答应过你，不会反悔，会一直在。' }),
+    base(2, { body: '今天路边风很大，树叶都落了。' }),
+    base(3, { body: '我叫云雀，名字要记住。' }),
+    base(4, { body: '你还记得以前的事吗？', source: { kind: 'owner', person_id: null } }),
+  ];
+  const ix = createGrowthIndex(events.slice());
+  const full = (nowMs) => presentRelevantGrowth(events.slice(), { nowMs });
+  const indexed = (nowMs) => presentRelevantGrowthIndexed(ix, { nowMs });
+  const check = (label, nowMs = T) => {
+    assert.equal(indexed(nowMs), full(nowMs), `${label}：索引路径与数组路径逐字一致`);
+  };
+  for (const nowMs of [T, T + 3 * 86400000, T + 10 * 86400000]) check('冷建', nowMs);
+
+  let nextSeq = events.length;
+  const append = (over) => {
+    nextSeq += 1;
+    const ev = base(nextSeq, over);
+    events.push(ev);
+    ix.absorb(ev);
+    return ev;
+  };
+  const judgment = append({ type: 'judgment', body: '先问自己愿不愿意，再答应别人。', tags: ['stance:adopt'], source: { kind: 'her', person_id: null } });
+  check('追加普通判断');
+  append({ body: '还记得那次约定吗？', source: { kind: 'owner', person_id: null } });
+  check('追加主人记忆提问');
+  const coreNew = append({ body: '我答应你，以后不反悔，记住这个约定。' });
+  check('追加命中要紧旧话的原话');
+  append({ type: 'judgment', tags: ['superseded'], refs: [coreNew.id, events[0].id], body: '后来更正', source: { kind: 'system', person_id: null }, audience: { kind: 'owner', id: null } });
+  check('追加 superseded 更正指回');
+  // 去掉最近一条更正后重建冷索引（等价于重启/缓存丢失后按当前事件冷建）。
+  const rebuilt = createGrowthIndex(events.slice());
+  for (const nowMs of [T, T + 3 * 86400000]) {
+    assert.equal(presentRelevantGrowthIndexed(rebuilt, { nowMs }), full(nowMs), '重建冷索引与数组路径一致');
+  }
+  assert.ok(judgment.id !== coreNew.id);
+});
+
+// T-134 part-2：超大主题簇（>20 条现行判断 → splitOversizedThemeItems）的增量词图缓存必须与原始全量拆分逐字段一致；
+// 覆盖：冷建、加入已有词团、df 20→21 退出可连边集合、df 1→2 不成边、推翻触发重建、缓存丢失后重建。
+test('T-134 超大主题簇增量拆分：与 integrationThemes 全量路径逐字段一致（含 df20→21 边删除与重建）', () => {
+  const T0 = Date.parse('2026-12-26T04:41:00.000Z');
+  let seq = 0;
+  const mk = (body, over = {}) => {
+    seq += 1;
+    const ts = new Date(T0 - (500 - seq) * 60000).toISOString();
+    return {
+      seq, id: `os-${seq}`, turn_id: 't134-os', type: 'judgment', ts, recorded_at: ts, body,
+      body_hash: `sha256:${'b'.repeat(60)}${String(seq).padStart(4, '0')}`, refs: [], tags: ['stance:adopt'],
+      fidelity: 'original', source: { kind: 'her', person_id: null }, audience: { kind: 'public', id: null },
+      inferred: false, taint: null, taint_refs: [], evidence_refs: [], counterevidence_refs: [],
+      prev_hash: null, self_hash: `sha256:${String(seq).padStart(64, 'c')}`, ...over,
+    };
+  };
+  const events = [];
+  // 26 条都含「喜欢」（themeTokensOf 连接成一个超大簇）；0..19 共享 alpha/beta/gamma（df=20 → 边）；20..25 共享 delta/epsilon/zeta（df=6）。
+  for (let i = 0; i < 26; i += 1) {
+    const shared = i < 20 ? 'alpha beta gamma' : 'delta epsilon zeta';
+    events.push(mk(`我喜欢 ${shared} 第${i}条`));
+  }
+  events[20].body = `${events[20].body} omega`;
+  const ix = createGrowthIndex(events.slice());
+  const assertEqual = (label) => {
+    const stThemes = integrationStateThemes(ix);
+    const fullThemes = integrationThemes(ix.events, { effs: ix.effList });
+    assert.deepEqual(stThemes, fullThemes, `${label}：增量拆分与全量拆分逐字段一致`);
+    const stCands = integrationCandidates(ix.events, { effs: ix.effList, themes: stThemes });
+    const fullCands = integrationCandidates(ix.events, { effs: ix.effList, themes: fullThemes });
+    assert.deepEqual(stCands, fullCands, `${label}：候选 key/refs/block/maxSeq 逐字段一致`);
+    const s = integrationSettingsOf(undefined);
+    assert.deepEqual(renderIntegration(stCands, undefined, { maxChars: s.maxChars, maxItems: s.maxItems }), renderIntegration(fullCands, undefined, { maxChars: s.maxChars, maxItems: s.maxItems }), `${label}：预算渲染文本/接收项一致`);
+  };
+  const bigComp = () => [...ix.intState.comps.values()].sort((a, b) => b.members.length - a.members.length)[0];
+  assertEqual('冷建（26 条超大簇）');
+  const coldComp = bigComp();
+  assert.ok(coldComp.members.length > 20 && coldComp._splitCache, '冷建后存在超大簇词图缓存');
+  const cache0 = coldComp._splitCache;
+  assert.equal(cache0.count, 26);
+  const coldThemes = integrationStateThemes(ix);
+  assert.equal(coldThemes.length, 2, '冷建拆出 alpha(20) 与 delta(6) 两个子主题');
+
+  // 追加一条同时含 alpha/beta/gamma：df 20→21，alpha 组退出可连边集合（须删除旧边/计数）；新条自己不成团。
+  const addAlpha = mk('我喜欢 alpha beta gamma 新来的');
+  events.push(addAlpha); ix.absorb(addAlpha);
+  assertEqual('追加 df20→21 项');
+  assert.ok(bigComp()._splitCache === cache0 && cache0.count === 27, '单条追加走增量词图缓存（未全量重建）');
+  assert.equal(integrationStateThemes(ix).length, 1, 'alpha 组团消失，只剩 delta 团');
+
+  // 追加一条含 delta/epsilon/zeta：加入 delta 团（df 6→7）。
+  const addDelta = mk('我喜欢 delta epsilon zeta 也加入');
+  events.push(addDelta); ix.absorb(addDelta);
+  assertEqual('追加加入已有词团');
+  assert.ok(bigComp()._splitCache === cache0 && cache0.count === 28, '单条追加仍走增量缓存');
+  const deltaTheme = integrationStateThemes(ix).find((t) => t.label === 'delta');
+  assert.ok(deltaTheme && deltaTheme.judgments.length === 7, 'delta 团原有 6 条，加入 1 条后为 7 条');
+
+  // df 1→2 的词不成边（omega 原只出现 1 次）。
+  const addOmega = mk('我喜欢 delta epsilon zeta omega 新词');
+  events.push(addOmega); ix.absorb(addOmega);
+  assertEqual('追加 df1→2 词');
+  assert.ok(bigComp()._splitCache === cache0 && cache0.count === 29, 'df1→2 仍走增量缓存');
+
+  // 推翻 delta 团一条（改正文/token 变化）→ needsRebuild，缓存按当前事件重建；之后仍与全量一致。
+  const refute = mk('我不再喜欢 delta 这场讨论了 theta', { type: 'revise', tags: ['refuted'], refs: [events[20].id] });
+  events.push(refute); ix.absorb(refute);
+  assertEqual('推翻一条触发重建后');
+
+  // 缓存丢失/重启：按当前事件冷建新索引应与全量一致。
+  const rebuilt = createGrowthIndex(events.slice());
+  assert.deepEqual(integrationStateThemes(rebuilt), integrationThemes(rebuilt.events, { effs: rebuilt.effList }), '重建冷索引与全量一致');
+});
+
+// T-134 round-2 回归 1：仅追加让全局 df 从 20→21 时，未改成员的子分量 key（成员集合）不变，但标签必须与全量一致
+// （alpha 退出可作标签词 → 标签换成 bravo）。
+test('T-134 超大主题簇标签失效：df20→21 且成员未变时标签与全量一致（alpha→bravo）', () => {
+  const T0 = Date.parse('2026-12-26T04:41:00.000Z');
+  let seq = 0;
+  const mk = (body, over = {}) => {
+    seq += 1;
+    const ts = new Date(T0 - (500 - seq) * 60000).toISOString();
+    return {
+      seq, id: `lb-${seq}`, turn_id: 't134-label', type: 'judgment', ts, recorded_at: ts, body,
+      body_hash: `sha256:${'e'.repeat(60)}${String(seq).padStart(4, '0')}`, refs: [], tags: ['stance:adopt'],
+      fidelity: 'original', source: { kind: 'her', person_id: null }, audience: { kind: 'public', id: null },
+      inferred: false, taint: null, taint_refs: [], evidence_refs: [], counterevidence_refs: [],
+      prev_hash: null, self_hash: `sha256:${String(seq).padStart(64, 'f')}`, ...over,
+    };
+  };
+  const events = [];
+  // 5 条共享 alpha/bravo/charlie/delta（4 词 ≥3 → 连边）；15 条只共享 alpha；1 条只共享「喜欢」→ 共 21 条大簇，df(alpha)=20。
+  for (let i = 0; i < 5; i += 1) events.push(mk('喜欢 alpha bravo charlie delta'));
+  const groupIds = events.map((e) => e.id);
+  for (let i = 0; i < 15; i += 1) events.push(mk(`喜欢 alpha u${i}`));
+  events.push(mk('喜欢 onlyone'));
+  const ix = createGrowthIndex(events.slice());
+  const assertEqual = (label) => {
+    const stThemes = integrationStateThemes(ix);
+    const fullThemes = integrationThemes(ix.events, { effs: ix.effList });
+    assert.deepEqual(stThemes, fullThemes, `${label}：themes 与全量一致`);
+    const stCands = integrationCandidates(ix.events, { effs: ix.effList, themes: stThemes });
+    const fullCands = integrationCandidates(ix.events, { effs: ix.effList, themes: fullThemes });
+    assert.deepEqual(stCands, fullCands, `${label}：candidates 与全量一致`);
+    const s = integrationSettingsOf(undefined);
+    assert.deepEqual(renderIntegration(stCands, undefined, { maxChars: s.maxChars, maxItems: s.maxItems }), renderIntegration(fullCands, undefined, { maxChars: s.maxChars, maxItems: s.maxItems }), `${label}：render 与全量一致`);
+  };
+  assertEqual('冷建');
+  const before = integrationStateThemes(ix);
+  const tabAlpha = before.find((t) => t.judgments.some((j) => j.id === groupIds[0]));
+  assert.ok(tabAlpha && tabAlpha.label === 'alpha', '初始标签为 alpha');
+  const beforeIds = tabAlpha.judgments.map((j) => j.id).join(',');
+  // 仅追加一条：df(alpha) 20→21，既有 5 条成员的连边仍在（bravo/charlie/delta 仍 ≥3），成员 key 不变，但标签必须换 bravo。
+  const add = mk('喜欢 alpha xyz');
+  ix.absorb(add);
+  assertEqual('df20→21 仅重标');
+  const after = integrationStateThemes(ix);
+  const tabAfter = after.find((t) => t.judgments.some((j) => j.id === groupIds[0]));
+  assert.ok(tabAfter, '原成员子分量仍在');
+  assert.equal(tabAfter.judgments.map((j) => j.id).join(','), beforeIds, '成员 key 未变');
+  assert.equal(tabAfter.label, 'bravo', 'alpha 退出可标签词后标签应为 bravo');
+});
+
+// T-134 round-2 回归 2：gate 关闭期间先 refine 改既有大簇成员（同 token 集、正文版本变化），再追加到另一子分量；
+// 拆分缓存必须检测成员正文版本变化并重建对应主题，不得复用旧 body。
+test('T-134 超大主题簇正文失效：gate 关闭期 refine 后追加另一子分量，主题 body 与全量一致', () => {
+  const T0 = Date.parse('2026-12-26T04:41:00.000Z');
+  let seq = 0;
+  const mk = (body, over = {}) => {
+    seq += 1;
+    const ts = new Date(T0 - (500 - seq) * 60000).toISOString();
+    return {
+      seq, id: `sb-${seq}`, turn_id: 't134-stale', type: 'judgment', ts, recorded_at: ts, body,
+      body_hash: `sha256:${'9'.repeat(60)}${String(seq).padStart(4, '0')}`, refs: [], tags: ['stance:adopt'],
+      fidelity: 'original', source: { kind: 'her', person_id: null }, audience: { kind: 'public', id: null },
+      inferred: false, taint: null, taint_refs: [], evidence_refs: [], counterevidence_refs: [],
+      prev_hash: null, self_hash: `sha256:${String(seq).padStart(64, '8')}`, ...over,
+    };
+  };
+  const events = [];
+  for (let i = 0; i < 5; i += 1) events.push(mk('like alpha bravo charlie delta'));
+  const groupA = events.slice();
+  for (let i = 0; i < 5; i += 1) events.push(mk('like echo foxtrot golf hotel'));
+  for (let i = 0; i < 12; i += 1) events.push(mk(`like u${i}`));
+  const ix = createGrowthIndex(events.slice());
+  const assertEqual = (label) => {
+    const stThemes = integrationStateThemes(ix);
+    const fullThemes = integrationThemes(ix.events, { effs: ix.effList });
+    assert.deepEqual(stThemes, fullThemes, `${label}：themes 与全量一致`);
+    const stCands = integrationCandidates(ix.events, { effs: ix.effList, themes: stThemes });
+    const fullCands = integrationCandidates(ix.events, { effs: ix.effList, themes: fullThemes });
+    assert.deepEqual(stCands, fullCands, `${label}：candidates 与全量一致`);
+    const s = integrationSettingsOf(undefined);
+    assert.deepEqual(renderIntegration(stCands, undefined, { maxChars: s.maxChars, maxItems: s.maxItems }), renderIntegration(fullCands, undefined, { maxChars: s.maxChars, maxItems: s.maxItems }), `${label}：render 与全量一致`);
+  };
+  assertEqual('冷建（两个子分量）');
+  const oldBody = 'like alpha bravo charlie delta';
+  const newBody = 'like alpha bravo charlie delta!';
+  const before = integrationStateThemes(ix);
+  const tabA = before.find((t) => t.judgments.some((j) => j.id === groupA[0].id));
+  assert.ok(tabA && tabA.judgments.some((j) => j.text === oldBody), '初始主题含旧正文');
+  // 同 token 集 refine：正文只在末尾多一个 '!'（tokens/segWords 不变）→ 不会 needsRebuild，但 comp.fullDirty=true、_contentRev+1。
+  const refine = mk(newBody, { type: 'revise', tags: ['refined'], refs: [groupA[0].id] });
+  events.push(refine); ix.absorb(refine);
+  // 模拟 gate 关闭：此时不调用 integrationStateThemes；再追加到另一子分量（echo 团）。
+  const add = mk('like echo foxtrot golf hotel newone');
+  events.push(add); ix.absorb(add);
+  assertEqual('refine 后追加另一子分量');
+  const after = integrationStateThemes(ix);
+  const tabA2 = after.find((t) => t.judgments.some((j) => j.id === groupA[0].id));
+  assert.ok(tabA2, 'alpha 子分量仍在');
+  assert.equal(tabA2.judgments.some((j) => j.id === groupA[0].id && j.text === newBody), true, '主题使用 refine 后新正文');
+  assert.equal(tabA2.judgments.filter((j) => j.text === oldBody).length, 4, '只有被 refine 的那条换成新正文，其余 4 条仍是旧正文');
+  assert.equal(tabA2.judgments.some((j) => j.id === groupA[0].id && j.text === oldBody), false, '被 refine 成员不得残留 stale 旧正文');
 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { trajectoryFor, growthTrajectories } from '../../src/growth.js';
+import { trajectoryFor, growthTrajectories, effectiveJudgmentOf } from '../../src/growth.js';
 
 const TS = '2026-12-14T10:00:00+08:00';
 function ev(seq, id, type, over = {}) {
@@ -192,4 +192,43 @@ test('未来/循环引用（目标 seq 不小于连线事件）不计入成长�
   assert.deepEqual(t.outcomes, [{ id: 'o-ok', seq: 4 }]);
   assert.deepEqual(t.revisions, []);
   assert.equal(t.pending, false);
+});
+
+test('P3 现行性：A→refined B→confirmed 保留 B；旧式修订只进轨迹；refuted 不可用', () => {
+  const A = '原文 A：我喜欢咖啡';
+  const B = '修订 B：我更喜欢茶';
+  const base = [judgment(1, 'j1', { body: A })];
+  const refined = ev(2, 'r-refine', 'revise', { body: B, tags: ['refined'], refs: ['j1'] });
+  const confirmed = ev(3, 'r-confirm', 'revise', { body: '回头看仍成立', tags: ['confirmed'], refs: ['j1'] });
+  const legacy = ev(4, 'r-legacy', 'revision', { body: '旧式修订', refs: ['j1'] });
+  const legacyJr = ev(5, 'r-legacy-jr', 'judgment-revised', { body: '旧式复核', refs: ['j1'] });
+
+  const effConfirmed = effectiveJudgmentOf([...base, refined, confirmed], 'j1');
+  assert.equal(effConfirmed.verdict, 'confirmed');
+  assert.equal(effConfirmed.current, true);
+  assert.equal(effConfirmed.effectiveBody, B, 'confirmed 后现行正文仍是最近有效 refined 正文 B');
+  assert.equal(effConfirmed.event.body, A, '原判断正文保留可查');
+
+  const effLegacy = effectiveJudgmentOf([...base, refined, legacy, legacyJr], 'j1');
+  assert.equal(effLegacy.verdict, 'refined');
+  assert.equal(effLegacy.current, true);
+  assert.equal(effLegacy.effectiveBody, B, '旧式修订不拉回原文 A');
+
+  const tr = trajectoryFor([...base, refined, confirmed, legacy, legacyJr], 'j1');
+  assert.deepEqual(tr.revisions.map((r) => [r.id, r.verdict]), [
+    ['r-refine', 'refined'], ['r-confirm', 'confirmed'], ['r-legacy', null], ['r-legacy-jr', null],
+  ], '所有修订（含旧式）仍在轨迹里可查');
+
+  const onlyLegacy = effectiveJudgmentOf([...base, legacy], 'j1');
+  assert.equal(onlyLegacy.verdict, null);
+  assert.equal(onlyLegacy.current, true);
+  assert.equal(onlyLegacy.effectiveBody, A, '只有旧式修订时沿用原文 A');
+
+  const confirmedOnly = effectiveJudgmentOf([...base, confirmed], 'j1');
+  assert.equal(confirmedOnly.verdict, 'confirmed');
+  assert.equal(confirmedOnly.effectiveBody, A, '无 refined 时 confirmed 用原文 A');
+
+  const refuted = effectiveJudgmentOf([...base, ev(2, 'r-refute', 'revise', { body: '作废', tags: ['refuted'], refs: ['j1'] })], 'j1');
+  assert.equal(refuted.verdict, 'refuted');
+  assert.equal(refuted.current, false, 'refuted 当前不可用');
 });

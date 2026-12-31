@@ -68,7 +68,8 @@ export function selectWakeContext(input) {
         const ref = c.ref;
         if (!isNonEmptyString(ref)) continue;
         if (c.state === 'closed') continue;
-        if (!dedupeAllow({ ref, recentSelectedRefs: recent, newExperience, explicitContinue })) continue;
+        if (c.stale === true) continue;
+        if (!dedupeAllow({ ref, recentSelectedRefs: recent, newExperience, explicitContinue: explicitContinue || c.state === 'pending-reconfirm' || c.reopened === true })) continue;
         selected.push({ kind, ref });
       } catch { /* 坏项跳过 */ }
     }

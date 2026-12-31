@@ -63,6 +63,18 @@ export function messageDedupeKey(msg, opts = {}) {
   } catch { return null; }
 }
 /** notice 去重键 `channel|accountId|noticeType|sha256(stableJson(raw))`；不含/不依赖顶层 messageId。 */
+/** P4-F1：从入站事件 tags（channel:/account:/msg:）取共同业务键要用的原入站身份；缺任一稳定键 → null。 */
+export function inboundIdentityOf(record) {
+  try {
+    if (!isObj(record)) return null;
+    const tags = Array.isArray(rd(record, 'tags')) ? rd(record, 'tags').filter((t) => typeof t === 'string') : [];
+    const tagVal = (prefix) => { const t = tags.find((x) => x.startsWith(prefix)); return t ? t.slice(prefix.length) : null; };
+    const channel = tagVal('channel:'), accountId = tagVal('account:'), messageId = tagVal('msg:');
+    if (!nonEmpty(channel) || !nonEmpty(accountId) || !nonEmpty(messageId)) return null;
+    return { key: `${channel}|${accountId}|${messageId}`, channel, accountId, messageId, sourceId: typeof rd(record, 'id') === 'string' ? rd(record, 'id') : null };
+  } catch { return null; }
+}
+
 export function noticeDedupeKey(msg, opts = {}) {
   try {
     if (!isObj(msg)) return null;

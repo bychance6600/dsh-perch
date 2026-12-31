@@ -2,6 +2,8 @@
  * 第 3 层 · 自有工具 manifest（core-181）：11 个 perch_* 的静态 ToolDefinition 部分。
  * 名字只来自 toolsurface.PERCH_TOOLS（不另存名字数组）；parameters 只做说明，语义校验在执行器。
  * wire/7a：perch_remember 的 kind 增加 13 个 will 事件类型（直观别名+复审时间 review_after）；工具数仍 11。
+ * P4-A：perch_remember 增加四个受限感受 kind（只接受 text/kind/refs，可信她本人会话主动提交）；工具数仍 11。
+ * P5-E：perch_remember 增加四个受限关系修复 kind（rupture-noted / repair-proposed / repair-followup / repair-stop）；工具数仍 11。
  */
 import { PERCH_TOOLS } from './toolsurface.js';
 
@@ -12,7 +14,7 @@ const INT = { type: 'integer' };
 const ENUM = (...v) => ({ type: 'string', enum: v });
 
 const SPEC = {
-  perch_remember: ['主人教你的道理、定下的规矩、跟你约好的事，或者你自己想明白、认同的重要判断，当场用这个写下来，别只回一句记住了就过去；光在对话里说一声，账本里不留痕迹。记下此刻的想法：判断（可带 stance/refs/contradicts）、自述（必须带非空 refs）、改口（必须带非空 refs）、拒绝或重逢；对某人的印象（kind=impression 带 about（填你看到的称呼或人物 id）和非空 refs，改印象用 kind=revise 指回旧印象）；承诺/问题（kind=promise/question）及了结（promise-fulfilled/promise-dropped/question-answered/question-dropped，带 refs）；和某人的关系线索（kind=relation 带 about（称呼或人物 id）与 scope/permit/survived 至少一项）；里程碑（kind=milestone）；回应主人给的名字/爱称（kind=name-accept/name-reject/name-change，refs 指回主人命名或叫法那条）；也记下自己的意愿、兴趣或计划（review_after 仅 plan-proposed）。对人有了新印象（kind=impression）、关系里有新变化（kind=relation），或心里冒出想做的事、兴趣和打算，也主动记下来别等被问。答应过的做完了、问过的问题想明白了，用 promise-fulfilled / question-answered / question-dropped 指回原条目收尾，别让旧事一直挂着。成长闭环：照着某个判断做了什么用 kind=action-observed（refs 指那条 judgment 的 id），后来结果或反馈用 kind=outcome-observed（refs 指判断或它的 action-observed）。judgment 可带 evidence_refs（支持这条判断的账本事件 id）和 counterevidence_refs（反证的账本事件 id），也可写 uncertainty 记下有多不确定。要改一条判断用 kind=revise 并给 verdict——confirmed 表示回头看过仍成立、refined 表示修正说法、refuted 表示推翻它——refs 指回被改的那条 judgment（旧的 revision / judgment-revised 仍可读，新写用 revise + verdict）。判断只能由你本人这样落账，系统不会替你写判断、也不会替你下 confirmed / refined / refuted 的结论。', {
+  perch_remember: ['主人教你的道理、定下的规矩、跟你约好的事，或者你自己想明白、认同的重要判断，当场用这个写下来，别只回一句记住了就过去；光在对话里说一声，账本里不留痕迹。记下此刻的想法：判断（可带 stance/refs/contradicts）、自述（必须带非空 refs）、改口（必须带非空 refs）、拒绝或重逢；对某人的印象（kind=impression 带 about（填你看到的称呼或人物 id）和非空 refs，改印象用 kind=revise 指回旧印象）；承诺/问题（kind=promise/question）及了结（promise-fulfilled/promise-dropped/question-answered/question-dropped，带 refs）；和某人的关系线索（kind=relation 带 about（称呼或人物 id）与 scope/permit/survived 至少一项）；里程碑（kind=milestone）；回应主人给的名字/爱称（kind=name-accept/name-reject/name-change，refs 指回主人命名或叫法那条）；也记下自己的意愿、兴趣或计划（review_after 仅 plan-proposed）。对人有了新印象（kind=impression）、关系里有新变化（kind=relation），或心里冒出想做的事、兴趣和打算，也主动记下来别等被问。答应过的做完了、问过的问题想明白了，用 promise-fulfilled / question-answered / question-dropped 指回原条目收尾，别让旧事一直挂着。成长闭环：照着某个判断做了什么用 kind=action-observed（refs 指那条 judgment 的 id），后来结果或反馈用 kind=outcome-observed（refs 指判断或它的 action-observed）。judgment 可带 evidence_refs（支持这条判断的账本事件 id）和 counterevidence_refs（反证的账本事件 id），也可写 uncertainty 记下有多不确定。要改一条判断用 kind=revise 并给 verdict——confirmed 表示回头看过仍成立、refined 表示修正说法、refuted 表示推翻它——refs 指回被改的那条 judgment；要改它的适用范围可以在 revise 里带 scope（非空字符串，只对 judgment 目标有效；新的范围从这条修订起生效，不写 scope 的修订沿用最近有效范围，旧范围仍可回查）；改口时这次的新依据/新反证也可以填进 evidence_refs / counterevidence_refs，它们记在修订自身、不会覆盖原判断的依据（旧的 revision / judgment-revised 仍可读，新写用 revise + verdict）。判断只能由你本人这样落账，系统不会替你写判断、也不会替你下 confirmed / refined / refuted 的结论。也记下你自己的感受（只用你自己的话，别把主人说的“你很难过”当成你的感受）：kind=affect-report 记当下原句，refs 指到当轮可见经历或你自己的表达；kind=affect-revisited 是后来的感受、kind=affect-revised 是重新理解当时（不抹原句），refs 恰好指回一个更早的 affect-report，可另附可见经历；kind=regulation-action 只记你已经做过的调节（“打算散步”不算做过），refs 关联相关 affect-report。这四种 kind 只接受 text/kind/refs，只有你本人所在的会话能写，来源/受众/时间由宿主记录。关系出现裂痕或你想修复时，也记下关系修复（这四种同样只接受 text/kind/refs，只有你本人在 owner 私域会话能写）：kind=rupture-noted 记一次破裂，refs 引用已发生的可见原话；kind=repair-proposed 记你想修复，refs 指回那条破裂和你自己已经实际说过的修复原话；主人后来的原话没有 refs 时，你可以显式关联：kind=repair-followup 表示跟进、kind=repair-stop 表示停止，refs 严格按 [破裂id, 你的修复提案id, 主人原话id]，不改主人原话、不替主人表态或签收，记下停止后不再写跟进；对方已经明确拒绝或停下时别把它当关心机会。', {
     text: STR, kind: ENUM(
       'judgment', 'self', 'revise', 'refusal', 'reunion',
       'impression', 'promise', 'question', 'relation', 'milestone',
@@ -22,6 +24,8 @@ const SPEC = {
       'interest-noted', 'interest-revisited', 'interest-paused', 'interest-ended',
       'plan-proposed', 'plan-step-observed', 'plan-revised', 'plan-abandoned',
       'action-observed', 'outcome-observed', 'revision', 'judgment-revised',
+      'affect-report', 'affect-revisited', 'affect-revised', 'regulation-action',
+      'rupture-noted', 'repair-proposed', 'repair-followup', 'repair-stop',
     ), refs: ARR, unsure: BOOL,
     verdict: ENUM('refuted', 'refined', 'confirmed'), stance: ENUM('hold', 'adopt', 'doubt', 'reject', 'withdraw'),
     scope: STR, about: STR, permit: STR, survived: STR, contradicts: BOOL,

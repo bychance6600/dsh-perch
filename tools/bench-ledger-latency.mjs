@@ -97,17 +97,62 @@ function measureAffect(cfg) {
   return round(performance.now() - t0);
 }
 
-function readSnapshot() {
-  return { read: readEventsCacheStats(), growth: growthIndexCacheStats(), fullFileReads };
+/** T-134：按目标 ledgerFile 路径分类 fs.readFileSync，只有真正读目标账本才算整本读取；
+ *  `${ledger}.lock`（主锁）与 `${ledger}.lock.reap/owner`（回收守卫 owner）单独计数，不计入账本全文读取。 */
+export function classifyReadPath(file, ledgerFiles) {
+  let p;
+  try { p = path.resolve(String(file)); } catch { return 'other'; }
+  if (ledgerFiles.has(p)) return 'ledger';
+  for (const lf of ledgerFiles) {
+    if (p === `${lf}.lock`) return 'lock';
+    if (p.startsWith(`${lf}.lock.reap`)) return 'lockReap';
+  }
+  return 'other';
 }
 
-// 读账本观测：readEvents 走 fs.readFileSync（整本读）；tail 走 readSync（只读尾）。用 spy 数整本读次数。
+export function createReadTracker(initial = []) {
+  const ledgers = new Set([...initial].map((f) => path.resolve(String(f))));
+  const counters = { ledgerReads: 0, lockReads: 0, lockReapReads: 0, otherReads: 0 };
+  return {
+    ledgers, counters,
+    track(file) { if (file !== null && file !== undefined && file !== '') ledgers.add(path.resolve(String(file))); },
+    classify(file) { return classifyReadPath(file, ledgers); },
+    note(file) {
+      const cls = classifyReadPath(file, ledgers);
+      if (cls === 'ledger') counters.ledgerReads += 1;
+      else if (cls === 'lock') counters.lockReads += 1;
+      else if (cls === 'lockReap') counters.lockReapReads += 1;
+      else counters.otherReads += 1;
+      return cls;
+    },
+  };
+}
+
+/** 安装读 spy；返回卸载函数（恢复原 fs.readFileSync）。测试可复用它验证分类。 */
+export function installReadSpy(tracker, fsImpl = fs, onRead = null) {
+  const orig = fsImpl.readFileSync;
+  fsImpl.readFileSync = function spyReadFileSync(...args) {
+    const cls = tracker.note(args[0]);
+    if (typeof onRead === 'function') onRead(cls);
+    return orig.apply(fsImpl, args);
+  };
+  return () => { fsImpl.readFileSync = orig; };
+}
+
+const readTracker = createReadTracker();
+// 读账本观测：readEvents 走 fs.readFileSync（整本读）；tail 走 readSync（只读尾）。fullFileReads 只计目标账本全文读。
 let fullFileReads = 0;
-const origReadFileSync = fs.readFileSync;
-fs.readFileSync = function spyReadFileSync(...args) { fullFileReads += 1; return origReadFileSync.apply(fs, args); };
+
+function readSnapshot() {
+  return {
+    read: readEventsCacheStats(), growth: growthIndexCacheStats(), fullFileReads,
+    lockReads: readTracker.counters.lockReads, lockReapReads: readTracker.counters.lockReapReads,
+    otherReads: readTracker.counters.otherReads,
+  };
+}
 
 /** 同结构复制扩展：事件类型/判断比例/时间跨度不变；id/refs 按副本加后缀；保持真实账本的时间先后块序。 */
-function buildSynthetic(baseEvents, target, { aged = false } = {}) {
+export function buildSynthetic(baseEvents, target, { aged = false } = {}) {
   const copies = Math.max(1, Math.ceil(target / baseEvents.length));
   const baseIds = new Set(baseEvents.map((e) => e && e.id).filter((x) => typeof x === 'string'));
   const out = [];
@@ -143,7 +188,7 @@ function buildSynthetic(baseEvents, target, { aged = false } = {}) {
   return out;
 }
 
-function writeLedger(file, events) {
+export function writeLedger(file, events) {
   writeFileSync(file, events.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf8');
 }
 
@@ -186,6 +231,9 @@ function measureOpenAppend(cfg, file, nowMs, tag) {
     pass,
     integration: pass.per.integration || 0,
     fullFileReads: end.fullFileReads - start.fullFileReads,
+    lockReads: end.lockReads - start.lockReads,
+    lockReapReads: end.lockReapReads - start.lockReapReads,
+    otherReads: end.otherReads - start.otherReads,
     growthFullReads: end.growth.fullReads - start.growth.fullReads,
     growthAppendReads: end.growth.appendReads - start.growth.appendReads,
   };
@@ -195,6 +243,7 @@ function measureOpenAppend(cfg, file, nowMs, tag) {
 function measureOpenGate(tmpDir, srcFile, nowMs, label, warmRuns) {
   const file = path.join(tmpDir, `open-${label}.jsonl`);
   copyFileSync(srcFile, file);
+  readTracker.track(file);
   const cfg = { ledgerFile: file, timeZone: 'Asia/Shanghai' };
   clearAffectEventsCache(file); clearGrowthIndexCache(file);
   const cold = makePass(cfg, true)();
@@ -209,11 +258,15 @@ function measureOpenGate(tmpDir, srcFile, nowMs, label, warmRuns) {
     cold,
     warmMedian: { total: medianOf(warm, (p) => p.total), integration: medianOf(warm, (p) => p.per.integration || 0) },
     warmFullFileReads: warmEnd.fullFileReads - warmStart.fullFileReads,
+    warmLockReads: warmEnd.lockReads - warmStart.lockReads,
+    warmLockReapReads: warmEnd.lockReapReads - warmStart.lockReapReads,
     appendRounds: appends,
     appendMedian: {
       total: medianOf(appends, (p) => p.pass.total),
       integration: medianOf(appends, (p) => p.integration),
       fullFileReads: medianOf(appends, (p) => p.fullFileReads),
+      lockReads: medianOf(appends, (p) => p.lockReads),
+      lockReapReads: medianOf(appends, (p) => p.lockReapReads),
       growthFullReads: medianOf(appends, (p) => p.growthFullReads),
       growthAppendReads: medianOf(appends, (p) => p.growthAppendReads),
     },
@@ -221,6 +274,8 @@ function measureOpenGate(tmpDir, srcFile, nowMs, label, warmRuns) {
       total: Math.max(...appends.map((p) => p.pass.total)),
       integration: Math.max(...appends.map((p) => p.integration)),
       fullFileReads: Math.max(...appends.map((p) => p.fullFileReads)),
+      lockReads: Math.max(...appends.map((p) => p.lockReads)),
+      lockReapReads: Math.max(...appends.map((p) => p.lockReapReads)),
     },
   };
 }
@@ -230,6 +285,7 @@ function measureOpenGate(tmpDir, srcFile, nowMs, label, warmRuns) {
 function measureTurnGate(tmpDir, srcFile, nowMs, label) {
   const file = path.join(tmpDir, `turn-${label}.jsonl`);
   copyFileSync(srcFile, file);
+  readTracker.track(file);
   const last = currentEpochEvents(readEvents(file)).slice(-1)[0];
   const offerTs = new Date(nowMs - 86400000).toISOString();
   const offer = {
@@ -253,10 +309,13 @@ function measureTurnGate(tmpDir, srcFile, nowMs, label) {
     return {
       warm,
       gateClosed,
+      appendRounds: appends,
       appendMedian: {
         total: median(appends.map((p) => p.pass.total)),
         integration: median(appends.map((p) => p.integration)),
         fullFileReads: median(appends.map((p) => p.fullFileReads)),
+        lockReads: median(appends.map((p) => p.lockReads)),
+        lockReapReads: median(appends.map((p) => p.lockReapReads)),
         growthFullReads: median(appends.map((p) => p.growthFullReads)),
         growthAppendReads: median(appends.map((p) => p.growthAppendReads)),
       },
@@ -264,6 +323,8 @@ function measureTurnGate(tmpDir, srcFile, nowMs, label) {
         total: Math.max(...appends.map((p) => p.pass.total)),
         integration: Math.max(...appends.map((p) => p.integration)),
         fullFileReads: Math.max(...appends.map((p) => p.fullFileReads)),
+        lockReads: Math.max(...appends.map((p) => p.lockReads)),
+        lockReapReads: Math.max(...appends.map((p) => p.lockReapReads)),
       },
     };
   } finally { Date.now = prevNow; }
@@ -272,6 +333,8 @@ function measureTurnGate(tmpDir, srcFile, nowMs, label) {
 async function run() {
   const args = parseArgs(process.argv.slice(2));
   READONLY_MODE = args.readonly === true;
+  const uninstallReadSpy = installReadSpy(readTracker, fs, (cls) => { if (cls === 'ledger') fullFileReads += 1; });
+  readTracker.track(args.ledger);
   const realNow = Date.now;
   Date.now = () => args.now;
   const tmpDir = mkdtempSync(path.join(tmpdir(), 't105-bench-'));
@@ -288,6 +351,7 @@ async function run() {
     // ---------- 12k 真实副本口径（复制到临时目录；追加只写临时副本） ----------
     const workFile = path.join(tmpDir, 'real-copy.jsonl');
     copyFileSync(args.ledger, workFile);
+    readTracker.track(workFile);
     const cfg = { ledgerFile: workFile, timeZone: 'Asia/Shanghai' };
     clearAffectEventsCache(workFile); clearGrowthIndexCache(workFile);
     const beforeAny = readSnapshot();
@@ -313,6 +377,9 @@ async function run() {
     result.real.warmMedian = { total: warmTotal, growth: warmGrowth };
     result.real.warmStats = {
       fullFileReads: warmEnd.fullFileReads - warmStart.fullFileReads,
+      lockReads: warmEnd.lockReads - warmStart.lockReads,
+      lockReapReads: warmEnd.lockReapReads - warmStart.lockReapReads,
+      otherReads: warmEnd.otherReads - warmStart.otherReads,
       readEventsHits: warmEnd.read.hits - warmStart.read.hits,
       readEventsMisses: warmEnd.read.misses - warmStart.read.misses,
       growthFullReads: warmEnd.growth.fullReads - warmStart.growth.fullReads,
@@ -362,6 +429,9 @@ async function run() {
     result.real.append = {
       pass: appendPass,
       fullFileReads: appendEnd.fullFileReads - appendStart.fullFileReads,
+      lockReads: appendEnd.lockReads - appendStart.lockReads,
+      lockReapReads: appendEnd.lockReapReads - appendStart.lockReapReads,
+      otherReads: appendEnd.otherReads - appendStart.otherReads,
       growthFullReads: appendEnd.growth.fullReads - appendStart.growth.fullReads,
       growthAppendReads: appendEnd.growth.appendReads - appendStart.growth.appendReads,
       growthBytesAppended: appendEnd.growth.bytesAppended - appendStart.growth.bytesAppended,
@@ -409,6 +479,7 @@ async function run() {
       const synthEvents = buildSynthetic(baseEvents, args.synthetic, { aged: args.aged });
       const synthFile = path.join(tmpDir, `synth-${args.aged ? 'aged-' : ''}${synthEvents.length}.jsonl`);
       writeLedger(synthFile, synthEvents);
+      readTracker.track(synthFile);
       clearAffectEventsCache(synthFile); clearGrowthIndexCache(synthFile);
       const scfg = { ledgerFile: synthFile, timeZone: 'Asia/Shanghai' };
       const scold = makePass(scfg)();
@@ -421,11 +492,15 @@ async function run() {
       const ratioTotal = swTotal / warmTotal;
       const ratioGrowth = swGrowth / (warmGrowth || 1e-9);
       const synthWarmFullFileReads = swEnd.fullFileReads - swStart.fullFileReads;
+      const synthWarmLockReads = swEnd.lockReads - swStart.lockReads;
+      const synthWarmLockReapReads = swEnd.lockReapReads - swStart.lockReapReads;
       result.synthetic = {
         target: args.synthetic, events: synthEvents.length, aged: args.aged, bytes: statSync(synthFile).size,
         cold: scold, warm: sw,
         warmMedian: { total: swTotal, growth: swGrowth },
         warmFullFileReads: synthWarmFullFileReads,
+        warmLockReads: synthWarmLockReads,
+        warmLockReapReads: synthWarmLockReapReads,
         ratio: { total: ratioTotal, growth: ratioGrowth },
       };
       if (synthWarmFullFileReads !== 0) fail(`合成 ${synthEvents.length} 条 warm pass 整本读账本 ${synthWarmFullFileReads} 次`);
@@ -467,12 +542,16 @@ async function run() {
       const sapp = makePass(scfg)();
       const saEnd = readSnapshot();
       const sappFullFileReads = saEnd.fullFileReads - saStart.fullFileReads;
+      const sappLockReads = saEnd.lockReads - saStart.lockReads;
+      const sappLockReapReads = saEnd.lockReapReads - saStart.lockReapReads;
       const sappGrowthFullReads = saEnd.growth.fullReads - saStart.growth.fullReads;
       const sappGrowthAppendReads = saEnd.growth.appendReads - saStart.growth.appendReads;
       const appendRatioTotal = sapp.total / (appendPass.total || 1e-9);
       result.synthetic.append = {
         pass: sapp,
         fullFileReads: sappFullFileReads,
+        lockReads: sappLockReads,
+        lockReapReads: sappLockReapReads,
         growthFullReads: sappGrowthFullReads,
         growthAppendReads: sappGrowthAppendReads,
         ratioTotal: appendRatioTotal,
@@ -481,13 +560,15 @@ async function run() {
       if (sappGrowthFullReads !== 0) fail(`合成 ${synthEvents.length} 条追加 1 条后成长索引整本重建：fullReads +${sappGrowthFullReads}`);
       if (sappGrowthAppendReads < 1) fail(`合成 ${synthEvents.length} 条追加 1 条后成长索引未走新增字节增量吸收`);
       if (sapp.total > result.budgets.synthAppendTotalMs) fail(`合成 ${synthEvents.length} 条追加 1 条后首次 pass ${sapp.total}ms > ${result.budgets.synthAppendTotalMs}ms`);
-      if (!args.aged && sapp.total > 100 && appendRatioTotal > result.budgets.synthAppendRatio) fail(`合成 ${synthEvents.length} 条追加 1 条后首次 pass ${sapp.total}ms 相对 1× 追加 ${appendPass.total}ms = ${appendRatioTotal.toFixed(2)}× > ${result.budgets.synthAppendRatio}×`);
+      // T-134：append-first 倍率不再用绝对耗时下限跳过（AC1 要求任何规模下 61,850/12k ≤1.5×，阈值仍为 1.5×）。
+      if (!args.aged && appendRatioTotal > result.budgets.synthAppendRatio) fail(`合成 ${synthEvents.length} 条追加 1 条后首次 pass ${sapp.total}ms 相对 1× 追加 ${appendPass.total}ms = ${appendRatioTotal.toFixed(2)}× > ${result.budgets.synthAppendRatio}×`);
       if (sapp.growth > result.budgets.appendGrowthMs) fail(`合成 ${synthEvents.length} 条追加 1 条后 growth ${sapp.growth}ms > ${result.budgets.appendGrowthMs}ms`);
       result.notes.push(`追加 1× = 12k 追加后首次 pass ${appendPass.total}ms；合成 ${synthEvents.length} 条追加后首次 pass ${sapp.total}ms（${appendRatioTotal.toFixed(2)}×）。`);
 
       // 门打开路径合成 5× 规模（assemble 不写 offer）：warm 命中缓存；追加后走增量主题/失效，不得随规模线性变慢。
       const synthOpenSrc = path.join(tmpDir, `synth-open-src-${synthEvents.length}.jsonl`);
       writeLedger(synthOpenSrc, synthEvents);
+      readTracker.track(synthOpenSrc);
       const synthOpen = measureOpenGate(tmpDir, synthOpenSrc, args.now, 'synth', args.warmRuns);
       result.syntheticOpen = synthOpen;
       const soWarmRatio = synthOpen.warmMedian.total / (realOpen.warmMedian.total || 1e-9);
@@ -496,6 +577,7 @@ async function run() {
       synthOpen.warmRatio = soWarmRatio;
       synthOpen.appendRatio = soAppendRatio;
       synthOpen.appendIntegrationRatio = soIntAppendRatio;
+      if (!args.aged && soAppendRatio > result.budgets.openSynthAppendRatio) fail(`门开合成 ${synthEvents.length} 条追加后首次 pass ${synthOpen.appendMedian.total}ms 相对 1× 追加 ${realOpen.appendMedian.total}ms = ${soAppendRatio.toFixed(2)}× > ${result.budgets.openSynthAppendRatio}×`);
       if (synthOpen.cold.total > 5000) fail(`门开合成 ${synthEvents.length} 条冷 pass ${synthOpen.cold.total}ms > 5000ms`);
       if (synthOpen.warmFullFileReads !== 0) fail(`门开合成 ${synthEvents.length} 条 warm 整本读账本 ${synthOpen.warmFullFileReads} 次`);
       if (synthOpen.warmMedian.total > result.budgets.openSynthTotalMs) fail(`门开合成 ${synthEvents.length} 条 warm 全 pass ${synthOpen.warmMedian.total}ms > ${result.budgets.openSynthTotalMs}ms`);
@@ -523,7 +605,7 @@ async function run() {
       if (synthTurn.appendMedian.growthAppendReads < 1) fail(`turn 模式合成 ${synthEvents.length} 条追加后成长索引未走新增字节增量吸收`);
       if (synthTurn.appendWorst.total > result.budgets.openSynthAppendTotalMs) fail(`turn 模式合成 ${synthEvents.length} 条追加后首次 pass ${synthTurn.appendWorst.total}ms > ${result.budgets.openSynthAppendTotalMs}ms`);
       if (synthTurn.appendWorst.integration > result.budgets.openAppendIntegrationMs) fail(`turn 模式合成 ${synthEvents.length} 条追加后 integration ${synthTurn.appendWorst.integration}ms > ${result.budgets.openAppendIntegrationMs}ms`);
-      if (!args.aged && synthTurn.appendMedian.total > 15 && stTotalRatio > result.budgets.openSynthAppendRatio) fail(`turn 模式合成 ${synthEvents.length} 条追加后首次 pass ${synthTurn.appendMedian.total}ms 相对 1× 追加 ${realTurn.appendMedian.total}ms = ${stTotalRatio.toFixed(2)}× > ${result.budgets.openSynthAppendRatio}×`);
+      if (!args.aged && stTotalRatio > result.budgets.openSynthAppendRatio) fail(`turn 模式合成 ${synthEvents.length} 条追加后首次 pass ${synthTurn.appendMedian.total}ms 相对 1× 追加 ${realTurn.appendMedian.total}ms = ${stTotalRatio.toFixed(2)}× > ${result.budgets.openSynthAppendRatio}×`);
       const stIntBudget = Math.max(result.budgets.openSynthAppendRatio * realTurn.appendMedian.integration, result.budgets.integrationRatioFloorMs);
       if (!args.aged && synthTurn.appendMedian.integration > 5 && synthTurn.appendMedian.integration > stIntBudget) fail(`turn 模式合成 ${synthEvents.length} 条追加后 integration ${synthTurn.appendMedian.integration}ms > max(1.5×1×=${(result.budgets.openSynthAppendRatio * realTurn.appendMedian.integration).toFixed(2)}ms, ${result.budgets.integrationRatioFloorMs}ms)=${stIntBudget.toFixed(2)}ms`);
       result.notes.push(`turn 模式门判（旧 offer 在前一天、追加 her 判断后轮次未到）：12k 追加后 total=${realTurn.appendMedian.total}ms（最差 ${realTurn.appendWorst.total}ms）/integration=${realTurn.appendMedian.integration}ms（最差 ${realTurn.appendWorst.integration}ms）；合成 ${synthEvents.length} 条 total=${synthTurn.appendMedian.total}ms（最差 ${synthTurn.appendWorst.total}ms，${stTotalRatio.toFixed(2)}×）/integration=${synthTurn.appendMedian.integration}ms（最差 ${synthTurn.appendWorst.integration}ms，${stIntRatio.toFixed(2)}×）。`);
@@ -533,10 +615,11 @@ async function run() {
     fail(`bench 运行异常：${err && err.stack ? err.stack : err}`);
   } finally {
     Date.now = realNow;
-    fs.readFileSync = origReadFileSync;
+    uninstallReadSpy();
     try { rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 
+  result.readClassification = { ...readTracker.counters };
   result.pass = result.failures.length === 0;
   if (args.json) { try { writeFileSync(args.json, JSON.stringify(result, null, 2), 'utf8'); } catch { /* ignore */ } }
   // 人类可读摘要
@@ -544,9 +627,10 @@ async function run() {
   console.log(`[T-105/T-106 bench] ledger=${args.ledger} bytes=${result.ledgerBytes} fixedNow=${result.fixedNow} sections=${result.sections.length}`);
   console.log(`  cold pass: total=${r.cold.total}ms growth=${r.cold.growth}ms integration=${r.cold.per.integration || 0}ms (readEvents misses=${r.coldReads.readEventsMisses}, growth fullReads=${r.coldReads.growthFullReads})`);
   console.log(`  warm pass (median of ${r.warm.length}): total=${r.warmMedian.total}ms growth=${r.warmMedian.growth}ms integration=${r.warm.at(-1)?.per?.integration ?? 0}ms  [budget total<=${result.budgets.warmTotalMs}, growth<=${result.budgets.warmGrowthMs}, integration<=${result.budgets.integrationMs}]`);
-  console.log(`  warm reads: fullFileReads=${r.warmStats.fullFileReads}, readEvents misses=${r.warmStats.readEventsMisses}, growth fullReads=${r.warmStats.growthFullReads}, tailChecks=${r.warmStats.growthTailChecks}`);
+  console.log(`  warm reads: fullFileReads=${r.warmStats.fullFileReads}, lockReads=${r.warmStats.lockReads}, lockReapReads=${r.warmStats.lockReapReads}, readEvents misses=${r.warmStats.readEventsMisses}, growth fullReads=${r.warmStats.growthFullReads}, tailChecks=${r.warmStats.growthTailChecks}`);
   if (r.affect) console.log(`  affect: cold=${r.affect.coldMs}ms warm=${r.affect.warmMs}ms (warm fullFileReads=${r.affect.warmFullFileReads}) append=${r.affect.appendMs}ms (append fullFileReads=${r.affect.appendFullFileReads})`);
-  if (r.append) console.log(`  append1 first pass: total=${r.append.pass.total}ms growth=${r.append.pass.growth}ms integration=${r.append.pass.per.integration || 0}ms  fullFileReads=${r.append.fullFileReads}, growth fullReads=${r.append.growthFullReads}, appendReads=${r.append.growthAppendReads}, bytesAppended=${r.append.growthBytesAppended}`);
+  if (r.append) console.log(`  append1 first pass: total=${r.append.pass.total}ms growth=${r.append.pass.growth}ms integration=${r.append.pass.per.integration || 0}ms  fullFileReads=${r.append.fullFileReads}, lockReads=${r.append.lockReads}, lockReapReads=${r.append.lockReapReads}, growth fullReads=${r.append.growthFullReads}, appendReads=${r.append.growthAppendReads}, bytesAppended=${r.append.growthBytesAppended}`);
+  if (r.append) console.log(`  append1 per-section: ${JSON.stringify(r.append.pass.per)}`);
   if (result.realOpen) {
     const ro = result.realOpen;
     console.log(`  open-gate 12k (assemble, no offer write): cold total=${ro.cold.total}ms/integration=${ro.cold.per.integration || 0}ms; warm total=${ro.warmMedian.total}ms/integration=${ro.warmMedian.integration}ms; append first pass total=${ro.appendMedian.total}ms (worst ${ro.appendWorst.total}ms) / integration=${ro.appendMedian.integration}ms (worst ${ro.appendWorst.integration}ms)  [budget warm<=${result.budgets.openWarmTotalMs}, append total<=${result.budgets.openAppendTotalMs}, integration<=${result.budgets.openAppendIntegrationMs}]`);
@@ -557,8 +641,9 @@ async function run() {
   }
   if (result.synthetic) {
     console.log(`  synthetic ${result.synthetic.events} ev (${result.synthetic.bytes} B, aged=${result.synthetic.aged}): cold total=${result.synthetic.cold.total}ms growth=${result.synthetic.cold.growth}ms`);
-    console.log(`    warm pass: total=${result.synthetic.warmMedian.total}ms growth=${result.synthetic.warmMedian.growth}ms  fullFileReads=${result.synthetic.warmFullFileReads}  ratio total=${result.synthetic.ratio.total.toFixed(2)}x growth=${result.synthetic.ratio.growth.toFixed(2)}x  [budget total<=${result.budgets.synthTotalMs}, full ratio<=${result.budgets.synthTotalRatio}x, growth ratio<=${result.budgets.synthGrowthRatio}x]`);
-    if (result.synthetic.append) console.log(`    append1 first pass: total=${result.synthetic.append.pass.total}ms growth=${result.synthetic.append.pass.growth}ms integration=${result.synthetic.append.pass.per.integration || 0}ms  fullFileReads=${result.synthetic.append.fullFileReads}, growth fullReads=${result.synthetic.append.growthFullReads}, appendReads=${result.synthetic.append.growthAppendReads}  ratio vs 1x append=${result.synthetic.append.ratioTotal.toFixed(2)}x  [budget total<=${result.budgets.synthAppendTotalMs}, ratio<=${result.budgets.synthAppendRatio}x]`);
+    console.log(`    warm pass: total=${result.synthetic.warmMedian.total}ms growth=${result.synthetic.warmMedian.growth}ms  fullFileReads=${result.synthetic.warmFullFileReads}, lockReads=${result.synthetic.warmLockReads}, lockReapReads=${result.synthetic.warmLockReapReads}  ratio total=${result.synthetic.ratio.total.toFixed(2)}x growth=${result.synthetic.ratio.growth.toFixed(2)}x  [budget total<=${result.budgets.synthTotalMs}, full ratio<=${result.budgets.synthTotalRatio}x, growth ratio<=${result.budgets.synthGrowthRatio}x]`);
+    if (result.synthetic.append) console.log(`    append1 first pass: total=${result.synthetic.append.pass.total}ms growth=${result.synthetic.append.pass.growth}ms integration=${result.synthetic.append.pass.per.integration || 0}ms  fullFileReads=${result.synthetic.append.fullFileReads}, lockReads=${result.synthetic.append.lockReads}, lockReapReads=${result.synthetic.append.lockReapReads}, growth fullReads=${result.synthetic.append.growthFullReads}, appendReads=${result.synthetic.append.growthAppendReads}  ratio vs 1x append=${result.synthetic.append.ratioTotal.toFixed(2)}x  [budget total<=${result.budgets.synthAppendTotalMs}, ratio<=${result.budgets.synthAppendRatio}x]`);
+    if (result.synthetic.append) console.log(`    append1 per-section: ${JSON.stringify(result.synthetic.append.pass.per)}`);
     if (result.syntheticOpen) {
       const so = result.syntheticOpen;
       console.log(`    open-gate warm: total=${so.warmMedian.total}ms integration=${so.warmMedian.integration}ms  ratio=${so.warmRatio.toFixed(2)}x  [budget total<=${result.budgets.openSynthTotalMs}; 小基线(≤5ms)不判 ratio]`);
@@ -570,9 +655,10 @@ async function run() {
     }
   }
   for (const n of result.notes) console.log(`  note: ${n}`);
+  console.log(`  read classification (whole run): ledger=${result.readClassification.ledgerReads}, lock=${result.readClassification.lockReads}, lockReap=${result.readClassification.lockReapReads}, other=${result.readClassification.otherReads}`);
   if (result.pass) console.log('BENCH-PASS');
   else { console.log(`BENCH-FAIL (${result.failures.length})`); for (const f of result.failures) console.log(`  - ${f}`); }
   process.exit(result.pass ? 0 : 1);
 }
 
-run();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) run();

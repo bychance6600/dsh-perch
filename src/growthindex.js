@@ -24,24 +24,32 @@ import { openLedger } from './ledger.js';
 import { scopeOf } from './acl.js';
 import { effectiveScopes } from './authority.js';
 import { filterVisible } from './visibility.js';
+import { deletionClosure } from './affectpresent.js';
 import { envelopeOf } from './envelope.js';
-import { selfStatements } from './selfpage.js';
+import { selfStatements, boundaries } from './selfpage.js';
+import { impressions } from './impression.js';
 import { openItems } from './relation.js';
 import {
   effectiveJudgments as effectiveJudgmentsFull, effectiveJudgmentOf as effectiveJudgmentOfFull,
   latestReviewOf as latestReviewOfFull, lastTouchedAt as lastTouchedAtFull,
   inUnresolvedContradiction as inUnresolvedContradictionFull, trajectoryFor as trajectoryForFull,
   growthTrajectories as growthTrajectoriesFull, isFaded as isFadedFull, reviewSettingsOf, reviewSettingsOf as reviewSettingsOfOrig,
-  REVIEW_DEFAULTS,
+ REVIEW_DEFAULTS, effectiveBodyOf, hasEffectiveRefinedBody, revisionEvidenceOf,
+  scopeOfJudgment,
 } from './growth.js';
 import {
   findContradictions as findContradictionsFull, findMissedTeachings as findMissedTeachingsFull,
-  relevantGrowth as relevantGrowthFull, presentRelevantGrowth as presentRelevantGrowthFull, polarityTokens, memoryTokens, memoryQuestionOf, coreMemoriesOf,
+  relevantGrowth as relevantGrowthFull, presentRelevantGrowth as presentRelevantGrowthFull, polarityTokens, memoryTokens, memoryQuestionOf, coreMemoriesOf, coreMemoryLines,
+  coreMemoryRowOf, coreMemoryCorrectedUpdate, coreMemoriesFromRows,
+  isToolFailureReceipt,
 } from './growthloop.js';
 import {
   reviewCandidates as reviewCandidatesFull, scheduleReview as scheduleReviewFull, offerHistoryOf as offerHistoryOfFull,
   presentGrowthReview as presentGrowthReviewFull, renderReviewCard, localDayOf, isOfferEvent, isIntegrationOffer,
-  OFFER_TYPE, OFFER_TAG, OFFER_KEY_PREFIX, OFFER_CARD_PREFIX,
+  OFFER_TYPE, OFFER_TAG, OFFER_KEY_PREFIX, OFFER_CARD_PREFIX, outcomeReviewCandidateOf,
+  interestReviewCandidatesOf, changeReviewCandidatesOf,
+  createRepairReviewIndex, addRepairReviewEvent, repairReviewCandidatesOf,
+  reviewLiveEvents,
 } from './growthreview.js';
 import {
   integrationSettingsOf, integrationCandidates, integrationGate, scheduleIntegration, relationshipClusters, unsettledExperiencesIndexed,
@@ -49,7 +57,8 @@ import {
 } from './integration.js';
 import { presentGrowth as presentGrowthFull } from './l2wirepresent.js';
 import { indexedEnvelopeText } from './visibleview.js';
-import { STATUS_BY_TYPE as WILL_STATUS_BY_TYPE } from './will.js';
+import { STATUS_BY_TYPE as WILL_STATUS_BY_TYPE, isHerExpression, willState } from './will.js';
+import { evidenceTextOf, materialTextOf } from './evidenceorigin.js';
 
 export const GROWTH_INDEX_VERSION = 1;
 
@@ -130,6 +139,8 @@ function bumpTouched(ix, id, t) {
 function makeEff(ix, target) {
   const id = target.id;
   const best = ix.bestRev.get(id);
+  const originalScope = scopeOfJudgment(target);
+  const bestScope = ix.bestScope.get(id);
   const base = {
     id,
     seq: Number.isInteger(target.seq) ? target.seq : null,
@@ -140,13 +151,28 @@ function makeEff(ix, target) {
     counterevidence_refs: Array.isArray(target.counterevidence_refs) ? target.counterevidence_refs : [],
     event: target,
   };
-  if (best === undefined) return { ...base, verdict: null, current: true, effectiveBody: target.body };
+  if (best === undefined) {
+    return { ...base, effectiveScope: originalScope, effectiveScopeRevisionId: null, verdict: null, current: true, effectiveBody: target.body,
+      revisionId: null, revision_evidence_refs: [], revision_counterevidence_refs: [] };
+  }
   const verdict = best.verdict;
+  const refined = ix.bestRefined.get(id);
+  const rev = best.event;
+  // revision_* 字段 = 最近有效 refined（bestRefined，决定现行正文）的新依据在前 + 最近规范 revise（bestRev，决定 verdict）的新依据在后，
+  // 与 growth.js effectiveJudgmentOf 同口径；旧式修订不算规范修订。
+  const revEvidence = refined === undefined
+    ? { evidence_refs: [], counterevidence_refs: [] }
+    : revisionEvidenceOf(refined === undefined ? null : refined.event, rev);
   return {
     ...base,
+    effectiveScope: bestScope === undefined ? originalScope : bestScope.scope,
+    effectiveScopeRevisionId: bestScope === undefined ? null : bestScope.id,
     verdict,
     current: verdict !== 'refuted',
-    effectiveBody: verdict === 'refined' ? (typeof best.event.body === 'string' ? best.event.body : target.body) : target.body,
+    effectiveBody: effectiveBodyOf(target.body, refined === undefined ? null : refined.event),
+    revisionId: rev !== null && typeof rev.id === 'string' && rev.id !== '' ? rev.id : null,
+    revision_evidence_refs: revEvidence.evidence_refs,
+    revision_counterevidence_refs: revEvidence.counterevidence_refs,
   };
 }
 
@@ -156,7 +182,11 @@ function refreshEff(ix, id) {
   if (!target || !cur) return;
   const next = makeEff(ix, target);
   let changed = false;
-  for (const k of ['verdict', 'current', 'effectiveBody']) {
+  for (const k of ['verdict', 'current', 'effectiveBody', 'effectiveScope', 'effectiveScopeRevisionId']) {
+    if (cur[k] !== next[k]) { cur[k] = next[k]; changed = true; }
+  }
+  if (cur.revisionId !== next.revisionId) { cur.revisionId = next.revisionId; changed = true; }
+  for (const k of ['revision_evidence_refs', 'revision_counterevidence_refs']) {
     if (cur[k] !== next[k]) { cur[k] = next[k]; changed = true; }
   }
   if (changed) {
@@ -177,12 +207,27 @@ function ingest(ix, e, index) {
     const tags = Array.isArray(e.tags) ? e.tags : [];
     const srcKind = isObj(e.source) ? e.source.kind : undefined;
     if (Number.isInteger(e.seq) && e.seq > ix.lastSeqSeen) ix.lastSeqSeen = e.seq;
+    // T-134：growth-relevant 的增量派生（不再每次全量扫 events）：
+    //  - 记忆提问只看最近 5 条主人发言（owner utterance/see）→ 维护 tail 5，查询时用 memoryQuestionOf(tail)；
+    //  - 要紧旧话只需她的候选原话 + superseded/invalidated 更正表 → 只收候选，查询时按当前 nowMs 评分取前 4。
+    if ((type === 'utterance' || type === 'see') && srcKind === 'owner') {
+      ix.ownerTalkTail.push(e);
+      if (ix.ownerTalkTail.length > 5) ix.ownerTalkTail.shift();
+    }
+    coreMemoryCorrectedUpdate(ix.coreCorrectedAt, e);
+    const coreRow = coreMemoryRowOf(e);
+    if (coreRow !== null) ix.coreRows.push(coreRow);
     // C（integration）增量失效标记：只有关系性材料 / 未整合经历材料变化时才重算对应派生，其余追加复用缓存。
     // 失效条件与 impression.js/relation.js/personNames 的接受口径对齐（含旧式 her utterance/say 印象、任意来源 revise）。
     try {
       if (srcKind === 'her') {
         // 未整合经历：her judgment 可能 refs 指回拒绝/边界（「后来这样想」），所以 her judgment 也要失效。
-        if (type === 'refusal' || type === 'boundary-set' || type === 'judgment' || type === 'revise' || type === 'revision' || type === 'judgment-revised') ix.intUnsettledRev += 1;
+        // T-134：只有 refusal/boundary-set 或带字符串 refs 的改口/新判断才会改未整合经历列表；
+        // 无 refs 的追加判断（最常见）不再让 unsettledExperiencesIndexed 重扫全部拒绝。
+        const unsettledRefs = Array.isArray(e.refs) ? e.refs : [];
+        const isRefusalShape = type === 'refusal' || type === 'boundary-set';
+        const isReviserShape = type === 'judgment' || type === 'revise' || type === 'revision' || type === 'judgment-revised';
+        if (isRefusalShape || (isReviserShape && unsettledRefs.some((r) => typeof r === 'string'))) ix.intUnsettledRev += 1;
         const isRelationTag = tags.includes('counts') && tags.some((t) => typeof t === 'string' && (t.startsWith('scope:') || t.startsWith('permit:') || t.startsWith('survived:')));
         const isImpressionShape = tags.includes('impression') && (type === 'think' || type === 'utterance' || e.action === 'say');
         const hasPerson = (isObj(e.source) && typeof e.source.person_id === 'string' && e.source.person_id !== '')
@@ -198,8 +243,22 @@ function ingest(ix, e, index) {
           && (typeof e.source.nickname === 'string' || typeof e.source.card === 'string')) ix.intPersonsRev += 1;
       }
     } catch { /* 失效标记失败不影响索引 */ }
+    // P5-D：关系修复回看的轻量增量索引（只收互动/修复/停止/新迹象相关事件，不扫全本）。
+    try { addRepairReviewEvent(ix.repairIndex, e, index); } catch { ix.degraded = true; }
     // willState 只认「her 且 type 在 will 状态表内」的事件：单独成表，presentWill 在共享视图下只读这张小表（O(will) 非 O(N)）。
-    if (srcKind === 'her' && typeof type === 'string' && Object.prototype.hasOwnProperty.call(WILL_STATUS_BY_TYPE, type)) ix.willEvents.push(e);
+    if (srcKind === 'her' && typeof type === 'string' && Object.prototype.hasOwnProperty.call(WILL_STATUS_BY_TYPE, type)) { ix.willEvents.push(e); ix.willPos.set(e, index); }
+    // P5-C：她的可见表达按 refs 建倒排，供时间顺序上的「后来明确反馈」增量查找（不整本扫描）。
+    if (srcKind === 'her' && isHerExpression(e)) {
+      const feedbackRefs = Array.isArray(e.refs) ? e.refs : null;
+      if (feedbackRefs !== null) {
+        for (const r of feedbackRefs) {
+          if (typeof r !== 'string' || r === '') continue;
+          let list = ix.herRefEvents.get(r);
+          if (list === undefined) { list = []; ix.herRefEvents.set(r, list); }
+          list.push({ event: e, index });
+        }
+      }
+    }
     // 预解析时间（missed 等按时间窗过滤时不再逐条 Date.parse）；与 ix.events 同下标。
     ix.tsMs.push(msOf(e));
     ix.recMs.push(recordedMsOf(e));
@@ -323,17 +382,40 @@ function ingest(ix, e, index) {
       else rec = { verdict: null };
       const refsRaw = Array.isArray(e.refs) ? e.refs : [];
       if (rec !== null) {
-        // bestRev（effectiveJudgmentOf）：seq 非整数按 -Infinity；严格更大才替换（同 seq 先到者胜）。
+        // bestRev（effectiveJudgmentOf）：只认规范 revise（带 verdict）；seq 非整数按 -Infinity；严格更大才替换（同 seq 先到者胜）。
+        // bestRefined：最近一条带有效正文的 refined revise，单独决定 effectiveBody（confirmed 不回退正文）。
+        // 旧式 revision / judgment-revised 仍进 revResolve 与轨迹，但不改 bestRev / bestRefined。
         const seq = Number.isInteger(e.seq) ? e.seq : -Infinity;
+        const normative = rec.verdict !== null;
+        const usableRefined = normative && rec.verdict === 'refined' && hasEffectiveRefinedBody(e);
+        // P5-B：最近规范修订中的非空 scope 覆盖；无 scope 修订不动 bestScope（继承）。
+        const evScope = normative ? scopeOfJudgment(e) : '';
         const seen = new Set();
         for (const r of refsRaw) {
           if (typeof r !== 'string' || seen.has(r)) continue;
           seen.add(r);
+          if (!normative) continue;
+          let changed = false;
           const cur = ix.bestRev.get(r);
           if (cur === undefined || seq > cur.seq) {
             ix.bestRev.set(r, { event: e, verdict: rec.verdict, seq });
-            refreshEff(ix, r);
+            changed = true;
           }
+          if (usableRefined) {
+            const curRefined = ix.bestRefined.get(r);
+            if (curRefined === undefined || seq > curRefined.seq) {
+              ix.bestRefined.set(r, { event: e, seq });
+              changed = true;
+            }
+          }
+          if (evScope !== '') {
+            const curScope = ix.bestScope.get(r);
+            if (curScope === undefined || seq > curScope.seq) {
+              ix.bestScope.set(r, { scope: evScope, id: typeof e.id === 'string' && e.id !== '' ? e.id : null, seq });
+              changed = true;
+            }
+          }
+          if (changed) refreshEff(ix, r);
         }
         // resolved() / inUnresolvedContradiction 的修订解析器：只认她的事件（her.some），raw refs 含即算。
         if (srcKind === 'her') {
@@ -410,12 +492,19 @@ export function createGrowthIndex(events) {
   const ix = {
     version: GROWTH_INDEX_VERSION,
     events: [],
+    rawEvents: [],
+    deleted: new Set(),
+    repairStoppedRuptures: new Set(),
     degraded: false,
     trajFallback: false,
     byId: new Map(),
     bySeq: new Map(),
     corrections: new Map(),
     talks: [],
+    // T-134：growth-relevant 增量派生（owner 最近发言 tail 5 / 要紧旧话候选与更正表）。
+    ownerTalkTail: [],
+    coreRows: [],
+    coreCorrectedAt: new Map(),
     nonHerTimes: [],
     nonHerTimesDirty: false,
     offers: [],
@@ -425,6 +514,8 @@ export function createGrowthIndex(events) {
     judgmentFirst: new Map(),
     allJudgmentFirst: new Map(),
     bestRev: new Map(),
+    bestRefined: new Map(),
+    bestScope: new Map(),
     effMap: new Map(),
     effList: [],
     effOrd: new Map(),
@@ -442,6 +533,10 @@ export function createGrowthIndex(events) {
     contradictEvents: [],
     lastSeqSeen: -Infinity,
     willEvents: [],
+    willPos: new Map(),
+    herRefEvents: new Map(),
+    // P5-D：关系修复回看的轻量增量表（互动 9 类 / 她的 repair-proposed / 非 her 明确新迹象 / 停止信号）。
+    repairIndex: createRepairReviewIndex(),
     tsMs: [],
     recMs: [],
     // 追加日志（供「只重算受影响节」的输出缓存判断；有界，最多保留最近 APPEND_LOG_MAX 条）。
@@ -485,7 +580,13 @@ export function createGrowthIndex(events) {
     intUnsettledRev: 0,
     intState: createIntegrationState(),
   };
-  ix.events = Array.isArray(events) ? events.slice() : [];
+  // 与数组回看/调度同口径：删除闭包内的依赖事件与 deleted 标记不进入派生（真实入口已先裁剪，这里保证直接重建也一致）。
+  const raw = Array.isArray(events) ? events.slice() : [];
+  const filtered = reviewLiveEvents(raw);
+  ix.events = filtered.live;
+  ix.rawEvents = raw;
+  ix.deleted = filtered.deleted instanceof Set ? filtered.deleted : new Set();
+  ix.repairStoppedRuptures = filtered.repairStopped instanceof Set ? filtered.repairStopped : new Set();
   if (!Array.isArray(events)) ix.degraded = true;
   ix.events.forEach((e, i) => ingest(ix, e, i));
   if (ix.effListDirty) {
@@ -495,9 +596,49 @@ export function createGrowthIndex(events) {
   return attachIndexMethods(ix);
 }
 
+/** 追加事件是否可能改变删除闭包：只看新增事件本身与其直接引用/类型，不扫全本。 */
+function absorbChangesDeletion(ix, event) {
+  try {
+    if (!isPlainObject(event)) return true;
+    if (event.type === 'deleted') return true;
+    const gone = ix.deleted instanceof Set ? ix.deleted : null;
+    if (gone === null || gone.size === 0) return false;
+    const id = event.id;
+    if (typeof id === 'string' && id !== '' && gone.has(id)) return true;
+    for (const key of ['refs', 'evidence_refs', 'counterevidence_refs']) {
+      const refs = event[key];
+      if (!Array.isArray(refs)) continue;
+      for (const r of refs) if (typeof r === 'string' && gone.has(r)) return true;
+    }
+    return false;
+  } catch { return true; }
+}
+
 /** 给索引对象挂方法（分开写便于阅读）。 */
 function attachIndexMethods(ix) {
   ix.absorb = (event) => {
+    // 原始事件另存一份（含已删标记），删除闭包变化时按原始集合重建可见派生；正常追加仍走原有增量路径。
+    let rawEvents = ix.rawEvents;
+    if (!Array.isArray(rawEvents)) { rawEvents = Array.isArray(ix.events) ? ix.events.slice() : []; ix.rawEvents = rawEvents; }
+    if (!(ix.deleted instanceof Set)) ix.deleted = new Set();
+    rawEvents.push(event);
+    if (absorbChangesDeletion(ix, event)) {
+      const prevVersion = Number.isFinite(ix.version) ? ix.version : 0;
+      const filtered = reviewLiveEvents(rawEvents);
+      const next = createGrowthIndex(filtered.live);
+      for (const k of Object.keys(next)) {
+        if (typeof next[k] === 'function') continue;
+        try { ix[k] = next[k]; } catch { /* ignore */ }
+      }
+      ix.rawEvents = rawEvents;
+      ix.deleted = filtered.deleted instanceof Set ? filtered.deleted : new Set();
+      ix.repairStoppedRuptures = filtered.repairStopped instanceof Set ? filtered.repairStopped : new Set();
+      // 保持缓存失效语义：版本只增不减，appendLog 放入本次触发事件（deleted 等会让缓存重算）。
+      ix.appendBase = prevVersion;
+      ix.appendLog = [event];
+      ix.version = prevVersion + 1;
+      return ix;
+    }
     const index = ix.events.length;
     const hadEff = typeof (event && event.id) === 'string' && ix.judgmentFirst.has(event.id);
     const hadPool = ix.relPool !== null && ix.relDirty === false;
@@ -946,14 +1087,18 @@ function effectiveTextOfIx(ix, event, id) {
 }
 function sideOfIx(ix, judgmentEvent) {
   try {
-    const evidence = (Array.isArray(judgmentEvent && judgmentEvent.evidence_refs) ? judgmentEvent.evidence_refs : [])
-      .map((id) => ix.byId.get(id)).filter((e) => isObj(e) && !isOfferEventX(e)).map((e) => quoteOfIx(ix, e)).filter((x) => x !== null);
-    const counter = (Array.isArray(judgmentEvent && judgmentEvent.counterevidence_refs) ? judgmentEvent.counterevidence_refs : [])
-      .map((id) => ix.byId.get(id)).filter((e) => isObj(e) && !isOfferEventX(e)).map((e) => quoteOfIx(ix, e)).filter((x) => x !== null);
+    const quote = (e) => quoteOfIx(ix, e);
+    const evidenceText = evidenceTextOf(ix.byId, judgmentEvent && judgmentEvent.evidence_refs, quote);
+    const counterText = evidenceTextOf(ix.byId, judgmentEvent && judgmentEvent.counterevidence_refs, quote);
+    const eff = isObj(judgmentEvent) ? ix.effectiveJudgmentOf(judgmentEvent.id) : null;
+    const revEvidenceText = evidenceTextOf(ix.byId, eff && eff.revision_evidence_refs, quote);
+    const revCounterText = evidenceTextOf(ix.byId, eff && eff.revision_counterevidence_refs, quote);
     const tags = tagsOf(judgmentEvent);
     const uncertainty = (tags.find((t) => typeof t === 'string' && t.startsWith('uncertainty:')) || '').slice('uncertainty:'.length);
-    return { evidence, counter, uncertainty };
-  } catch { return { evidence: [], counter: [], uncertainty: '' }; }
+    const revIds = [...(Array.isArray(eff && eff.revision_evidence_refs) ? eff.revision_evidence_refs : []),
+      ...(Array.isArray(eff && eff.revision_counterevidence_refs) ? eff.revision_counterevidence_refs : [])];
+    return { evidenceText, counterText, uncertainty, revEvidenceText, revCounterText, revIds };
+  } catch { return { evidenceText: '', counterText: '', uncertainty: '', revEvidenceText: '', revCounterText: '', revIds: [] }; }
 }
 function ensureMaterial(ix) {
   if (!ix.materialDirty && ix.materialByTarget !== null) return ix.materialByTarget;
@@ -1130,6 +1275,7 @@ function missedIndexed(ix, opts = {}) {
         const x = list[j];
         if (missedIsOwner(x)) break;
         if (!missedIsHerTalk(x)) continue;
+        if (isToolFailureReceipt(x)) continue; // G3：工具失败回执不是她口头应下
         herSeen += 1;
         if (MISSED_ACK_RE.test(str(x.body))) { reply = x; break; }
         if (herSeen >= 3) break;
@@ -1193,12 +1339,17 @@ function ensureRelevancePool(ix) {
     if (!j) continue;
     poolPush(ix, 'judgment', '判断', eff.id, eff.effectiveBody, j.ts, j.seq);
   }
-  for (const e of ix.special) {
-    if (e.type === 'refusal') poolPush(ix, 'refusal', '不接的', e.id, e.body, e.ts, e.seq);
-    else poolPush(ix, 'impression', '印象', e.id, e.body, e.ts, e.seq);
+  // 现行性（P3）：与 presentImpressions / presentSelf 同口径——refuted / 已改口 / 撤回的不入池，refined 用修订正文。
+  for (const b of boundaries(ix.events).items) {
+    if (b.status === 'revised' || b.status === 'refuted') continue;
+    poolPush(ix, 'refusal', '不接的', b.id, b.body, b.ts, b.seq);
+  }
+  for (const it of impressions(ix.events).items) {
+    if (it.status !== 'stated') continue;
+    poolPush(ix, 'impression', '印象', it.id, it.body, it.ts, it.seq);
   }
   for (const st of selfStatements(ix.events).statements) {
-    if (st.status === 'revised') continue;
+    if (st.status === 'revised' || st.status === 'refuted') continue;
     poolPush(ix, 'self', '说过', st.id, st.body, st.ts, st.seq);
   }
   let latestTs = 0;
@@ -1206,6 +1357,7 @@ function ensureRelevancePool(ix) {
   const selfCut = latestTs - 7 * 86400000;
   for (const e of ix.events) {
     if (!(e && e.type === 'utterance' && e.source && e.source.kind === 'her' && typeof e.body === 'string' && e.body.trim() !== '')) continue;
+    if (isToolFailureReceipt(e)) continue; // G3：工具失败回执不当她的旧话/承诺
     const t = Date.parse(e.ts);
     if (!Number.isFinite(t) || t < selfCut) continue;
     poolPush(ix, 'utterance', '自己说过', e.id, e.body, e.ts, e.seq);
@@ -1227,10 +1379,14 @@ function updateRelevancePoolOnAbsorb(ix, event, hadEff) {
     const srcKind = isObj(event.source) ? event.source.kind : undefined;
     const tags = Array.isArray(event.tags) ? event.tags : [];
     const type = event.type;
-    if (type === 'utterance' && srcKind === 'her' && typeof event.body === 'string' && event.body.trim() !== '') { poolPush(ix, 'utterance', '自己说过', event.id, event.body, event.ts, event.seq); return; }
-    const touchesSelfOrOpen = srcKind === 'her' && tags.some((t) => typeof t === 'string' && (t === 'self-statement' || t === 'promise' || t === 'question' || t.startsWith('promise-') || t.startsWith('question-')));
-    if (touchesSelfOrOpen) { ix.relDirty = true; return; }
     if (type === 'revise' || type === 'revision' || type === 'judgment-revised') { ix.relDirty = true; return; }
+    // 自述/印象/未了事：改到现行集合（含无 verdict 的旧式 revise 兼容）→ 标脏整池重建，避免旧条被增量误收。
+    const touchesSelfOrOpen = srcKind === 'her' && tags.some((t) => typeof t === 'string' && (t === 'self-statement' || t === 'impression' || t === 'promise' || t === 'question' || t.startsWith('promise-') || t.startsWith('question-')));
+    if (touchesSelfOrOpen) { ix.relDirty = true; return; }
+    if (type === 'utterance' && srcKind === 'her' && typeof event.body === 'string' && event.body.trim() !== '') {
+      if (!isToolFailureReceipt(event)) poolPush(ix, 'utterance', '自己说过', event.id, event.body, event.ts, event.seq);
+      return;
+    }
     if (type === 'judgment') {
       if (srcKind === 'her' && !hadEff) {
         const eff = ix.effMap.get(event.id);
@@ -1240,7 +1396,6 @@ function updateRelevancePoolOnAbsorb(ix, event, hadEff) {
       return;
     }
     if (type === 'refusal' && srcKind === 'her') { poolPush(ix, 'refusal', '不接的', event.id, event.body, event.ts, event.seq); return; }
-    if (type === 'think' && srcKind === 'her' && tags.includes('impression')) { poolPush(ix, 'impression', '印象', event.id, event.body, event.ts, event.seq); return; }
     // 其它（utterance/see 话题、行动、后果、offer 等）不改变候选集合/正文。
   } catch { ix.relDirty = true; }
 }
@@ -1454,19 +1609,24 @@ function reviewCandidatesIndexed(ix, opts = {}) {
       if (aText === null || bText === null) continue;
       const aSide = sideOfIx(ix, a);
       const bSide = sideOfIx(ix, b);
-      const shownIdsOf = (jEvt) => new Set([
+      const shownIdsOf = (jEvt, side) => new Set([
         ...(Array.isArray(jEvt && jEvt.evidence_refs) ? jEvt.evidence_refs : []),
         ...(Array.isArray(jEvt && jEvt.counterevidence_refs) ? jEvt.counterevidence_refs : []),
+        ...(Array.isArray(side && side.revIds) ? side.revIds : []),
       ]);
-      const aShown = shownIdsOf(a); const bShown = shownIdsOf(b);
+      const aShown = shownIdsOf(a, aSide); const bShown = shownIdsOf(b, bSide);
       const aMaterials = newMaterialOfIx(ix, c.a, reviewAnchorMsIx(ix, c.a, a && a.ts), 2).filter((m) => m.id !== c.b && !aShown.has(m.id));
       const bMaterials = newMaterialOfIx(ix, c.b, reviewAnchorMsIx(ix, c.b, b && b.ts), 2).filter((m) => m.id !== c.a && !bShown.has(m.id));
       const sideText = (label, text, id, side, materials) => {
         const parts = [`${label}「${text}」（${id}）`];
-        if (side.evidence.length > 0) parts.push(`依据：${side.evidence.map((x) => `「${x}」`).join('、')}`);
-        if (side.counter.length > 0) parts.push(`反证：${side.counter.map((x) => `「${x}」`).join('、')}`);
+        const hasRev = side.revEvidenceText !== '' || side.revCounterText !== '';
+        if (side.evidenceText !== '') parts.push(`${hasRev ? '原依据' : '依据'}：${side.evidenceText}`);
+        if (side.counterText !== '') parts.push(`${hasRev ? '原反证' : '反证'}：${side.counterText}`);
+        if (side.revEvidenceText !== '') parts.push(`新依据：${side.revEvidenceText}`);
+        if (side.revCounterText !== '') parts.push(`新反证：${side.revCounterText}`);
         if (side.uncertainty !== '') parts.push(`不确定：${side.uncertainty}`);
-        if (materials.length > 0) parts.push(`之后：「${materials.map((x) => x.text).join('」「')}」`);
+        const materialsText = materialTextOf(byId, materials, (e) => quoteOfIx(ix, e));
+        if (materialsText !== '') parts.push(`之后：${materialsText}`);
         return parts.join('；');
       };
       const block = `矛盾：${sideText('旧', aText, c.a, aSide, aMaterials)} ↔ ${sideText('新', bText, c.b, bSide, bMaterials)}。现在哪边还算数？要记就用 perch_remember 重新表态或用 kind=revise（verdict）指回其中一条。`;
@@ -1474,9 +1634,12 @@ function reviewCandidatesIndexed(ix, opts = {}) {
       conflictCovered.add(c.a); conflictCovered.add(c.b);
     }
 
+    const quoteEvIx = (e) => quoteOfIx(ix, e);
     const makeMaterialParts = (eff) => ({
-      evidence: eff.evidence_refs.map((id) => byId.get(id)).filter((e) => isObj(e) && !isOfferEventX(e)).map((e) => quoteOfIx(ix, e)).filter((x) => x !== null),
-      counter: eff.counterevidence_refs.map((id) => byId.get(id)).filter((e) => isObj(e) && !isOfferEventX(e)).map((e) => quoteOfIx(ix, e)).filter((x) => x !== null),
+      evidenceText: evidenceTextOf(byId, eff.evidence_refs, quoteEvIx),
+      counterText: evidenceTextOf(byId, eff.counterevidence_refs, quoteEvIx),
+      revEvidenceText: evidenceTextOf(byId, eff.revision_evidence_refs, quoteEvIx),
+      revCounterText: evidenceTextOf(byId, eff.revision_counterevidence_refs, quoteEvIx),
       uncertainty: (tagsOf(eff.event).find((t) => typeof t === 'string' && t.startsWith('uncertainty:')) || '').slice('uncertainty:'.length),
     });
     const bodyOfEff = (eff) => (typeof eff.effectiveBody === 'string' && eff.effectiveBody.trim() !== '' ? flat(eff.effectiveBody) : '') || (quoteOfIx(ix, eff.event) ?? '');
@@ -1497,20 +1660,63 @@ function reviewCandidatesIndexed(ix, opts = {}) {
       const anchor = reviewAnchorMsIx(ix, jid, eff.ts);
       const tr = ix.trajectoryFor(jid);
       if (!(tr !== null && tr.pending === true && tr.actions.length > 0)) continue;
-      const { evidence, counter, uncertainty } = makeMaterialParts(eff);
+      const { evidenceText, counterText, revEvidenceText, revCounterText, uncertainty } = makeMaterialParts(eff);
+      const hasRev = revEvidenceText !== '' || revCounterText !== '';
       const body = bodyOfEff(eff);
       const acts = tr.actions.slice(-1).map((a) => byId.get(a.id)).filter(isObj).map((e) => quoteOfIx(ix, e)).filter((x) => x !== null);
       const shownIds = new Set(tr.actions.map((a) => a.id));
       const materials = newMaterialOfIx(ix, jid, anchor, 2).filter((m) => !shownIds.has(m.id));
       const parts = [`待补后果：判断「${body}」（${jid}）有行动还没后果`];
-      if (evidence.length > 0) parts.push(`依据：${evidence.map((x) => `「${x}」`).join('、')}`);
-      if (counter.length > 0) parts.push(`反证：${counter.map((x) => `「${x}」`).join('、')}`);
+      if (evidenceText !== '') parts.push(`${hasRev ? '原依据' : '依据'}：${evidenceText}`);
+      if (counterText !== '') parts.push(`${hasRev ? '原反证' : '反证'}：${counterText}`);
+      if (revEvidenceText !== '') parts.push(`新依据：${revEvidenceText}`);
+      if (revCounterText !== '') parts.push(`新反证：${revCounterText}`);
       if (uncertainty !== '') parts.push(`不确定：${uncertainty}`);
       if (acts.length > 0) parts.push(`做过：「${acts.join('」「')}」`);
-      if (materials.length > 0) parts.push(`之后：「${materials.map((x) => x.text).join('」「')}」`);
+      const materialsText = materialTextOf(byId, materials, quoteEvIx);
+      if (materialsText !== '') parts.push(`之后：${materialsText}`);
       parts.push('后来怎么样还没记；现在怎么看？想起来了用 outcome-observed 补一笔。');
       push({ key: `pending:${jid}`, kind: 'pending', label: '待补后果', refs: [jid], block: seg(parts) });
     }
+
+    // P5-A 结果回看：与 growthreview.reviewCandidates 同口径（共享 outcomeReviewCandidateOf），优先于 due、同判断不重复占位。
+    const outcomeCovered = new Set();
+    const outcomeEffs = [];
+    for (const [jid, list] of ix.outcomesByTarget) {
+      if (!Array.isArray(list) || list.length === 0) continue;
+      const eff = ix.effMap.get(jid);
+      if (!eff || eff.current !== true) continue;
+      if (conflictCovered.has(jid) || pendingSet.has(jid)) continue;
+      if (ix.isFaded(jid, { nowMs, fadeDays })) continue;
+      outcomeEffs.push(eff);
+    }
+    outcomeEffs.sort((a, b) => ((a.seq ?? 0) - (b.seq ?? 0)) || ((ix.effOrd.get(a.id) || 0) - (ix.effOrd.get(b.id) || 0)));
+    for (const eff of outcomeEffs) {
+      const tr = ix.trajectoryFor(eff.id);
+      const c = outcomeReviewCandidateOf(ix.events, byId, eff, tr, bodyOfEff(eff), {
+        latestReview: (id) => ix.latestReviewOf(id),
+        quote: (e) => quoteOfIx(ix, e),
+      });
+      if (c !== null) { outcomeCovered.add(eff.id); push(c); }
+    }
+
+    // P5-C 兴趣回看 / 改变回看：与数组版共用候选派生；状态只由 ix.willEvents 归约，反馈按 herRefEvents 增量查（不扫全部事件）。
+    const selfState = willState(ix.willEvents, { byId });
+    const selfFaded = (id) => ix.isFaded(id, { nowMs, fadeDays });
+    for (const c of interestReviewCandidatesOf(byId, selfState.items, ix.willEvents, { isFaded: selfFaded })) push(c);
+    const feedbackOfIndexed = (a) => {
+      const ev = a && a.event;
+      if (!isObj(ev) || typeof ev.id !== 'string') return [];
+      const list = ix.herRefEvents.get(ev.id);
+      const apos = ix.willPos.get(ev);
+      if (!Array.isArray(list) || !Number.isInteger(apos)) return [];
+      const out = [];
+      for (const en of list) if (en && en.index > apos) out.push(en);
+      return out;
+    };
+    for (const c of changeReviewCandidatesOf(byId, selfState.items, selfState.detailsById, feedbackOfIndexed, { isFaded: selfFaded, nowMs, fadeDays })) push(c);
+    // P5-D 关系修复回看：与数组版共用候选派生，只读 ix.repairIndex 的轻量增量表，不扫全部事件。
+    for (const c of repairReviewCandidatesOf(ix.repairIndex, byId, { quote: (e) => quoteOfIx(ix, e), isFaded: selfFaded, stoppedRuptures: ix.repairStoppedRuptures })) push(c);
 
     // 3) due：按 anchor 排序后二分取「anchor <= now - afterDays*DAY」；不重扫全部判断。
     const anchors = ensureAnchors(ix);
@@ -1523,6 +1729,7 @@ function reviewCandidatesIndexed(ix, opts = {}) {
       const jid = eff.id;
       if (pendingSet.has(jid)) continue;
       if (conflictCovered.has(jid)) continue;
+      if (outcomeCovered.has(jid)) continue;
       if (ix.isFaded(jid, { nowMs, fadeDays })) continue;
       dueEffs.push(eff);
     }
@@ -1532,15 +1739,19 @@ function reviewCandidatesIndexed(ix, opts = {}) {
       const anchor = reviewAnchorMsIx(ix, jid, eff.ts);
       const daysSince = Math.floor((nowMs - anchor) / DAY_MS);
       if (!(daysSince >= afterDays)) continue;
-      const { evidence, counter, uncertainty } = makeMaterialParts(eff);
+      const { evidenceText, counterText, revEvidenceText, revCounterText, uncertainty } = makeMaterialParts(eff);
+      const hasRev = revEvidenceText !== '' || revCounterText !== '';
       const body = bodyOfEff(eff);
       const why = Number.isFinite(anchor) && ix.latestReviewOf(jid) !== null ? `距上次复审 ${daysSince} 天` : '还没回头复审过';
       const materials = newMaterialOfIx(ix, jid, anchor, 2);
       const parts = [`到期回看：${why}。判断「${body}」（${jid}）`];
-      if (evidence.length > 0) parts.push(`依据：${evidence.map((x) => `「${x}」`).join('、')}`);
-      if (counter.length > 0) parts.push(`反证：${counter.map((x) => `「${x}」`).join('、')}`);
+      if (evidenceText !== '') parts.push(`${hasRev ? '原依据' : '依据'}：${evidenceText}`);
+      if (counterText !== '') parts.push(`${hasRev ? '原反证' : '反证'}：${counterText}`);
+      if (revEvidenceText !== '') parts.push(`新依据：${revEvidenceText}`);
+      if (revCounterText !== '') parts.push(`新反证：${revCounterText}`);
       if (uncertainty !== '') parts.push(`不确定：${uncertainty}`);
-      if (materials.length > 0) parts.push(`之后：「${materials.map((x) => x.text).join('」「')}」`);
+      const materialsText = materialTextOf(byId, materials, quoteEvIx);
+      if (materialsText !== '') parts.push(`之后：${materialsText}`);
       parts.push('现在怎么看？要记就用 perch_remember 写 revise（verdict=confirmed/refined/refuted）指回这条判断。');
       push({ key: `due:${jid}`, kind: 'due', label: '到期回看', refs: [jid], block: seg(parts) });
     }
@@ -1614,7 +1825,10 @@ function scheduleReviewIndexed(ix, settings, opts = {}) {
         }
         resetMs = Number.isFinite(maxMs) ? maxMs : 0;
       }
-      const hist = ix.offerHistoryOf(c.key, resetMs);
+      // 与数组版一致：结果回看同一 (judgmentId, 最新 outcome id) 一次正常回看后不再上卡；关系修复回看同一 rupture 只一次。
+      const onceOnly = c.kind === 'outcome' || c.kind === 'interest' || c.kind === 'change' || c.kind === 'repair';
+      const hist = ix.offerHistoryOf(c.key, onceOnly ? 0 : resetMs);
+      if (onceOnly && hist.count >= 1) continue;
       if (hist.count >= s.maxOffers) continue;
       if (hist.lastTs !== null) {
         const lastMs = Date.parse(str(hist.lastTs));
@@ -1693,10 +1907,18 @@ export function presentGrowthIndexed(ix, opts = {}) {
       const j = entry.j;
       const jBody = entry.jBody;
       const parts = [`判断：「${jBody}」（${dateOf(j && j.ts)}，${clip(t.judgment.id, 48)}）`];
+      const eff = ix.effectiveJudgmentOf(t.judgment.id);
+      // P5-B：与 l2wirepresent.presentGrowth 同口径显示有效范围；无 scope 时不加字段。
+      if (eff && typeof eff.effectiveScope === 'string' && eff.effectiveScope !== '') parts.push(`范围：${clip(eff.effectiveScope)}`);
+      const revEvidence = (Array.isArray(eff && eff.revision_evidence_refs) ? eff.revision_evidence_refs : []).map(bodyOf).filter((x) => x !== '');
+      const revCounter = (Array.isArray(eff && eff.revision_counterevidence_refs) ? eff.revision_counterevidence_refs : []).map(bodyOf).filter((x) => x !== '');
+      const hasRev = revEvidence.length > 0 || revCounter.length > 0;
       const evidence = (Array.isArray(j && j.evidence_refs) ? j.evidence_refs : []).map(bodyOf).filter((x) => x !== '');
       const counter = (Array.isArray(j && j.counterevidence_refs) ? j.counterevidence_refs : []).map(bodyOf).filter((x) => x !== '');
-      if (evidence.length > 0) parts.push(`依据：${evidence.map((x) => `「${x}」`).join('、')}`);
-      if (counter.length > 0) parts.push(`反证：${counter.map((x) => `「${x}」`).join('、')}`);
+      if (evidence.length > 0) parts.push(`${hasRev ? '原依据' : '依据'}：${evidence.map((x) => `「${x}」`).join('、')}`);
+      if (counter.length > 0) parts.push(`${hasRev ? '原反证' : '反证'}：${counter.map((x) => `「${x}」`).join('、')}`);
+      if (revEvidence.length > 0) parts.push(`新依据：${revEvidence.map((x) => `「${x}」`).join('、')}`);
+      if (revCounter.length > 0) parts.push(`新反证：${revCounter.map((x) => `「${x}」`).join('、')}`);
       const tags = Array.isArray(j && j.tags) ? j.tags : [];
       const uncertaintyTag = tags.find((x) => typeof x === 'string' && x.startsWith('uncertainty:'));
       if (uncertaintyTag) { const u = uncertaintyTag.slice('uncertainty:'.length); if (u.trim() !== '') parts.push(`不确定：${u}`); }
@@ -1737,22 +1959,19 @@ export function presentRelevantGrowthIndexed(ix, opts = {}) {
     const o = isObj(opts) ? opts : {};
     const nowMs = Number.isFinite(o.nowMs) ? o.nowMs : (Number.isFinite(o.now) ? o.now : Date.now());
     const items = ix.relevantGrowth(opts);
-    const memoryQ = memoryQuestionOf(ix.events);
-    const evs = Array.isArray(ix.events) ? ix.events : [];
-    const last = evs.length > 0 ? evs[evs.length - 1] : null;
-    const coreKey = `${evs.length}:${last && last.seq !== undefined ? last.seq : ''}:${Math.floor(nowMs / 3600000)}`;
+    // T-134：memoryQuestion 只看最近 5 条主人发言（ownerTalkTail），core 只对有候选/更正的事件增量维护；
+    // 追加（ix.version 变化）或跨小时后重算，但重算成本只与候选数相关，不再全量扫 N。
+    const memoryQ = memoryQuestionOf(ix.ownerTalkTail);
+    const coreKey = `${ix.version}:${Math.floor(nowMs / 3600000)}`;
     let core;
     if (ix._coreCache && ix._coreCache.key === coreKey) core = ix._coreCache.items;
-    else { core = coreMemoriesOf(evs, { nowMs }); ix._coreCache = { key: coreKey, items: core }; }
+    else { core = coreMemoriesFromRows(ix.coreRows, ix.coreCorrectedAt, nowMs); ix._coreCache = { key: coreKey, items: core }; }
     const CUE = '（主人在问从前的事：先用 perch_recall 翻一翻再答，别把眼前没看到说成忘了或没发生；可以按人名、事、日子查；想大范围回看用 perch_recall kind=review。）';
     const out = [];
-    if (core.length > 0) {
-      out.push('## 要紧旧话（不用翻也还在的）');
-      for (const c of core) out.push(`- 要紧旧话：「${c.text}」（${dateOf(c.ts)}，${c.id}）`);
-    }
+    out.push(...coreMemoryLines(core));
     if (items.length > 0) {
       const lines = items.map((it) => `- ${it.label}：「${it.text}」（${dateOf(it.ts)}，${it.id}）`);
-      out.push('## 眼下用得上的（自己认下的话）', ...lines, '（如果上面某条正是你此刻判断的依据或反证，写 judgment 时把它的编号填进 evidence_refs / counterevidence_refs；回头确认或改口用 kind=revise + verdict。）');
+      out.push('## 眼下用得上的（自己认下的话）', ...lines, '（如果上面某条正是你此刻判断的依据或反证，写 judgment 时把它的编号填进 evidence_refs / counterevidence_refs；回头确认或改口用 kind=revise + verdict，这次的新依据/新反证也可填进 revise 的 evidence_refs / counterevidence_refs。）');
     }
     if (memoryQ) {
       if (out.length === 0) out.push('## 从前的事');
@@ -1838,11 +2057,23 @@ function buildState(file, tail, stat) {
   stats.fullReads += 1;
   stats.builds += 1;
   stateGeneration += 1;
+  // T-132：记录当前 epoch 全部修订类事件指向的目标 id，供迟到目标追加时及时丢弃视图。
+  const revisionTargets = new Set();
+  try {
+    for (const event of events) {
+      if (!isObj(event) || !REVISION_TYPES.has(event.type)) continue;
+      const refs = Array.isArray(event.refs) ? event.refs : [];
+      for (const r of refs) if (typeof r === 'string' && r !== '') revisionTargets.add(r);
+    }
+  } catch { /* 坏条目跳过；视图重建仍会按可见集计算 */ }
   const state = {
     file, gen: stateGeneration,
     bytes: tail.bytes, hash: tail.self_hash, lastSeq: tail.seq,
     mtimeMs: stat ? stat.mtimeMs : null,
     events: events.slice(),
+    // T-121：删除闭包面向当前 epoch 的全部事件（不受 reader/view 可见范围限制），再用于各视图的可见集裁剪。
+    deleted: deletionClosure(events, null),
+    revisionTargets,
     views: new Map(),
   };
   // 多视图同步由 absorbRaw 负责；全量重建后 views 为空（首次按需构建）。
@@ -1866,13 +2097,90 @@ function qualifiesForView(event, scopes, includeOffers) {
   } catch { return false; }
 }
 
+/** T-132：按当前 reader 可见集判断修订是否可见。不可见修订类事件令其被修订目标在本视图失效（不提示修订存在）；
+ *  可见且未被隐藏的规范修订（revise + verdict）已接管的目标保留，保证可见修订链不变。返回需从本视图剔除的 id 集合；永不抛。 */
+function invisibleRevisionShield(events, visibleEvents) {
+  const visible = new Set(Array.isArray(visibleEvents) ? visibleEvents : []);
+  const hidden = new Set();
+  const revById = new Map();
+  for (const event of events) {
+    if (!isObj(event) || !REVISION_TYPES.has(event.type)) continue;
+    const refs = Array.isArray(event.refs) ? event.refs : [];
+    if (typeof event.id === 'string' && event.id !== '') {
+      let list = revById.get(event.id);
+      if (!list) { list = []; revById.set(event.id, list); }
+      list.push(event);
+    }
+    if (visible.has(event)) continue;
+    for (const r of refs) if (typeof r === 'string' && r !== '') hidden.add(r);
+  }
+  // 隐藏修订若指向另一条修订，沿链把它指向的目标也纳入屏蔽（避免旧版经中间修订复活）。
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const id of Array.from(hidden)) {
+      const list = revById.get(id);
+      if (!list) continue;
+      for (const rev of list) {
+        const refs = Array.isArray(rev.refs) ? rev.refs : [];
+        for (const r of refs) {
+          if (typeof r === 'string' && r !== '' && !hidden.has(r)) { hidden.add(r); changed = true; }
+        }
+      }
+    }
+  }
+  // 可见且未被隐藏的规范修订已接管的目标 → 保留（可见修订链不变）。
+  const covered = new Set();
+  for (const event of events) {
+    if (!isObj(event) || !REVISION_TYPES.has(event.type) || !visible.has(event)) continue;
+    if (typeof event.id === 'string' && event.id !== '' && hidden.has(event.id)) continue;
+    if (event.type !== 'revise' || verdictOf(event.tags) === null) continue;
+    const refs = Array.isArray(event.refs) ? event.refs : [];
+    for (const r of refs) if (typeof r === 'string' && r !== '') covered.add(r);
+  }
+  const shield = new Set();
+  for (const id of hidden) {
+    if (revById.has(id)) { shield.add(id); continue; } // 作为修订目标的事件本身也失效
+    if (!covered.has(id)) shield.add(id);
+  }
+  return shield;
+}
+
 function absorbRaw(state, ev) {
   if (isPlainObject(ev) && ev.type === 'reset-completed') {
     // 新 epoch：当前可见视图从该 reset-completed 起；旧 epoch 的派生态整份丢弃（视图下次按需重建）。
     state.events = [];
     state.views.clear();
+    state.deleted = new Set();
+    state.revisionTargets = new Set();
   }
   state.events.push(ev);
+  // T-121：任一追加事件带来删除、或自身/引用/依据落入删除闭包（不论受众、类型、来源，视图收不到该事件也一样）时，
+  // 删除闭包可能变化并影响已吸收的派生材料 → 丢弃所有视图，下次按当前全量事件重建（热读=冷读）。
+  let deletionChanged = false;
+  let revisionChanged = false;
+  try {
+    if (isPlainObject(ev)) {
+      // T-132：追加修订可能改变任一视图的现行性（即使该修订对某 reader 不可见）→ 丢弃视图按当前可见集重建。
+      if (REVISION_TYPES.has(ev.type)) {
+        revisionChanged = true;
+        if (Array.isArray(ev.refs)) for (const r of ev.refs) if (typeof r === 'string' && r !== '') state.revisionTargets.add(r);
+      } else if (typeof ev.id === 'string' && ev.id !== '' && state.revisionTargets instanceof Set && state.revisionTargets.has(ev.id)) {
+        revisionChanged = true; // 迟到的被修订目标：之前已建视图不能把旧版当现行
+      }
+      if (ev.type === 'deleted') deletionChanged = true;
+      else {
+        const deleted = state.deleted instanceof Set ? state.deleted : new Set();
+        if (typeof ev.id === 'string' && ev.id !== '' && deleted.has(ev.id)) deletionChanged = true;
+        else if (['refs', 'evidence_refs', 'counterevidence_refs'].some((field) => Array.isArray(ev[field]) && ev[field].some((r) => deleted.has(r)))) deletionChanged = true;
+      }
+    }
+    if (deletionChanged) state.deleted = deletionClosure(currentEpochEvents(state.events), null);
+  } catch {
+    deletionChanged = true;
+    try { state.deleted = deletionClosure(currentEpochEvents(state.events), null); } catch { state.deleted = new Set(); }
+  }
+  if (deletionChanged || revisionChanged) { state.views.clear(); return; }
   for (const view of state.views.values()) {
     if (qualifiesForView(ev, view.scopes, view.includeOffers)) view.index.absorb(ev);
   }
@@ -1956,9 +2264,84 @@ export function readLedgerJsonlRange(file, from, to) {
   } catch { return null; }
 }
 
+function repairOwnerPrivateOf(e) {
+  try {
+    return isPlainObject(e) && isPlainObject(e.audience) && e.audience.kind === 'owner' && e.audience.id === null;
+  } catch { return false; }
+}
+
+/** P5-E 删除投影：从当前 epoch 全量事件里校验 owner 私域 her 的 repair-stop 三元组，
+ *  但只为「当前视图已可见的破裂」返回抑制用 id 集；不返回正文、原话或 stop id，不改变可见集。永不抛。 */
+function repairStoppedRupturesOf(stateEvents, visible) {
+  const out = new Set();
+  try {
+    if (!Array.isArray(stateEvents) || !Array.isArray(visible)) return out;
+    const visibleIds = new Set();
+    for (const e of visible) { try { if (isObj(e) && typeof e.id === 'string' && e.id !== '') visibleIds.add(e.id); } catch { /* ignore */ } }
+    if (visibleIds.size === 0) return out;
+    const byId = new Map();
+    for (const e of stateEvents) {
+      try { if (isPlainObject(e) && typeof e.id === 'string' && e.id !== '' && !byId.has(e.id)) byId.set(e.id, e); } catch { /* ignore */ }
+    }
+    for (const e of stateEvents) {
+      try {
+        if (!isPlainObject(e) || e.type !== 'interaction-observed') continue;
+        if (!isPlainObject(e.source) || e.source.kind !== 'her') continue;
+        if (!repairOwnerPrivateOf(e)) continue;
+        if (!tagsOf(e).includes('repair-stop')) continue;
+        if (typeof e.id !== 'string' || e.id === '' || !Number.isInteger(e.seq)) continue;
+        if (typeof e.body !== 'string' || e.body.trim() === '') continue;
+        const refs = e.refs;
+        if (!Array.isArray(refs) || refs.length !== 3) continue;
+        const rid = refs[0]; const pid = refs[1]; const oid = refs[2];
+        if (typeof rid !== 'string' || typeof pid !== 'string' || typeof oid !== 'string') continue;
+        if (rid === '' || pid === '' || oid === '' || rid === pid || rid === oid || pid === oid) continue;
+        if (!visibleIds.has(rid)) continue; // 仅已可见的破裂 id
+        const r = byId.get(rid); const p = byId.get(pid); const o = byId.get(oid);
+        if (!isPlainObject(r) || !isPlainObject(p) || !isPlainObject(o)) continue;
+        if (!repairOwnerPrivateOf(r) || !repairOwnerPrivateOf(p) || !repairOwnerPrivateOf(o)) continue;
+        if (r.type !== 'rupture-noted' || !isPlainObject(r.source) || r.source.kind !== 'her' || typeof r.body !== 'string' || r.body.trim() === '' || !Number.isInteger(r.seq)) continue;
+        if (p.type !== 'repair-proposed' || !isPlainObject(p.source) || p.source.kind !== 'her' || typeof p.body !== 'string' || p.body.trim() === '' || !Number.isInteger(p.seq)) continue;
+        if (!Array.isArray(p.refs) || !p.refs.includes(rid)) continue;
+        if (!((o.type === 'utterance' || o.type === 'see') && (o.action === 'say' || o.action === 'see'))) continue;
+        if (!isPlainObject(o.source) || o.source.kind !== 'owner' || !Number.isInteger(o.seq)) continue;
+        if (!(r.seq < p.seq && p.seq < o.seq && o.seq < e.seq)) continue;
+        out.add(rid);
+      } catch { /* 单条坏事件跳过 */ }
+    }
+  } catch { /* 失败关闭为空 */ }
+  return out;
+}
+
 function buildView(state, reader, grants, includeOffers, now, scopes, viewKey) {
-  const visible = filterVisible(reader, state.events, { grants, now, includeOffers });
-  const index = createGrowthIndex(Array.isArray(visible) ? visible : []);
+  // T-121：先按当前 epoch 的删除闭包剔除 deleted 事件与被删/依赖被删的材料（先于类型裁剪与授权过滤），再走可见性。
+  const deleted = state.deleted instanceof Set ? state.deleted : new Set();
+  const kept = [];
+  for (let i = 0; i < state.events.length; i += 1) {
+    const event = state.events[i];
+    try {
+      if (isPlainObject(event)) {
+        if (event.type === 'deleted') continue;
+        if (typeof event.id === 'string' && event.id !== '' && deleted.has(event.id)) continue;
+      }
+    } catch { /* 读不动的坏条目交给 filterVisible 按不可见处理 */ }
+    kept.push(event);
+  }
+  const visibleRaw = filterVisible(reader, kept, { grants, now, includeOffers });
+  let visible = Array.isArray(visibleRaw) ? visibleRaw : [];
+  // T-132：按当前 reader 可见集，不可见修订类事件令其被修订目标在本视图不得现行/进入行动候选（per-view 屏蔽，不提示修订存在）。
+  let shield;
+  try { shield = invisibleRevisionShield(state.events, visible); } catch { shield = null; }
+  if (shield === null) visible = [];
+  else if (shield.size > 0) {
+    visible = visible.filter((event) => !(isPlainObject(event) && typeof event.id === 'string' && shield.has(event.id)));
+  }
+  // P5-E：删除闭包会把「引用了被删 owner 原话」的 her repair-stop 关联自身也判为依赖失效并滤出可见集。
+  // 停止是她的明确表态，不能因原话被删而回流；这里只在当前视图/授权范围内校验 owner 私域 her stop 三元组，
+  // 仅保留「已可见破裂 id」的抑制标志（不含 stop 事件、stop id、正文或原话，也不放回 kept/visible/byId）。
+  const hiddenRepairStops = repairStoppedRupturesOf(state.events, visible);
+  const index = createGrowthIndex(visible);
+  index.repairStoppedRuptures = hiddenRepairStops;
   stats.viewBuilds += 1;
   return { key: viewKey, includeOffers, scopes: Array.isArray(scopes) ? scopes.slice() : [], index };
 }

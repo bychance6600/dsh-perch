@@ -31,18 +31,92 @@ function validReader(reader) {
 function readOptions(options) {
   let grants = [];
   let now = null;
+  let deleted = null;
   try {
     if (options !== null && typeof options === 'object') {
       const g = options.grants;
       grants = g === undefined ? [] : g;
       const n = options.now;
       now = n === undefined ? null : n;
+      const d = options.deleted;
+      deleted = d === undefined ? null : d;
     }
-  } catch { grants = []; now = null; }
-  return { grants, now };
+  } catch { grants = []; now = null; deleted = null; }
+  return { grants, now, deleted };
+}
+
+/** 删除闭包：deleted 事件的 refs 为直接删除集；任一事件的 refs / evidence_refs / counterevidence_refs 命中已删 id
+ *  则其 id 也进入闭包（反向依赖传播）；被隐藏的修订事件（revise/revision/judgment-revised）让其被修订目标（refs）
+ *  一并失效，避免旧版重新取得现行/行动资格。永不抛。 */
+export function deletionClosure(events, seedDeleted) {
+  const deleted = new Set();
+  try {
+    if (seedDeleted !== null && seedDeleted !== undefined && typeof seedDeleted !== 'string' && typeof seedDeleted[Symbol.iterator] === 'function') {
+      for (const id of seedDeleted) if (nonEmptyString(id)) deleted.add(id);
+    }
+    if (!Array.isArray(events)) return deleted;
+    const length = events.length;
+    for (let i = 0; i < length; i += 1) {
+      try {
+        const event = events[i];
+        if (event === null || typeof event !== 'object' || event.type !== 'deleted') continue;
+        const refs = event.refs;
+        if (!Array.isArray(refs)) continue;
+        for (let j = 0; j < refs.length; j += 1) if (nonEmptyString(refs[j])) deleted.add(refs[j]);
+      } catch { /* 坏条目跳过 */ }
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let i = 0; i < length; i += 1) {
+        try {
+          const event = events[i];
+          if (event === null || typeof event !== 'object') continue;
+          const id = event.id;
+          // 不可见修订不让旧版重新取得资格：隐藏的 revise 类事件，其被修订目标（refs）一并进入删除闭包。
+          if (nonEmptyString(id) && deleted.has(id) && (event.type === 'revise' || event.type === 'revision' || event.type === 'judgment-revised')) {
+            const targets = event.refs;
+            if (Array.isArray(targets)) {
+              for (let j = 0; j < targets.length; j += 1) {
+                const target = targets[j];
+                if (nonEmptyString(target) && !deleted.has(target)) { deleted.add(target); changed = true; }
+              }
+            }
+          }
+          if (!nonEmptyString(id) || deleted.has(id)) continue;
+          // 依赖边：refs + evidence_refs + counterevidence_refs，任一命中已删 id 即整条失效并继续向后传播。
+          let hit = false;
+          for (const field of ['refs', 'evidence_refs', 'counterevidence_refs']) {
+            const deps = event[field];
+            if (!Array.isArray(deps)) continue;
+            for (let j = 0; j < deps.length; j += 1) {
+              if (deleted.has(deps[j])) { hit = true; break; }
+            }
+            if (hit) break;
+          }
+          if (hit) { deleted.add(id); changed = true; }
+        } catch { /* 坏条目跳过 */ }
+      }
+    }
+  } catch { /* 返回已有集合 */ }
+  return deleted;
 }
 
 const fail = () => ({ ok: false, then: null, later: null, regulation: null, current: null });
+
+/** 与 epochview.currentEpochEvents 同口径，但逐条容错（坏条目/撤销 Proxy 不拖垮整个视图）。永不抛。 */
+function currentEpochSlice(events) {
+  try {
+    let start = -1;
+    for (let i = 0; i < events.length; i += 1) {
+      try {
+        const event = events[i];
+        if (event !== null && typeof event === 'object' && !Array.isArray(event) && event.type === 'reset-completed') start = i;
+      } catch { /* 坏条目跳过 */ }
+    }
+    return start < 0 ? events : events.slice(start);
+  } catch { return events; }
+}
 
 /** 可见事件的非空字符串 id 集合。 */
 function visibleIdSet(visible) {
@@ -82,9 +156,28 @@ export function affectPresentation(events, reader, options = {}) {
       const length = events.length;
       for (let i = 0; i < length; i += 1) events[i];
     } catch { return fail(); }
-    const { grants, now } = readOptions(options);
+    const { grants, now, deleted } = readOptions(options);
+    // 先定当前 epoch 与删除闭包（先于类型裁剪与授权过滤），再过滤可见性。
+    let kept;
+    try {
+      const current = currentEpochSlice(events);
+      if (!Array.isArray(current)) return fail();
+      const gone = deletionClosure(current, deleted);
+      kept = [];
+      for (let i = 0; i < current.length; i += 1) {
+        const event = current[i];
+        let drop = false;
+        try {
+          if (event !== null && typeof event === 'object') {
+            if (event.type === 'deleted') drop = true;
+            else if (nonEmptyString(event.id) && gone.has(event.id)) drop = true;
+          }
+        } catch { /* 属性读不动的坏条目交给 filterVisible 按不可见处理 */ }
+        if (!drop) kept.push(event);
+      }
+    } catch { return fail(); }
     let visible;
-    try { visible = filterVisible(reader, events, { grants, now }); } catch { return fail(); }
+    try { visible = filterVisible(reader, kept, { grants, now }); } catch { return fail(); }
     if (!Array.isArray(visible)) return fail();
     const view = affectView(visible);
     if (!isPlainObject(view)) return fail();

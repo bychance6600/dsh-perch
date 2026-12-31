@@ -10,6 +10,15 @@ import { isDiary } from './capture.js';
 export const SELF_TAG = 'self-statement';
 export const UNSURE_TAG = 'unsure';
 const MILESTONE_TAG = 'milestone';
+const VERDICTS = new Set(['confirmed', 'refined', 'refuted']);
+function verdictOf(tags) {
+  if (!Array.isArray(tags)) return null;
+  for (let i = 0; i < tags.length; i += 1) {
+    const tag = tags[i];
+    if (typeof tag === 'string' && VERDICTS.has(tag)) return tag;
+  }
+  return null;
+}
 
 /** 入口排除日记（日记不参与派生）；非数组 / 坏条目按原样交给下游；不改入参、保序、不抛。 */
 function withoutDiary(events) {
@@ -91,6 +100,7 @@ export function selfStatements(events) {
   const statements = [];
   const problems = [];
   const revises = [];
+  const normative = [];
   for (const { event, index } of plainEvents(withoutDiary(events), problems)) {
     try {
       const { id, seq, type, ts, body, refs, tags } = event;
@@ -98,7 +108,13 @@ export function selfStatements(events) {
       if (type === 'revise') {
         if (!Number.isInteger(seq) || !nonEmptyString(id) || !isStringArray(refs)) {
           problems.push({ seq, why: 'revise 事件不完整：需要整数 seq、非空字符串 id 与字符串数组 refs' });
-        } else revises.push({ id, seq, refs: copyStrings(refs), index });
+        } else {
+          // G3：她自己的陈述只认她本人的改口；别人（如主人）的 revise 不能替她收回自述。
+          if (sourceKind(event) !== undefined && sourceKind(event) !== 'her') continue;
+          const verdict = verdictOf(tags);
+          if (verdict !== null) normative.push({ id, seq, refs: copyStrings(refs), index, verdict, body });
+          else revises.push({ id, seq, refs: copyStrings(refs), index });
+        }
       }
       if (kind !== 'her' || !hasTag(tags, SELF_TAG)) continue;
       const why = !Number.isInteger(seq) ? 'seq 必须是整数'
@@ -113,6 +129,25 @@ export function selfStatements(events) {
   }
   statements.sort(bySeqThenIndex);
   for (const stmt of statements) {
+    // 规范修订（type=revise + verdict）优先：confirmed/refined 保留现行（refined 用修订正文），refuted 隐藏；
+    // 旧式无 verdict 的 revise 仍按 compatibility 标 revised；revision/judgment-revised 只进历史轨迹。
+    let normBest = null;
+    let normRefined = null;
+    for (const rev of normative) {
+      if (rev.seq <= stmt.seq || !rev.refs.includes(stmt.id)) continue;
+      if (normBest === null || rev.seq > normBest.seq || (rev.seq === normBest.seq && rev.index > normBest.index)) normBest = rev;
+      if (rev.verdict === 'refined' && nonEmptyString(rev.body)
+        && (normRefined === null || rev.seq > normRefined.seq || (rev.seq === normRefined.seq && rev.index > normRefined.index))) normRefined = rev;
+    }
+    if (normBest !== null) {
+      stmt.revisedBy = normBest.id;
+      if (normBest.verdict === 'refuted') stmt.status = 'refuted';
+      else if (normRefined !== null && normRefined.body !== stmt.body) {
+        stmt.originalBody = stmt.body;
+        stmt.body = normRefined.body;
+      }
+      continue;
+    }
     let best = null;
     for (const rev of revises) {
       if (rev.seq <= stmt.seq || !rev.refs.includes(stmt.id)) continue;
@@ -143,10 +178,71 @@ function buildItems(events, candidate, bodyWhy) {
   return { items: items.map(({ index, ...rest }) => rest), problems };
 }
 
+function applyRevisions(items, revisions) {
+  for (const item of items) {
+    let normBest = null;
+    let normRefined = null;
+    for (const rev of revisions.normative) {
+      if (rev.seq <= item.seq || !rev.refs.includes(item.id)) continue;
+      if (normBest === null || rev.seq > normBest.seq || (rev.seq === normBest.seq && rev.index > normBest.index)) normBest = rev;
+      if (rev.verdict === 'refined' && nonEmptyString(rev.body)
+        && (normRefined === null || rev.seq > normRefined.seq || (rev.seq === normRefined.seq && rev.index > normRefined.index))) normRefined = rev;
+    }
+    if (normBest !== null) {
+      item.revisedBy = normBest.id;
+      if (normBest.verdict === 'refuted') item.status = 'refuted';
+      else if (normRefined !== null && normRefined.body !== item.body) {
+        item.originalBody = item.body;
+        item.body = normRefined.body;
+      }
+      continue;
+    }
+    let best = null;
+    for (const rev of revisions.legacy) {
+      if (rev.seq <= item.seq || !rev.refs.includes(item.id)) continue;
+      if (best === null || rev.seq > best.seq || (rev.seq === best.seq && rev.index > best.index)) best = rev;
+    }
+    if (best !== null) { item.status = 'revised'; item.revisedBy = best.id; }
+  }
+}
+
 /** 边界清单：她拒过的事（type 'refusal' 且来源 her、body 非空），按 seq 升序，永不抛。 */
 export function boundaries(events) {
-  return buildItems(events, (event) => event.type === 'refusal' && sourceKind(event) === 'her',
-    'refusal 的 body 必须是非空字符串');
+  // 一次扫描同时收 refusal 与 revise（规范 verdict / 旧式无 verdict 兼容）；旧类型 revision/judgment-revised 只进历史轨迹。
+  const items = [];
+  const problems = [];
+  const normative = [];
+  const legacy = [];
+  for (const { event, index } of plainEvents(withoutDiary(events), problems)) {
+    try {
+      const type = event.type;
+      if (type === 'revise') {
+        const { id, seq, body, refs, tags } = event;
+        if (!Number.isInteger(seq) || !nonEmptyString(id) || !isStringArray(refs)) {
+          problems.push({ seq, why: 'revise 事件不完整：需要整数 seq、非空字符串 id 与字符串数组 refs' });
+        } else {
+          // G3：她的拒绝/边界只由她本人的改口改变；主人或系统的 revise 不能解除她的拒绝。
+          if (sourceKind(event) !== undefined && sourceKind(event) !== 'her') continue;
+          const verdict = verdictOf(tags);
+          if (verdict !== null) normative.push({ id, seq, refs: copyStrings(refs), index, verdict, body });
+          else legacy.push({ id, seq, refs: copyStrings(refs), index });
+        }
+        continue;
+      }
+      if (!(type === 'refusal' && sourceKind(event) === 'her')) continue;
+      const { id, seq, ts, body, refs } = event;
+      const why = !Number.isInteger(seq) ? 'seq 必须是整数'
+        : !nonEmptyString(id) ? 'id 必须是非空字符串'
+          : typeof ts !== 'string' ? 'ts 必须是字符串'
+            : !nonEmptyString(body) ? 'refusal 的 body 必须是非空字符串'
+              : refs !== undefined && !isStringArray(refs) ? 'refs 必须是字符串数组' : null;
+      if (why !== null) { problems.push({ seq, why }); continue; }
+      items.push({ id, seq, ts, body, refs: refs === undefined ? [] : copyStrings(refs), index });
+    } catch (cause) { failed(problems, event, cause); }
+  }
+  items.sort(bySeqThenIndex);
+  applyRevisions(items, { normative, legacy });
+  return { items: items.map(({ index, ...rest }) => rest), problems };
 }
 
 /** 里程碑清单：来源 her 且 tags 含 `milestone`、body 非空，按 seq 升序，永不抛。 */

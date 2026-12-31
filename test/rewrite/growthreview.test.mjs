@@ -441,19 +441,38 @@ test('F2 legacy evidence/counter refs pointing at offers are ignored on read sid
   const act = ev({ id: 'a-e', type: 'action-observed', body: '按它做过', refs: ['j-e'], ts: '2026-01-02T10:00:00Z' });
   const out = ev({ id: 'o-e', type: 'outcome-observed', body: '后来有后果', refs: ['j-e'], ts: '2026-01-03T10:00:00Z' });
   const events = [j1, act, out, offE, offC];
-  const due = reviewCandidates(events, { nowMs }).find((c) => c.key === 'due:j-e');
-  assert.ok(due, 'due candidate');
-  assert.equal(due.block.includes(MARK_E), false, 'evidence→offer 正文不展示');
-  assert.equal(due.block.includes(MARK_C), false, 'counterevidence→offer 正文不展示');
-  assert.equal(due.block.includes('依据：'), false, '不把 offer 当依据');
-  assert.equal(due.block.includes('反证：'), false, '不把 offer 当反证');
-  assert.ok(due.block.includes('旧判断原文'), '原判断仍在');
+  // P5-A 语义变化：有晚于判断的新 outcome 时，结果回看优先于到期回看（同判断不重复占位），key 为 outcome:<judgment>:<outcome>。
+  const result = reviewCandidates(events, { nowMs }).find((c) => c.key === 'outcome:j-e:o-e');
+  assert.ok(result, 'result-review candidate replaces due');
+  assert.equal(reviewCandidates(events, { nowMs }).some((c) => c.key === 'due:j-e'), false, 'no duplicate due placement');
+  assert.equal(result.block.includes(MARK_E), false, 'evidence→offer 正文不展示');
+  assert.equal(result.block.includes(MARK_C), false, 'counterevidence→offer 正文不展示');
+  assert.equal(result.block.includes('依据：'), false, '不把 offer 当依据');
+  assert.equal(result.block.includes('反证：'), false, '不把 offer 当反证');
+  assert.ok(result.block.includes('旧判断原文'), '原判断仍在');
   const pg = presentGrowth(events, { now: nowMs, settings: { day: { growthReviewMode: 'off' } } });
   assert.ok(pg.includes('旧判断原文'));
   assert.equal(pg.includes(MARK_E), false, 'presentGrowth evidence 不展示 offer');
   assert.equal(pg.includes(MARK_C), false, 'presentGrowth counterevidence 不展示 offer');
   assert.equal(pg.includes('依据：'), false);
   assert.equal(pg.includes('反证：'), false);
+  // P5-A 加固：结果回看 block 本身没有依据字段，不能只靠它形成空真；另用 due / pending 候选直接验 evidence/counter refs 指向 offer 的过滤。
+  const validEv = ev({ id: 'ev-valid-f2', type: 'utterance', body: '有效依据正文F2', ts: '2026-01-01T09:00:00Z' });
+  const jDue2 = j('j-e-due2', '到期判断原文', '2026-01-01T10:00:00Z', { evidence_refs: ['offer-e', 'ev-valid-f2'], counterevidence_refs: ['offer-c'] });
+  const due2 = reviewCandidates([...events, validEv, jDue2], { nowMs }).find((c) => c.key === 'due:j-e-due2');
+  assert.ok(due2, 'due candidate exists');
+  assert.ok(due2.block.includes('依据：') && due2.block.includes('有效依据正文F2'), 'valid evidence still shown');
+  assert.equal(due2.block.includes(MARK_E), false, 'due evidence→offer 正文不展示');
+  assert.equal(due2.block.includes(MARK_C), false, 'due counterevidence→offer 正文不展示');
+  assert.equal(due2.block.includes('反证：'), false, 'due 不把 offer 当反证');
+  const jPend2 = j('j-e-pend2', '待补判断原文', '2026-01-10T10:00:00Z', { evidence_refs: ['offer-e', 'ev-valid-f2'], counterevidence_refs: ['offer-c'] });
+  const actPend2 = ev({ id: 'a-e-pend2', type: 'action-observed', body: '按它做过', refs: ['j-e-pend2'], ts: '2026-01-11T10:00:00Z' });
+  const pend2 = reviewCandidates([...events, validEv, jPend2, actPend2], { nowMs }).find((c) => c.key === 'pending:j-e-pend2');
+  assert.ok(pend2, 'pending candidate exists');
+  assert.ok(pend2.block.includes('依据：') && pend2.block.includes('有效依据正文F2'), 'pending valid evidence still shown');
+  assert.equal(pend2.block.includes(MARK_E), false, 'pending evidence→offer 正文不展示');
+  assert.equal(pend2.block.includes(MARK_C), false, 'pending counterevidence→offer 正文不展示');
+  assert.equal(pend2.block.includes('反证：'), false, 'pending 不把 offer 当反证');
   // 矛盾两侧同样过滤旧 refs → offer。
   const ca = j('j-ca-x', '不迎合别人', '2026-01-01T10:00:00Z', { evidence_refs: ['offer-e'] });
   const cb = ev({ id: 'j-cb-x', body: '要顺着说', tags: ['stance:adopt', 'contradicts'], refs: ['j-ca-x'], counterevidence_refs: ['offer-c'], ts: '2026-01-03T10:00:00Z' });
@@ -517,7 +536,7 @@ test('F4 card dedup: conflict covers both judgments (no conflict + due/pending d
   assert.equal(growth.includes('j-f4-b'), false);
 });
 
-test('F5 global priority: conflict → pending → due → missed; budget-1 keeps pending, leftover due stays in growth', () => {
+test('F5 global priority: conflict → pending → result-review → due → missed; budget-1 keeps pending, leftover stays in growth', () => {
   const nowMs = Date.parse('2026-01-20T10:00:00Z');
   const jDue = j('j-due-ord', '到期判断原文', '2026-01-01T10:00:00Z');
   const aDue = ev({ id: 'a-due-ord', type: 'action-observed', body: '照它做过', refs: ['j-due-ord'], ts: '2026-01-02T10:00:00Z' });
@@ -527,7 +546,8 @@ test('F5 global priority: conflict → pending → due → missed; budget-1 keep
   const events = [jDue, aDue, oDue, jPend, aPend];
   const cands = reviewCandidates(events, { nowMs });
   const keys = cands.map((c) => c.key);
-  assert.deepEqual(keys, ['pending:j-pend-ord', 'due:j-due-ord'], 'pending 全局排在 due 前');
+  // P5-A 语义变化：j-due-ord 已有新结果 o-due-ord → 生成 outcome 候选并取代 due（同判断不重复占位）。
+  assert.deepEqual(keys, ['pending:j-pend-ord', 'outcome:j-due-ord:o-due-ord'], 'pending 全局排在结果回看前');
   const strict = { day: { growthReviewMaxItems: 1, growthReviewMaxChars: 260 } };
   const card = renderReviewCard(cands, strict);
   assert.deepEqual(card.accepted.map((c) => c.key), ['pending:j-pend-ord'], '预算 1 条时保留 pending，不先放 due');
@@ -546,8 +566,8 @@ test('F5 global priority: conflict → pending → due → missed; budget-1 keep
   const ack = ev({ id: 'h-ord', type: 'utterance', action: 'say', body: '记住了，我会改', ts: '2026-01-19T10:00:05Z' });
   const allKeys = reviewCandidates([cA, cB, jDue, aDue, oDue, jPend, aPend, teach, ack], { nowMs }).map((c) => c.key);
   assert.ok(allKeys.indexOf('conflict:j-ord-cb:j-ord-ca') < allKeys.indexOf('pending:j-pend-ord'));
-  assert.ok(allKeys.indexOf('pending:j-pend-ord') < allKeys.indexOf('due:j-due-ord'));
-  assert.ok(allKeys.indexOf('due:j-due-ord') < allKeys.indexOf('missed:o-ord'));
+  assert.ok(allKeys.indexOf('pending:j-pend-ord') < allKeys.indexOf('outcome:j-due-ord:o-due-ord'));
+  assert.ok(allKeys.indexOf('outcome:j-due-ord:o-due-ord') < allKeys.indexOf('missed:o-ord'));
 });
 
 test('F6 cadence: turn threshold (7 no / 8 yes), cooldown (2d no / 3d yes), dailyLimit (1 no 2nd / 2 yes)', () => {
@@ -838,4 +858,20 @@ test('B-AC8 fix full prompt: growth+nudge assemble then growth+nudge refresh →
   assert.equal(presentL2RestPrompt('growth-nudge', cfg, refreshCtx), '');
   assert.equal(presentL2RestPrompt('growth', cfg, assembleCtx).includes('j-ac8-full'), false);
   assert.equal(readEvents(file).filter(isOfferEvent).length, 1);
+});
+
+test('P3 现行正文：refined B 后 confirmed / 旧式修订仍展示 B，不回落原文 A', () => {
+  const nowMs = Date.parse('2026-01-20T10:00:00Z');
+  const a = ev({ id: 'j-p3', body: '原文 A：我喜欢咖啡', ts: '2026-01-01T10:00:00Z', tags: ['stance:adopt'] });
+  const refined = ev({ id: 'r-p3-refine', type: 'revise', body: '修订 B：我更喜欢茶', refs: ['j-p3'], tags: ['refined'], ts: '2026-01-05T10:00:00Z' });
+  const confirmed = ev({ id: 'r-p3-confirm', type: 'revise', body: '回头看仍成立', refs: ['j-p3'], tags: ['confirmed'], ts: '2026-01-06T10:00:00Z' });
+  const legacy = ev({ id: 'r-p3-legacy', type: 'revision', body: '旧式修订', refs: ['j-p3'], ts: '2026-01-07T10:00:00Z' });
+  for (const events of [[a, refined], [a, refined, confirmed], [a, refined, confirmed, legacy]]) {
+    const text = presentMaterial(events, { now: nowMs });
+    assert.ok(text.includes('修订 B：我更喜欢茶'), '现行正文用 B');
+    assert.equal(text.includes('原文 A：我喜欢咖啡'), false, '不回落原文 A');
+  }
+  const eff = effectiveJudgmentOf([a, refined, confirmed, legacy], 'j-p3');
+  assert.equal(eff.verdict, 'confirmed');
+  assert.equal(eff.effectiveBody, '修订 B：我更喜欢茶');
 });

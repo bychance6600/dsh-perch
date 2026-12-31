@@ -58,7 +58,8 @@ function mount(t, cfg = {}) {
     assert.ok(def, `apply 应注册 ${name}`);
     return def;
   };
-  const call = (name, args) => tool(name).execute(args, { callId: `c-l2final-${++n}` });
+  // D-2026-12-31-003：perch_remember 的认领需她本人会话（exec.agent.id 对应 active 绑定）；旧夹具未给 agent 会落成 herSelf=false。
+  const call = (name, args) => tool(name).execute(args, { callId: `c-l2final-${++n}`, agent: { id: HER_ID } });
   return { dir, file, config, seen, tool, call };
 }
 
@@ -119,7 +120,8 @@ test('will（wire/7a 已接）：真实入口 perch_remember 产出 will 事件�
   assert.deepEqual(willState(readEvents(h.file)).items, []);
 
   // 新的最小写入口：perch_remember 的 will kind 产出一条 v1 合法事件，直接喂 willState 有结果，呈现节读得到。
-  const madeWill = await h.call('perch_remember', { text: '想以后每周去一次图书馆', kind: 'intention-created' });
+  // 旧断言钉住的无 refs 认领按 D-2026-12-31-003 改为指回她本人的可见原话（a 是 herSpeak 原话）。
+  const madeWill = await h.call('perch_remember', { text: '想以后每周去一次图书馆', kind: 'intention-created', refs: [a.id] });
   assert.equal(madeWill.ok, true);
   assert.equal(madeWill.written, true);
   const events = readEvents(h.file);

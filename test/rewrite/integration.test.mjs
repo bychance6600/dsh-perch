@@ -198,7 +198,7 @@ test('C-AC4 关系性：按 personId 聚合印象/改口/关系线索/涉及此�
   const rc = cands.find((x) => x.kind === 'relationship' && x.key.includes('qq:1001'));
   assert.ok(rc && rc.key.startsWith('integration:person:qq:1001'), '关系候选 key');
   // 印象并入关系性：仍然进原有印象清单（不新增存储）
-  assert.equal(impressions(events).items.some((x) => x.id === 'imp1' && x.status === 'revised'), true);
+  assert.equal(impressions(events).items.some((x) => x.id === 'imp1' && x.status === 'stated' && x.body === '熟了以后发现其实很细心'), true);
 });
 
 test('C-AC5 未整合经历（最小线索）：拒绝后被自己 revise 指回 / 还守着的拒绝；不猜反应、不用词表判让步、不评价、不自动写', () => {

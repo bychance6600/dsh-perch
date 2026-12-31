@@ -5,12 +5,12 @@
  * - 与 l2restpresent.L2_REST_SECTIONS 分开列（不改那 6 节的既有清单、名字、order）；
  *   由 plugin/index.js 的 presentL2RestPrompt / registerL2RestPrompt 一并注册成 dynamic context。
  */
-import { willState, openWills } from './will.js';
+import { willState, openWills, isCurrentPlanProgress } from './will.js';
 import { hazardsOf, provenanceChain } from './hazards.js';
 import { impressions, personNames } from './impression.js';
 import { aliasTable } from './indexing.js';
 import { selfStatements, boundaries } from './selfpage.js';
-import { growthTrajectories, inUnresolvedContradiction, latestReviewOf, isFaded, reviewSettingsOf } from './growth.js';
+import { growthTrajectories, inUnresolvedContradiction, latestReviewOf, isFaded, reviewSettingsOf, effectiveJudgmentOf } from './growth.js';
 import { presentRelevantGrowth } from './growthloop.js';
 import { presentGrowthReview, scheduleReview, isOfferEvent, isIntegrationOffer, localDayOf } from './growthreview.js';
 import { scheduleIntegration } from './integration.js';
@@ -46,7 +46,14 @@ export function presentWill(visible, options = {}) {
     // 避免每轮 O(N) 扫全量 / 建全量 Map；输出与原口径逐字一致。
     const meta = visibleMetaOf(visible);
     const ix = meta !== null && meta.index && Array.isArray(meta.index.willEvents) ? meta.index : null;
-    const state = willState(ix ? ix.willEvents : visible, now === null ? {} : { now });
+    const stateOpts = now === null ? {} : { now };
+    if (ix) {
+      // P4-D：生产索引的 willEvents 只含 will 类型；一次尝试的「当时可见表达」和后续反馈在 utterance/self/judgment 等事件里。
+      // 把同一份可见事件表与索引首条 id 表交给 willState 查，不再因为只喂 willEvents 丢掉尝试与反馈。
+      stateOpts.allEvents = Array.isArray(ix.events) ? ix.events : visible;
+      if (ix.byId instanceof Map) stateOpts.byId = ix.byId;
+    }
+    const state = willState(ix ? ix.willEvents : visible, stateOpts);
     const items = openWills(state);
     if (!Array.isArray(items) || items.length === 0) return '';
     let byId = ix ? ix.byId : null;
@@ -57,14 +64,46 @@ export function presentWill(visible, options = {}) {
       }
     }
     const lines = [];
+    const detailsById = state && state.detailsById instanceof Map ? state.detailsById : null;
     for (const item of items.slice(-WILL_MAX_ITEMS)) {
       const source = byId.get(item.id);
       if (!source || typeof source.body !== 'string') continue;
       const text = source.body.replace(/\r\n|\r|\n/g, ' ').trim();
       if (text === '') continue;
+      const detail = detailsById ? detailsById.get(item.id) : null;
+      const revision = detail && detail.revision && detail.revision.id !== item.id && typeof detail.revision.body === 'string' ? detail.revision.body.replace(/\r\n|\r|\n/g, ' ').trim() : '';
+      const progress = detail && detail.progress && typeof detail.progress.body === 'string' ? detail.progress.body.replace(/\r\n|\r|\n/g, ' ').trim() : '';
+      const extra = [];
+      if (revision !== '' && revision !== text) extra.push(`现在：「${clip(revision)}」（${dateOf(detail.revision.ts)}）`);
+      if (progress !== '') {
+        const current = isCurrentPlanProgress(detail.revision, detail.progress);
+        extra.push(`${current ? '' : '改前'}进度：「${clip(progress)}」（${dateOf(detail.progress.ts)}）`);
+      }
+      // P4-D：只把「本人指回目标 + 那次可见表达」的更新当作一次尝试来展示；没有可见表达的旧进度仍按旧口径，不冒充尝试。
+      const attempts = detail && Array.isArray(detail.attempts) ? detail.attempts.filter((a) => a && Array.isArray(a.expressions) && a.expressions.length > 0) : [];
+      if (attempts.length > 0) {
+        const shown = attempts.slice(-3);
+        if (attempts.length > shown.length) extra.push(`还有 ${attempts.length - shown.length} 次更早的尝试，原文留在账本`);
+        for (const a of shown) {
+          const ev = a.event;
+          if (!ev || typeof ev.body !== 'string') continue;
+          const seen = [];
+          for (const eid of a.expressions) {
+            const src = byId.get(eid);
+            if (src && typeof src.body === 'string' && src.body.trim() !== '') seen.push(`「${clip(src.body)}」（${dateOf(src.ts)}，${eid}）`);
+            else seen.push(`（${eid}）`);
+          }
+          const fb = Array.isArray(a.feedback) && a.feedback.length > 0 ? a.feedback[a.feedback.length - 1] : null;
+          const tail = fb && typeof fb.body === 'string' && fb.body.trim() !== ''
+            ? `后来：「${clip(fb.body)}」（${dateOf(fb.ts)}，${fb.id}）`
+            : '反馈未知';
+          extra.push(`一次尝试：「${clip(ev.body)}」（${dateOf(ev.ts)}，${ev.id}）；当时可见：${seen.join('、')}；${tail}`);
+        }
+      }
+      const suffix = extra.length > 0 ? `；${extra.join('；')}` : '';
       const kindLabel = Object.prototype.hasOwnProperty.call(WILL_KIND_LABEL, item.kind) ? WILL_KIND_LABEL[item.kind] : item.kind;
       const statusLabel = Object.prototype.hasOwnProperty.call(WILL_STATUS_LABEL, item.status) ? WILL_STATUS_LABEL[item.status] : item.status;
-      lines.push(`- ${kindLabel}·${statusLabel}：「${clip(text)}」（${dateOf(source.ts)}，${item.id}）`);
+      lines.push(`- ${kindLabel}·${statusLabel}：「${clip(text)}」（${dateOf(source.ts)}，${item.id}）${suffix}`);
     }
     if (lines.length === 0) return '';
     return ['## 我还放在心上的意愿、兴趣和计划', ...lines].join('\n');
@@ -195,8 +234,8 @@ export function presentSelf(visible) {
   try {
     if (!Array.isArray(visible)) return '';
     const { statements } = selfStatements(visible);
-    const active = statements.filter((s) => s.status !== 'revised');
-    const edge = boundaries(visible).items;
+    const active = statements.filter((s) => s.status !== 'revised' && s.status !== 'refuted');
+    const edge = boundaries(visible).items.filter((b) => b.status !== 'revised' && b.status !== 'refuted');
     const lines = [];
     for (const s of active.slice(-SELF_MAX_ITEMS).reverse()) {
       if (typeof s.body !== 'string' || s.body.trim() === '') continue;
@@ -293,10 +332,19 @@ export function presentGrowth(visible, opts = {}) {
       const jBody = entry.jBody;
       const parts = [`判断：「${jBody}」（${dateOf(j && j.ts)}，${clip(t.judgment.id, HOP_ID_MAX)}）`];
       // A1：证据/反证/不确定由 perch:growth 条目消费（真实读取路径），直接读判断事件自己的落盘字段与 tag。
+      // P3：最近规范修订自带的 evidence_refs / counterevidence_refs 单列为「新依据 / 新反证」，不混进原判断的「依据 / 反证」。
+      const eff = effectiveJudgmentOf(visible, t.judgment.id);
+      // P5-B：存在有效范围时显示（最近规范修订的 scope 覆盖原判断）；没有 scope 时不加字段，旧输出不变。
+      if (eff && typeof eff.effectiveScope === 'string' && eff.effectiveScope !== '') parts.push(`范围：${clip(eff.effectiveScope)}`);
+      const revEvidence = (Array.isArray(eff && eff.revision_evidence_refs) ? eff.revision_evidence_refs : []).map(bodyOf).filter((x) => x !== '');
+      const revCounter = (Array.isArray(eff && eff.revision_counterevidence_refs) ? eff.revision_counterevidence_refs : []).map(bodyOf).filter((x) => x !== '');
+      const hasRev = revEvidence.length > 0 || revCounter.length > 0;
       const evidence = (Array.isArray(j && j.evidence_refs) ? j.evidence_refs : []).map(bodyOf).filter((x) => x !== '');
       const counter = (Array.isArray(j && j.counterevidence_refs) ? j.counterevidence_refs : []).map(bodyOf).filter((x) => x !== '');
-      if (evidence.length > 0) parts.push(`依据：${evidence.map((x) => `「${x}」`).join('、')}`);
-      if (counter.length > 0) parts.push(`反证：${counter.map((x) => `「${x}」`).join('、')}`);
+      if (evidence.length > 0) parts.push(`${hasRev ? '原依据' : '依据'}：${evidence.map((x) => `「${x}」`).join('、')}`);
+      if (counter.length > 0) parts.push(`${hasRev ? '原反证' : '反证'}：${counter.map((x) => `「${x}」`).join('、')}`);
+      if (revEvidence.length > 0) parts.push(`新依据：${revEvidence.map((x) => `「${x}」`).join('、')}`);
+      if (revCounter.length > 0) parts.push(`新反证：${revCounter.map((x) => `「${x}」`).join('、')}`);
       const tags = Array.isArray(j && j.tags) ? j.tags : [];
       const uncertaintyTag = tags.find((t) => typeof t === 'string' && t.startsWith('uncertainty:'));
       if (uncertaintyTag) { const u = uncertaintyTag.slice('uncertainty:'.length); if (u.trim() !== '') parts.push(`不确定：${u}`); }

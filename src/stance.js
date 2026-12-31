@@ -11,6 +11,16 @@ import { selfStatements } from './selfpage.js';
 import { fail } from './errors.js';
 
 const DAY_MS = 86400000;
+const VERDICTS = new Set(['confirmed', 'refined', 'refuted']);
+const HISTORY_TYPES = new Set(['revise', 'revision', 'judgment-revised']);
+function verdictOf(tags) {
+  if (!Array.isArray(tags)) return null;
+  for (let i = 0; i < tags.length; i += 1) {
+    const tag = tags[i];
+    if (typeof tag === 'string' && VERDICTS.has(tag)) return tag;
+  }
+  return null;
+}
 
 function isPlainObject(v) {
   if (v === null || typeof v !== 'object') return false;
@@ -81,15 +91,24 @@ export function statementAges(events, now) {
 export function ruleGates(events) {
   const problems = [];
   const revises = [];
+  const normative = [];
   const refusals = [];
   for (const { event, index } of plainEvents(events, problems)) {
     try {
       const type = event.type;
       if (type === 'revise') {
-        const { id, seq, refs } = event;
+        const { id, seq, refs, tags } = event;
         if (!Number.isInteger(seq) || !nonEmptyString(id) || !isStringArray(refs)) {
           problems.push({ seq, why: 'revise 事件不完整：需要整数 seq、非空字符串 id 与字符串数组 refs' });
-        } else revises.push({ id, seq, refs: copyStrings(refs) });
+        } else {
+          // G3：拒绝闸只认她本人的改口；主人/系统的 revise 不能解除她的拒绝。
+          const src = event.source;
+          const srcKind = src === null || src === undefined ? undefined : src.kind;
+          if (srcKind !== undefined && srcKind !== 'her') continue;
+          const verdict = verdictOf(tags);
+          if (verdict !== null) normative.push({ id, seq, refs: copyStrings(refs), verdict, index });
+          else revises.push({ id, seq, refs: copyStrings(refs), index });
+        }
         continue;
       }
       if (type !== 'refusal') continue;
@@ -109,7 +128,16 @@ export function ruleGates(events) {
   }
   const gates = [];
   for (const refusal of refusals) {
-    const withdrawn = revises.some((rev) => rev.seq > refusal.seq && rev.refs.includes(refusal.id));
+    // 规范修订优先：最新 verdict 决定拒绝是否仍现行（refuted 撤回；confirmed/refined 仍守着，refined 正文由自述/边界清单消费）。
+    // 没有规范修订时，旧式无 verdict 的 revise 保持兼容的「撤回」语义；revision/judgment-revised 只进历史。
+    let normBest = null;
+    for (const rev of normative) {
+      if (rev.seq <= refusal.seq || !rev.refs.includes(refusal.id)) continue;
+      if (normBest === null || rev.seq > normBest.seq || (rev.seq === normBest.seq && rev.index > normBest.index)) normBest = rev;
+    }
+    let withdrawn;
+    if (normBest !== null) withdrawn = normBest.verdict === 'refuted';
+    else withdrawn = revises.some((rev) => rev.seq > refusal.seq && rev.refs.includes(refusal.id));
     if (!withdrawn) gates.push({ rule: 'refusal-kept', seq: refusal.seq, id: refusal.id, personId: refusal.personId, index: refusal.index });
   }
   gates.sort(bySeqThenIndex);
@@ -120,11 +148,13 @@ export function ruleGates(events) {
 export function revisionHistory(events) {
   const problems = [];
   const lookup = new Map();
-  for (const stmt of selfStatements(events).statements) if (!lookup.has(stmt.id)) lookup.set(stmt.id, stmt.body);
+  // 历史改口要拿旧说法的原文：refined 现行项的 body 已是修订正文，旧原话放在 originalBody。
+  for (const stmt of selfStatements(events).statements) if (!lookup.has(stmt.id)) lookup.set(stmt.id, stmt.originalBody !== undefined ? stmt.originalBody : stmt.body);
   const collected = [];
   for (const { event, index } of plainEvents(events, problems)) {
     try {
-      if (event.type !== 'revise') continue;
+      // 历史轨迹保留规范 revise 与旧式 revision / judgment-revised（旧式不参与现行性）。
+      if (!HISTORY_TYPES.has(event.type)) continue;
       const { id, seq, body, refs } = event;
       const why = !Number.isInteger(seq) ? 'seq 必须是整数'
         : !nonEmptyString(id) ? 'id 必须是非空字符串'

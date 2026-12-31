@@ -129,6 +129,15 @@ function firstBySeq(visible) {
   return byId;
 }
 
+/** 把依据/反证 id 解析成可见原文（跳过缺失/offer/拿不到信封的）；presentMaterial 的「原依据/新依据」复用。永不抛。 */
+function evidenceQuotes(visible, byId, ids) {
+  try {
+    return (Array.isArray(ids) ? ids : []).map((id) => byId.get(id))
+      .filter((e) => isPlainObject(e) && e.type !== 'growth-review-offer')
+      .map((e) => quoteOf(visible, e)).filter((t) => t !== '');
+  } catch { return []; }
+}
+
 const KNOWLEDGE_MAX_ITEMS = 5;
 
 /** knowledge.activeKnowledge → 「我知道的事」：只列没被 superseded 的事实，最新在前，有上限。 */
@@ -238,10 +247,42 @@ export function presentMaterial(visible, opts = {}) {
       if (isCore) {
         if (coreNew.length + coreLegacy.length >= MATERIAL_MAX_CORE) continue;
       } else if (other.length >= MATERIAL_MAX_OTHER) continue;
-      const refinedText = eff !== null && eff.verdict === 'refined' && typeof eff.effectiveBody === 'string' ? clip(eff.effectiveBody) : '';
+      // P3：最近有效 refined 正文经 effectiveBody 生效（confirmed 后仍保留）；无 refined 时仍走 quoteOf 的注入信封（fail-closed）。
+      let refinedText = '';
+      try {
+        if (eff !== null && typeof eff.effectiveBody === 'string'
+          && (eff.verdict === 'refined' || eff.effectiveBody !== (eff.event && eff.event.body))) {
+          refinedText = clip(eff.effectiveBody);
+        }
+      } catch { refinedText = ''; }
       const text = refinedText !== '' ? refinedText : quoteOf(visible, event);
       if (text === '') continue;
-      const line = `- 「${clip(text)}」（${dateOf(event.ts)}；${MATERIAL_STATUS_LABEL[status]}）`;
+      // P3：最近规范修订带了新依据/新反证时，明确分开原判断的「原依据/原反证」与修订的「新依据/新反证」；
+      // 没有修订依据时不加任何后缀，旧输出逐字不变。
+      let basisSuffix = '';
+      try {
+        const revEvIds = eff !== null && Array.isArray(eff.revision_evidence_refs) ? eff.revision_evidence_refs : [];
+        const revCeIds = eff !== null && Array.isArray(eff.revision_counterevidence_refs) ? eff.revision_counterevidence_refs : [];
+        if (revEvIds.length > 0 || revCeIds.length > 0) {
+          const byId = firstBySeq(visible);
+          const origEv = evidenceQuotes(visible, byId, event.evidence_refs);
+          const origCe = evidenceQuotes(visible, byId, event.counterevidence_refs);
+          const revEv = evidenceQuotes(visible, byId, revEvIds);
+          const revCe = evidenceQuotes(visible, byId, revCeIds);
+          const bits = [];
+          if (origEv.length > 0) bits.push(`原依据：${origEv.map((x) => `「${clip(x)}」`).join('、')}`);
+          if (origCe.length > 0) bits.push(`原反证：${origCe.map((x) => `「${clip(x)}」`).join('、')}`);
+          if (revEv.length > 0) bits.push(`新依据：${revEv.map((x) => `「${clip(x)}」`).join('、')}`);
+          if (revCe.length > 0) bits.push(`新反证：${revCe.map((x) => `「${clip(x)}」`).join('、')}`);
+          if (bits.length > 0) basisSuffix = `；${bits.join('；')}`;
+        }
+      } catch { basisSuffix = ''; }
+      // P5-B：存在有效范围时在现行判断行显示；没有 scope 时保持旧输出逐字不变。
+      let scopePrefix = '';
+      try {
+        if (eff !== null && typeof eff.effectiveScope === 'string' && eff.effectiveScope.trim() !== '') scopePrefix = `范围：${clip(eff.effectiveScope)}；`;
+      } catch { scopePrefix = ''; }
+      const line = `- 「${clip(text)}」（${dateOf(event.ts)}；${scopePrefix}${MATERIAL_STATUS_LABEL[status]}${basisSuffix}）`;
       if (!isCore) other.push(line);
       else if (isLegacyReview) coreLegacy.push(line);
       else coreNew.push(line);
