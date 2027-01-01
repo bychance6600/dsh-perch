@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       republish:
-        description: "Delete the existing GitHub Packages version before publishing"
+        description: "Delete an existing GitHub Packages version before publishing"
         type: boolean
         default: false
 
@@ -32,6 +32,22 @@ jobs:
           mkdir -p bin/win32-x64
           tar -xzf "$RUNNER_TEMP/dsh-perch-${VERSION}.tgz" -C "$RUNNER_TEMP" package/bin/win32-x64/ffmpeg.exe
           cp "$RUNNER_TEMP/package/bin/win32-x64/ffmpeg.exe" bin/win32-x64/ffmpeg.exe
+      - name: Remove previous GitHub Packages version (scoped name)
+        if: ${{ inputs.republish == true }}
+        uses: actions/delete-package-versions@v5
+        continue-on-error: true
+        with:
+          package-name: '@bychance6600/dsh-perch'
+          package-type: npm
+          num-old-versions-to-delete: 1
+      - name: Remove previous GitHub Packages version (short name)
+        if: ${{ inputs.republish == true }}
+        uses: actions/delete-package-versions@v5
+        continue-on-error: true
+        with:
+          package-name: 'dsh-perch'
+          package-type: npm
+          num-old-versions-to-delete: 1
       - name: Publish npm mirror to GitHub Packages
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -40,10 +56,6 @@ jobs:
           REGISTRY="https://npm.pkg.github.com/"
           VERSION="$(node -p "require('./package.json').version")"
           npm pkg set name="@bychance6600/dsh-perch"
-          if [ "${{ inputs.republish }}" = "true" ]; then
-            npm unpublish "@bychance6600/dsh-perch@${VERSION}" --registry "$REGISTRY" --force
-            sleep 5
-          fi
           if npm view "@bychance6600/dsh-perch@${VERSION}" version --registry "$REGISTRY" >/dev/null 2>&1; then
             echo "GitHub Packages already has @bychance6600/dsh-perch@${VERSION}; skipping."
           else
