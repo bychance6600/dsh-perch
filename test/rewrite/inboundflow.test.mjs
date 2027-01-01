@@ -183,3 +183,23 @@ test('记录归属用 deps 解析的 channel/accountId（msg 缺字段时两号�
   const nbd = buildNoticeEvent({ msg: { kind: 'notice', noticeType: 'ban', scope: 'group:3003', ts: NOW }, now: NOW, noticeType: 'ban', channel: 'tg', accountId: '1009' });
   assert.ok(nbd.id.includes('tg|1009|ban|')); assert.ok(nbd.tags.includes('channel:tg') && nbd.tags.includes('account:1009'));
 });
+test("群聊姐妹 @ 后的同人气泡：中间别人发言不打断，@ 别人则打断", () => {
+  const mentionOnly = { access: "mention-only", level: "quiet" };
+  const at = evOf(gRaw({ user_id: 8888, message_id: 901, time: TIME, message: [AT(1001), T("在吗")] }));
+  const rAt = ingestInbound({ msg: at, deps: deps({ groupPolicy: mentionOnly, sisters: ["8888"], events: [] }) });
+  assert.equal(rAt.action, "wake");
+  const other = evOf(gRaw({ user_id: 7777, message_id: 902, time: TIME + 1, message: [T("路过")] }));
+  const rOther = ingestInbound({ msg: other, deps: deps({ groupPolicy: mentionOnly, events: [rAt.record] }) });
+  assert.equal(rOther.action, "record");
+  const follow = evOf(gRaw({ user_id: 8888, message_id: 903, time: TIME + 2, message: [T("还有一句")] }));
+  const rFollow = ingestInbound({ msg: follow, deps: deps({ groupPolicy: mentionOnly, sisters: ["8888"], events: [rAt.record, rOther.record] }) });
+  assert.equal(rFollow.action, "wake");
+  assert.equal(rFollow.why, "addressed");
+  assert.equal(rFollow.record.tags.includes("addressed:self"), true, "中间夹了别人的消息，姐妹后续气泡仍算同一段");
+  const atOther = evOf(gRaw({ user_id: 8888, message_id: 904, time: TIME + 3, message: [AT(7777), T("叫他")] }));
+  const rOtherAt = ingestInbound({ msg: atOther, deps: deps({ groupPolicy: mentionOnly, sisters: ["8888"], events: [rAt.record, rOther.record, rFollow.record] }) });
+  assert.equal(rOtherAt.wake, false);
+  const afterOther = evOf(gRaw({ user_id: 8888, message_id: 905, time: TIME + 4, message: [T("再补一句")] }));
+  const rAfter = ingestInbound({ msg: afterOther, deps: deps({ groupPolicy: mentionOnly, sisters: ["8888"], events: [rAt.record, rOther.record, rFollow.record, rOtherAt.record] }) });
+  assert.equal(rAfter.wake, false, "@ 别人之后，同一发送人的后续气泡不再自动算对她说");
+});

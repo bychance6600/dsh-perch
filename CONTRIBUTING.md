@@ -37,8 +37,8 @@ node tools/release-check.mjs --strict --run-tests   # 发版前检查：零依�
 
 2026-12-31 / 2027-01-01 在 Windows 11 / Node 24 上实测：
 
-- `npm test` / `node tools/test-rewrite.mjs`：**2672 条 / 2671 过 / 0 红 / 1 skip**；
-- `node --test`（全量）：**2673 条 / 2672 过 / 0 红 / 1 skip**；比 rewrite 套件多出的 1 条，是 `node --test` 把 `tools/test-rewrite.mjs` 本身也当作一个测试文件跑了；
+- `npm test` / `node tools/test-rewrite.mjs`：**2675 条 / 2674 过 / 0 红 / 1 skip**；
+- `node --test`（全量）：**2676 条 / 2675 过 / 0 红 / 1 skip**；比 rewrite 套件多出的 1 条，是 `node --test` 把 `tools/test-rewrite.mjs` 本身也当作一个测试文件跑了；
 - `node tools/release-check.mjs --strict --run-tests`：PASS 17 / FAIL 0 / INFO 2；带上真实 pack dry-run 清单（`--pack-json` 或 `--pack-cmd`）时 PASS 27 / FAIL 0；
 - 那 1 条 skip 是符号链接权限相关用例（Windows 上不创建符号链接）。**当前没有已知的环境红**——任何红都先当作是你改出来的来查，确认不是再在 PR 里说明。
 

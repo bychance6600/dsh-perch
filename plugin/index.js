@@ -29,9 +29,11 @@ import { createQqWaker, QQ_BUBBLE_MERGE_MS } from '../src/qqwake.js';
 import { qqImageUrlsOf, prepareQqImageBlocks, sniffImageMediaType } from '../src/qqimages.js';
 import { prepareOutboundImages } from '../src/qqoutimages.js';
 import { splitQqBubbles, QQ_BUBBLE_DELAY_MS } from '../src/qqbubbles.js';
+import { mentionSegments } from '../src/qqmentions.js';
 import { QQ_CAPABILITIES } from '../src/qqadapter.js';
 import { scanHotEntities } from '../src/hot.js';
 import { PARTICIPATION_LEVELS } from '../src/groupgate.js';
+import { groupCards } from '../src/groupstate.js';
 import { openLedger, setLifecycleWriteFence } from '../src/ledger.js';
 import { validateEvent } from '../src/event.js';
 import { createToolRuntime } from '../src/toolruntime.js';
@@ -1495,6 +1497,32 @@ export function recoverInterruptedWakes(config) {
 /** 工具外发统一入口：perch_say 的 payload → qqclient envelope → delivery result。
  * client.sendEnvelope 返回 {ok:true, result:{status,...}} 或 {ok:false, why}；
  * 只有 r.ok && r.result 才把 result 原样交回 toolsay（deliveryStatusOf 读 status）。 */
+/** 群聊出站 @：从当前账本取该群已知成员的名字/群名片与 QQ 号映射；不读不到就退回纯文本。 */
+function groupMentionMembersOf(config, groupId) {
+  try {
+    const file = config && typeof config.ledgerFile === "string" ? config.ledgerFile : "";
+    const gid = typeof groupId === "string" ? groupId.trim() : "";
+    if (file === "" || gid === "") return [];
+    const cards = groupCards(currentEpochEvents(readEventsCached(file)), gid);
+    if (!cards || cards.ok !== true || !Array.isArray(cards.cards)) return [];
+    return cards.cards.map((c) => ({ id: c.personId, names: [c.nickname, c.card].filter((x) => typeof x === "string" && x.trim() !== "") }));
+  } catch { return []; }
+}
+
+/** 把只有 @ 段、没有正文的气泡并到相邻气泡，避免整条 @ 变成无正文消息而被入站丢弃。 */
+function mergeMentionOnlyPlans(plans) {
+  for (let i = 0; i < plans.length; i += 1) {
+    const p = plans[i];
+    if (!p) continue;
+    const hasText = p.some((s) => s.type === "text" && typeof s.data?.text === "string" && s.data.text.trim() !== "");
+    const hasAt = p.some((s) => s.type === "at");
+    if (hasText || !hasAt) continue;
+    if (i + 1 < plans.length && plans[i + 1]) { plans[i + 1] = [...p, ...plans[i + 1]]; plans[i] = null; }
+    else if (i > 0 && plans[i - 1]) { plans[i - 1] = [...plans[i - 1], ...p]; plans[i] = null; }
+  }
+  return plans.filter(Boolean);
+}
+
 export async function hostSend(qqState, config, payload) {
   try {
     const client = qqState && qqState.client;
@@ -1513,8 +1541,10 @@ export async function hostSend(qqState, config, payload) {
       if (id !== '') scope = 'private:' + id;
     }
     if (scope === null) return { ok: false, why: 'bad-target' };
+    const groupId = kind === 'group' ? String(audId ?? '').trim() : '';
     const rawText = payload && typeof payload === 'object' ? payload.text : undefined;
     if (typeof rawText !== 'string') return { ok: false, why: 'empty' };
+    const mentionMembers = groupId !== '' && rawText.includes('@') ? groupMentionMembersOf(c, groupId) : [];
     // 出站图片标记（独占一行的 `[图片]media/...`）先拆出来读成 OneBot image 段；剩余文字再过隐私闸/出站链。
     // 图可能在数据根 media/（旧位置），也可能在她的工作台 media/（comfy 按会话 cwd 落盘）；两处都按同一套 media 边界校验。
     const outRoot = herRootOf(c);
@@ -1558,35 +1588,44 @@ export async function hostSend(qqState, config, payload) {
       outgoingText = adv.text;
     }
     // 纯文字按空行拆成多条气泡发送；带图片的回复保持单条，避免打乱图文顺序。
+    let singleSegments = null;
     if (media.images.length === 0 && outgoingText.trim() !== '') {
       const bubbles = splitQqBubbles(outgoingText);
-      if (bubbles.length > 1) {
+      const plans = mentionMembers.length > 0
+        ? mergeMentionOnlyPlans(bubbles.map((b) => mentionSegments(b, mentionMembers)))
+        : bubbles.map((b) => [{ type: 'text', data: { text: b } }]);
+      if (plans.length > 1) {
         const rawDelay = Number(c.qqBubbleDelayMs);
         const delayMs = Number.isFinite(rawDelay) && rawDelay >= 0 ? rawDelay : QQ_BUBBLE_DELAY_MS;
         const sleep = typeof c.qqBubbleSleep === 'function' ? c.qqBubbleSleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
         let lastResult = null;
-        for (let i = 0; i < bubbles.length; i += 1) {
+        for (let i = 0; i < plans.length; i += 1) {
           if (i > 0 && delayMs > 0) {
             try { await sleep(delayMs); }
-            catch { return { ok: false, why: 'send-failed', partial: true, sent: i, total: bubbles.length }; }
+            catch { return { ok: false, why: 'send-failed', partial: true, sent: i, total: plans.length }; }
           }
-          const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments: [{ type: 'text', data: { text: bubbles[i] } }] };
+          const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments: plans[i] };
           let r;
           try { r = await client.sendEnvelope(envelope); } catch { r = { ok: false, why: 'send-failed' }; }
           if (r && r.ok === true && r.result) {
             if (r.result.status === 'sent') { lastResult = r.result; continue; }
             if (i === 0) return r.result;
-            return { ...r.result, partial: true, sent: i, total: bubbles.length };
+            return { ...r.result, partial: true, sent: i, total: plans.length };
           }
           const why = r && typeof r.why === 'string' && r.why !== '' ? r.why : 'send-failed';
           if (i === 0) return { ok: false, why };
-          return { ok: false, why, partial: true, sent: i, total: bubbles.length };
+          return { ok: false, why, partial: true, sent: i, total: plans.length };
         }
         return lastResult;
       }
+      if (plans.length === 1) singleSegments = plans[0];
     }
     const segments = [];
-    if (outgoingText.trim() !== '') segments.push({ type: 'text', data: { text: outgoingText } });
+    if (outgoingText.trim() !== '') {
+      if (singleSegments !== null) segments.push(...singleSegments);
+      else if (mentionMembers.length > 0) segments.push(...mentionSegments(outgoingText, mentionMembers));
+      else segments.push({ type: 'text', data: { text: outgoingText } });
+    }
     for (const img of media.images) segments.push({ type: 'image', data: { file: img.file } });
     if (segments.length === 0) return { ok: false, why: 'empty' };
     const envelope = { accountId: String(qqState.accountId ?? ''), scope, segments };
