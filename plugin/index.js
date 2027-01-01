@@ -3212,6 +3212,143 @@ function createWakeController({ ctx, config, lookMemo, lookStateFile, isRuntimeH
   return { start, stop, dispose };
 }
 
+/** 挂载期 QQ 运行时控制器（原 mount 内 qqState/qqClient/qqSig、teardownQq 与 applyQqRuntime）。
+ * 启动/重启条件由外部 getter 现读 runtimeHeldForLifecycle / lifecycleRecoveryComplete；
+ * 签名比较、重复 apply 的启动、teardown 清理顺序与状态清空均保持与拆分前一致。
+ */
+function createQqRuntimeController({ ctx, config, secretKeyFor, liveOwnerTurns, runtimeCleanups, isRuntimeHeld, isLifecycleRecoveryComplete }) {
+  let qqState = { client: null, accountId: null };
+  let client = null;
+  let sig = null;
+  const teardown = () => {
+    try { client?.stop?.(); } catch { /* 清理不抛 */ }
+    try { qqState?.waker?.dispose?.(); } catch { /* 清理不抛 */ }
+    qqState = { client: null, accountId: null }; client = null; sig = null;
+  };
+  runtimeCleanups.push(() => teardown());
+  const apply = ({ start = false } = {}) => {
+    try {
+      const qq = qqConfig(config, { secretKey: secretKeyFor(false) });
+      const nextSig = qq ? JSON.stringify([qq.wsUrl, qq.accessToken || '', qq.accountId ?? '', qq.ownerId ?? '', qq.ownerIds ?? [], qq.expectedAccountId ?? '']) : '';
+      if (nextSig === sig) {
+        if (start && qq && client && !isRuntimeHeld()) { try { client.start(); } catch { /* 启动失败保留 client 等重连 */ } }
+        return;
+      }
+      teardown();
+      if (!qq) return;
+      const baseCfg = plainObj(config) ? config : {};
+      const baseOwnerIds = ownerIdsOf(baseCfg.ownerId);
+      const ownerList = baseOwnerIds.length > 0 ? baseOwnerIds : ownerIdsOf(qq.ownerIds !== undefined ? qq.ownerIds : qq.ownerId);
+      const runtimeConfig = { ...baseCfg, qq, ownerId: ownerList[0] ?? null, ownerIds: ownerList };
+      const nextState = { client: null, accountId: qq.accountId ?? null, ownerId: runtimeConfig.ownerId ?? null, inboundImageUrls: new Map(), ownerTurnActive: (sid) => typeof sid === 'string' && sid !== '' && liveOwnerTurns.has(sid) };
+      // QQ 入站唤醒 + 自动回发：入站落账后把消息作为不可信素材递给她当前会话；
+      // 她这轮可见回复（session/event assistant 消息）由 waker 按 pending 对回同一 QQ 目标，经 hostSend（outgate + 出站链）发送。
+      const qqCreateUserMessage = hostCreateUserMessageOf(runtimeConfig, ctx);
+      const qqSessionId = () => { try { return herActiveBinding(herRootOf(runtimeConfig))?.sessionId ?? null; } catch { return null; } };
+      // pending 派生快照：重置时清空；重启后不拿旧目标认领新输出。
+      const qqWakeRoot = typeof runtimeConfig?.settingsRoot === 'string' && runtimeConfig.settingsRoot.trim() !== '' ? runtimeConfig.settingsRoot : (typeof runtimeConfig?.ledgerFile === 'string' && runtimeConfig.ledgerFile !== '' ? path.dirname(runtimeConfig.ledgerFile) : '');
+      const qqWakePendingFile = qqWakeRoot !== '' ? path.join(qqWakeRoot, 'derived', 'qq-wake-pending.json') : '';
+      const saveWakePending = (data) => { if (qqWakePendingFile === '') return; let tmp = null; try { mkdirSync(path.dirname(qqWakePendingFile), { recursive: true }); tmp = `${qqWakePendingFile}.tmp-${process.pid}-${randomUUID()}`; writeFileSync(tmp, `${JSON.stringify(data)}\n`, { encoding: 'utf8', mode: 0o600 }); renameSync(tmp, qqWakePendingFile); } catch { if (tmp) { try { unlinkSync(tmp); } catch { /* 忽略 */ } } } };
+      const rawMergeMs = runtimeConfig && runtimeConfig.qqBubbleMergeMs !== undefined && runtimeConfig.qqBubbleMergeMs !== null ? Number(runtimeConfig.qqBubbleMergeMs) : NaN;
+      const qqMergeMs = Number.isFinite(rawMergeMs) && rawMergeMs >= 0 ? rawMergeMs : QQ_BUBBLE_MERGE_MS;
+      const qqWaker = createQqWaker({
+        config: runtimeConfig,
+        now: () => Date.now(),
+        getSessionId: qqSessionId,
+        getAgent: (sid) => hostAgentOf(ctx, sid),
+        requireInput: true,
+        mergeMs: qqMergeMs,
+        createUserMessage: qqCreateUserMessage,
+        send: async (payload) => hostSend(qqState, runtimeConfig, payload),
+        onDelivery: autoReplyDeliveryRecorder(runtimeConfig.ledgerFile, () => new Date(), {
+          instanceId: typeof runtimeConfig.instanceId === 'string' && runtimeConfig.instanceId !== '' ? runtimeConfig.instanceId : 'dsh-perch', channel: 'qq', accountId: qqState.accountId ?? runtimeConfig.accountId ?? null,
+          // P4-F2：停止/撤权在领取的账本锁内按最新账本复验（与工具发送同一道效果检查），不靠之前的内存判断。
+          isStopped: (events, info) => {
+            try {
+              const target = info && info.target;
+              if (!target || typeof target !== 'object') return false;
+              const records = contactRecordsOf(currentEpochEvents(Array.isArray(events) ? events : []));
+              const ownerId = runtimeConfig.ownerId ?? qqState?.ownerId ?? null;
+              const auds = [];
+              if (target.kind === 'group' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('group:' + target.id.trim());
+              else if (target.kind === 'person' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('person:' + target.id.trim());
+              else if (target.kind === 'owner') {
+                auds.push('owner');
+                if (ownerId !== null && ownerId !== undefined && String(ownerId).trim() !== '') auds.push('person:' + String(ownerId).trim());
+              }
+              if (auds.length === 0) return false;
+              return auds.some((aud) => canContact(records, aud, { mode: 'proactive' }) === false);
+            } catch { return true; }
+          },
+        }),
+        // 自动回复也要认禁言/踢出/拉黑等接触停止记录：停了就不唤醒、不发送、不重试。
+        contactBlocked: (target) => {
+          try {
+            if (!target || typeof target !== 'object') return false;
+            const file = runtimeConfig.ledgerFile;
+            if (typeof file !== 'string' || file === '') return false;
+            const records = contactRecordsOf(cachedReadEvents(file));
+            const ownerId = runtimeConfig.ownerId ?? qqState?.ownerId ?? null;
+            const auds = [];
+            if (target.kind === 'group' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('group:' + target.id.trim());
+            else if (target.kind === 'person' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('person:' + target.id.trim());
+            else if (target.kind === 'owner') {
+              auds.push('owner');
+              if (ownerId !== null && ownerId !== undefined && String(ownerId).trim() !== '') auds.push('person:' + String(ownerId).trim());
+            }
+            if (auds.length === 0) return false;
+            return auds.some((aud) => canContact(records, aud, { mode: 'proactive' }) === false);
+          } catch { return false; }
+        },
+        savePending: saveWakePending,
+        setTimer: (fn, ms) => setTimeout(fn, ms),
+        clearTimer: (id) => clearTimeout(id),
+      });
+      nextState.waker = qqWaker;
+      nextState.wakePendingFile = qqWakePendingFile;
+      // 入站图片：先看当前模型能不能收图；能就下载并交宿主附件服务变成 ImageBlock，再接进她的 UserMessage。
+      // 不能/失败时仍叫她，但用文字如实说明图片没接进来；纯图片消息也能唤醒。
+      const wakeQqWithImages = async (info) => {
+        let urls = [];
+        try { urls = qqImageUrlsOf(info && info.event); } catch { urls = []; }
+        const base = info && typeof info === 'object' ? info : {};
+        try {
+          const sidForImgs = qqSessionId();
+          if (urls.length > 0 && typeof sidForImgs === 'string' && sidForImgs !== '') nextState.inboundImageUrls.set(sidForImgs, urls.slice(0, 4));
+        } catch { /* 记下入站图片地址失败不影响唤醒 */ }
+        if (urls.length === 0) return await qqWaker.wakeFromInbound(base);
+        try {
+          const sidNow = qqSessionId();
+          let agentNow = null;
+          try { agentNow = await Promise.resolve(hostAgentOf(ctx, sidNow)); } catch { agentNow = null; }
+          const channel = await imageChannelOf(ctx, runtimeConfig, { agent: agentNow });
+          if (!channel || channel.ok !== true) {
+            return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: [], imageIssue: (channel && channel.why) || 'no-image-channel' });
+          }
+          const img = await prepareQqImageBlocks({ urls, fetchImpl: typeof runtimeConfig.fetchImpl === 'function' ? runtimeConfig.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined), saveImage: imageSaverOf(ctx, runtimeConfig) });
+          const blocks = img && Array.isArray(img.blocks) ? img.blocks : [];
+          const issue = blocks.length === 0 ? ((img && img.why) || 'image-failed') : ((img.failed > 0 || img.skipped > 0) ? 'partial' : null);
+          return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: blocks, imageIssue: issue });
+        } catch {
+          try { return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: [], imageIssue: 'image-failed' }); }
+          catch { return { ok: false, why: 'wake-failed' }; }
+        }
+      };
+      nextState.onWake = (info) => wakeQqWithImages(info);
+      // A3：入站交 inboundflow 入账本；wake:true 时再接上面的 onWake（无宿主 agent/会话时 waker 自己 skip）。
+      const onEvent = createQqInboundHandler(runtimeConfig, nextState);
+      const onQqIdentity = (id) => { nextState.accountId = id; };
+      const oneBotClient = createOneBotClient({ ...qq, expectedAccountId: qq.expectedAccountId ?? qq.accountId, onEvent, onIdentity: onQqIdentity });
+      nextState.client = oneBotClient;
+      qqState = nextState;
+      client = oneBotClient;
+      sig = nextSig;
+      if (start && !isRuntimeHeld() && isLifecycleRecoveryComplete()) { try { oneBotClient.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ } }
+    } catch { teardown(); }
+  };
+  return { apply, getState: () => qqState, getClient: () => client, teardown };
+}
+
 /** 挂载期系统提示词 section 注册：调用顺序与参数与原 mount 内一致。 */
 function registerPerchPromptSections(ctx, config) {
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
@@ -3403,135 +3540,13 @@ function mount(ctx, config = {}) {
   // ffmpeg 走 resolveFfmpeg（DSH_ROOST_FFMPEG → 自带 bin/<platform>-<arch> → PATH）；ASR 走宿主 ctx.get('speechToText') 服务（resolve/transcribe）。
   const hostMedia = createHostMedia(ctx, config);
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
-  // 设置页保存 QQ 配置后 applyQqRuntime 会重建并启动连接（不新增 effect；清理挂在既有 bootstrap disposer）。
-  let qqState = { client: null, accountId: null }, qqClient = null, qqSig = null;
-  const teardownQq = () => {
-    try { qqClient?.stop?.(); } catch { /* 清理不抛 */ }
-    try { qqState?.waker?.dispose?.(); } catch { /* 清理不抛 */ }
-    qqState = { client: null, accountId: null }; qqClient = null; qqSig = null;
-  };
-  runtimeCleanups.push(teardownQq);
-  const applyQqRuntime = ({ start = false } = {}) => {
-    try {
-      const qq = qqConfig(config, { secretKey: secretKeyFor(false) });
-      const sig = qq ? JSON.stringify([qq.wsUrl, qq.accessToken || '', qq.accountId ?? '', qq.ownerId ?? '', qq.ownerIds ?? [], qq.expectedAccountId ?? '']) : '';
-      if (sig === qqSig) {
-        if (start && qq && qqClient && !runtimeHeldForLifecycle) { try { qqClient.start(); } catch { /* 启动失败保留 client 等重连 */ } }
-        return;
-      }
-      teardownQq();
-      if (!qq) return;
-      const baseCfg = plainObj(config) ? config : {};
-      const baseOwnerIds = ownerIdsOf(baseCfg.ownerId);
-      const ownerList = baseOwnerIds.length > 0 ? baseOwnerIds : ownerIdsOf(qq.ownerIds !== undefined ? qq.ownerIds : qq.ownerId);
-      const runtimeConfig = { ...baseCfg, qq, ownerId: ownerList[0] ?? null, ownerIds: ownerList };
-      const state = { client: null, accountId: qq.accountId ?? null, ownerId: runtimeConfig.ownerId ?? null, inboundImageUrls: new Map(), ownerTurnActive: (sid) => typeof sid === 'string' && sid !== '' && liveOwnerTurns.has(sid) };
-      // QQ 入站唤醒 + 自动回发：入站落账后把消息作为不可信素材递给她当前会话；
-      // 她这轮可见回复（session/event assistant 消息）由 waker 按 pending 对回同一 QQ 目标，经 hostSend（outgate + 出站链）发送。
-      const qqCreateUserMessage = hostCreateUserMessageOf(runtimeConfig, ctx);
-      const qqSessionId = () => { try { return herActiveBinding(herRootOf(runtimeConfig))?.sessionId ?? null; } catch { return null; } };
-      // pending 派生快照：重置时清空；重启后不拿旧目标认领新输出。
-      const qqWakeRoot = typeof runtimeConfig?.settingsRoot === 'string' && runtimeConfig.settingsRoot.trim() !== '' ? runtimeConfig.settingsRoot : (typeof runtimeConfig?.ledgerFile === 'string' && runtimeConfig.ledgerFile !== '' ? path.dirname(runtimeConfig.ledgerFile) : '');
-      const qqWakePendingFile = qqWakeRoot !== '' ? path.join(qqWakeRoot, 'derived', 'qq-wake-pending.json') : '';
-      const saveWakePending = (data) => { if (qqWakePendingFile === '') return; let tmp = null; try { mkdirSync(path.dirname(qqWakePendingFile), { recursive: true }); tmp = `${qqWakePendingFile}.tmp-${process.pid}-${randomUUID()}`; writeFileSync(tmp, `${JSON.stringify(data)}\n`, { encoding: 'utf8', mode: 0o600 }); renameSync(tmp, qqWakePendingFile); } catch { if (tmp) { try { unlinkSync(tmp); } catch { /* 忽略 */ } } } };
-      const rawMergeMs = runtimeConfig && runtimeConfig.qqBubbleMergeMs !== undefined && runtimeConfig.qqBubbleMergeMs !== null ? Number(runtimeConfig.qqBubbleMergeMs) : NaN;
-      const qqMergeMs = Number.isFinite(rawMergeMs) && rawMergeMs >= 0 ? rawMergeMs : QQ_BUBBLE_MERGE_MS;
-      const qqWaker = createQqWaker({
-        config: runtimeConfig,
-        now: () => Date.now(),
-        getSessionId: qqSessionId,
-        getAgent: (sid) => hostAgentOf(ctx, sid),
-        requireInput: true,
-        mergeMs: qqMergeMs,
-        createUserMessage: qqCreateUserMessage,
-        send: async (payload) => hostSend(qqState, runtimeConfig, payload),
-        onDelivery: autoReplyDeliveryRecorder(runtimeConfig.ledgerFile, () => new Date(), {
-          instanceId: typeof runtimeConfig.instanceId === 'string' && runtimeConfig.instanceId !== '' ? runtimeConfig.instanceId : 'dsh-perch', channel: 'qq', accountId: qqState.accountId ?? runtimeConfig.accountId ?? null,
-          // P4-F2：停止/撤权在领取的账本锁内按最新账本复验（与工具发送同一道效果检查），不靠之前的内存判断。
-          isStopped: (events, info) => {
-            try {
-              const target = info && info.target;
-              if (!target || typeof target !== 'object') return false;
-              const records = contactRecordsOf(currentEpochEvents(Array.isArray(events) ? events : []));
-              const ownerId = runtimeConfig.ownerId ?? qqState?.ownerId ?? null;
-              const auds = [];
-              if (target.kind === 'group' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('group:' + target.id.trim());
-              else if (target.kind === 'person' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('person:' + target.id.trim());
-              else if (target.kind === 'owner') {
-                auds.push('owner');
-                if (ownerId !== null && ownerId !== undefined && String(ownerId).trim() !== '') auds.push('person:' + String(ownerId).trim());
-              }
-              if (auds.length === 0) return false;
-              return auds.some((aud) => canContact(records, aud, { mode: 'proactive' }) === false);
-            } catch { return true; }
-          },
-        }),
-        // 自动回复也要认禁言/踢出/拉黑等接触停止记录：停了就不唤醒、不发送、不重试。
-        contactBlocked: (target) => {
-          try {
-            if (!target || typeof target !== 'object') return false;
-            const file = runtimeConfig.ledgerFile;
-            if (typeof file !== 'string' || file === '') return false;
-            const records = contactRecordsOf(cachedReadEvents(file));
-            const ownerId = runtimeConfig.ownerId ?? qqState?.ownerId ?? null;
-            const auds = [];
-            if (target.kind === 'group' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('group:' + target.id.trim());
-            else if (target.kind === 'person' && typeof target.id === 'string' && target.id.trim() !== '') auds.push('person:' + target.id.trim());
-            else if (target.kind === 'owner') {
-              auds.push('owner');
-              if (ownerId !== null && ownerId !== undefined && String(ownerId).trim() !== '') auds.push('person:' + String(ownerId).trim());
-            }
-            if (auds.length === 0) return false;
-            return auds.some((aud) => canContact(records, aud, { mode: 'proactive' }) === false);
-          } catch { return false; }
-        },
-        savePending: saveWakePending,
-        setTimer: (fn, ms) => setTimeout(fn, ms),
-        clearTimer: (id) => clearTimeout(id),
-      });
-      state.waker = qqWaker;
-      state.wakePendingFile = qqWakePendingFile;
-      // 入站图片：先看当前模型能不能收图；能就下载并交宿主附件服务变成 ImageBlock，再接进她的 UserMessage。
-      // 不能/失败时仍叫她，但用文字如实说明图片没接进来；纯图片消息也能唤醒。
-      const wakeQqWithImages = async (info) => {
-        let urls = [];
-        try { urls = qqImageUrlsOf(info && info.event); } catch { urls = []; }
-        const base = info && typeof info === 'object' ? info : {};
-        try {
-          const sidForImgs = qqSessionId();
-          if (urls.length > 0 && typeof sidForImgs === 'string' && sidForImgs !== '') state.inboundImageUrls.set(sidForImgs, urls.slice(0, 4));
-        } catch { /* 记下入站图片地址失败不影响唤醒 */ }
-        if (urls.length === 0) return await qqWaker.wakeFromInbound(base);
-        try {
-          const sidNow = qqSessionId();
-          let agentNow = null;
-          try { agentNow = await Promise.resolve(hostAgentOf(ctx, sidNow)); } catch { agentNow = null; }
-          const channel = await imageChannelOf(ctx, runtimeConfig, { agent: agentNow });
-          if (!channel || channel.ok !== true) {
-            return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: [], imageIssue: (channel && channel.why) || 'no-image-channel' });
-          }
-          const img = await prepareQqImageBlocks({ urls, fetchImpl: typeof runtimeConfig.fetchImpl === 'function' ? runtimeConfig.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined), saveImage: imageSaverOf(ctx, runtimeConfig) });
-          const blocks = img && Array.isArray(img.blocks) ? img.blocks : [];
-          const issue = blocks.length === 0 ? ((img && img.why) || 'image-failed') : ((img.failed > 0 || img.skipped > 0) ? 'partial' : null);
-          return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: blocks, imageIssue: issue });
-        } catch {
-          try { return await qqWaker.wakeFromInbound({ ...base, imageCount: urls.length, images: [], imageIssue: 'image-failed' }); }
-          catch { return { ok: false, why: 'wake-failed' }; }
-        }
-      };
-      state.onWake = (info) => wakeQqWithImages(info);
-      // A3：入站交 inboundflow 入账本；wake:true 时再接上面的 onWake（无宿主 agent/会话时 waker 自己 skip）。
-      const onEvent = createQqInboundHandler(runtimeConfig, state);
-      const onQqIdentity = (id) => { state.accountId = id; };
-      const client = createOneBotClient({ ...qq, expectedAccountId: qq.expectedAccountId ?? qq.accountId, onEvent, onIdentity: onQqIdentity });
-      state.client = client;
-      qqClient = client;
-      qqState = state;
-      qqSig = sig;
-      if (start && !runtimeHeldForLifecycle && lifecycleRecoveryComplete) { try { client.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ } }
-    } catch { teardownQq(); }
-  };
-  applyQqRuntime({ start: false });
+  // 设置页保存 QQ 配置后 qqController.apply 会重建并启动连接（不新增 effect；清理挂在既有 bootstrap disposer）。
+  const qqController = createQqRuntimeController({
+    ctx, config, secretKeyFor, liveOwnerTurns, runtimeCleanups,
+    isRuntimeHeld: () => runtimeHeldForLifecycle,
+    isLifecycleRecoveryComplete: () => lifecycleRecoveryComplete,
+  });
+  qqController.apply({ start: false });
   // 生命周期运行时（重置/完全删除）：从 Card C 分支接入；任何删除标记或恢复失败都保持停运行时与写入栅栏，绝不先启动服务。
   const lifecycleConfig = cfgOf(config);
   const lifecycleRoot = settingsRootOf(lifecycleConfig);
@@ -3562,16 +3577,17 @@ function mount(ctx, config = {}) {
       runtimeHeldForLifecycle = true;
       const wakeStopped = wakeController.stop();
       try {
-        const stopped = qqClient?.stop();
-        const ok = wakeStopped && (!qqClient || (stopped && stopped.ok === true));
+        const qqClientNow = qqController.getClient();
+        const stopped = qqClientNow?.stop();
+        const ok = wakeStopped && (!qqClientNow || (stopped && stopped.ok === true));
         if (!ok) {
           runtimeHeldForLifecycle = wasHeld;
-          if (!wasHeld && lifecycleRecoveryComplete) { wakeController.start(); try { qqClient?.start(); } catch { /* best effort rollback */ } }
+          if (!wasHeld && lifecycleRecoveryComplete) { wakeController.start(); try { qqController.getClient()?.start(); } catch { /* best effort rollback */ } }
         }
         return ok;
       } catch {
         runtimeHeldForLifecycle = wasHeld;
-        if (!wasHeld && lifecycleRecoveryComplete) { wakeController.start(); try { qqClient?.start(); } catch { /* best effort rollback */ } }
+        if (!wasHeld && lifecycleRecoveryComplete) { wakeController.start(); try { qqController.getClient()?.start(); } catch { /* best effort rollback */ } }
         return false;
       }
     },
@@ -3580,14 +3596,15 @@ function mount(ctx, config = {}) {
       runtimeHeldForLifecycle = false;
       const wakeStarted = wakeController.start();
       try {
-        const started = qqClient?.start();
-        return wakeStarted && (!qqClient || (started && started.ok === true));
+        const qqClientNow = qqController.getClient();
+        const started = qqClientNow?.start();
+        return wakeStarted && (!qqClientNow || (started && started.ok === true));
       } catch { return false; }
     },
     clearDerived() {
       if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); }
       refsMemo.clear();
-      try { qqState && qqState.waker && qqState.waker.clear(); } catch { /* 清理不抛 */ }
+      try { const qqStateNow = qqController.getState(); if (qqStateNow && qqStateNow.waker) qqStateNow.waker.clear(); } catch { /* 清理不抛 */ }
       try {
         const root = lifecycleRoot !== '' ? lifecycleRoot : (typeof lifecycleConfig.ledgerFile === 'string' && lifecycleConfig.ledgerFile !== '' ? path.dirname(lifecycleConfig.ledgerFile) : '');
         if (root !== '') rmSync(path.join(root, 'derived'), { recursive: true, force: true });
@@ -3611,7 +3628,7 @@ function mount(ctx, config = {}) {
     lifecycleRecoveryComplete = true;
     runtimeHeldForLifecycle = false;
     wakeController.start();
-    try { qqClient?.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ }
+    try { qqController.getClient()?.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ }
   }
   try {
     const reviewCfg = cfgOf(config);
@@ -3665,7 +3682,7 @@ function mount(ctx, config = {}) {
     effect(() => server.register({ kind: 'exact', path: CATALOG_PATH, handler: catalogHandler(config) }), 'perch: catalog route');
     effect(() => server.register({ kind: 'exact', path: CATALOG_REF_PATH, handler: catalogRefHandler(config) }), 'perch: catalog-ref route');
     effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
-    effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqState)) }), 'perch: qq-status route');
+    effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqController.getState())) }), 'perch: qq-status route');
     effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
     const reapplyHerToolMask = () => {
       try {
@@ -3678,7 +3695,7 @@ function mount(ctx, config = {}) {
         if (agent) restrictAgent(agent, config);
       } catch { /* 保存后刷新失败不挡保存响应 */ }
     };
-    effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config, { secretKeyFor, listToolCandidates: () => extraToolCandidatesOf(ctx), onSaved: () => { applyQqRuntime({ start: !runtimeHeldForLifecycle && lifecycleRecoveryComplete }); reapplyHerToolMask(); } }) }), 'perch: settings route');
+    effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config, { secretKeyFor, listToolCandidates: () => extraToolCandidatesOf(ctx), onSaved: () => { qqController.apply({ start: !runtimeHeldForLifecycle && lifecycleRecoveryComplete }); reapplyHerToolMask(); } }) }), 'perch: settings route');
     const add = (path, allow, run, emptyBody = false) => effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, emptyBody) }), `perch: ${path.slice(11)} route`);
     add(OWNER_NOTES_PATH, 'GET', notesHandler);
     add(OWNER_NOTES_READ_PATH, 'POST', noteReadHandler);
@@ -3847,8 +3864,8 @@ function mount(ctx, config = {}) {
         try {
           if (channelId === 'qq') {
             if (runtimeHeldForLifecycle) return { ok: false, why: 'restart-failed' };
-            applyQqRuntime({ start: true });
-            try { qqClient?.stop?.(); qqClient?.start?.(); } catch { /* 保持 client 让状态显示未连接 */ }
+            qqController.apply({ start: true });
+            try { const qqClientNow = qqController.getClient(); qqClientNow?.stop?.(); qqClientNow?.start?.(); } catch { /* 保持 client 让状态显示未连接 */ }
           } else if (channelId === 'bilibili' || channelId === 'douyin') {
             login = null;
           }
@@ -3864,7 +3881,7 @@ function mount(ctx, config = {}) {
       const qq = qqConfig(config, { secretKey: secretKeyFor(false) });
       if (!qq) out.qq = { status: 'unknown', message: 'QQ 桥未启用', checkedAt: now };
       else {
-        let s = {}; try { s = qqClient?.status?.() || {}; } catch { s = {}; }
+        let s = {}; try { s = qqController.getClient()?.status?.() || {}; } catch { s = {}; }
         if (s.connected === true && s.canSend === true) out.qq = { status: 'ok', message: 'QQ 桥已连接', checkedAt: now };
         else if (s.connected === true) out.qq = { status: 'warn', message: 'QQ 桥已连上，账号在线或身份还没对上', checkedAt: now, retryable: true };
         else out.qq = { status: 'fail', message: 'QQ 桥未连接', checkedAt: now, retryable: true };
@@ -3960,7 +3977,7 @@ function mount(ctx, config = {}) {
               return blocks;
             },
           },
-          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqState, lookMemo, refsMemo, hostMedia),
+          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqController.getState(), lookMemo, refsMemo, hostMedia),
         }));
       } catch { /* 单个注册失败不挡其它 */ }
     }
@@ -3975,8 +3992,9 @@ function mount(ctx, config = {}) {
             if (reviewQuiet.turns.has(toolSid)) return; // 旧判断复核这一轮里的宿主工具读取也不入账
             const audNow = (() => {
               try {
-                if (qqState && qqState.waker && typeof qqState.waker.currentTarget === 'function') {
-                  const t = qqState.waker.currentTarget(toolSid);
+                const qqStateNow = qqController.getState();
+                if (qqStateNow && qqStateNow.waker && typeof qqStateNow.waker.currentTarget === 'function') {
+                  const t = qqStateNow.waker.currentTarget(toolSid);
                   if (t) return dshAudienceOfQqTarget(t);
                 }
                 return lookAudienceOf(c);
@@ -4007,9 +4025,10 @@ function mount(ctx, config = {}) {
               liveOwnerTurns.delete(sid);
               const wasQuiet = reviewQuiet.turns.has(sid);
               reviewQuiet.turns.delete(sid);
-              if (isHerId(sid, config) && qqState && qqState.waker && typeof qqState.waker.onTurnEnd === 'function') {
+              const qqStateNow = qqController.getState();
+              if (isHerId(sid, config) && qqStateNow && qqStateNow.waker && typeof qqStateNow.waker.onTurnEnd === 'function') {
                 try {
-                  const out = qqState.waker.onTurnEnd({ sessionId: sid, event: sessionEvent });
+                  const out = qqStateNow.waker.onTurnEnd({ sessionId: sid, event: sessionEvent });
                   if (out && typeof out.catch === 'function') out.catch(() => {});
                 } catch { /* 回发失败不影响宿主 */ }
               }
@@ -4024,7 +4043,7 @@ function mount(ctx, config = {}) {
               return;
             }
             if (sid !== '' && sessionEvent?.type === 'turn/start' && isHerId(sid, config)) {
-              qqState?.waker?.onTurnStart({ sessionId: sid, event: sessionEvent });
+              qqController.getState()?.waker?.onTurnStart({ sessionId: sid, event: sessionEvent });
             }
             if (sid !== '' && sessionEvent?.type === 'user/message' && isHerId(sid, config)) {
               try {
@@ -4032,7 +4051,7 @@ function mount(ctx, config = {}) {
                 const srcKind = ud.source && typeof ud.source === 'object' && typeof ud.source.kind === 'string' ? ud.source.kind : '';
                 if (ud.role === 'user' && srcKind === 'user') liveOwnerTurns.add(sid); else liveOwnerTurns.delete(sid);
               } catch { liveOwnerTurns.delete(sid); }
-              qqState?.waker?.onUserMessage({ sessionId: sid, event: sessionEvent });
+              qqController.getState()?.waker?.onUserMessage({ sessionId: sid, event: sessionEvent });
             }
             const m = dshMessageOf(session, sessionEvent);
             if (!m) return;
@@ -4052,14 +4071,16 @@ function mount(ctx, config = {}) {
             // 她的 QQ 回发会先在这里入账：按实际要发去的 QQ 受众记（群→group，陌生人→person，主人→owner），
             // 否则群回复会被记成主人私聊，紧接着出站跨人检测拿它跟账本比会自己命中自己。
             let dshAudience;
-            if (m.role === 'her' && qqState && qqState.waker && typeof qqState.waker.currentTarget === 'function') {
-              try { const t = qqState.waker.currentTarget(m.sessionId, sessionEvent); if (t) dshAudience = dshAudienceOfQqTarget(t); } catch { /* 回落 owner */ }
+            const qqStateForAud = qqController.getState();
+            if (m.role === 'her' && qqStateForAud && qqStateForAud.waker && typeof qqStateForAud.waker.currentTarget === 'function') {
+              try { const t = qqStateForAud.waker.currentTarget(m.sessionId, sessionEvent); if (t) dshAudience = dshAudienceOfQqTarget(t); } catch { /* 回落 owner */ }
             }
             const written = recordDshMessage({ file: lf, message: m, seen: dshSeen, ...(dshAudience ? { audience: dshAudience } : {}) });
-            // QQ 自动回发：只把刚入账的她的可见回复（去重后）交 qqState.waker；没有 QQ 或没有 pending 时它是 no-op。
-            if (written && m.role === 'her' && qqState && qqState.waker && typeof qqState.waker.onAssistantMessage === 'function') {
+            // QQ 自动回发：只把刚入账的她的可见回复（去重后）交 controller 当前 state 的 waker；没有 QQ 或没有 pending 时它是 no-op。
+            const qqStateForReply = qqController.getState();
+            if (written && m.role === 'her' && qqStateForReply && qqStateForReply.waker && typeof qqStateForReply.waker.onAssistantMessage === 'function') {
               try {
-                const out = qqState.waker.onAssistantMessage({ sessionId: m.sessionId, body: m.body, event: sessionEvent });
+                const out = qqStateForReply.waker.onAssistantMessage({ sessionId: m.sessionId, body: m.body, event: sessionEvent });
                 if (out && typeof out.catch === 'function') out.catch(() => {});
               } catch { /* 回发失败不影响入账 */ }
             }
