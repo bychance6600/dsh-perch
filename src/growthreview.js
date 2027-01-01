@@ -91,7 +91,6 @@ function offerKeyOf(e) {
 function newMaterialOf(events, judgmentId, afterMs, max = 2) {
   const out = [];
   try {
-    const byId = byIdMap(events);
     for (const e of events) {
       if (out.length >= max) break;
       if (!isObj(e) || isOfferEvent(e) || e.id === judgmentId) continue;
@@ -1032,7 +1031,6 @@ export function scheduleReview(events, settings, opts = {}) {
     const nowMs = Number.isFinite(o.nowMs) ? o.nowMs : Date.now();
     const timeZone = typeof o.timeZone === 'string' && o.timeZone !== '' ? o.timeZone : 'Asia/Shanghai';
     const today = localDayOf(nowMs, timeZone);
-    const byId = byIdMap(evs);
     // 已有 offer（系统提醒状态）；排除 C 的整合回看 offer，避免占 B 的日上限/节奏。
     const offerEvents = evs.filter((e) => isOfferEvent(e) && !isIntegrationOffer(e));
     const offersToday = offerEvents.filter((e) => localDayOf(msOf(e), timeZone) === today);
