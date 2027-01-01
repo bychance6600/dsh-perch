@@ -35,13 +35,13 @@ import {
 } from './growth.js';
 import {
   findContradictions as findContradictionsFull, findMissedTeachings as findMissedTeachingsFull,
-  relevantGrowth as relevantGrowthFull, presentRelevantGrowth as presentRelevantGrowthFull, polarityTokens, memoryQuestionOf, coreMemoriesOf, coreMemoryLines,
+  relevantGrowth as relevantGrowthFull, presentRelevantGrowth as presentRelevantGrowthFull, memoryQuestionOf, coreMemoryLines,
   coreMemoryRowOf, coreMemoryCorrectedUpdate, coreMemoriesFromRows,
 } from './growthloop.js';
 import {
   reviewCandidates as reviewCandidatesFull, scheduleReview as scheduleReviewFull, offerHistoryOf as offerHistoryOfFull,
   presentGrowthReview as presentGrowthReviewFull, localDayOf, isOfferEvent, isIntegrationOffer,
-  OFFER_TYPE, OFFER_TAG,
+  OFFER_TYPE,
   createRepairReviewIndex, addRepairReviewEvent,
   reviewLiveEvents,
 } from './growthreview.js';
@@ -50,7 +50,6 @@ import {
   createIntegrationState, integrationStateIngestRefs, integrationStateIngestEff, integrationStateThemes,
 } from './integration.js';
 import { presentGrowth as presentGrowthFull } from './l2wirepresent.js';
-import { indexedEnvelopeText } from './visibleview.js';
 import { STATUS_BY_TYPE as WILL_STATUS_BY_TYPE, isHerExpression } from './will.js';
 import {
   DAY_MS, LINK_TYPES, REVISION_TYPES, VERDICT_LABEL, WITHDRAW_TAGS,

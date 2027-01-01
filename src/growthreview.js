@@ -10,7 +10,6 @@
 import { effectiveJudgmentOf, effectiveJudgments, latestReviewOf, trajectoryFor, lastTouchedAt, isFaded, reviewSettingsOf, REVIEW_DEFAULTS, scopeOfJudgment } from './growth.js';
 export { reviewSettingsOf, REVIEW_DEFAULTS } from './growth.js';
 import { findMissedTeachings, findContradictions } from './growthloop.js';
-import { openItems } from './relation.js';
 import { estimateTokens } from './injectbudget.js';
 import { envelopeView } from './continuity.js';
 import { willState, isHerExpression } from './will.js';
