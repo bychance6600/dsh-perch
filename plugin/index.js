@@ -3388,6 +3388,310 @@ function createHostMedia(ctx, config) {
   } catch { return null; }
 }
 
+function registerPerchRoutes({ server, effect, ctx, config, qqController, secretKeyFor, lifecycleManager, lifecycleInstanceId, rotationRuntime, getRuntimeHeld, isLifecycleRecoveryComplete, getLegacyReviewRunner }) {
+  let worldPushInFlight = false;
+  const worldPushMemo = { bilibili: { sig: '', offset: 0 }, douyin: { sig: '', offset: 0 } };
+  try {
+    const route = {
+      kind: 'exact',
+      path: ENTRY_PATH,
+      handler(req, res) {
+        try {
+          if (!req || req.method !== 'GET') {
+            res.statusCode = 405;
+            res.setHeader('Allow', 'GET');
+            res.end();
+            return;
+          }
+          const cfg = config || {};
+          // core-228：现查 rooms 绑定（active scope 'perch-main'）是唯一来源；无绑定 → binding=null（first/安全停止）；不回落 config.binding。
+          const binding = herActiveBinding(herRootOf(cfg));
+          const rule = continueEntry({
+            scope: 'perch-main',
+            binding,
+            authorized: cfg.authorized !== false,
+            hostSupportsOpenSession: cfg.hostSupportsOpenSession !== false,
+            requestEpoch: cfg.requestEpoch,
+          });
+          res.statusCode = 200;
+          res.setHeader('Content-Type', JSON_TYPE);
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(JSON.stringify(rule));
+        } catch { fail(res); }
+      },
+    };
+    effect(() => server.register(route), 'perch: entry route');
+  } catch { /* registration failure never propagates */ }
+  effect(() => server.register({ kind: 'exact', path: HOST_COMPAT_PATH, handler: getOnly(() => hostCompatReport(ctx)) }), 'perch: host-compat route');
+  try {
+    effect(() => server.register({ kind: 'exact', path: TODAY_PATH, handler: todayHandler(config) }), 'perch: today route');
+    effect(() => server.register({ kind: 'exact', path: BODIES_PATH, handler: bodiesHandler(config) }), 'perch: bodies route');
+    effect(() => server.register({ kind: 'exact', path: OVERVIEW_PATH, handler: overviewHandler(config) }), 'perch: overview route');
+    effect(() => server.register({ kind: 'exact', path: REVISIONS_PATH, handler: revisionsHandler(config) }), 'perch: revisions route');
+    effect(() => server.register({ kind: 'exact', path: SOURCES_PATH, handler: sourcesHandler(config) }), 'perch: sources route');
+    effect(() => server.register({ kind: 'exact', path: MEMORY_PATH, handler: memoryStatusHandler(config) }), 'perch: memory-status route');
+    effect(() => server.register({ kind: 'exact', path: CATALOG_PATH, handler: catalogHandler(config) }), 'perch: catalog route');
+    effect(() => server.register({ kind: 'exact', path: CATALOG_REF_PATH, handler: catalogRefHandler(config) }), 'perch: catalog-ref route');
+    effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
+    effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqController.getState())) }), 'perch: qq-status route');
+    effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
+    const reapplyHerToolMask = () => {
+      try {
+        const cur = herActiveBinding(herRootOf(config));
+        const sid = cur && typeof cur.sessionId === 'string' ? cur.sessionId : '';
+        if (sid === '') return;
+        let agent = null;
+        try { const reg = ctx && typeof ctx.get === 'function' ? ctx.get('agents') : null; if (reg && typeof reg.get === 'function') agent = reg.get(sid); } catch { agent = null; }
+        if (!agent) { for (const a of liveAgentsOf(ctx)) { if (a && a.id === sid) { agent = a; break; } } }
+        if (agent) restrictAgent(agent, config);
+      } catch { /* 保存后刷新失败不挡保存响应 */ }
+    };
+    effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config, { secretKeyFor, listToolCandidates: () => extraToolCandidatesOf(ctx), onSaved: () => { qqController.apply({ start: !getRuntimeHeld() && isLifecycleRecoveryComplete() }); reapplyHerToolMask(); } }) }), 'perch: settings route');
+    const add = (path, allow, run, emptyBody = false) => effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, emptyBody) }), `perch: ${path.slice(11)} route`);
+    add(OWNER_NOTES_PATH, 'GET', notesHandler);
+    add(OWNER_NOTES_READ_PATH, 'POST', noteReadHandler);
+    add(OWNER_DM_PATH, 'GET', ownerDmHandler);
+    add(OWNER_DM_AUDIT_PATH, 'GET, DELETE', (x) => (x.req.method === 'DELETE' ? ownerDmAuditDeleteHandler(x) : ownerDmAuditHandler(x)));
+    add(DIARIES_PATH, 'GET', diariesHandler); // R1：owner-only 只读日记清单（路由 36→37，disposer 38→39）
+    add(LIFECYCLE_PATH, 'GET, POST', lifecycleHandler); // 生命周期备份入口（重置/删除走下面 5 条 prepare/execute/status 路由）
+    add(MIGRATE_PATH, 'GET, POST', (x) => migrateHandler({ ...x, ctx, reviewRunner: getLegacyReviewRunner() })); // 旧账迁移 + 旧判断复核自动续批（owner-only）
+    add(WORLD_PUSH_PATH, 'POST', async (x) => { // 主人手动推流：立刻推一屏给她看，不占每日看世界次数与叫醒槽位（owner-only）
+      const b = plainObj(x && x.body) ? x.body : {};
+      const source = b.source === 'bilibili' || b.source === 'douyin' ? b.source : '';
+      if (source === '') return reply(400, { ok: false, reason: 'bad-args' });
+      const c = plainObj(config) ? config : {};
+      if (capabilitiesOf(c).web !== true) return reply(409, { ok: false, reason: 'capability-off' });
+      let w = null;
+      try { w = worldSettingsOf(c); } catch { w = null; }
+      if (!w || w.worldEnabled !== true) return reply(409, { ok: false, reason: 'world-off' });
+      const file = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : '';
+      if (file === '') return reply(409, { ok: false, reason: 'no-ledger' });
+      const binding = herActiveBinding(herRootOf(c));
+      const sid = binding && typeof binding.sessionId === 'string' ? binding.sessionId : '';
+      if (sid === '') return reply(409, { ok: false, reason: 'no-binding' });
+      const getAgent = async () => {
+        try {
+          const a = await hostAgentOf(ctx, sid);
+          return a && typeof a === 'object' && typeof a.followup === 'function' && typeof a.whenIdle === 'function' ? a : null;
+        } catch { return null; }
+      };
+      let agent = await getAgent();
+      if (!agent) return reply(409, { ok: false, reason: 'no-agent' });
+      if (worldPushInFlight) return reply(409, { ok: false, reason: 'busy' });
+      if (agent.status !== 'idle') return reply(409, { ok: false, reason: 'busy' });
+      worldPushInFlight = true;
+      try {
+        let look;
+        try { look = typeof c.look === 'function' ? c.look : defaultWorldLookOf(c); } catch { look = null; }
+        if (typeof look !== 'function') return reply(409, { ok: false, reason: 'capability-off' });
+        let res = null;
+        try { res = await look({ source, what: 'home', limit: 10 }); } catch { res = null; }
+        if (!res || res.ok !== true) {
+          const why = res && typeof res.why === 'string' && /^[a-z0-9-]{1,40}$/.test(res.why) ? res.why : '';
+          return reply(502, Object.assign({ ok: false, reason: 'collect-failed' }, why !== '' ? { why } : {}));
+        }
+        const raw = Array.isArray(res.items) ? res.items : [];
+        const blacklist = w.lookBlacklist && typeof w.lookBlacklist === 'object' ? w.lookBlacklist : { keywords: [], uploaders: [] };
+        const filt = filterRoamItems(raw, { blacklist, source, what: 'home', max: 20, shortVideoSeconds: w.shortVideoSeconds });
+        const kept = filt && filt.ok === true && Array.isArray(filt.items) ? filt.items : raw;
+        const normalized = [];
+        for (const it of kept) { const n = normalizeItem(it, source); if (n !== null) normalized.push(n); }
+        const allItems = dedupeSeen(normalized, []).items;
+        if (allItems.length === 0) return reply(422, { ok: false, reason: 'no-safe-titles' });
+        const sig = allItems.map((it) => it.id || it.url || '').join('|');
+        const memo = worldPushMemo[source];
+        let offset = memo && memo.sig === sig && allItems.length > 6 ? memo.offset % allItems.length : 0;
+        const ordered = offset > 0 ? [...allItems.slice(offset), ...allItems.slice(0, offset)] : allItems;
+        const items = ordered.slice(0, 6);
+        if (memo) { memo.sig = sig; memo.offset = allItems.length > 6 ? (offset + 4) % allItems.length : 0; }
+        const pushId = `world-push:${randomUUID()}`;
+        const pushNow = new Date();
+        const built = buildLookEvents({ items, source, what: 'home', now: pushNow, audience: { kind: 'owner', id: null }, taintRefs: [pushId], toolUseId: pushId });
+        const situation = built.length === 1 ? buildWorldSituation({ allOk: true, source, eventId: built[0].id }, built) : undefined;
+        if (typeof situation !== 'string' || situation === '') return reply(422, { ok: false, reason: 'no-safe-titles' });
+        const contentRes = buildOwnTurnContent({ context: situation });
+        if (!contentRes || contentRes.ok !== true || typeof contentRes.content !== 'string') return reply(500, { ok: false, reason: 'bad-content' });
+        const agentNow = await getAgent();
+        if (!agentNow) return reply(409, { ok: false, reason: 'no-agent' });
+        if (agentNow.status !== 'idle') return reply(409, { ok: false, reason: 'busy' });
+        const ing = ingestLookSeen({ items, source, what: 'home', deps: { file, now: () => pushNow, audience: { kind: 'owner', id: null }, taintRefs: [pushId], toolUseId: pushId } });
+        if (!ing || ing.ok !== true || !ing.event) return reply(500, { ok: false, reason: 'io' });
+        const sent = deliverOwnTurnMessage({ agent: agentNow, createUserMessage: hostCreateUserMessageOf(c, ctx), text: contentRes.content });
+        if (!sent || sent.ok !== true) {
+          const why = sent && typeof sent.why === 'string' ? sent.why : 'followup';
+          return reply(why === 'busy' || why === 'no-agent' ? 409 : 500, { ok: false, reason: why === 'no-agent' ? 'no-agent' : (why === 'busy' ? 'busy' : why) });
+        }
+        return reply(200, { ok: true, source, items: items.length, pushed: true, eventId: ing.event.id });
+      } finally { worldPushInFlight = false; }
+    });
+    add(ROTATE_PATH, 'POST', async () => { // 主人手动换房：等 drain 后新建会话并归档旧会话（owner-only）
+      let out = null;
+      try { out = await rotationRuntime.rotateNow(); } catch { out = { ok: false, rotated: false, why: 'rotation-failed' }; }
+      if (!out || out.ok !== true) {
+        const why = (out && out.why) || 'rotation-failed';
+        return reply(why === 'no-binding' || why === 'not-ready' ? 409 : 500, { ok: false, rotated: false, reason: why });
+      }
+      if (out.rotated === true) {
+        return reply(200, { ok: true, rotated: true, sessionId: out.sessionId || null, previousSessionId: out.previousSessionId || null, archived: out.archived === true, action: out.action || null });
+      }
+      if (out.deferred === 'drain') return reply(202, { ok: true, rotated: false, deferred: 'drain', sessionId: out.sessionId || null, action: out.action || null });
+      return reply(200, { ok: true, rotated: false, action: out.action || null });
+    }, true);
+    // 生命周期运行时（重置/完全删除）：每条路由入口自己校验身份，不依赖外围壳的默认鉴权。
+    const lifecycleOwnerDenied = (x) => {
+      const identity = x && x.identity;
+      if (!identity || identity.authenticated !== true) return reply(401, { ok: false, reason: 'unauthenticated' });
+      if (identity.viewer !== 'owner') return reply(403, { ok: false, reason: 'not-owner' });
+      if (lifecycleInstanceId === '' || identity.instanceId !== lifecycleInstanceId) return reply(403, { ok: false, reason: 'not-owner' });
+      return null;
+    };
+    const addLifecycle = (path, allow, run) => effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, false, (x) => lifecycleOwnerDenied(x)) }), `perch: ${path.slice(11)} route`);
+    const lifecyclePrepare = (action) => (x) => {
+      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
+      const b = plainObj(x.body) ? x.body : {};
+      const out = lifecycleManager.prepare(action, b.opId);
+      return out.ok === true ? reply(200, out) : reply(out.reason === 'bad-request' ? 400 : ['already-deleted', 'deletion-in-progress', 'runtime-busy'].includes(out.reason) ? 409 : 500, out);
+    };
+    const lifecycleExecute = (action) => async (x) => {
+      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
+      const out = await lifecycleManager.execute(action, x.body);
+      const status = out.ok === true ? 202 : ['bad-request', 'confirm-invalid', 'confirm-expired', 'confirm-consumed'].includes(out.reason) ? 400
+        : ['runtime-busy', 'already-deleted', 'deletion-in-progress', 'partial'].includes(out.reason) ? 409 : 500;
+      return reply(status, out.ok === true ? { ok: true, opId: out.opId, status: 'stopping' } : out);
+    };
+    addLifecycle('/perch/api/lifecycle/reset/prepare', 'POST', lifecyclePrepare('reset'));
+    addLifecycle('/perch/api/lifecycle/reset', 'POST', lifecycleExecute('reset'));
+    addLifecycle('/perch/api/lifecycle/delete/prepare', 'POST', lifecyclePrepare('delete'));
+    addLifecycle('/perch/api/lifecycle/delete', 'POST', lifecycleExecute('delete'));
+    addLifecycle('/perch/api/lifecycle/status', 'GET', (x) => {
+      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
+      const out = lifecycleManager.status(x.url.searchParams.get('opId'));
+      return reply(out.ok === true ? 200 : 400, out);
+    });
+    const loginRoot = settingsRootOf(config) || (typeof cfgOf(config).ledgerFile === 'string' && cfgOf(config).ledgerFile !== '' ? path.dirname(cfgOf(config).ledgerFile) : '');
+    const readSavedCookies = () => {
+      let bili = '', douyin = '';
+      const key = secretKeyFor(false), fsi = cfgOf(config).fsImpl;
+      if (loginRoot !== '' && key !== undefined) {
+        bili = readSecretField({ root: loginRoot, key, field: 'bilibiliCookie', fsImpl: fsi }) || '';
+        douyin = readSecretField({ root: loginRoot, key, field: 'douyinCookie', fsImpl: fsi }) || '';
+      }
+      if (bili === '' && loginRoot !== '') {
+        try { const oj = JSON.parse(readFileSync(path.join(loginRoot, 'owner.json'), 'utf8')); if (oj && typeof oj.cookie === 'string' && oj.cookie.trim() !== '') bili = oj.cookie; } catch { /* 无旧登录态 */ }
+      }
+      return { bilibili: bili, douyin };
+    };
+    const persistCookie = (channel, cookie) => {
+      try { if (typeof cfgOf(config).onCookie === 'function') cfgOf(config).onCookie(channel, cookie); } catch { /* 回调失败不影响登录 */ }
+      try {
+        if (loginRoot === '' || typeof cookie !== 'string' || cookie === '') return;
+        const key = secretKeyFor(true); if (key === undefined) return;
+        const field = channel === 'bilibili' ? 'bilibiliCookie' : channel === 'douyin' ? 'douyinCookie' : '';
+        if (field !== '') writeSecretField({ root: loginRoot, key, field, value: cookie, fsImpl: cfgOf(config).fsImpl });
+      } catch { /* 持久化失败仍在闭包内登录 */ }
+    };
+    let login = null;
+    const mgr = () => {
+      if (login) return login;
+      const c = cfgOf(config);
+      if (plainObj(c.loginManager)) { login = c.loginManager; return login; }
+      const fetchImpl = typeof c.fetchImpl === 'function' ? c.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
+      const biliReq = typeof c.biliRequest === 'function' ? c.biliRequest : createBiliRequest({ fetchImpl });
+      const douyinReq = typeof c.douyinRequest === 'function' ? c.douyinRequest : createDouyinRequest({
+        profileDir: loginRoot !== '' ? path.join(loginRoot, 'douyin-profile') : '',
+        browserPath: typeof c.douyinBrowserPath === 'string' ? c.douyinBrowserPath : '',
+        transportFactory: typeof c.douyinTransportFactory === 'function' ? c.douyinTransportFactory : undefined,
+      });
+      login = createLoginManager({ biliRequest: biliReq, douyinRequest: douyinReq, now: () => Date.now(), saved: readSavedCookies(), onCookie: persistCookie });
+      return login;
+    };
+    const restartJobs = new Map();
+    const restarting = new Set();
+    const liveRestartHost = {
+      status: (channelId) => (restarting.has(channelId) ? 'running' : 'idle'),
+      restart: async (channelId) => {
+        if (restarting.has(channelId)) return { ok: false, why: 'already-running' };
+        restarting.add(channelId);
+        try {
+          if (channelId === 'qq') {
+            if (getRuntimeHeld()) return { ok: false, why: 'restart-failed' };
+            qqController.apply({ start: true });
+            try { const qqClientNow = qqController.getClient(); qqClientNow?.stop?.(); qqClientNow?.start?.(); } catch { /* 保持 client 让状态显示未连接 */ }
+          } else if (channelId === 'bilibili' || channelId === 'douyin') {
+            login = null;
+          }
+          return { ok: true };
+        } catch { return { ok: false, why: 'restart-failed' }; }
+        finally { setTimeout(() => { try { restarting.delete(channelId); } catch { /* ignore */ } }, 0); }
+      },
+      onRestarted: (r) => { try { restartJobs.set(r.jobId, { channelId: r.channelId, status: 'done', startedAt: r.startedAt, updatedAt: new Date().toISOString(), message: '重启完成' }); } catch { /* ignore */ } },
+    };
+    const liveHealthChecks = () => {
+      const now = new Date().toISOString();
+      const out = { panel: { status: 'ok', message: '面板正常', checkedAt: now } };
+      const qq = qqConfig(config, { secretKey: secretKeyFor(false) });
+      if (!qq) out.qq = { status: 'unknown', message: 'QQ 桥未启用', checkedAt: now };
+      else {
+        let s = {}; try { s = qqController.getClient()?.status?.() || {}; } catch { s = {}; }
+        if (s.connected === true && s.canSend === true) out.qq = { status: 'ok', message: 'QQ 桥已连接', checkedAt: now };
+        else if (s.connected === true) out.qq = { status: 'warn', message: 'QQ 桥已连上，账号在线或身份还没对上', checkedAt: now, retryable: true };
+        else out.qq = { status: 'fail', message: 'QQ 桥未连接', checkedAt: now, retryable: true };
+      }
+      let lg = null; try { lg = mgr().status(); } catch { lg = null; }
+      const bLogged = !!(lg && lg.bilibili && lg.bilibili.loggedIn === true);
+      const dLogged = !!(lg && lg.douyin && lg.douyin.loggedIn === true);
+      out.bilibili = bLogged ? { status: 'ok', message: 'B 站已登录', checkedAt: now } : { status: 'unknown', message: 'B 站未登录（可选）', checkedAt: now };
+      out.douyin = dLogged ? { status: 'ok', message: '抖音已登录', checkedAt: now } : { status: 'unknown', message: '抖音未登录（可选）', checkedAt: now };
+      let ff = null; try { ff = resolveFfmpeg({ env: cfgOf(config).env ?? process.env, platform: process.platform, arch: process.arch, appDir: typeof cfgOf(config).appDir === 'string' && cfgOf(config).appDir !== '' ? cfgOf(config).appDir : PLUGIN_ROOT, fsImpl: cfgOf(config).fsImpl }); } catch { ff = null; }
+      out.ffmpeg = ff && ff.ok === true ? { status: 'ok', message: 'ffmpeg 可用' + (ff.source === 'bundled' ? '（随包）' : ''), checkedAt: now } : { status: 'fail', message: '找不到 ffmpeg，看视频/听声音用不了', checkedAt: now };
+      const speech = speechServiceOf(ctx, config);
+      let phase = 'unavailable';
+      if (speech && typeof speech.snapshot === 'function') {
+        try {
+          const snap = speech.snapshot() || {}, providers = Array.isArray(snap.providers) ? snap.providers : [];
+          const sel = providers.find((p) => p && p.id === 'sensevoice-local') || providers.find((p) => p && p.id === (snap.selection && snap.selection.providerId)) || providers[0] || null;
+          phase = sel && sel.preparation && typeof sel.preparation.phase === 'string' ? sel.preparation.phase : 'ready';
+        } catch { phase = 'unavailable'; }
+      }
+      if (phase === 'ready' || phase === 'standby') out.asr = { status: 'ok', message: '语音转写可用', checkedAt: now };
+      else if (phase === 'failed') out.asr = { status: 'fail', message: '语音模型准备失败', checkedAt: now };
+      else if (phase === 'unavailable') out.asr = { status: 'warn', message: '宿主暂未提供语音转写服务', checkedAt: now };
+      else out.asr = { status: 'warn', message: '语音模型正在准备', checkedAt: now };
+      out.voiceprint = { status: 'unknown', message: '宿主没有声纹模型接口（可选）', checkedAt: now };
+      return out;
+    };
+    add(HEALTH_PATH, 'GET', (x) => healthHandler(x, liveHealthChecks));
+    add(RESTART_PATH, 'POST', (x) => restartHandler(x, liveRestartHost));
+    add(RESTART_STATUS_PATH, 'GET', (x) => restartStatusHandler(x, () => Object.fromEntries(restartJobs)));
+    add(HELP_PATH, 'GET', () => reply(200, { ok: true, steps: readHelpSteps() }));
+    add(ABOUT_PATH, 'GET', aboutHandler);
+    add(DIAG_PREVIEW_PATH, 'GET', diagPreviewHandler);
+    add(DIAG_EXPORT_PATH, 'POST', diagExportHandler);
+    add(ISSUE_URL_PATH, 'POST', issueUrlHandler);
+    const LOGIN_ERR = reply(500, { ok: false, why: 'login-failed' });
+    add(LOGIN_STATUS_PATH, 'GET', async () => { let b = { state: 'failed', loggedIn: false }, d = { loggedIn: false }; try { const r = await mgr().biliStatus(); if (r && r.ok === true) b = { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: r.loggedIn === true }; } catch { /* 安全默认 */ } try { const r = await mgr().douyinStatus(); if (r && r.ok === true) d = { loggedIn: r.loggedIn === true }; } catch { /* 安全默认 */ } return reply(200, { ok: true, bilibili: b, douyin: d }); });
+    add(BILI_BEGIN_PATH, 'POST', async () => {
+      try {
+        const r = await mgr().biliBegin();
+        if (!(r && r.ok === true)) return loginFail(r);
+        const url = redactUrl(r.url);
+        let svg = null; try { if (typeof url === 'string' && url !== '') svg = renderQrSvg(url, { ecc: 'M', border: 2, pixelSize: 8 }); } catch { svg = null; }
+        return reply(200, { ok: true, state: r.state, url, key: typeof r.key === 'string' ? r.key : null, svg });
+      } catch { return LOGIN_ERR; }
+    }, true);
+    add(BILI_CANCEL_PATH, 'POST', () => { try { const r = mgr().biliCancel(); return r && r.ok === true ? reply(200, { ok: true, state: 'idle' }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
+    add(DOUYIN_OPEN_PATH, 'POST', async () => { try { const r = await mgr().douyinOpen(); return r && r.ok === true ? reply(200, { ok: true, state: r.state }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
+    add(STICKERS_PATH, 'GET', stickersListHandler);
+    // 表情导入单独放宽 body 上限（5MB 原图 base64），其余 owner 路由仍 64KB。
+    effect(() => server.register({ kind: 'exact', path: STICKER_IMPORT_PATH, handler: ownerRoute(config, 'POST', stickerImportHandler, false, null, STICKER_IMPORT_BODY_MAX) }), `perch: ${STICKER_IMPORT_PATH.slice(11)} route`);
+    add(STICKER_DELETE_PATH, 'POST', stickerDeleteHandler);
+    add(ASSETS_STATUS_PATH, 'GET, POST', (x) => {
+      const speechService = speechServiceOf(ctx, config);
+      return x.req.method === 'POST' ? speechAssetHandler(x, speechService) : assetsStatusHandler(x, speechService);
+    });
+  } catch { /* registration failure never propagates */ }
+}
+
 function mount(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
@@ -3409,8 +3713,6 @@ function mount(ctx, config = {}) {
   const initialLookState = config?.lookState !== undefined ? config.lookState : persistedLook?.state;
   const initialLookSeen = Array.isArray(config?.lookSeen) ? normalizeLookSeen(config.lookSeen) : (persistedLook?.seen ?? []);
   const lookMemo = { state: initialLookState, seen: initialLookSeen, stateFile: lookStateFile };
-  let worldPushInFlight = false;
-  const worldPushMemo = { bilibili: { sig: '', offset: 0 }, douyin: { sig: '', offset: 0 } };
   let legacyReviewRunner = null;
   // 自动续批在绑定会话里跑，但它的标准提示词和她的汇报不是聊天：这一轮不自动入账（只留她用 perch_remember 写的 judgment）。
   const reviewQuiet = { prompts: new Map(), turns: new Set() };
@@ -3640,305 +3942,12 @@ function mount(ctx, config = {}) {
       reasonText: (why) => legacyReviewReasonText(why),
     });
   } catch { legacyReviewRunner = null; }
-  try {
-    const route = {
-      kind: 'exact',
-      path: ENTRY_PATH,
-      handler(req, res) {
-        try {
-          if (!req || req.method !== 'GET') {
-            res.statusCode = 405;
-            res.setHeader('Allow', 'GET');
-            res.end();
-            return;
-          }
-          const cfg = config || {};
-          // core-228：现查 rooms 绑定（active scope 'perch-main'）是唯一来源；无绑定 → binding=null（first/安全停止）；不回落 config.binding。
-          const binding = herActiveBinding(herRootOf(cfg));
-          const rule = continueEntry({
-            scope: 'perch-main',
-            binding,
-            authorized: cfg.authorized !== false,
-            hostSupportsOpenSession: cfg.hostSupportsOpenSession !== false,
-            requestEpoch: cfg.requestEpoch,
-          });
-          res.statusCode = 200;
-          res.setHeader('Content-Type', JSON_TYPE);
-          res.setHeader('Cache-Control', 'no-store');
-          res.end(JSON.stringify(rule));
-        } catch { fail(res); }
-      },
-    };
-    effect(() => server.register(route), 'perch: entry route');
-  } catch { /* registration failure never propagates */ }
-  effect(() => server.register({ kind: 'exact', path: HOST_COMPAT_PATH, handler: getOnly(() => hostCompatReport(ctx)) }), 'perch: host-compat route');
-  try {
-    effect(() => server.register({ kind: 'exact', path: TODAY_PATH, handler: todayHandler(config) }), 'perch: today route');
-    effect(() => server.register({ kind: 'exact', path: BODIES_PATH, handler: bodiesHandler(config) }), 'perch: bodies route');
-    effect(() => server.register({ kind: 'exact', path: OVERVIEW_PATH, handler: overviewHandler(config) }), 'perch: overview route');
-    effect(() => server.register({ kind: 'exact', path: REVISIONS_PATH, handler: revisionsHandler(config) }), 'perch: revisions route');
-    effect(() => server.register({ kind: 'exact', path: SOURCES_PATH, handler: sourcesHandler(config) }), 'perch: sources route');
-    effect(() => server.register({ kind: 'exact', path: MEMORY_PATH, handler: memoryStatusHandler(config) }), 'perch: memory-status route');
-    effect(() => server.register({ kind: 'exact', path: CATALOG_PATH, handler: catalogHandler(config) }), 'perch: catalog route');
-    effect(() => server.register({ kind: 'exact', path: CATALOG_REF_PATH, handler: catalogRefHandler(config) }), 'perch: catalog-ref route');
-    effect(() => server.register({ kind: 'exact', path: GRAPH_PATH, handler: graphHandler(config) }), 'perch: graph route');
-    effect(() => server.register({ kind: 'exact', path: QQ_STATUS_PATH, handler: getOnly(() => qqStatusOf(qqController.getState())) }), 'perch: qq-status route');
-    effect(() => server.register({ kind: 'exact', path: ASSETS_PATH, handler: assetHandler() }), 'perch: assets route');
-    const reapplyHerToolMask = () => {
-      try {
-        const cur = herActiveBinding(herRootOf(config));
-        const sid = cur && typeof cur.sessionId === 'string' ? cur.sessionId : '';
-        if (sid === '') return;
-        let agent = null;
-        try { const reg = ctx && typeof ctx.get === 'function' ? ctx.get('agents') : null; if (reg && typeof reg.get === 'function') agent = reg.get(sid); } catch { agent = null; }
-        if (!agent) { for (const a of liveAgentsOf(ctx)) { if (a && a.id === sid) { agent = a; break; } } }
-        if (agent) restrictAgent(agent, config);
-      } catch { /* 保存后刷新失败不挡保存响应 */ }
-    };
-    effect(() => server.register({ kind: 'exact', path: SETTINGS_PATH, handler: settingsHandler(config, { secretKeyFor, listToolCandidates: () => extraToolCandidatesOf(ctx), onSaved: () => { qqController.apply({ start: !runtimeHeldForLifecycle && lifecycleRecoveryComplete }); reapplyHerToolMask(); } }) }), 'perch: settings route');
-    const add = (path, allow, run, emptyBody = false) => effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, emptyBody) }), `perch: ${path.slice(11)} route`);
-    add(OWNER_NOTES_PATH, 'GET', notesHandler);
-    add(OWNER_NOTES_READ_PATH, 'POST', noteReadHandler);
-    add(OWNER_DM_PATH, 'GET', ownerDmHandler);
-    add(OWNER_DM_AUDIT_PATH, 'GET, DELETE', (x) => (x.req.method === 'DELETE' ? ownerDmAuditDeleteHandler(x) : ownerDmAuditHandler(x)));
-    add(DIARIES_PATH, 'GET', diariesHandler); // R1：owner-only 只读日记清单（路由 36→37，disposer 38→39）
-    add(LIFECYCLE_PATH, 'GET, POST', lifecycleHandler); // 生命周期备份入口（重置/删除走下面 5 条 prepare/execute/status 路由）
-    add(MIGRATE_PATH, 'GET, POST', (x) => migrateHandler({ ...x, ctx, reviewRunner: legacyReviewRunner })); // 旧账迁移 + 旧判断复核自动续批（owner-only）
-    add(WORLD_PUSH_PATH, 'POST', async (x) => { // 主人手动推流：立刻推一屏给她看，不占每日看世界次数与叫醒槽位（owner-only）
-      const b = plainObj(x && x.body) ? x.body : {};
-      const source = b.source === 'bilibili' || b.source === 'douyin' ? b.source : '';
-      if (source === '') return reply(400, { ok: false, reason: 'bad-args' });
-      const c = plainObj(config) ? config : {};
-      if (capabilitiesOf(c).web !== true) return reply(409, { ok: false, reason: 'capability-off' });
-      let w = null;
-      try { w = worldSettingsOf(c); } catch { w = null; }
-      if (!w || w.worldEnabled !== true) return reply(409, { ok: false, reason: 'world-off' });
-      const file = typeof c.ledgerFile === 'string' && c.ledgerFile !== '' ? c.ledgerFile : '';
-      if (file === '') return reply(409, { ok: false, reason: 'no-ledger' });
-      const binding = herActiveBinding(herRootOf(c));
-      const sid = binding && typeof binding.sessionId === 'string' ? binding.sessionId : '';
-      if (sid === '') return reply(409, { ok: false, reason: 'no-binding' });
-      const getAgent = async () => {
-        try {
-          const a = await hostAgentOf(ctx, sid);
-          return a && typeof a === 'object' && typeof a.followup === 'function' && typeof a.whenIdle === 'function' ? a : null;
-        } catch { return null; }
-      };
-      let agent = await getAgent();
-      if (!agent) return reply(409, { ok: false, reason: 'no-agent' });
-      if (worldPushInFlight) return reply(409, { ok: false, reason: 'busy' });
-      if (agent.status !== 'idle') return reply(409, { ok: false, reason: 'busy' });
-      worldPushInFlight = true;
-      try {
-        let look;
-        try { look = typeof c.look === 'function' ? c.look : defaultWorldLookOf(c); } catch { look = null; }
-        if (typeof look !== 'function') return reply(409, { ok: false, reason: 'capability-off' });
-        let res = null;
-        try { res = await look({ source, what: 'home', limit: 10 }); } catch { res = null; }
-        if (!res || res.ok !== true) {
-          const why = res && typeof res.why === 'string' && /^[a-z0-9-]{1,40}$/.test(res.why) ? res.why : '';
-          return reply(502, Object.assign({ ok: false, reason: 'collect-failed' }, why !== '' ? { why } : {}));
-        }
-        const raw = Array.isArray(res.items) ? res.items : [];
-        const blacklist = w.lookBlacklist && typeof w.lookBlacklist === 'object' ? w.lookBlacklist : { keywords: [], uploaders: [] };
-        const filt = filterRoamItems(raw, { blacklist, source, what: 'home', max: 20, shortVideoSeconds: w.shortVideoSeconds });
-        const kept = filt && filt.ok === true && Array.isArray(filt.items) ? filt.items : raw;
-        const normalized = [];
-        for (const it of kept) { const n = normalizeItem(it, source); if (n !== null) normalized.push(n); }
-        const allItems = dedupeSeen(normalized, []).items;
-        if (allItems.length === 0) return reply(422, { ok: false, reason: 'no-safe-titles' });
-        const sig = allItems.map((it) => it.id || it.url || '').join('|');
-        const memo = worldPushMemo[source];
-        let offset = memo && memo.sig === sig && allItems.length > 6 ? memo.offset % allItems.length : 0;
-        const ordered = offset > 0 ? [...allItems.slice(offset), ...allItems.slice(0, offset)] : allItems;
-        const items = ordered.slice(0, 6);
-        if (memo) { memo.sig = sig; memo.offset = allItems.length > 6 ? (offset + 4) % allItems.length : 0; }
-        const pushId = `world-push:${randomUUID()}`;
-        const pushNow = new Date();
-        const built = buildLookEvents({ items, source, what: 'home', now: pushNow, audience: { kind: 'owner', id: null }, taintRefs: [pushId], toolUseId: pushId });
-        const situation = built.length === 1 ? buildWorldSituation({ allOk: true, source, eventId: built[0].id }, built) : undefined;
-        if (typeof situation !== 'string' || situation === '') return reply(422, { ok: false, reason: 'no-safe-titles' });
-        const contentRes = buildOwnTurnContent({ context: situation });
-        if (!contentRes || contentRes.ok !== true || typeof contentRes.content !== 'string') return reply(500, { ok: false, reason: 'bad-content' });
-        const agentNow = await getAgent();
-        if (!agentNow) return reply(409, { ok: false, reason: 'no-agent' });
-        if (agentNow.status !== 'idle') return reply(409, { ok: false, reason: 'busy' });
-        const ing = ingestLookSeen({ items, source, what: 'home', deps: { file, now: () => pushNow, audience: { kind: 'owner', id: null }, taintRefs: [pushId], toolUseId: pushId } });
-        if (!ing || ing.ok !== true || !ing.event) return reply(500, { ok: false, reason: 'io' });
-        const sent = deliverOwnTurnMessage({ agent: agentNow, createUserMessage: hostCreateUserMessageOf(c, ctx), text: contentRes.content });
-        if (!sent || sent.ok !== true) {
-          const why = sent && typeof sent.why === 'string' ? sent.why : 'followup';
-          return reply(why === 'busy' || why === 'no-agent' ? 409 : 500, { ok: false, reason: why === 'no-agent' ? 'no-agent' : (why === 'busy' ? 'busy' : why) });
-        }
-        return reply(200, { ok: true, source, items: items.length, pushed: true, eventId: ing.event.id });
-      } finally { worldPushInFlight = false; }
-    });
-    add(ROTATE_PATH, 'POST', async () => { // 主人手动换房：等 drain 后新建会话并归档旧会话（owner-only）
-      let out = null;
-      try { out = await rotationRuntime.rotateNow(); } catch { out = { ok: false, rotated: false, why: 'rotation-failed' }; }
-      if (!out || out.ok !== true) {
-        const why = (out && out.why) || 'rotation-failed';
-        return reply(why === 'no-binding' || why === 'not-ready' ? 409 : 500, { ok: false, rotated: false, reason: why });
-      }
-      if (out.rotated === true) {
-        return reply(200, { ok: true, rotated: true, sessionId: out.sessionId || null, previousSessionId: out.previousSessionId || null, archived: out.archived === true, action: out.action || null });
-      }
-      if (out.deferred === 'drain') return reply(202, { ok: true, rotated: false, deferred: 'drain', sessionId: out.sessionId || null, action: out.action || null });
-      return reply(200, { ok: true, rotated: false, action: out.action || null });
-    }, true);
-    // 生命周期运行时（重置/完全删除）：每条路由入口自己校验身份，不依赖外围壳的默认鉴权。
-    const lifecycleOwnerDenied = (x) => {
-      const identity = x && x.identity;
-      if (!identity || identity.authenticated !== true) return reply(401, { ok: false, reason: 'unauthenticated' });
-      if (identity.viewer !== 'owner') return reply(403, { ok: false, reason: 'not-owner' });
-      if (lifecycleInstanceId === '' || identity.instanceId !== lifecycleInstanceId) return reply(403, { ok: false, reason: 'not-owner' });
-      return null;
-    };
-    const addLifecycle = (path, allow, run) => effect(() => server.register({ kind: 'exact', path, handler: ownerRoute(config, allow, run, false, (x) => lifecycleOwnerDenied(x)) }), `perch: ${path.slice(11)} route`);
-    const lifecyclePrepare = (action) => (x) => {
-      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
-      const b = plainObj(x.body) ? x.body : {};
-      const out = lifecycleManager.prepare(action, b.opId);
-      return out.ok === true ? reply(200, out) : reply(out.reason === 'bad-request' ? 400 : ['already-deleted', 'deletion-in-progress', 'runtime-busy'].includes(out.reason) ? 409 : 500, out);
-    };
-    const lifecycleExecute = (action) => async (x) => {
-      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
-      const out = await lifecycleManager.execute(action, x.body);
-      const status = out.ok === true ? 202 : ['bad-request', 'confirm-invalid', 'confirm-expired', 'confirm-consumed'].includes(out.reason) ? 400
-        : ['runtime-busy', 'already-deleted', 'deletion-in-progress', 'partial'].includes(out.reason) ? 409 : 500;
-      return reply(status, out.ok === true ? { ok: true, opId: out.opId, status: 'stopping' } : out);
-    };
-    addLifecycle('/perch/api/lifecycle/reset/prepare', 'POST', lifecyclePrepare('reset'));
-    addLifecycle('/perch/api/lifecycle/reset', 'POST', lifecycleExecute('reset'));
-    addLifecycle('/perch/api/lifecycle/delete/prepare', 'POST', lifecyclePrepare('delete'));
-    addLifecycle('/perch/api/lifecycle/delete', 'POST', lifecycleExecute('delete'));
-    addLifecycle('/perch/api/lifecycle/status', 'GET', (x) => {
-      const denied = lifecycleOwnerDenied(x); if (denied) return denied;
-      const out = lifecycleManager.status(x.url.searchParams.get('opId'));
-      return reply(out.ok === true ? 200 : 400, out);
-    });
-    const loginRoot = settingsRootOf(config) || (typeof cfgOf(config).ledgerFile === 'string' && cfgOf(config).ledgerFile !== '' ? path.dirname(cfgOf(config).ledgerFile) : '');
-    const readSavedCookies = () => {
-      let bili = '', douyin = '';
-      const key = secretKeyFor(false), fsi = cfgOf(config).fsImpl;
-      if (loginRoot !== '' && key !== undefined) {
-        bili = readSecretField({ root: loginRoot, key, field: 'bilibiliCookie', fsImpl: fsi }) || '';
-        douyin = readSecretField({ root: loginRoot, key, field: 'douyinCookie', fsImpl: fsi }) || '';
-      }
-      if (bili === '' && loginRoot !== '') {
-        try { const oj = JSON.parse(readFileSync(path.join(loginRoot, 'owner.json'), 'utf8')); if (oj && typeof oj.cookie === 'string' && oj.cookie.trim() !== '') bili = oj.cookie; } catch { /* 无旧登录态 */ }
-      }
-      return { bilibili: bili, douyin };
-    };
-    const persistCookie = (channel, cookie) => {
-      try { if (typeof cfgOf(config).onCookie === 'function') cfgOf(config).onCookie(channel, cookie); } catch { /* 回调失败不影响登录 */ }
-      try {
-        if (loginRoot === '' || typeof cookie !== 'string' || cookie === '') return;
-        const key = secretKeyFor(true); if (key === undefined) return;
-        const field = channel === 'bilibili' ? 'bilibiliCookie' : channel === 'douyin' ? 'douyinCookie' : '';
-        if (field !== '') writeSecretField({ root: loginRoot, key, field, value: cookie, fsImpl: cfgOf(config).fsImpl });
-      } catch { /* 持久化失败仍在闭包内登录 */ }
-    };
-    let login = null;
-    const mgr = () => {
-      if (login) return login;
-      const c = cfgOf(config);
-      if (plainObj(c.loginManager)) { login = c.loginManager; return login; }
-      const fetchImpl = typeof c.fetchImpl === 'function' ? c.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
-      const biliReq = typeof c.biliRequest === 'function' ? c.biliRequest : createBiliRequest({ fetchImpl });
-      const douyinReq = typeof c.douyinRequest === 'function' ? c.douyinRequest : createDouyinRequest({
-        profileDir: loginRoot !== '' ? path.join(loginRoot, 'douyin-profile') : '',
-        browserPath: typeof c.douyinBrowserPath === 'string' ? c.douyinBrowserPath : '',
-        transportFactory: typeof c.douyinTransportFactory === 'function' ? c.douyinTransportFactory : undefined,
-      });
-      login = createLoginManager({ biliRequest: biliReq, douyinRequest: douyinReq, now: () => Date.now(), saved: readSavedCookies(), onCookie: persistCookie });
-      return login;
-    };
-    const restartJobs = new Map();
-    const restarting = new Set();
-    const liveRestartHost = {
-      status: (channelId) => (restarting.has(channelId) ? 'running' : 'idle'),
-      restart: async (channelId) => {
-        if (restarting.has(channelId)) return { ok: false, why: 'already-running' };
-        restarting.add(channelId);
-        try {
-          if (channelId === 'qq') {
-            if (runtimeHeldForLifecycle) return { ok: false, why: 'restart-failed' };
-            qqController.apply({ start: true });
-            try { const qqClientNow = qqController.getClient(); qqClientNow?.stop?.(); qqClientNow?.start?.(); } catch { /* 保持 client 让状态显示未连接 */ }
-          } else if (channelId === 'bilibili' || channelId === 'douyin') {
-            login = null;
-          }
-          return { ok: true };
-        } catch { return { ok: false, why: 'restart-failed' }; }
-        finally { setTimeout(() => { try { restarting.delete(channelId); } catch { /* ignore */ } }, 0); }
-      },
-      onRestarted: (r) => { try { restartJobs.set(r.jobId, { channelId: r.channelId, status: 'done', startedAt: r.startedAt, updatedAt: new Date().toISOString(), message: '重启完成' }); } catch { /* ignore */ } },
-    };
-    const liveHealthChecks = () => {
-      const now = new Date().toISOString();
-      const out = { panel: { status: 'ok', message: '面板正常', checkedAt: now } };
-      const qq = qqConfig(config, { secretKey: secretKeyFor(false) });
-      if (!qq) out.qq = { status: 'unknown', message: 'QQ 桥未启用', checkedAt: now };
-      else {
-        let s = {}; try { s = qqController.getClient()?.status?.() || {}; } catch { s = {}; }
-        if (s.connected === true && s.canSend === true) out.qq = { status: 'ok', message: 'QQ 桥已连接', checkedAt: now };
-        else if (s.connected === true) out.qq = { status: 'warn', message: 'QQ 桥已连上，账号在线或身份还没对上', checkedAt: now, retryable: true };
-        else out.qq = { status: 'fail', message: 'QQ 桥未连接', checkedAt: now, retryable: true };
-      }
-      let lg = null; try { lg = mgr().status(); } catch { lg = null; }
-      const bLogged = !!(lg && lg.bilibili && lg.bilibili.loggedIn === true);
-      const dLogged = !!(lg && lg.douyin && lg.douyin.loggedIn === true);
-      out.bilibili = bLogged ? { status: 'ok', message: 'B 站已登录', checkedAt: now } : { status: 'unknown', message: 'B 站未登录（可选）', checkedAt: now };
-      out.douyin = dLogged ? { status: 'ok', message: '抖音已登录', checkedAt: now } : { status: 'unknown', message: '抖音未登录（可选）', checkedAt: now };
-      let ff = null; try { ff = resolveFfmpeg({ env: cfgOf(config).env ?? process.env, platform: process.platform, arch: process.arch, appDir: typeof cfgOf(config).appDir === 'string' && cfgOf(config).appDir !== '' ? cfgOf(config).appDir : PLUGIN_ROOT, fsImpl: cfgOf(config).fsImpl }); } catch { ff = null; }
-      out.ffmpeg = ff && ff.ok === true ? { status: 'ok', message: 'ffmpeg 可用' + (ff.source === 'bundled' ? '（随包）' : ''), checkedAt: now } : { status: 'fail', message: '找不到 ffmpeg，看视频/听声音用不了', checkedAt: now };
-      const speech = speechServiceOf(ctx, config);
-      let phase = 'unavailable';
-      if (speech && typeof speech.snapshot === 'function') {
-        try {
-          const snap = speech.snapshot() || {}, providers = Array.isArray(snap.providers) ? snap.providers : [];
-          const sel = providers.find((p) => p && p.id === 'sensevoice-local') || providers.find((p) => p && p.id === (snap.selection && snap.selection.providerId)) || providers[0] || null;
-          phase = sel && sel.preparation && typeof sel.preparation.phase === 'string' ? sel.preparation.phase : 'ready';
-        } catch { phase = 'unavailable'; }
-      }
-      if (phase === 'ready' || phase === 'standby') out.asr = { status: 'ok', message: '语音转写可用', checkedAt: now };
-      else if (phase === 'failed') out.asr = { status: 'fail', message: '语音模型准备失败', checkedAt: now };
-      else if (phase === 'unavailable') out.asr = { status: 'warn', message: '宿主暂未提供语音转写服务', checkedAt: now };
-      else out.asr = { status: 'warn', message: '语音模型正在准备', checkedAt: now };
-      out.voiceprint = { status: 'unknown', message: '宿主没有声纹模型接口（可选）', checkedAt: now };
-      return out;
-    };
-    add(HEALTH_PATH, 'GET', (x) => healthHandler(x, liveHealthChecks));
-    add(RESTART_PATH, 'POST', (x) => restartHandler(x, liveRestartHost));
-    add(RESTART_STATUS_PATH, 'GET', (x) => restartStatusHandler(x, () => Object.fromEntries(restartJobs)));
-    add(HELP_PATH, 'GET', () => reply(200, { ok: true, steps: readHelpSteps() }));
-    add(ABOUT_PATH, 'GET', aboutHandler);
-    add(DIAG_PREVIEW_PATH, 'GET', diagPreviewHandler);
-    add(DIAG_EXPORT_PATH, 'POST', diagExportHandler);
-    add(ISSUE_URL_PATH, 'POST', issueUrlHandler);
-    const LOGIN_ERR = reply(500, { ok: false, why: 'login-failed' });
-    add(LOGIN_STATUS_PATH, 'GET', async () => { let b = { state: 'failed', loggedIn: false }, d = { loggedIn: false }; try { const r = await mgr().biliStatus(); if (r && r.ok === true) b = { state: typeof r.state === 'string' ? r.state : 'idle', loggedIn: r.loggedIn === true }; } catch { /* 安全默认 */ } try { const r = await mgr().douyinStatus(); if (r && r.ok === true) d = { loggedIn: r.loggedIn === true }; } catch { /* 安全默认 */ } return reply(200, { ok: true, bilibili: b, douyin: d }); });
-    add(BILI_BEGIN_PATH, 'POST', async () => {
-      try {
-        const r = await mgr().biliBegin();
-        if (!(r && r.ok === true)) return loginFail(r);
-        const url = redactUrl(r.url);
-        let svg = null; try { if (typeof url === 'string' && url !== '') svg = renderQrSvg(url, { ecc: 'M', border: 2, pixelSize: 8 }); } catch { svg = null; }
-        return reply(200, { ok: true, state: r.state, url, key: typeof r.key === 'string' ? r.key : null, svg });
-      } catch { return LOGIN_ERR; }
-    }, true);
-    add(BILI_CANCEL_PATH, 'POST', () => { try { const r = mgr().biliCancel(); return r && r.ok === true ? reply(200, { ok: true, state: 'idle' }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
-    add(DOUYIN_OPEN_PATH, 'POST', async () => { try { const r = await mgr().douyinOpen(); return r && r.ok === true ? reply(200, { ok: true, state: r.state }) : loginFail(r); } catch { return LOGIN_ERR; } }, true);
-    add(STICKERS_PATH, 'GET', stickersListHandler);
-    // 表情导入单独放宽 body 上限（5MB 原图 base64），其余 owner 路由仍 64KB。
-    effect(() => server.register({ kind: 'exact', path: STICKER_IMPORT_PATH, handler: ownerRoute(config, 'POST', stickerImportHandler, false, null, STICKER_IMPORT_BODY_MAX) }), `perch: ${STICKER_IMPORT_PATH.slice(11)} route`);
-    add(STICKER_DELETE_PATH, 'POST', stickerDeleteHandler);
-    add(ASSETS_STATUS_PATH, 'GET, POST', (x) => {
-      const speechService = speechServiceOf(ctx, config);
-      return x.req.method === 'POST' ? speechAssetHandler(x, speechService) : assetsStatusHandler(x, speechService);
-    });
-  } catch { /* registration failure never propagates */ }
+  registerPerchRoutes({
+    server, effect, ctx, config, qqController, secretKeyFor, lifecycleManager, lifecycleInstanceId, rotationRuntime,
+    getRuntimeHeld: () => runtimeHeldForLifecycle,
+    isLifecycleRecoveryComplete: () => lifecycleRecoveryComplete,
+    getLegacyReviewRunner: () => legacyReviewRunner,
+  });
   let tools = null;
   try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }
   if (!tools || typeof tools.register !== 'function') return;
