@@ -41,6 +41,7 @@ test('qqwake 纯函数：回发目标映射、素材包裹与入站闸，坏输�
   assert.ok(ok.text.includes('在吗'));
   assert.ok(ok.text.includes('>>>'));
   assert.ok(ok.text.includes('回之前先接上前面刚聊过的话'), '每条唤醒都提示先接前文');
+  assert.ok(ok.text.includes('写 @对方的名字或 QQ 号'), '群聊提示明确 @ 规则');
   const sister = buildQqWakeContent({ record: rec({ body: '妹妹在吗', audience: { kind: 'group', id: GROUP }, source: { kind: 'other', person_id: OTHER, nickname: '姐姐号' }, tags: ['inbound', 'sender:sister'] }) });
   assert.equal(sister.ok, true);
   assert.ok(sister.text.includes('另一个 AI 姐妹'));

@@ -6,7 +6,7 @@
 > - 当前实现是 `src/`（九层重写）+ `plugin/index.js` / `plugin/client.js`；旧 0.6.x 的 `lib/` 口径已作废，不要照旧文档或旧代码写。
 > - 渠道是 **QQ（OneBot 11）+ DSH 会话**；B 站/抖音是看世界与材料层，不是私信渠道。
 > - 数据目录默认 `~/.dsh-perch`；账本在 `<数据根>/ledger/events.jsonl`；包名 `dsh-perch`。
-> - 测试基线以实测为准（**2026-12-31 / 2027-01-01 实测**，Windows 11 / Node 24）：全量 `node --test` **2673 条 / 2672 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2672 条 / 2671 过 / 0 红 / 1 skip**；`node tools/release-check.mjs --strict --run-tests` 不带 pack 清单 PASS 17 / FAIL 0 / INFO 2，带 pack 清单 PASS 27 / FAIL 0。
+> - 测试基线以实测为准（**2026-12-31 / 2027-01-01 实测**，Windows 11 / Node 24）：全量 `node --test` **2676 条 / 2675 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2675 条 / 2674 过 / 0 红 / 1 skip**；`node tools/release-check.mjs --strict --run-tests` 不带 pack 清单 PASS 17 / FAIL 0 / INFO 2，带 pack 清单 PASS 27 / FAIL 0。
 > - 公开仓只留使用与改代码需要的文档；内部规格、决定、任务、审查与验收记录在现行项目流程库 `D:\perch\flow-perch`，通用流程在 `D:\perch\flow-kit`。旧 `dsh-perch-plan` / `dsh-perch-team` 已归档只读，不再作为依据。
 
 违背下面任何一条，即使测试全绿也算改坏了：这几条守的不是代码正确性，是**这个插件还是不是它自己**。
@@ -111,7 +111,7 @@ node tools/test-rewrite.mjs
 node tools/release-check.mjs --strict --run-tests
 ```
 
-当前基线（**2026-12-31 / 2027-01-01 实测**，Windows 11 / Node 24）：全量 `node --test` **2673 条 / 2672 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2672 条 / 2671 过 / 0 红 / 1 skip**；发布检查 `release-check --strict --run-tests` 不带 pack 清单 PASS 17 / FAIL 0 / INFO 2，带 pack 清单 PASS 27 / FAIL 0。
+当前基线（**2026-12-31 / 2027-01-01 实测**，Windows 11 / Node 24）：全量 `node --test` **2676 条 / 2675 过 / 0 红 / 1 skip**；`node tools/test-rewrite.mjs` **2675 条 / 2674 过 / 0 红 / 1 skip**；发布检查 `release-check --strict --run-tests` 不带 pack 清单 PASS 17 / FAIL 0 / INFO 2，带 pack 清单 PASS 27 / FAIL 0。
 
 - 测试都在 `test/rewrite/`，新增回归测试尽量放进对应 `test/rewrite/*.test.mjs`；不要新增红，不要靠删断言变绿。
 - 跑完若总数变化，同步 `README.md` / `README.en.md` 的测试基线数字。
