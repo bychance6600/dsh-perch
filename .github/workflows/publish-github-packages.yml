@@ -1,0 +1,34 @@
+name: publish-github-packages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@bychance6600"
+      - name: Publish npm mirror to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REGISTRY="https://npm.pkg.github.com/"
+          VERSION="$(node -p "require('./package.json').version")"
+          npm pkg set name="@bychance6600/dsh-perch"
+          if npm view "@bychance6600/dsh-perch@${VERSION}" version --registry "$REGISTRY" >/dev/null 2>&1; then
+            echo "GitHub Packages already has @bychance6600/dsh-perch@${VERSION}; skipping."
+          else
+            npm publish --access public --registry "$REGISTRY"
+          fi
