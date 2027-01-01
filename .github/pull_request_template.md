@@ -12,14 +12,14 @@ Closes #
 
 ## 测试
 
-- [ ] 跑过 `node --test`，结果：____ 条 / ____ 过 / ____ 红 / ____ skip
-- [ ] 没有新增红（Windows 上「出站软链接」那条红是环境红，见 CONTRIBUTING.md）
+- [ ] 跑过 `npm test`（test/rewrite）与 `node --test`（全量），结果：全量 ____ 条 / ____ 过 / ____ 红 / ____ skip；rewrite ____ 条 / ____ 过 / ____ 红 / ____ skip
+- [ ] 没有新增红（那 1 条 skip 是 Windows 符号链接权限用例；当前没有已知环境红，见 CONTRIBUTING.md）
 
 ## 自查
 
 - [ ] 三个依赖字段还是 `{}`
 - [ ] 没有新人格设置入口，没有改 `AGENTS.md` 里的硬约束
-- [ ] 新输入口（如有）过了 `lib/guard.js`
+- [ ] 新输入口（如有）过了 `src/intake.js`，新输出口（如有）过了 `src/outgate.js`；没有把 `lib/` 旧口径或 `schedule_*` 接回来
 - [ ] 没有提交任何人的真实数据（`~/.dsh-perch`）、密钥、QQ 凭据、个人路径
 - [ ] 没动版本号，没有自己发版
 - [ ] PR ≤ 400 行（超了已经拆）
