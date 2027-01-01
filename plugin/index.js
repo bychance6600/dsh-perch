@@ -3692,6 +3692,179 @@ function registerPerchRoutes({ server, effect, ctx, config, qqController, secret
   } catch { /* registration failure never propagates */ }
 }
 
+function registerPerchToolsAndHooks({
+  tools, ctx, config, effect, qqController, lookMemo, refsMemo, hostMedia, reviewQuiet, liveOwnerTurns,
+  rotationRuntime, getRotationInFlight, rotationPendingAgents, getBootstrapped, pendingAgents, getRuntimeHeld,
+}) {
+  effect(() => {
+    const offs = [];
+    const add = (off) => { if (typeof off === 'function') offs.push(off); };
+    if (typeof tools.guard !== 'function') return undefined; // fail-closed：守卫装不上就不挂工具
+    let guardOff; try { guardOff = tools.guard((execution) => toolGuard(execution, config)); } catch { try { console.warn('perch: 工具守卫装配失败，工具未注册'); } catch { /* 无 console 也不抛 */ } return undefined; }
+    add(guardOff);
+    // 2026-12-18 真机 bug（DSH 0.3.0-rc.4）：tools.restrict 是 scope 级掩码——插件在 profile scope 调用会把宿
+    // 主所有 agent 的工具面收窄成 ALLOWED_HOST_TOOLS（主人的 pwsh/subagent 等也没了、可写路径被限）。
+    // 因此绝不全局 restrict；只在她/别的 agent 各自的 scoped context 上收窄（见 restrictAgent / hidePerchToolsFromAgent）。
+    for (const name of PERCH_TOOLS) {
+      const def = TOOL_DEF_BY_NAME.get(name);
+      if (!def) continue;
+      try {
+        add(tools.register({
+          name,
+          description: def.description,
+          parameters: def.parameters,
+          output: {
+            schema: { type: 'object', additionalProperties: true },
+            render: (args, value) => {
+              const blocks = [{ type: 'text', text: JSON.stringify(value) }];
+              if (name === 'perch_watch' && value && value.ok === true && Array.isArray(value.images)) {
+                for (const img of value.images) {
+                  if (img && typeof img === 'object' && typeof img.attachmentId === 'string' && img.attachmentId !== '') blocks.push({ type: 'image', attachment: img });
+                }
+              }
+              if (name === 'perch_recall' && value && value.ok === true) {
+                try {
+                  const qp = queryPeriodFromConfig(config, args && typeof args === 'object' ? args.query : undefined);
+                  if (qp && qp.ok === true && typeof qp.text === 'string' && qp.text !== '') blocks.push({ type: 'text', text: qp.text });
+                } catch { /* 查询期附注失败不影响召回结果本身 */ }
+              }
+              return blocks;
+            },
+          },
+          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqController.getState(), lookMemo, refsMemo, hostMedia),
+        }));
+      } catch { /* 单个注册失败不挡其它 */ }
+    }
+    if (typeof ctx.on === 'function') {
+      try {
+        add(ctx.on('tools/result', (exec, result) => {
+          try {
+            const c = config || {};
+            // 只把她绑定会话里成功的工具观察写进她的账本；缺会话 id 或其它 DSH 会话（lead/主人）的 read/web_search 都不能混进她的经历（fail-closed）。
+            const toolSid = execSessionKey(exec);
+            if (toolSid === null || !isHerId(toolSid, c)) return;
+            if (reviewQuiet.turns.has(toolSid)) return; // 旧判断复核这一轮里的宿主工具读取也不入账
+            const audNow = (() => {
+              try {
+                const qqStateNow = qqController.getState();
+                if (qqStateNow && qqStateNow.waker && typeof qqStateNow.waker.currentTarget === 'function') {
+                  const t = qqStateNow.waker.currentTarget(toolSid);
+                  if (t) return dshAudienceOfQqTarget(t);
+                }
+                return lookAudienceOf(c);
+              } catch { return { kind: 'owner', id: null }; }
+            })();
+            hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), audience: audNow, now: () => new Date() });
+          } catch { /* 观察者失败不抛 */ }
+        }));
+      } catch { /* 宿主没有该事件时忽略 */ }
+      // DSH-会话自动入账：绑定会话里主人的真实消息 → see/see(owner)；她的可见回复文本 → herSpeak(utterance/say her)。
+      // 只认 rooms 当前 active 绑定（isHerId），忽略系统提醒/思考/工具块；稳定 id + seen 去重，重启补收也不会重复。
+      try {
+        const dshSeen = new Set();
+        try { const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : ''; if (lf !== '') for (const e of readEvents(lf)) { if (e && typeof e.id === 'string') dshSeen.add(e.id); } } catch { /* 旧账/坏账本不挡挂载 */ }
+        const lateRoot = herRootOf(config), lateFile = config?.ledgerFile;
+        const lateBridge = lateRoot && typeof lateFile === 'string' && lateFile !== '' ? createLateRoomBridge({ store: createRoomStore({ root: lateRoot }), scope: HER_SCOPE, file: lateFile,
+          held: () => getRuntimeHeld(), sharesSessionWithQq: () => qqConfig(config) !== null }) : null;
+        if (lateBridge) add(ctx.on('agent/pre-step', async (input, next) => {
+          const decision = await next();
+          return lateBridge.prepare(input, decision);
+        }));
+        add(ctx.on('session/event', (session, sessionEvent) => {
+          try {
+            const sid = session && typeof session.id === 'string' ? session.id : '';
+            lateBridge?.observe(sid, sessionEvent);
+            // 一轮结束：先清复核静默标记（即使这一轮期间绑定变了也不留残留）；再把她的可见回复合并发回 QQ（没有 QQ 或没有 pending 时 no-op）。
+            if (sid !== '' && sessionEvent && sessionEvent.type === 'turn/end') {
+              liveOwnerTurns.delete(sid);
+              const wasQuiet = reviewQuiet.turns.has(sid);
+              reviewQuiet.turns.delete(sid);
+              const qqStateNow = qqController.getState();
+              if (isHerId(sid, config) && qqStateNow && qqStateNow.waker && typeof qqStateNow.waker.onTurnEnd === 'function') {
+                try {
+                  const out = qqStateNow.waker.onTurnEnd({ sessionId: sid, event: sessionEvent });
+                  if (out && typeof out.catch === 'function') out.catch(() => {});
+                } catch { /* 回发失败不影响宿主 */ }
+              }
+              // 第 8 层换房记忆接续：她当前绑定会话的普通轮结束后消费携带包（下一轮该 dynamic context 返回空，不再占上下文）。
+              if (!wasQuiet && isHerId(sid, config)) {
+                try { const root = herRootOf(config); if (root !== null) markContinuityConsumed(root, sid); } catch { /* 消费失败只影响一次重复注入 */ }
+              }
+              // 第 8 层换房：只有她当前绑定会话的普通轮结束才判定；旧判断复核轮不触发换房。
+              if (!wasQuiet && rotationRuntime && typeof rotationRuntime.onTurnEnd === 'function') {
+                try { rotationRuntime.onTurnEnd(sid, sessionEvent); } catch { /* 换房判定失败不影响宿主 */ }
+              }
+              return;
+            }
+            if (sid !== '' && sessionEvent?.type === 'turn/start' && isHerId(sid, config)) {
+              qqController.getState()?.waker?.onTurnStart({ sessionId: sid, event: sessionEvent });
+            }
+            if (sid !== '' && sessionEvent?.type === 'user/message' && isHerId(sid, config)) {
+              try {
+                const ud = sessionEvent.data && typeof sessionEvent.data === 'object' ? sessionEvent.data : {};
+                const srcKind = ud.source && typeof ud.source === 'object' && typeof ud.source.kind === 'string' ? ud.source.kind : '';
+                if (ud.role === 'user' && srcKind === 'user') liveOwnerTurns.add(sid); else liveOwnerTurns.delete(sid);
+              } catch { liveOwnerTurns.delete(sid); }
+              qqController.getState()?.waker?.onUserMessage({ sessionId: sid, event: sessionEvent });
+            }
+            const m = dshMessageOf(session, sessionEvent);
+            if (!m) return;
+            if (!isHerId(m.sessionId, config)) {
+              // 只承接能确认属于主人直聊的迟到消息，不把访客或 QQ 回合的回复混到新房。
+              const direct = m.role === 'owner' ? isDirectRoomOwner(sessionEvent.data?.source) : lateBridge?.isOwnerTurn(sid, sessionEvent);
+              if (lateBridge && !getRuntimeHeld() && !dshSeen.has(m.id) && direct) {
+                void lateBridge.append(m, dshSeen).catch(() => {});
+              }
+              return;
+            }
+            // 旧判断复核这一轮：标准提示词不当成主人聊天入账，她的汇报也不当成她平时说的话入账；她自己用 perch_remember 写的 judgment 照常落账。
+            if (isQuietReviewPrompt(reviewQuiet, sid, sessionEvent, m)) { reviewQuiet.turns.add(m.sessionId); return; }
+            if (reviewQuiet.turns.has(m.sessionId) && m.role === 'her') return;
+            const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : '';
+            if (lf === '') return;
+            // 她的 QQ 回发会先在这里入账：按实际要发去的 QQ 受众记（群→group，陌生人→person，主人→owner），
+            // 否则群回复会被记成主人私聊，紧接着出站跨人检测拿它跟账本比会自己命中自己。
+            let dshAudience;
+            const qqStateForAud = qqController.getState();
+            if (m.role === 'her' && qqStateForAud && qqStateForAud.waker && typeof qqStateForAud.waker.currentTarget === 'function') {
+              try { const t = qqStateForAud.waker.currentTarget(m.sessionId, sessionEvent); if (t) dshAudience = dshAudienceOfQqTarget(t); } catch { /* 回落 owner */ }
+            }
+            const written = recordDshMessage({ file: lf, message: m, seen: dshSeen, ...(dshAudience ? { audience: dshAudience } : {}) });
+            // QQ 自动回发：只把刚入账的她的可见回复（去重后）交 controller 当前 state 的 waker；没有 QQ 或没有 pending 时它是 no-op。
+            const qqStateForReply = qqController.getState();
+            if (written && m.role === 'her' && qqStateForReply && qqStateForReply.waker && typeof qqStateForReply.waker.onAssistantMessage === 'function') {
+              try {
+                const out = qqStateForReply.waker.onAssistantMessage({ sessionId: m.sessionId, body: m.body, event: sessionEvent });
+                if (out && typeof out.catch === 'function') out.catch(() => {});
+              } catch { /* 回发失败不影响入账 */ }
+            }
+          } catch { /* 单个会话事件入账失败不影响宿主 */ }
+        }));
+      } catch { /* 宿主没有该事件时忽略 */ }
+      // core-228 per-agent 收窄：她的 agent 在 scoped context 上 allow 收窄；别的 agent 只 deny 11 个 perch_*（G01）。禁止任何 profile/全局 scope 调 restrict。
+      try {
+        add(ctx.on('agent/created', (payload) => {
+          try {
+            const agent = payload && payload.agent;
+            // 换房窗口里 rooms 可能还没 swap 到新会话：先挂起，等 onRotated / onRotateEnd 按最新绑定定夺。
+            if (getRotationInFlight()) {
+              if (agent && typeof agent === 'object') rotationPendingAgents.push(agent);
+              return;
+            }
+            // 她是她的 agent 就只尝试 allow 收窄；allow 失败也绝不走 deny（否则她自己的 perch_* 会被永久隐藏）。
+            if (agent && isHerId(agent.id, config)) { restrictAgent(agent, config); return; }
+            // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定定夺（她 → allow；别的 → 隐藏 perch_*）
+            if (!getBootstrapped() && agent && agent.id) { pendingAgents.push(agent); return; }
+            // G01：已是她的之外的新 agent，只在其 scoped context 隐藏 11 个 perch_* 工具。
+            hidePerchToolsFromAgent(agent);
+          } catch { /* 单个 agent 收窄失败不影响 */ }
+        }));
+      } catch { /* 宿主没有该事件时忽略 */ }
+    }
+    return () => { refsMemo.clear(); for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
+  }, 'perch: tools');
+}
+
 function mount(ctx, config = {}) {
   let server;
   try { server = ctx && ctx.webServer; } catch { return; }
@@ -3951,171 +4124,8 @@ function mount(ctx, config = {}) {
   let tools = null;
   try { tools = ctx && ctx.tools; } catch { /* no tools surface */ }
   if (!tools || typeof tools.register !== 'function') return;
-  effect(() => {
-    const offs = [];
-    const add = (off) => { if (typeof off === 'function') offs.push(off); };
-    if (typeof tools.guard !== 'function') return undefined; // fail-closed：守卫装不上就不挂工具
-    let guardOff; try { guardOff = tools.guard((execution) => toolGuard(execution, config)); } catch { try { console.warn('perch: 工具守卫装配失败，工具未注册'); } catch { /* 无 console 也不抛 */ } return undefined; }
-    add(guardOff);
-    // 2026-12-18 真机 bug（DSH 0.3.0-rc.4）：tools.restrict 是 scope 级掩码——插件在 profile scope 调用会把宿
-    // 主所有 agent 的工具面收窄成 ALLOWED_HOST_TOOLS（主人的 pwsh/subagent 等也没了、可写路径被限）。
-    // 因此绝不全局 restrict；只在她/别的 agent 各自的 scoped context 上收窄（见 restrictAgent / hidePerchToolsFromAgent）。
-    for (const name of PERCH_TOOLS) {
-      const def = TOOL_DEF_BY_NAME.get(name);
-      if (!def) continue;
-      try {
-        add(tools.register({
-          name,
-          description: def.description,
-          parameters: def.parameters,
-          output: {
-            schema: { type: 'object', additionalProperties: true },
-            render: (args, value) => {
-              const blocks = [{ type: 'text', text: JSON.stringify(value) }];
-              if (name === 'perch_watch' && value && value.ok === true && Array.isArray(value.images)) {
-                for (const img of value.images) {
-                  if (img && typeof img === 'object' && typeof img.attachmentId === 'string' && img.attachmentId !== '') blocks.push({ type: 'image', attachment: img });
-                }
-              }
-              if (name === 'perch_recall' && value && value.ok === true) {
-                try {
-                  const qp = queryPeriodFromConfig(config, args && typeof args === 'object' ? args.query : undefined);
-                  if (qp && qp.ok === true && typeof qp.text === 'string' && qp.text !== '') blocks.push({ type: 'text', text: qp.text });
-                } catch { /* 查询期附注失败不影响召回结果本身 */ }
-              }
-              return blocks;
-            },
-          },
-          execute: async (args, exec) => runPerchTool(name, args, exec, config, qqController.getState(), lookMemo, refsMemo, hostMedia),
-        }));
-      } catch { /* 单个注册失败不挡其它 */ }
-    }
-    if (typeof ctx.on === 'function') {
-      try {
-        add(ctx.on('tools/result', (exec, result) => {
-          try {
-            const c = config || {};
-            // 只把她绑定会话里成功的工具观察写进她的账本；缺会话 id 或其它 DSH 会话（lead/主人）的 read/web_search 都不能混进她的经历（fail-closed）。
-            const toolSid = execSessionKey(exec);
-            if (toolSid === null || !isHerId(toolSid, c)) return;
-            if (reviewQuiet.turns.has(toolSid)) return; // 旧判断复核这一轮里的宿主工具读取也不入账
-            const audNow = (() => {
-              try {
-                const qqStateNow = qqController.getState();
-                if (qqStateNow && qqStateNow.waker && typeof qqStateNow.waker.currentTarget === 'function') {
-                  const t = qqStateNow.waker.currentTarget(toolSid);
-                  if (t) return dshAudienceOfQqTarget(t);
-                }
-                return lookAudienceOf(c);
-              } catch { return { kind: 'owner', id: null }; }
-            })();
-            hostSeeRecord(exec, result, { file: c.ledgerFile, toolUseId: String(exec?.callId ?? ''), audience: audNow, now: () => new Date() });
-          } catch { /* 观察者失败不抛 */ }
-        }));
-      } catch { /* 宿主没有该事件时忽略 */ }
-      // DSH-会话自动入账：绑定会话里主人的真实消息 → see/see(owner)；她的可见回复文本 → herSpeak(utterance/say her)。
-      // 只认 rooms 当前 active 绑定（isHerId），忽略系统提醒/思考/工具块；稳定 id + seen 去重，重启补收也不会重复。
-      try {
-        const dshSeen = new Set();
-        try { const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : ''; if (lf !== '') for (const e of readEvents(lf)) { if (e && typeof e.id === 'string') dshSeen.add(e.id); } } catch { /* 旧账/坏账本不挡挂载 */ }
-        const lateRoot = herRootOf(config), lateFile = config?.ledgerFile;
-        const lateBridge = lateRoot && typeof lateFile === 'string' && lateFile !== '' ? createLateRoomBridge({ store: createRoomStore({ root: lateRoot }), scope: HER_SCOPE, file: lateFile,
-          held: () => runtimeHeldForLifecycle, sharesSessionWithQq: () => qqConfig(config) !== null }) : null;
-        if (lateBridge) add(ctx.on('agent/pre-step', async (input, next) => {
-          const decision = await next();
-          return lateBridge.prepare(input, decision);
-        }));
-        add(ctx.on('session/event', (session, sessionEvent) => {
-          try {
-            const sid = session && typeof session.id === 'string' ? session.id : '';
-            lateBridge?.observe(sid, sessionEvent);
-            // 一轮结束：先清复核静默标记（即使这一轮期间绑定变了也不留残留）；再把她的可见回复合并发回 QQ（没有 QQ 或没有 pending 时 no-op）。
-            if (sid !== '' && sessionEvent && sessionEvent.type === 'turn/end') {
-              liveOwnerTurns.delete(sid);
-              const wasQuiet = reviewQuiet.turns.has(sid);
-              reviewQuiet.turns.delete(sid);
-              const qqStateNow = qqController.getState();
-              if (isHerId(sid, config) && qqStateNow && qqStateNow.waker && typeof qqStateNow.waker.onTurnEnd === 'function') {
-                try {
-                  const out = qqStateNow.waker.onTurnEnd({ sessionId: sid, event: sessionEvent });
-                  if (out && typeof out.catch === 'function') out.catch(() => {});
-                } catch { /* 回发失败不影响宿主 */ }
-              }
-              // 第 8 层换房记忆接续：她当前绑定会话的普通轮结束后消费携带包（下一轮该 dynamic context 返回空，不再占上下文）。
-              if (!wasQuiet && isHerId(sid, config)) {
-                try { const root = herRootOf(config); if (root !== null) markContinuityConsumed(root, sid); } catch { /* 消费失败只影响一次重复注入 */ }
-              }
-              // 第 8 层换房：只有她当前绑定会话的普通轮结束才判定；旧判断复核轮不触发换房。
-              if (!wasQuiet && rotationRuntime && typeof rotationRuntime.onTurnEnd === 'function') {
-                try { rotationRuntime.onTurnEnd(sid, sessionEvent); } catch { /* 换房判定失败不影响宿主 */ }
-              }
-              return;
-            }
-            if (sid !== '' && sessionEvent?.type === 'turn/start' && isHerId(sid, config)) {
-              qqController.getState()?.waker?.onTurnStart({ sessionId: sid, event: sessionEvent });
-            }
-            if (sid !== '' && sessionEvent?.type === 'user/message' && isHerId(sid, config)) {
-              try {
-                const ud = sessionEvent.data && typeof sessionEvent.data === 'object' ? sessionEvent.data : {};
-                const srcKind = ud.source && typeof ud.source === 'object' && typeof ud.source.kind === 'string' ? ud.source.kind : '';
-                if (ud.role === 'user' && srcKind === 'user') liveOwnerTurns.add(sid); else liveOwnerTurns.delete(sid);
-              } catch { liveOwnerTurns.delete(sid); }
-              qqController.getState()?.waker?.onUserMessage({ sessionId: sid, event: sessionEvent });
-            }
-            const m = dshMessageOf(session, sessionEvent);
-            if (!m) return;
-            if (!isHerId(m.sessionId, config)) {
-              // 只承接能确认属于主人直聊的迟到消息，不把访客或 QQ 回合的回复混到新房。
-              const direct = m.role === 'owner' ? isDirectRoomOwner(sessionEvent.data?.source) : lateBridge?.isOwnerTurn(sid, sessionEvent);
-              if (lateBridge && !runtimeHeldForLifecycle && !dshSeen.has(m.id) && direct) {
-                void lateBridge.append(m, dshSeen).catch(() => {});
-              }
-              return;
-            }
-            // 旧判断复核这一轮：标准提示词不当成主人聊天入账，她的汇报也不当成她平时说的话入账；她自己用 perch_remember 写的 judgment 照常落账。
-            if (isQuietReviewPrompt(reviewQuiet, sid, sessionEvent, m)) { reviewQuiet.turns.add(m.sessionId); return; }
-            if (reviewQuiet.turns.has(m.sessionId) && m.role === 'her') return;
-            const lf = config && typeof config.ledgerFile === 'string' ? config.ledgerFile : '';
-            if (lf === '') return;
-            // 她的 QQ 回发会先在这里入账：按实际要发去的 QQ 受众记（群→group，陌生人→person，主人→owner），
-            // 否则群回复会被记成主人私聊，紧接着出站跨人检测拿它跟账本比会自己命中自己。
-            let dshAudience;
-            const qqStateForAud = qqController.getState();
-            if (m.role === 'her' && qqStateForAud && qqStateForAud.waker && typeof qqStateForAud.waker.currentTarget === 'function') {
-              try { const t = qqStateForAud.waker.currentTarget(m.sessionId, sessionEvent); if (t) dshAudience = dshAudienceOfQqTarget(t); } catch { /* 回落 owner */ }
-            }
-            const written = recordDshMessage({ file: lf, message: m, seen: dshSeen, ...(dshAudience ? { audience: dshAudience } : {}) });
-            // QQ 自动回发：只把刚入账的她的可见回复（去重后）交 controller 当前 state 的 waker；没有 QQ 或没有 pending 时它是 no-op。
-            const qqStateForReply = qqController.getState();
-            if (written && m.role === 'her' && qqStateForReply && qqStateForReply.waker && typeof qqStateForReply.waker.onAssistantMessage === 'function') {
-              try {
-                const out = qqStateForReply.waker.onAssistantMessage({ sessionId: m.sessionId, body: m.body, event: sessionEvent });
-                if (out && typeof out.catch === 'function') out.catch(() => {});
-              } catch { /* 回发失败不影响入账 */ }
-            }
-          } catch { /* 单个会话事件入账失败不影响宿主 */ }
-        }));
-      } catch { /* 宿主没有该事件时忽略 */ }
-      // core-228 per-agent 收窄：她的 agent 在 scoped context 上 allow 收窄；别的 agent 只 deny 11 个 perch_*（G01）。禁止任何 profile/全局 scope 调 restrict。
-      try {
-        add(ctx.on('agent/created', (payload) => {
-          try {
-            const agent = payload && payload.agent;
-            // 换房窗口里 rooms 可能还没 swap 到新会话：先挂起，等 onRotated / onRotateEnd 按最新绑定定夺。
-            if (rotationInFlight) {
-              if (agent && typeof agent === 'object') rotationPendingAgents.push(agent);
-              return;
-            }
-            // 她是她的 agent 就只尝试 allow 收窄；allow 失败也绝不走 deny（否则她自己的 perch_* 会被永久隐藏）。
-            if (agent && isHerId(agent.id, config)) { restrictAgent(agent, config); return; }
-            // 创建期间（bootstrap 未收尾）先存；收尾后按 rooms 绑定定夺（她 → allow；别的 → 隐藏 perch_*）
-            if (!bootstrapped && agent && agent.id) { pendingAgents.push(agent); return; }
-            // G01：已是她的之外的新 agent，只在其 scoped context 隐藏 11 个 perch_* 工具。
-            hidePerchToolsFromAgent(agent);
-          } catch { /* 单个 agent 收窄失败不影响 */ }
-        }));
-      } catch { /* 宿主没有该事件时忽略 */ }
-    }
-    return () => { refsMemo.clear(); for (const off of offs) { try { off(); } catch { /* 清理不抛 */ } } };
-  }, 'perch: tools');
+  registerPerchToolsAndHooks({
+    tools, ctx, config, effect, qqController, lookMemo, refsMemo, hostMedia, reviewQuiet, liveOwnerTurns,
+    rotationRuntime, getRotationInFlight: () => rotationInFlight, rotationPendingAgents, getBootstrapped: () => bootstrapped, pendingAgents, getRuntimeHeld: () => runtimeHeldForLifecycle,
+  });
 }
