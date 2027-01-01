@@ -15,7 +15,7 @@ import { writeVerdict } from './writeguard.js';
 import { renderSelfTestimony } from './render.js';
 import { visibleStatements } from './fade.js';
 import { ruleGates, revisionHistory } from './stance.js';
-import { selfStatements, boundaries } from './selfpage.js';
+import { selfStatements } from './selfpage.js';
 import { willState } from './will.js';
 import { deriveNameState, nameEvidenceIds, NAME_RESPONSE_KINDS } from './names.js';
 import { legacyViewPage, readLegacyViewFile, legacyJudgmentEntries, LEGACY_VIEW_CATEGORIES } from './legacyview.js';

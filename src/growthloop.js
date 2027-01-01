@@ -5,7 +5,7 @@
  * - findContradictions / relevantGrowth：矛盾消解与相关条目；B 阶段复盘卡呈现改走 growthreview.js（perch:growth-nudge 复用入口）。
  */
 
-import { growthTrajectories, revisionRecordOf, revisionVerdictOf, effectiveJudgments, isFaded, reviewSettingsOf } from './growth.js';
+import { revisionRecordOf, revisionVerdictOf, effectiveJudgments, isFaded, reviewSettingsOf } from './growth.js';
 import { openItems } from './relation.js';
 import { selfStatements, boundaries } from './selfpage.js';
 import { impressions } from './impression.js';

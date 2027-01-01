@@ -15,7 +15,7 @@ import { effectiveJudgments } from './growth.js';
 import { impressions, personNames, personLabels } from './impression.js';
 import { relationSignals } from './relation.js';
 import {
-  isOfferEvent, isIntegrationOffer, localDayOf, OFFER_TYPE, OFFER_KEY_PREFIX, OFFER_CARD_PREFIX,
+  isOfferEvent, isIntegrationOffer, localDayOf, OFFER_KEY_PREFIX, OFFER_CARD_PREFIX,
 } from './growthreview.js';
 import { estimateTokens } from './injectbudget.js';
 
