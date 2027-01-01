@@ -120,7 +120,7 @@ The package root also exports `preflightRecovery` (same implementation as `src/r
 - ASR exposes prepare, cancel, and status only; the host has no uninstall interface and there is no voiceprint installation interface yet.
 - Real group chats and QQ pending-reply targets older than 5 minutes are covered by unit tests only, not long-term verified in a real group.
 - Watching video / frames needs local ffmpeg; Douyin, Bilibili, and voice depend on host capabilities and local assets; on failure check Settings → Runtime assets and the log.
-- One symlink-related test is skipped on Windows (1 skipped). Test baseline: full `node --test` 2672 total (2671 pass / 0 fail / 1 skipped); current `node tools/test-rewrite.mjs` 2671 total (2670 pass / 0 fail / 1 skipped).
+- One symlink-related test is skipped on Windows (1 skipped). Test baseline: full `node --test` 2673 total (2672 pass / 0 fail / 1 skipped); current `node tools/test-rewrite.mjs` 2672 total (2671 pass / 0 fail / 1 skipped).
 - Current release `1.4.2` (2026-12-31): completes the P1–P5, X1 and X2 mental-layer work: plan/event continuity, current beliefs, affect and autonomous action, feedback growth and relationship repair, first-context cultural background, offline recovery preflight and evidence provenance. X3 album is deferred; `1.4.1` brought DSH 0.4.0-rc.1 workspace-environment compatibility, Bilibili/Douyin active-search fixes, and refreshed README and memory-recall diagram. Earlier releases and details: [CHANGELOG.md](https://github.com/bychance6600/dsh-perch/blob/main/CHANGELOG.md).
 - The isolated walkthrough covers Windows only; real DSH host auto-install and macOS / Linux were not tested in this pass.
 

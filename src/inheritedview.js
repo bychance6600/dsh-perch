@@ -1,6 +1,6 @@
 /** 第 9 层 · 继承 6.2 派生视图（core-221）：纯函数、不改入参、不写盘、不读时钟、永不抛；worldbook 整体忽略只记条数；脏文本逐项计入 filtered 并给 reason，kept 如实。 */
 import { isHerJudgment } from './ledgerimport.js';
-import { selfPage } from './selfpage.js';
+import { selfPage } from './selfview.js';
 export const INHERITED_VERSION = 'inherited-6.2:v1';
 const DIRTY_RULES = Object.freeze([
   [/把音量拧小/, 'wrong-name'],

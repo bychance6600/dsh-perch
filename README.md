@@ -120,7 +120,7 @@
 - ASR 只有准备、取消和状态，宿主暂无卸载接口，也暂无声纹安装接口。
 - 真实群聊、超过 5 分钟的 QQ 待回发目标只由单测覆盖，未在真实群聊长期验证。
 - 看视频 / 看画面依赖本机 ffmpeg；抖音、B 站、语音依赖宿主能力与本机资产，失败时看 设置 → 运行资产 与日志。
-- Windows 上 1 条符号链接相关测试因权限跳过（1 skip）。测试基线：全量 `node --test` 2672 条（2671 过 / 0 红 / 1 skip）；当前 `node tools/test-rewrite.mjs` 2671 条（2670 过 / 0 红 / 1 skip）。
+- Windows 上 1 条符号链接相关测试因权限跳过（1 skip）。测试基线：全量 `node --test` 2673 条（2672 过 / 0 红 / 1 skip）；当前 `node tools/test-rewrite.mjs` 2672 条（2671 过 / 0 红 / 1 skip）。
 - 当前版本 `1.4.2`（2026-12-31）：完成心智层 P1–P5、X1–X2 的技术实现与验收：计划/事件关联、现行认识、情绪与自主行动、反馈成长与关系修复、初识文化背景、离线恢复预检和证据来源复核；X3 共同相册暂缓。`1.4.1` 兼容 DSH 0.4.0-rc.1 工作区环境、修复 B 站/抖音主动搜索并更新 README/流程图。更早版本与细节见 [CHANGELOG.md](https://github.com/bychance6600/dsh-perch/blob/main/CHANGELOG.md)。
 - 隔离走查只覆盖 Windows；真实 DSH 宿主自动安装、macOS / Linux 未在本次实测。
 
