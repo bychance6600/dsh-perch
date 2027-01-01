@@ -3145,50 +3145,16 @@ export function apply(ctx, config = {}) {
     try { console.warn('perch: 初始化遇到问题，部分能力已跳过'); } catch { /* 无 console 也不抛 */ }
   }
 }
-function mount(ctx, config = {}) {
-  let server;
-  try { server = ctx && ctx.webServer; } catch { return; }
-  if (!server || typeof server.register !== 'function') return;
-  const effect = (fn, name) => { try { if (typeof ctx.effect === 'function') return ctx.effect(fn, name); return fn(); } catch { return undefined; } };
-  // wire-gov：运行治理（进程标记/日志/启动自检/账本锚点校验/资产说明）。无数据根时跳过；永不抛、不拦启动、不改路由与账本口径。
-  const governance = startGovernance(config);
-  // 表情库维护：已有 media/stickers 目录时，缺索引先重建、再按 30 天/上限淘汰（无目录不建文件）。
-  try { const sr = stickerRootOf(config); if (sr && existsSync(path.join(sr, 'media', 'stickers'))) { const rules = stickerRulesOf(config); rebuildStickerLibrary({ root: sr, fsImpl: config?.fsImpl }); pruneStickerLibrary({ root: sr, now: Date.now(), fsImpl: config?.fsImpl, limit: rules.limit, idleDays: rules.idleDays }); } } catch { /* 表情库维护失败不拦启动 */ }
-  // core-235 G2（A4）：启动补写上次中断的 wake 领取（账本只追加；坏账本/读不到时静默跳过）。
-  try { recoverInterruptedWakes(config); } catch { /* 恢复失败不阻断挂载 */ }
-  // A15 挂载：叫醒运行时接进真实挂载生命周期。上一行启动恢复先补写 interrupted，再建运行时；60s tick 只调 wake.tick()（永不抛）。
-  // 依赖全注入：账本走 snapshot.readEvents / openLedger.append；agent 每次现查 her active session 的活 agent；
-  // policy 每次现读设置（schedulePolicyFromSettings，坏/缺设置回落默认）；createUserMessage 先取显式注入（config.createUserMessage 或宿主 ctx.createUserMessage），
-  // 真机 rc.4 两者都没有时用 hostCreateUserMessageOf 的宿主同形冻结消息兜底。清理并进既有 bootstrap effect 的 disposer（不新增 effect）。
-  // 看世界共享内存态（配额/已见）：perch_look 工具与背景自主 collectWorld 共用同一份；配额由 wakeruntime 的 settleWorldScreen 统一 +1 后落回这里。
-  const lookStateFile = lookStateFileOf(config);
-  const persistedLook = readLookStateFile(lookStateFile);
-  const initialLookState = config?.lookState !== undefined ? config.lookState : persistedLook?.state;
-  const initialLookSeen = Array.isArray(config?.lookSeen) ? normalizeLookSeen(config.lookSeen) : (persistedLook?.seen ?? []);
-  const lookMemo = { state: initialLookState, seen: initialLookSeen, stateFile: lookStateFile };
-  let worldPushInFlight = false;
-  const worldPushMemo = { bilibili: { sig: '', offset: 0 }, douyin: { sig: '', offset: 0 } };
+/**
+ * 挂载期叫醒运行时控制器（原 mount 内 startWake/stopWake 与 wake/wakeTimer 状态）。
+ * 启动条件仍由外部现读的 runtimeHeldForLifecycle / lifecycleRecoveryComplete 决定；
+ * 失败清理、60s tick、unref 与 stop 语义保持与拆分前一致。
+ */
+function createWakeController({ ctx, config, lookMemo, lookStateFile, isRuntimeHeld, isLifecycleRecoveryComplete }) {
   let wake = null, wakeTimer = null;
-  let legacyReviewRunner = null;
-  // 自动续批在绑定会话里跑，但它的标准提示词和她的汇报不是聊天：这一轮不自动入账（只留她用 perch_remember 写的 judgment）。
-  const reviewQuiet = { prompts: new Map(), turns: new Set() };
-  // 主人正在 DSH 里直接跟她说话的那些回合（source.kind==='user'）；让她把内容主动发到主人 QQ 时不被当成冷启动冷却。
-  const liveOwnerTurns = new Set();
-  const secretRoot = settingsRootOf(config);
-  const secretKeyFor = (ensure = false) => {
+  const start = () => {
     try {
-      if (secretRoot === '') return typeof config?.secretKey === 'string' && config.secretKey !== '' ? config.secretKey : undefined;
-      const args = { root: secretRoot, explicitKey: config?.secretKey, fsImpl: config?.fsImpl };
-      return ensure ? ensureSecretKey(args) : loadSecretKey(args);
-    } catch { return undefined; }
-  };
-  const runtimeCleanups = [];
-  const earlyLifecycleRoot = settingsRootOf(config);
-  let runtimeHeldForLifecycle = earlyLifecycleRoot !== '' && (existsSync(path.join(earlyLifecycleRoot, 'deletion-audit.json')) || existsSync(path.join(earlyLifecycleRoot, 'deletion-in-progress.json')));
-  let lifecycleRecoveryComplete = false;
-  const startWake = () => {
-    try {
-      if (runtimeHeldForLifecycle || !lifecycleRecoveryComplete) return true;
+      if (isRuntimeHeld() || !isLifecycleRecoveryComplete()) return true;
       if (wake !== null) return true;
       const wakeCfg = plainObj(config) ? config : {};
       const wakeFile = typeof wakeCfg.ledgerFile === 'string' && wakeCfg.ledgerFile !== '' ? wakeCfg.ledgerFile : null;
@@ -3235,9 +3201,19 @@ function mount(ctx, config = {}) {
       return false;
     }
   };
-  const stopWake = () => {
+  const stop = () => {
     try { if (wakeTimer !== null) clearInterval(wakeTimer); wakeTimer = null; if (wake) wake.stop(); wake = null; return true; } catch { return false; }
   };
+  // disposer 清理语义：清定时器与停运行时各自独立 try，互不牵连。
+  const dispose = () => {
+    try { if (wakeTimer !== null) { clearInterval(wakeTimer); wakeTimer = null; } } catch { /* 清理不抛 */ }
+    try { if (wake) wake.stop(); } catch { /* 清理不抛 */ }
+  };
+  return { start, stop, dispose };
+}
+
+/** 挂载期系统提示词 section 注册：调用顺序与参数与原 mount 内一致。 */
+function registerPerchPromptSections(ctx, config) {
   // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
   registerIdentityPrompt(ctx, config);
   registerTimePrompt(ctx, config);
@@ -3250,6 +3226,78 @@ function mount(ctx, config = {}) {
     root: herRootOf(config),
     isHerSession: (context) => isPerchSessionContext(context, config),
   });
+}
+
+/** 看/听真运行时装配（原 mount 内 hostMedia 构造）；构造失败仍返回 null。 */
+function createHostMedia(ctx, config) {
+  try {
+    const hc = plainObj(config) ? config : {};
+    const speechSvc = speechServiceOf(ctx, config);
+    const pluginRoot = PLUGIN_ROOT;
+    const envObj = plainObj(hc.env) ? hc.env : process.env;
+    const appDir = typeof hc.appDir === 'string' && hc.appDir !== '' ? hc.appDir : pluginRoot;
+    const getFfmpegPath = () => { try { const r = resolveFfmpeg({ env: envObj, platform: process.platform, arch: process.arch, appDir, fsImpl: hc.fsImpl }); return r && r.ok === true ? r.path : null; } catch { return null; } };
+    const fetchImpl = typeof hc.fetchImpl === 'function' ? hc.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
+    const saveImage = imageSaverOf(ctx, config);
+    // 抖音渠道 translator：只把作品链接翻成「视频流 + 时长 + 请求头」；抽帧/转写仍走通用的 storyboard / decodeToWav；构造时不启动浏览器。
+    const douyinMediaRoot = herRootOf(hc);
+    const resolveVideo = createDouyinMediaResolver({
+      profileDir: douyinMediaRoot ? path.join(douyinMediaRoot, 'douyin-profile') : null,
+      browserPath: typeof hc.douyinBrowserPath === 'string' ? hc.douyinBrowserPath : '',
+      transportFactory: typeof hc.douyinTransportFactory === 'function' ? hc.douyinTransportFactory : undefined,
+    });
+    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage, imageChannel: (exec) => imageChannelOf(ctx, config, exec), resolveVideo, getCookie: () => savedBiliCookieOf(hc), extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
+    return { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
+  } catch { return null; }
+}
+
+function mount(ctx, config = {}) {
+  let server;
+  try { server = ctx && ctx.webServer; } catch { return; }
+  if (!server || typeof server.register !== 'function') return;
+  const effect = (fn, name) => { try { if (typeof ctx.effect === 'function') return ctx.effect(fn, name); return fn(); } catch { return undefined; } };
+  // wire-gov：运行治理（进程标记/日志/启动自检/账本锚点校验/资产说明）。无数据根时跳过；永不抛、不拦启动、不改路由与账本口径。
+  const governance = startGovernance(config);
+  // 表情库维护：已有 media/stickers 目录时，缺索引先重建、再按 30 天/上限淘汰（无目录不建文件）。
+  try { const sr = stickerRootOf(config); if (sr && existsSync(path.join(sr, 'media', 'stickers'))) { const rules = stickerRulesOf(config); rebuildStickerLibrary({ root: sr, fsImpl: config?.fsImpl }); pruneStickerLibrary({ root: sr, now: Date.now(), fsImpl: config?.fsImpl, limit: rules.limit, idleDays: rules.idleDays }); } } catch { /* 表情库维护失败不拦启动 */ }
+  // core-235 G2（A4）：启动补写上次中断的 wake 领取（账本只追加；坏账本/读不到时静默跳过）。
+  try { recoverInterruptedWakes(config); } catch { /* 恢复失败不阻断挂载 */ }
+  // A15 挂载：叫醒运行时接进真实挂载生命周期。上一行启动恢复先补写 interrupted，再建运行时；60s tick 只调 wake.tick()（永不抛）。
+  // 依赖全注入：账本走 snapshot.readEvents / openLedger.append；agent 每次现查 her active session 的活 agent；
+  // policy 每次现读设置（schedulePolicyFromSettings，坏/缺设置回落默认）；createUserMessage 先取显式注入（config.createUserMessage 或宿主 ctx.createUserMessage），
+  // 真机 rc.4 两者都没有时用 hostCreateUserMessageOf 的宿主同形冻结消息兜底。清理并进既有 bootstrap effect 的 disposer（不新增 effect）。
+  // 看世界共享内存态（配额/已见）：perch_look 工具与背景自主 collectWorld 共用同一份；配额由 wakeruntime 的 settleWorldScreen 统一 +1 后落回这里。
+  const lookStateFile = lookStateFileOf(config);
+  const persistedLook = readLookStateFile(lookStateFile);
+  const initialLookState = config?.lookState !== undefined ? config.lookState : persistedLook?.state;
+  const initialLookSeen = Array.isArray(config?.lookSeen) ? normalizeLookSeen(config.lookSeen) : (persistedLook?.seen ?? []);
+  const lookMemo = { state: initialLookState, seen: initialLookSeen, stateFile: lookStateFile };
+  let worldPushInFlight = false;
+  const worldPushMemo = { bilibili: { sig: '', offset: 0 }, douyin: { sig: '', offset: 0 } };
+  let legacyReviewRunner = null;
+  // 自动续批在绑定会话里跑，但它的标准提示词和她的汇报不是聊天：这一轮不自动入账（只留她用 perch_remember 写的 judgment）。
+  const reviewQuiet = { prompts: new Map(), turns: new Set() };
+  // 主人正在 DSH 里直接跟她说话的那些回合（source.kind==='user'）；让她把内容主动发到主人 QQ 时不被当成冷启动冷却。
+  const liveOwnerTurns = new Set();
+  const secretRoot = settingsRootOf(config);
+  const secretKeyFor = (ensure = false) => {
+    try {
+      if (secretRoot === '') return typeof config?.secretKey === 'string' && config.secretKey !== '' ? config.secretKey : undefined;
+      const args = { root: secretRoot, explicitKey: config?.secretKey, fsImpl: config?.fsImpl };
+      return ensure ? ensureSecretKey(args) : loadSecretKey(args);
+    } catch { return undefined; }
+  };
+  const runtimeCleanups = [];
+  const earlyLifecycleRoot = settingsRootOf(config);
+  let runtimeHeldForLifecycle = earlyLifecycleRoot !== '' && (existsSync(path.join(earlyLifecycleRoot, 'deletion-audit.json')) || existsSync(path.join(earlyLifecycleRoot, 'deletion-in-progress.json')));
+  let lifecycleRecoveryComplete = false;
+  const wakeController = createWakeController({
+    ctx, config, lookMemo, lookStateFile,
+    isRuntimeHeld: () => runtimeHeldForLifecycle,
+    isLifecycleRecoveryComplete: () => lifecycleRecoveryComplete,
+  });
+  // core-223：身份文档（事实 + 能力 + 破甲）接进宿主实际系统提示词组装；宿主按 section 生命周期随插件卸载清理。
+  registerPerchPromptSections(ctx, config);
   // core-228 挂载期 bootstrap：自动确保「她的家」工作区 +「跟她说话」会话 + rooms 绑定；失败降级不阻断。agent/created 若在绑定落盘前触发，先存着，收尾后补 restrict。
   const pendingAgents = []; let bootstrapped = false;
   // 换房期间：新会话的 agent/created 可能早于 rooms CAS swap 触发，此时不能判成「非她」并 deny perch_*；
@@ -3348,31 +3396,12 @@ function mount(ctx, config = {}) {
     ready: () => bootstrapped && lifecycleRecoveryComplete && !runtimeHeldForLifecycle && !bootDisposed,
   });
   runtimeCleanups.push(() => rotationRuntime.dispose());
-  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); } try { if (wakeTimer !== null) { clearInterval(wakeTimer); wakeTimer = null; } } catch { /* 清理不抛 */ } try { if (wake) wake.stop(); } catch { /* 清理不抛 */ } try { legacyReviewRunner?.stop?.(); } catch { /* 清理不抛 */ } for (const fn of runtimeCleanups.splice(0)) { try { fn(); } catch { /* 清理不抛 */ } } }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
+  try { effect(() => () => { bootDisposed = true; if (bootTimer) { clearTimeout(bootTimer); bootTimer = null; } stopGovernance(governance); if (affectCacheFile !== null) { clearAffectEventsCache(affectCacheFile); clearReadEventsCache(affectCacheFile); } wakeController.dispose(); try { legacyReviewRunner?.stop?.(); } catch { /* 清理不抛 */ } for (const fn of runtimeCleanups.splice(0)) { try { fn(); } catch { /* 清理不抛 */ } } }, 'perch: bootstrap retry'); } catch { /* 清理不抛 */ }
   // A11：上下文 refs 快照（她的会话里流过的账本事件 id）；随本实例清理，不落盘。
   const refsMemo = new Map();
   // world-runtime D：看/听真运行时（toolDeps 的 deps.hear / deps.pull(operation:'video') 默认实现；显式 config.hear/config.pull 优先）。
   // ffmpeg 走 resolveFfmpeg（DSH_ROOST_FFMPEG → 自带 bin/<platform>-<arch> → PATH）；ASR 走宿主 ctx.get('speechToText') 服务（resolve/transcribe）。
-  let hostMedia = null;
-  try {
-    const hc = plainObj(config) ? config : {};
-    const speechSvc = speechServiceOf(ctx, config);
-    const pluginRoot = PLUGIN_ROOT;
-    const envObj = plainObj(hc.env) ? hc.env : process.env;
-    const appDir = typeof hc.appDir === 'string' && hc.appDir !== '' ? hc.appDir : pluginRoot;
-    const getFfmpegPath = () => { try { const r = resolveFfmpeg({ env: envObj, platform: process.platform, arch: process.arch, appDir, fsImpl: hc.fsImpl }); return r && r.ok === true ? r.path : null; } catch { return null; } };
-    const fetchImpl = typeof hc.fetchImpl === 'function' ? hc.fetchImpl : (typeof globalThis.fetch === 'function' ? globalThis.fetch : undefined);
-    const saveImage = imageSaverOf(ctx, config);
-    // 抖音渠道 translator：只把作品链接翻成「视频流 + 时长 + 请求头」；抽帧/转写仍走通用的 storyboard / decodeToWav；构造时不启动浏览器。
-    const douyinMediaRoot = herRootOf(hc);
-    const resolveVideo = createDouyinMediaResolver({
-      profileDir: douyinMediaRoot ? path.join(douyinMediaRoot, 'douyin-profile') : null,
-      browserPath: typeof hc.douyinBrowserPath === 'string' ? hc.douyinBrowserPath : '',
-      transportFactory: typeof hc.douyinTransportFactory === 'function' ? hc.douyinTransportFactory : undefined,
-    });
-    const mediaOpts = { fetchImpl, getFfmpegPath, speech: speechSvc, saveImage, imageChannel: (exec) => imageChannelOf(ctx, config, exec), resolveVideo, getCookie: () => savedBiliCookieOf(hc), extractStoryboardImpl: typeof hc.extractStoryboardImpl === 'function' ? hc.extractStoryboardImpl : undefined, fontFile: typeof hc.fontFile === 'string' ? hc.fontFile : undefined, decodeImpl: typeof hc.decodeImpl === 'function' ? hc.decodeImpl : undefined, transcribeImpl: typeof hc.transcribeImpl === 'function' ? hc.transcribeImpl : undefined };
-    hostMedia = { hear: createWorldHear(mediaOpts), pullVideo: createWorldPull(mediaOpts) };
-  } catch { hostMedia = null; }
+  const hostMedia = createHostMedia(ctx, config);
   // 渠道先建：全关时这里是纯值 {client:null, accountId:null}，不 new WebSocket、不建文件/定时器、不连网。
   // 设置页保存 QQ 配置后 applyQqRuntime 会重建并启动连接（不新增 effect；清理挂在既有 bootstrap disposer）。
   let qqState = { client: null, accountId: null }, qqClient = null, qqSig = null;
@@ -3531,25 +3560,25 @@ function mount(ctx, config = {}) {
     stopForLifecycle() {
       const wasHeld = runtimeHeldForLifecycle;
       runtimeHeldForLifecycle = true;
-      const wakeStopped = stopWake();
+      const wakeStopped = wakeController.stop();
       try {
         const stopped = qqClient?.stop();
         const ok = wakeStopped && (!qqClient || (stopped && stopped.ok === true));
         if (!ok) {
           runtimeHeldForLifecycle = wasHeld;
-          if (!wasHeld && lifecycleRecoveryComplete) { startWake(); try { qqClient?.start(); } catch { /* best effort rollback */ } }
+          if (!wasHeld && lifecycleRecoveryComplete) { wakeController.start(); try { qqClient?.start(); } catch { /* best effort rollback */ } }
         }
         return ok;
       } catch {
         runtimeHeldForLifecycle = wasHeld;
-        if (!wasHeld && lifecycleRecoveryComplete) { startWake(); try { qqClient?.start(); } catch { /* best effort rollback */ } }
+        if (!wasHeld && lifecycleRecoveryComplete) { wakeController.start(); try { qqClient?.start(); } catch { /* best effort rollback */ } }
         return false;
       }
     },
     resumeAfterLifecycle() {
       if (!lifecycleRecoveryComplete) return false;
       runtimeHeldForLifecycle = false;
-      const wakeStarted = startWake();
+      const wakeStarted = wakeController.start();
       try {
         const started = qqClient?.start();
         return wakeStarted && (!qqClient || (started && started.ok === true));
@@ -3581,7 +3610,7 @@ function mount(ctx, config = {}) {
   } else {
     lifecycleRecoveryComplete = true;
     runtimeHeldForLifecycle = false;
-    startWake();
+    wakeController.start();
     try { qqClient?.start(); } catch { /* start 失败不抛；client 保留，status 显示未连接 */ }
   }
   try {
