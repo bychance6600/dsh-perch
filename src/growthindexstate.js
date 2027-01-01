@@ -275,7 +275,6 @@ function ensureContradictions(ix) {
     return false;
   };
   for (const b of bList) {
-    const tags = Array.isArray(b.tags) ? b.tags : [];
     const refs = Array.isArray(b.refs) ? b.refs : [];
     // --- findContradictions（loose）---
     const bSeqLoose = typeof b.seq === 'number' ? b.seq : 0;
