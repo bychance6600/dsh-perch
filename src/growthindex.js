@@ -133,6 +133,302 @@ function refreshEff(ix, id) {
  * @param {object} e 事件（必须已按 visible 过滤）
  * @param {number} index 事件在 visible 数组里的下标
  */
+function ingestOwnerTailAndCore(ix, e, type, srcKind) {
+  // T-134：growth-relevant 的增量派生（不再每次全量扫 events）：
+  //  - 记忆提问只看最近 5 条主人发言（owner utterance/see）→ 维护 tail 5，查询时用 memoryQuestionOf(tail)；
+  //  - 要紧旧话只需她的候选原话 + superseded/invalidated 更正表 → 只收候选，查询时按当前 nowMs 评分取前 4。
+  if ((type === 'utterance' || type === 'see') && srcKind === 'owner') {
+    ix.ownerTalkTail.push(e);
+    if (ix.ownerTalkTail.length > 5) ix.ownerTalkTail.shift();
+  }
+  coreMemoryCorrectedUpdate(ix.coreCorrectedAt, e);
+  const coreRow = coreMemoryRowOf(e);
+  if (coreRow !== null) ix.coreRows.push(coreRow);
+}
+
+function markIntegrationInvalidations(ix, e, type, tags, srcKind) {
+  // C（integration）增量失效标记：只有关系性材料 / 未整合经历材料变化时才重算对应派生，其余追加复用缓存。
+  // 失效条件与 impression.js/relation.js/personNames 的接受口径对齐（含旧式 her utterance/say 印象、任意来源 revise）。
+  try {
+    if (srcKind === 'her') {
+      // 未整合经历：her judgment 可能 refs 指回拒绝/边界（「后来这样想」），所以 her judgment 也要失效。
+      // T-134：只有 refusal/boundary-set 或带字符串 refs 的改口/新判断才会改未整合经历列表；
+      // 无 refs 的追加判断（最常见）不再让 unsettledExperiencesIndexed 重扫全部拒绝。
+      const unsettledRefs = Array.isArray(e.refs) ? e.refs : [];
+      const isRefusalShape = type === 'refusal' || type === 'boundary-set';
+      const isReviserShape = type === 'judgment' || type === 'revise' || type === 'revision' || type === 'judgment-revised';
+      if (isRefusalShape || (isReviserShape && unsettledRefs.some((r) => typeof r === 'string'))) ix.intUnsettledRev += 1;
+      const isRelationTag = tags.includes('counts') && tags.some((t) => typeof t === 'string' && (t.startsWith('scope:') || t.startsWith('permit:') || t.startsWith('survived:')));
+      const isImpressionShape = tags.includes('impression') && (type === 'think' || type === 'utterance' || e.action === 'say');
+      const hasPerson = (isObj(e.source) && typeof e.source.person_id === 'string' && e.source.person_id !== '')
+        || (isObj(e.audience) && e.audience.kind === 'person' && typeof e.audience.id === 'string' && e.audience.id !== '');
+      // relationshipClusters 也按 refs（指回该人的印象/关系事件）与 about（前向兼容字段）归入该人。
+      const hasRefsOrAbout = (Array.isArray(e.refs) && e.refs.length > 0) || (typeof e.about === 'string' && e.about.trim() !== '');
+      if (isImpressionShape || isRelationTag
+        || (type === 'revise' || type === 'revision' || type === 'judgment-revised')
+        || ((hasPerson || hasRefsOrAbout) && (type === 'judgment' || type === 'refusal'))) ix.intPersonsRev += 1;
+    } else {
+      if (type === 'revise') ix.intPersonsRev += 1; // impressions() 认任意来源的 revise 改口
+      else if (isObj(e.source) && typeof e.source.person_id === 'string' && e.source.person_id !== ''
+        && (typeof e.source.nickname === 'string' || typeof e.source.card === 'string')) ix.intPersonsRev += 1;
+    }
+  } catch { /* 失效标记失败不影响索引 */ }
+}
+
+function ingestRepairEvent(ix, e, index) {
+  // P5-D：关系修复回看的轻量增量索引（只收互动/修复/停止/新迹象相关事件，不扫全本）。
+  try { addRepairReviewEvent(ix.repairIndex, e, index); } catch { ix.degraded = true; }
+}
+
+function ingestWillAndHerFeedback(ix, e, index, type, srcKind) {
+  // willState 只认「her 且 type 在 will 状态表内」的事件：单独成表，presentWill 在共享视图下只读这张小表（O(will) 非 O(N)）。
+  if (srcKind === 'her' && typeof type === 'string' && Object.prototype.hasOwnProperty.call(WILL_STATUS_BY_TYPE, type)) { ix.willEvents.push(e); ix.willPos.set(e, index); }
+  // P5-C：她的可见表达按 refs 建倒排，供时间顺序上的「后来明确反馈」增量查找（不整本扫描）。
+  if (srcKind === 'her' && isHerExpression(e)) {
+    const feedbackRefs = Array.isArray(e.refs) ? e.refs : null;
+    if (feedbackRefs !== null) {
+      for (const r of feedbackRefs) {
+        if (typeof r !== 'string' || r === '') continue;
+        let list = ix.herRefEvents.get(r);
+        if (list === undefined) { list = []; ix.herRefEvents.set(r, list); }
+        list.push({ event: e, index });
+      }
+    }
+  }
+}
+
+function ingestTimestampsAndHerSignals(ix, e, type, tags, srcKind) {
+  // 预解析时间（missed 等按时间窗过滤时不再逐条 Date.parse）；与 ix.events 同下标。
+  ix.tsMs.push(msOf(e));
+  ix.recMs.push(recordedMsOf(e));
+
+  // 她的事件里与矛盾/相关候选有关的标记（任何 type 都先收下；下面按 type 的返回分支不能漏掉它们）。
+  if (srcKind === 'her') {
+    if (tags.includes('contradicts')) { ix.contradictEvents.push(e); ix.contradictionDirty = true; }
+    if (type === 'judgment' && WITHDRAW_TAGS.some((t) => tags.includes(t))) {
+      const refsRaw = Array.isArray(e.refs) ? e.refs : [];
+      const seen = new Set();
+      for (const r of refsRaw) if (typeof r === 'string' && !seen.has(r)) { seen.add(r); pushMapList(ix.withdrawResolve, r, e); }
+      ix.contradictionDirty = true;
+    }
+    if (type === 'refusal') ix.special.push(e);
+    else if (type === 'think' && tags.includes('impression')) ix.special.push(e);
+  }
+}
+
+function ingestCommonLookups(ix, e, tags) {
+  // byId：第一个带非空字符串 id 的事件（growthreview byIdMap / findContradictions 口径）。
+  if (typeof e.id === 'string' && e.id !== '' && !ix.byId.has(e.id)) ix.byId.set(e.id, e);
+  // C 增量主题状态：refs 计数（改口/行动）按事件增量维护，不重扫全量事件。
+  if (ix.intState) integrationStateIngestRefs(ix, e);
+
+  // bySeq：envelopeOf 命中用（第一个该 seq 且 body 非空的事件）。
+  if (Number.isInteger(e.seq) && typeof e.body === 'string' && e.body.trim() !== '' && !ix.bySeq.has(e.seq)) ix.bySeq.set(e.seq, e);
+
+  // 更正标记（envelopeOf.isCorrected 所需）：后续 superseded/invalidated 事件。
+  if (tags.includes('superseded') || tags.includes('invalidated')) {
+    if (Array.isArray(e.refs)) {
+      const seen = new Set();
+      for (const r of e.refs) if (typeof r === 'string' && !seen.has(r)) { seen.add(r); pushMapList(ix.corrections, r, e); }
+    }
+  }
+}
+
+function ingestTalksAndTurnTimes(ix, e, type, srcKind) {
+  // 最近发言（relevantGrowth 的话题来源）；order 即事件顺序。
+  if (type === 'utterance' && isObj(e.source) && e.source.kind !== 'her') ix.talks.push(e);
+  else if (type === 'see' && isObj(e.source) && (e.source.kind === 'owner' || e.source.kind === 'other')) ix.talks.push(e);
+
+  // turn 模式计数（非 her 的 utterance / see 的时间）。
+  if (!isOfferEventX(e) && (type === 'utterance' || type === 'see')) {
+    if (srcKind !== 'her' && srcKind !== undefined) {
+      const t = msOf(e);
+      if (Number.isFinite(t)) {
+        ix.nonHerTimes.push(t);
+        if (ix.nonHerTimesSorted && !ix.nonHerTimesDirty) {
+          const arr = ix.nonHerTimesSorted; let lo = 0; let hi = arr.length;
+          while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] <= t) lo = mid + 1; else hi = mid; }
+          arr.splice(lo, 0, t);
+        } else ix.nonHerTimesDirty = true;
+      }
+    }
+  }
+}
+
+function ingestOffersAndTouched(ix, e, type) {
+  // offer 状态（B3）。
+  if (isOfferEventX(e)) ix.offers.push(e);
+  if (type === OFFER_TYPE && !isIntegrationOffer(e) && Array.isArray(e.refs)) {
+    const seen = new Set();
+    for (const r of e.refs) if (typeof r === 'string' && !seen.has(r)) { seen.add(r); ix.offerCountByRef.set(r, (ix.offerCountByRef.get(r) || 0) + 1); }
+  }
+
+  // lastTouchedAt：不含系统 offer（原文按 type 排除，不看 source）。
+  if (type !== OFFER_TYPE) {
+    const t = msOf(e);
+    if (Number.isFinite(t)) {
+      if (typeof e.id === 'string') bumpTouched(ix, e.id, t);
+      for (const key of ['refs', 'evidence_refs', 'counterevidence_refs']) {
+        const arr = e[key];
+        if (Array.isArray(arr)) for (const r of arr) if (typeof r === 'string') bumpTouched(ix, r, t);
+      }
+    }
+  }
+}
+
+function ingestLatestReview(ix, e, type, tags) {
+  // latestReviewOf：任何事件 refs 含 jid + (revise 带 verdict | tags 含 legacy-review)；seq 必须整数；严格更大才替换。
+  if (Number.isInteger(e.seq)) {
+    const refsArr = Array.isArray(e.refs) ? e.refs : [];
+    let isReview = false;
+    let reviewVerdict = null;
+    if (type === 'revise') { const v = verdictOf(e.tags); if (v !== null) { isReview = true; reviewVerdict = v; } }
+    else if (tags.some((t) => typeof t === 'string' && t.startsWith('legacy-review'))) { isReview = true; }
+    if (isReview) {
+      const seen = new Set();
+      for (const r of refsArr) {
+        if (typeof r !== 'string' || seen.has(r)) continue;
+        seen.add(r);
+        const cur = ix.latestReview.get(r);
+        if (cur === undefined || e.seq > cur.seq) {
+          ix.latestReview.set(r, { id: e.id, seq: e.seq, ts: typeof e.ts === 'string' ? e.ts : null, verdict: reviewVerdict });
+        }
+      }
+    }
+  }
+}
+
+function ingestJudgment(ix, e, index, srcKind) {
+  // ---- 判断 ----
+  if (!Number.isInteger(e.seq) || !(typeof e.id === 'string' && e.id !== '')) ix.trajFallback = true;
+  if (e.refs !== undefined && (!Array.isArray(e.refs) || e.refs.some((x) => typeof x !== 'string'))) ix.trajFallback = true;
+  if (typeof e.id === 'string' && e.id !== '' && !ix.allJudgmentFirst.has(e.id)) ix.allJudgmentFirst.set(e.id, e);
+  if (srcKind === 'her' && typeof e.id === 'string' && e.id !== '' && !ix.judgmentFirst.has(e.id)) {
+    ix.judgmentFirst.set(e.id, e);
+    const eff = makeEff(ix, e);
+    ix.effMap.set(e.id, eff);
+    ix.effOrd.set(e.id, ix.effOrd.size);
+    const lastEff = ix.effList[ix.effList.length - 1];
+    if (lastEff !== undefined && (eff.seq ?? 0) < (lastEff.seq ?? 0)) ix.effListDirty = true;
+    ix.effList.push(eff);
+    ix.trajDirty = true; ix.relDirty = true;
+    integrationStateIngestEff(ix, e.id);
+  } else {
+    ix.trajDirty = true;
+  }
+  if (Number.isInteger(e.seq) && typeof e.id === 'string' && e.id !== '') {
+    if (ix.trajJudgments.length > 0 && e.seq < ix.trajJudgments[ix.trajJudgments.length - 1].seq) ix.trajJudgmentsDirty = true;
+    ix.trajJudgments.push({ id: e.id, seq: e.seq, index });
+  }
+}
+
+function ingestRevision(ix, e, index, type, srcKind) {
+  // ---- 修订（revise / revision / judgment-revised）----
+  let rec = null; // 规范 revise 的 verdict；旧式修订 verdict=null
+  if (type === 'revise') { const v = verdictOf(e.tags); if (v !== null) rec = { verdict: v }; }
+  else rec = { verdict: null };
+  const refsRaw = Array.isArray(e.refs) ? e.refs : [];
+  if (rec !== null) {
+    // bestRev（effectiveJudgmentOf）：只认规范 revise（带 verdict）；seq 非整数按 -Infinity；严格更大才替换（同 seq 先到者胜）。
+    // bestRefined：最近一条带有效正文的 refined revise，单独决定 effectiveBody（confirmed 不回退正文）。
+    // 旧式 revision / judgment-revised 仍进 revResolve 与轨迹，但不改 bestRev / bestRefined。
+    const seq = Number.isInteger(e.seq) ? e.seq : -Infinity;
+    const normative = rec.verdict !== null;
+    const usableRefined = normative && rec.verdict === 'refined' && hasEffectiveRefinedBody(e);
+    // P5-B：最近规范修订中的非空 scope 覆盖；无 scope 修订不动 bestScope（继承）。
+    const evScope = normative ? scopeOfJudgment(e) : '';
+    const seen = new Set();
+    for (const r of refsRaw) {
+      if (typeof r !== 'string' || seen.has(r)) continue;
+      seen.add(r);
+      if (!normative) continue;
+      let changed = false;
+      const cur = ix.bestRev.get(r);
+      if (cur === undefined || seq > cur.seq) {
+        ix.bestRev.set(r, { event: e, verdict: rec.verdict, seq });
+        changed = true;
+      }
+      if (usableRefined) {
+        const curRefined = ix.bestRefined.get(r);
+        if (curRefined === undefined || seq > curRefined.seq) {
+          ix.bestRefined.set(r, { event: e, seq });
+          changed = true;
+        }
+      }
+      if (evScope !== '') {
+        const curScope = ix.bestScope.get(r);
+        if (curScope === undefined || seq > curScope.seq) {
+          ix.bestScope.set(r, { scope: evScope, id: typeof e.id === 'string' && e.id !== '' ? e.id : null, seq });
+          changed = true;
+        }
+      }
+      if (changed) refreshEff(ix, r);
+    }
+    // resolved() / inUnresolvedContradiction 的修订解析器：只认她的事件（her.some），raw refs 含即算。
+    if (srcKind === 'her') {
+      const seenRes = new Set();
+      for (const r of refsRaw) {
+        if (typeof r !== 'string' || seenRes.has(r)) continue;
+        seenRes.add(r);
+        pushMapList(ix.revResolve, r, e);
+      }
+    }
+    ix.contradictionDirty = true;
+    ix.relDirty = true;
+  }
+  // 轨迹 revisions：要求 seq 整数、id 非空字符串、refs 可读（undefined 或全字符串）；否则该账本走全量回退。
+  if (!(Number.isInteger(e.seq) && typeof e.id === 'string' && e.id !== '' && refsValidForLink(e.refs))) {
+    ix.trajFallback = true;
+  } else if (rec !== null) {
+    const seenTraj = new Set();
+    for (const r of refsRaw) {
+      if (typeof r !== 'string' || seenTraj.has(r)) continue;
+      seenTraj.add(r);
+      pushMapList(ix.revisionsByTarget, r, { id: e.id, seq: e.seq, verdict: type === 'revise' ? rec.verdict : null, index });
+    }
+  }
+  ix.trajDirty = true;
+  {
+    const seenRef = new Set();
+    for (const r of refsRaw) if (typeof r === 'string' && !seenRef.has(r)) { seenRef.add(r); integrationStateIngestEff(ix, r); }
+  }
+}
+
+function ingestObservation(ix, e, index, type) {
+  // ---- 行动 / 后果 ----
+  if (!(Number.isInteger(e.seq) && typeof e.id === 'string' && e.id !== '' && refsValidForLink(e.refs))) {
+    ix.trajFallback = true;
+    ix.trajDirty = true;
+    return;
+  }
+  const refs = e.refs === undefined ? [] : e.refs;
+  if (type === 'action-observed') {
+    const entry = { id: e.id, seq: e.seq, index };
+    for (const r of refs) pushMapList(ix.actionsByTarget, r, entry);
+    let set = ix.actionTargets.get(e.id);
+    if (!set) { set = new Set(); ix.actionTargets.set(e.id, set); }
+    for (const r of refs) set.add(r);
+    // 先到的后果（outcome 在 action 之前）补挂到该 action 指到的判断上。
+    const outs = ix.outcomesByActionRef.get(e.id);
+    if (outs) {
+      for (const r of refs) for (const o of outs) pushMapList(ix.outcomesByTarget, r, o);
+    }
+  } else {
+    const entry = { id: e.id, seq: e.seq, refs: refs.slice(), index };
+    for (const r of refs) {
+      pushMapList(ix.outcomesByTarget, r, entry); // 直连：refs 含 judgment id
+      pushMapList(ix.outcomesByActionRef, r, entry); // 经行动：refs 含 action id（行动可能先到或后到）
+      const targets = ix.actionTargets.get(r);
+      if (targets) for (const jid of targets) pushMapList(ix.outcomesByTarget, jid, entry);
+    }
+  }
+  ix.trajDirty = true;
+  {
+    const seenRef = new Set();
+    for (const r of refs) if (typeof r === 'string' && !seenRef.has(r)) { seenRef.add(r); integrationStateIngestEff(ix, r); }
+  }
+}
+
 function ingest(ix, e, index) {
   if (!isPlainObject(e)) { ix.degraded = true; return; }
   try {
@@ -140,282 +436,18 @@ function ingest(ix, e, index) {
     const tags = Array.isArray(e.tags) ? e.tags : [];
     const srcKind = isObj(e.source) ? e.source.kind : undefined;
     if (Number.isInteger(e.seq) && e.seq > ix.lastSeqSeen) ix.lastSeqSeen = e.seq;
-    // T-134：growth-relevant 的增量派生（不再每次全量扫 events）：
-    //  - 记忆提问只看最近 5 条主人发言（owner utterance/see）→ 维护 tail 5，查询时用 memoryQuestionOf(tail)；
-    //  - 要紧旧话只需她的候选原话 + superseded/invalidated 更正表 → 只收候选，查询时按当前 nowMs 评分取前 4。
-    if ((type === 'utterance' || type === 'see') && srcKind === 'owner') {
-      ix.ownerTalkTail.push(e);
-      if (ix.ownerTalkTail.length > 5) ix.ownerTalkTail.shift();
-    }
-    coreMemoryCorrectedUpdate(ix.coreCorrectedAt, e);
-    const coreRow = coreMemoryRowOf(e);
-    if (coreRow !== null) ix.coreRows.push(coreRow);
-    // C（integration）增量失效标记：只有关系性材料 / 未整合经历材料变化时才重算对应派生，其余追加复用缓存。
-    // 失效条件与 impression.js/relation.js/personNames 的接受口径对齐（含旧式 her utterance/say 印象、任意来源 revise）。
-    try {
-      if (srcKind === 'her') {
-        // 未整合经历：her judgment 可能 refs 指回拒绝/边界（「后来这样想」），所以 her judgment 也要失效。
-        // T-134：只有 refusal/boundary-set 或带字符串 refs 的改口/新判断才会改未整合经历列表；
-        // 无 refs 的追加判断（最常见）不再让 unsettledExperiencesIndexed 重扫全部拒绝。
-        const unsettledRefs = Array.isArray(e.refs) ? e.refs : [];
-        const isRefusalShape = type === 'refusal' || type === 'boundary-set';
-        const isReviserShape = type === 'judgment' || type === 'revise' || type === 'revision' || type === 'judgment-revised';
-        if (isRefusalShape || (isReviserShape && unsettledRefs.some((r) => typeof r === 'string'))) ix.intUnsettledRev += 1;
-        const isRelationTag = tags.includes('counts') && tags.some((t) => typeof t === 'string' && (t.startsWith('scope:') || t.startsWith('permit:') || t.startsWith('survived:')));
-        const isImpressionShape = tags.includes('impression') && (type === 'think' || type === 'utterance' || e.action === 'say');
-        const hasPerson = (isObj(e.source) && typeof e.source.person_id === 'string' && e.source.person_id !== '')
-          || (isObj(e.audience) && e.audience.kind === 'person' && typeof e.audience.id === 'string' && e.audience.id !== '');
-        // relationshipClusters 也按 refs（指回该人的印象/关系事件）与 about（前向兼容字段）归入该人。
-        const hasRefsOrAbout = (Array.isArray(e.refs) && e.refs.length > 0) || (typeof e.about === 'string' && e.about.trim() !== '');
-        if (isImpressionShape || isRelationTag
-          || (type === 'revise' || type === 'revision' || type === 'judgment-revised')
-          || ((hasPerson || hasRefsOrAbout) && (type === 'judgment' || type === 'refusal'))) ix.intPersonsRev += 1;
-      } else {
-        if (type === 'revise') ix.intPersonsRev += 1; // impressions() 认任意来源的 revise 改口
-        else if (isObj(e.source) && typeof e.source.person_id === 'string' && e.source.person_id !== ''
-          && (typeof e.source.nickname === 'string' || typeof e.source.card === 'string')) ix.intPersonsRev += 1;
-      }
-    } catch { /* 失效标记失败不影响索引 */ }
-    // P5-D：关系修复回看的轻量增量索引（只收互动/修复/停止/新迹象相关事件，不扫全本）。
-    try { addRepairReviewEvent(ix.repairIndex, e, index); } catch { ix.degraded = true; }
-    // willState 只认「her 且 type 在 will 状态表内」的事件：单独成表，presentWill 在共享视图下只读这张小表（O(will) 非 O(N)）。
-    if (srcKind === 'her' && typeof type === 'string' && Object.prototype.hasOwnProperty.call(WILL_STATUS_BY_TYPE, type)) { ix.willEvents.push(e); ix.willPos.set(e, index); }
-    // P5-C：她的可见表达按 refs 建倒排，供时间顺序上的「后来明确反馈」增量查找（不整本扫描）。
-    if (srcKind === 'her' && isHerExpression(e)) {
-      const feedbackRefs = Array.isArray(e.refs) ? e.refs : null;
-      if (feedbackRefs !== null) {
-        for (const r of feedbackRefs) {
-          if (typeof r !== 'string' || r === '') continue;
-          let list = ix.herRefEvents.get(r);
-          if (list === undefined) { list = []; ix.herRefEvents.set(r, list); }
-          list.push({ event: e, index });
-        }
-      }
-    }
-    // 预解析时间（missed 等按时间窗过滤时不再逐条 Date.parse）；与 ix.events 同下标。
-    ix.tsMs.push(msOf(e));
-    ix.recMs.push(recordedMsOf(e));
-
-    // 她的事件里与矛盾/相关候选有关的标记（任何 type 都先收下；下面按 type 的返回分支不能漏掉它们）。
-    if (srcKind === 'her') {
-      if (tags.includes('contradicts')) { ix.contradictEvents.push(e); ix.contradictionDirty = true; }
-      if (type === 'judgment' && WITHDRAW_TAGS.some((t) => tags.includes(t))) {
-        const refsRaw = Array.isArray(e.refs) ? e.refs : [];
-        const seen = new Set();
-        for (const r of refsRaw) if (typeof r === 'string' && !seen.has(r)) { seen.add(r); pushMapList(ix.withdrawResolve, r, e); }
-        ix.contradictionDirty = true;
-      }
-      if (type === 'refusal') ix.special.push(e);
-      else if (type === 'think' && tags.includes('impression')) ix.special.push(e);
-    }
-
-    // byId：第一个带非空字符串 id 的事件（growthreview byIdMap / findContradictions 口径）。
-    if (typeof e.id === 'string' && e.id !== '' && !ix.byId.has(e.id)) ix.byId.set(e.id, e);
-    // C 增量主题状态：refs 计数（改口/行动）按事件增量维护，不重扫全量事件。
-    if (ix.intState) integrationStateIngestRefs(ix, e);
-
-    // bySeq：envelopeOf 命中用（第一个该 seq 且 body 非空的事件）。
-    if (Number.isInteger(e.seq) && typeof e.body === 'string' && e.body.trim() !== '' && !ix.bySeq.has(e.seq)) ix.bySeq.set(e.seq, e);
-
-    // 更正标记（envelopeOf.isCorrected 所需）：后续 superseded/invalidated 事件。
-    if (tags.includes('superseded') || tags.includes('invalidated')) {
-      if (Array.isArray(e.refs)) {
-        const seen = new Set();
-        for (const r of e.refs) if (typeof r === 'string' && !seen.has(r)) { seen.add(r); pushMapList(ix.corrections, r, e); }
-      }
-    }
-
-    // 最近发言（relevantGrowth 的话题来源）；order 即事件顺序。
-    if (type === 'utterance' && isObj(e.source) && e.source.kind !== 'her') ix.talks.push(e);
-    else if (type === 'see' && isObj(e.source) && (e.source.kind === 'owner' || e.source.kind === 'other')) ix.talks.push(e);
-
-    // turn 模式计数（非 her 的 utterance / see 的时间）。
-    if (!isOfferEventX(e) && (type === 'utterance' || type === 'see')) {
-      if (srcKind !== 'her' && srcKind !== undefined) {
-        const t = msOf(e);
-        if (Number.isFinite(t)) {
-          ix.nonHerTimes.push(t);
-          if (ix.nonHerTimesSorted && !ix.nonHerTimesDirty) {
-            const arr = ix.nonHerTimesSorted; let lo = 0; let hi = arr.length;
-            while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] <= t) lo = mid + 1; else hi = mid; }
-            arr.splice(lo, 0, t);
-          } else ix.nonHerTimesDirty = true;
-        }
-      }
-    }
-
-    // offer 状态（B3）。
-    if (isOfferEventX(e)) ix.offers.push(e);
-    if (type === OFFER_TYPE && !isIntegrationOffer(e) && Array.isArray(e.refs)) {
-      const seen = new Set();
-      for (const r of e.refs) if (typeof r === 'string' && !seen.has(r)) { seen.add(r); ix.offerCountByRef.set(r, (ix.offerCountByRef.get(r) || 0) + 1); }
-    }
-
-    // lastTouchedAt：不含系统 offer（原文按 type 排除，不看 source）。
-    if (type !== OFFER_TYPE) {
-      const t = msOf(e);
-      if (Number.isFinite(t)) {
-        if (typeof e.id === 'string') bumpTouched(ix, e.id, t);
-        for (const key of ['refs', 'evidence_refs', 'counterevidence_refs']) {
-          const arr = e[key];
-          if (Array.isArray(arr)) for (const r of arr) if (typeof r === 'string') bumpTouched(ix, r, t);
-        }
-      }
-    }
-
-    // latestReviewOf：任何事件 refs 含 jid + (revise 带 verdict | tags 含 legacy-review)；seq 必须整数；严格更大才替换。
-    if (Number.isInteger(e.seq)) {
-      const refsArr = Array.isArray(e.refs) ? e.refs : [];
-      let isReview = false;
-      let reviewVerdict = null;
-      if (type === 'revise') { const v = verdictOf(e.tags); if (v !== null) { isReview = true; reviewVerdict = v; } }
-      else if (tags.some((t) => typeof t === 'string' && t.startsWith('legacy-review'))) { isReview = true; }
-      if (isReview) {
-        const seen = new Set();
-        for (const r of refsArr) {
-          if (typeof r !== 'string' || seen.has(r)) continue;
-          seen.add(r);
-          const cur = ix.latestReview.get(r);
-          if (cur === undefined || e.seq > cur.seq) {
-            ix.latestReview.set(r, { id: e.id, seq: e.seq, ts: typeof e.ts === 'string' ? e.ts : null, verdict: reviewVerdict });
-          }
-        }
-      }
-    }
-
-    // ---- 判断 ----
-    if (type === 'judgment') {
-      if (!Number.isInteger(e.seq) || !(typeof e.id === 'string' && e.id !== '')) ix.trajFallback = true;
-      if (e.refs !== undefined && (!Array.isArray(e.refs) || e.refs.some((x) => typeof x !== 'string'))) ix.trajFallback = true;
-      if (typeof e.id === 'string' && e.id !== '' && !ix.allJudgmentFirst.has(e.id)) ix.allJudgmentFirst.set(e.id, e);
-      if (srcKind === 'her' && typeof e.id === 'string' && e.id !== '' && !ix.judgmentFirst.has(e.id)) {
-        ix.judgmentFirst.set(e.id, e);
-        const eff = makeEff(ix, e);
-        ix.effMap.set(e.id, eff);
-        ix.effOrd.set(e.id, ix.effOrd.size);
-        const lastEff = ix.effList[ix.effList.length - 1];
-        if (lastEff !== undefined && (eff.seq ?? 0) < (lastEff.seq ?? 0)) ix.effListDirty = true;
-        ix.effList.push(eff);
-        ix.trajDirty = true; ix.relDirty = true;
-        integrationStateIngestEff(ix, e.id);
-      } else {
-        ix.trajDirty = true;
-      }
-      if (Number.isInteger(e.seq) && typeof e.id === 'string' && e.id !== '') {
-        if (ix.trajJudgments.length > 0 && e.seq < ix.trajJudgments[ix.trajJudgments.length - 1].seq) ix.trajJudgmentsDirty = true;
-        ix.trajJudgments.push({ id: e.id, seq: e.seq, index });
-      }
-      return;
-    }
-
-    // ---- 修订（revise / revision / judgment-revised）----
-    if (REVISION_TYPES.has(type)) {
-      let rec = null; // 规范 revise 的 verdict；旧式修订 verdict=null
-      if (type === 'revise') { const v = verdictOf(e.tags); if (v !== null) rec = { verdict: v }; }
-      else rec = { verdict: null };
-      const refsRaw = Array.isArray(e.refs) ? e.refs : [];
-      if (rec !== null) {
-        // bestRev（effectiveJudgmentOf）：只认规范 revise（带 verdict）；seq 非整数按 -Infinity；严格更大才替换（同 seq 先到者胜）。
-        // bestRefined：最近一条带有效正文的 refined revise，单独决定 effectiveBody（confirmed 不回退正文）。
-        // 旧式 revision / judgment-revised 仍进 revResolve 与轨迹，但不改 bestRev / bestRefined。
-        const seq = Number.isInteger(e.seq) ? e.seq : -Infinity;
-        const normative = rec.verdict !== null;
-        const usableRefined = normative && rec.verdict === 'refined' && hasEffectiveRefinedBody(e);
-        // P5-B：最近规范修订中的非空 scope 覆盖；无 scope 修订不动 bestScope（继承）。
-        const evScope = normative ? scopeOfJudgment(e) : '';
-        const seen = new Set();
-        for (const r of refsRaw) {
-          if (typeof r !== 'string' || seen.has(r)) continue;
-          seen.add(r);
-          if (!normative) continue;
-          let changed = false;
-          const cur = ix.bestRev.get(r);
-          if (cur === undefined || seq > cur.seq) {
-            ix.bestRev.set(r, { event: e, verdict: rec.verdict, seq });
-            changed = true;
-          }
-          if (usableRefined) {
-            const curRefined = ix.bestRefined.get(r);
-            if (curRefined === undefined || seq > curRefined.seq) {
-              ix.bestRefined.set(r, { event: e, seq });
-              changed = true;
-            }
-          }
-          if (evScope !== '') {
-            const curScope = ix.bestScope.get(r);
-            if (curScope === undefined || seq > curScope.seq) {
-              ix.bestScope.set(r, { scope: evScope, id: typeof e.id === 'string' && e.id !== '' ? e.id : null, seq });
-              changed = true;
-            }
-          }
-          if (changed) refreshEff(ix, r);
-        }
-        // resolved() / inUnresolvedContradiction 的修订解析器：只认她的事件（her.some），raw refs 含即算。
-        if (srcKind === 'her') {
-          const seenRes = new Set();
-          for (const r of refsRaw) {
-            if (typeof r !== 'string' || seenRes.has(r)) continue;
-            seenRes.add(r);
-            pushMapList(ix.revResolve, r, e);
-          }
-        }
-        ix.contradictionDirty = true;
-        ix.relDirty = true;
-      }
-      // 轨迹 revisions：要求 seq 整数、id 非空字符串、refs 可读（undefined 或全字符串）；否则该账本走全量回退。
-      if (!(Number.isInteger(e.seq) && typeof e.id === 'string' && e.id !== '' && refsValidForLink(e.refs))) {
-        ix.trajFallback = true;
-      } else if (rec !== null) {
-        const seenTraj = new Set();
-        for (const r of refsRaw) {
-          if (typeof r !== 'string' || seenTraj.has(r)) continue;
-          seenTraj.add(r);
-          pushMapList(ix.revisionsByTarget, r, { id: e.id, seq: e.seq, verdict: type === 'revise' ? rec.verdict : null, index });
-        }
-      }
-      ix.trajDirty = true;
-      {
-        const seenRef = new Set();
-        for (const r of refsRaw) if (typeof r === 'string' && !seenRef.has(r)) { seenRef.add(r); integrationStateIngestEff(ix, r); }
-      }
-      return;
-    }
-
-    // ---- 行动 / 后果 ----
-    if (type === 'action-observed' || type === 'outcome-observed') {
-      if (!(Number.isInteger(e.seq) && typeof e.id === 'string' && e.id !== '' && refsValidForLink(e.refs))) {
-        ix.trajFallback = true;
-        ix.trajDirty = true;
-        return;
-      }
-      const refs = e.refs === undefined ? [] : e.refs;
-      if (type === 'action-observed') {
-        const entry = { id: e.id, seq: e.seq, index };
-        for (const r of refs) pushMapList(ix.actionsByTarget, r, entry);
-        let set = ix.actionTargets.get(e.id);
-        if (!set) { set = new Set(); ix.actionTargets.set(e.id, set); }
-        for (const r of refs) set.add(r);
-        // 先到的后果（outcome 在 action 之前）补挂到该 action 指到的判断上。
-        const outs = ix.outcomesByActionRef.get(e.id);
-        if (outs) {
-          for (const r of refs) for (const o of outs) pushMapList(ix.outcomesByTarget, r, o);
-        }
-      } else {
-        const entry = { id: e.id, seq: e.seq, refs: refs.slice(), index };
-        for (const r of refs) {
-          pushMapList(ix.outcomesByTarget, r, entry); // 直连：refs 含 judgment id
-          pushMapList(ix.outcomesByActionRef, r, entry); // 经行动：refs 含 action id（行动可能先到或后到）
-          const targets = ix.actionTargets.get(r);
-          if (targets) for (const jid of targets) pushMapList(ix.outcomesByTarget, jid, entry);
-        }
-      }
-      ix.trajDirty = true;
-      {
-        const seenRef = new Set();
-        for (const r of refs) if (typeof r === 'string' && !seenRef.has(r)) { seenRef.add(r); integrationStateIngestEff(ix, r); }
-      }
-      return;
-    }
+    ingestOwnerTailAndCore(ix, e, type, srcKind);
+    markIntegrationInvalidations(ix, e, type, tags, srcKind);
+    ingestRepairEvent(ix, e, index);
+    ingestWillAndHerFeedback(ix, e, index, type, srcKind);
+    ingestTimestampsAndHerSignals(ix, e, type, tags, srcKind);
+    ingestCommonLookups(ix, e, tags);
+    ingestTalksAndTurnTimes(ix, e, type, srcKind);
+    ingestOffersAndTouched(ix, e, type);
+    ingestLatestReview(ix, e, type, tags);
+    if (type === 'judgment') { ingestJudgment(ix, e, index, srcKind); return; }
+    if (REVISION_TYPES.has(type)) { ingestRevision(ix, e, index, type, srcKind); return; }
+    if (type === 'action-observed' || type === 'outcome-observed') { ingestObservation(ix, e, index, type); return; }
   } catch {
     ix.degraded = true;
   }
